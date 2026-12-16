@@ -8,6 +8,50 @@ use crate::mesh::{edge_key, PolyMesh};
 use smallvec::{smallvec, SmallVec};
 use std::collections::HashMap;
 
+/// True when some used vertex lies strictly between the part's two ends along `axis`.
+pub fn has_inner_vertices(mesh: &PolyMesh, axis: char) -> bool {
+    let c = |p: Vec3| match axis {
+        'x' | 'X' => p.x,
+        'y' | 'Y' => p.y,
+        _ => p.z,
+    };
+    let mut used = vec![false; mesh.verts.len()];
+    for f in &mesh.faces {
+        for &v in &f.verts {
+            if v < used.len() {
+                used[v] = true;
+            }
+        }
+    }
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for (i, p) in mesh.verts.iter().enumerate() {
+        if used[i] {
+            lo = lo.min(c(*p));
+            hi = hi.max(c(*p));
+        }
+    }
+    let tol = 1e-9 * (hi - lo).abs().max(1e-12);
+    mesh.verts.iter().enumerate().any(|(i, p)| used[i] && c(*p) > lo + tol && c(*p) < hi - tol)
+}
+
+/// The mesh a Simple Deform, curve or lattice deform moves: the part itself when it already has
+/// vertices between its two ends along `axis` and no slices were asked for (`forced`), so every
+/// face is kept as it is, as in Blender; otherwise (a bare primitive could not curve at all) the
+/// part cut into `steps` slices across `axis` ([`crate::deform_slice::slice_for_deform`]: faces
+/// are split, never triangulated; nothing is cut when the part has no extent along `axis` or
+/// already has `steps + 1` vertex levels along it).
+pub fn deform_base(mesh: &PolyMesh, axis: char, steps: usize, forced: bool, op_id: u32) -> PolyMesh {
+    if !forced && has_inner_vertices(mesh, axis) {
+        return mesh.clone();
+    }
+    let k = match axis {
+        'x' | 'X' => 0,
+        'y' | 'Y' => 1,
+        _ => 2,
+    };
+    crate::deform_slice::slice_for_deform(mesh, k, steps, op_id).0
+}
+
 /// Subdivide edges longer than `max_edge_len` via midpoint triangle splitting (preserving watertightness).
 pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u32) -> PolyMesh {
     let steps = steps.clamp(1, 24);
@@ -26,6 +70,7 @@ pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u3
     cur.materials = mesh.materials.clone();
     cur.smooth_angle_deg = mesh.smooth_angle_deg;
     cur.weighted_normals = mesh.weighted_normals;
+    cur.surface = mesh.surface;
     for (fi, f) in mesh.faces.iter().enumerate() {
         for tri in mesh.triangulate_face(fi) {
             let nf = cur.add_face(SmallVec::from_slice(&tri), op_id, None);
@@ -51,6 +96,7 @@ pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u3
         next.materials = cur.materials.clone();
         next.smooth_angle_deg = cur.smooth_angle_deg;
         next.weighted_normals = cur.weighted_normals;
+        next.surface = cur.surface;
         let mut mid_cache: HashMap<(usize, usize), usize> = HashMap::with_capacity(cur.faces.len() * 2);
         let mut get_mid = |a: usize, b: usize, verts: &mut Vec<Vec3>| -> usize {
             let k = edge_key(a, b);
@@ -87,6 +133,19 @@ pub fn solidify_mesh(
     thickness: f64,
     offset: f64,
     open_top: bool,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    solidify_mesh_scaled(mesh, thickness, offset, open_top, None, op_id)
+}
+
+/// [`solidify_mesh`] with a per-vertex thickness factor (Blender's Solidify vertex group:
+/// `factor + (1 - factor) * weight`, computed by the caller); `None` = 1 everywhere.
+pub fn solidify_mesh_scaled(
+    mesh: &PolyMesh,
+    thickness: f64,
+    offset: f64,
+    open_top: bool,
+    scale: Option<&[f64]>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
     if thickness.abs() < 1e-9 {
@@ -157,7 +216,8 @@ pub fn solidify_mesh(
             }
         }
         let miter = (1.0 / min_dot.max(0.45)).clamp(1.0, 2.2);
-        v_disp[vi] = n * (thickness * miter);
+        let s = scale.and_then(|s| s.get(vi).copied()).unwrap_or(1.0);
+        v_disp[vi] = n * (thickness * miter * s);
     }
 
     // offset in [-1.0, +1.0]: -1.0 = inward only, 0.0 = centered, +1.0 = outward only
@@ -252,8 +312,12 @@ pub fn solidify_mesh(
     }
 
     // Bridge every naked boundary half-edge (a -> b where (b -> a) is absent) with a rim quad
-    for (&(a, b), &cnt) in &dir_count {
-        if cnt == 1 && !dir_count.contains_key(&(b, a)) {
+    // Sorted, so the rim faces come out in the same order every run.
+    let mut naked: Vec<(usize, usize)> =
+        dir_count.iter().filter(|&(&(a, b), &cnt)| cnt == 1 && !dir_count.contains_key(&(b, a))).map(|(&e, _)| e).collect();
+    naked.sort_unstable();
+    for (a, b) in naked {
+        {
             let oa = outer_map[a].expect("boundary vertex mapped to outer shell");
             let ob = outer_map[b].expect("boundary vertex mapped to outer shell");
             let ib = inner_map[b].expect("boundary vertex mapped to inner shell");
@@ -780,8 +844,12 @@ fn solidify_trimmed_z_caps(
         out.faces[ifi].mat_id = f.mat_id;
     }
 
-    for (&(a, b), &cnt) in &dir_count {
-        if cnt == 1 && !dir_count.contains_key(&(b, a)) {
+    // Sorted, so the rim faces come out in the same order every run.
+    let mut naked: Vec<(usize, usize)> =
+        dir_count.iter().filter(|&(&(a, b), &cnt)| cnt == 1 && !dir_count.contains_key(&(b, a))).map(|(&e, _)| e).collect();
+    naked.sort_unstable();
+    for (a, b) in naked {
+        {
             let oa = outer_map[a]?;
             let ob = outer_map[b]?;
             let ia = inner_base + orig_to_wall[a]?;
@@ -806,7 +874,11 @@ fn solidify_trimmed_z_caps(
     Some(out)
 }
 
-/// Non-linear Simple Deform modifiers (`bend`, `twist`, `taper`) matching Blender's SimpleDeform math.
+/// Simple Deform (`bend`, `twist`, `taper`, `stretch`) with Blender's formulas, about the
+/// bounding-box centre; see [`crate::deformers::deform_simple_ext`]. Here `axis` keeps Forma's
+/// original meaning for `bend`: the axis the part runs along, turned about Y (part along X or Z)
+/// or X (part along Y), curving toward +Z (+X for a part along Z). For twist, taper and stretch
+/// it is Blender's Axis.
 pub fn deform_simple(
     mesh: &PolyMesh,
     mode: &str,
@@ -816,103 +888,16 @@ pub fn deform_simple(
     subdivs: usize,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
-    if mesh.faces.is_empty() {
-        return Err("deform: empty mesh".into());
+    use crate::deformers::{legacy_bend_axis, SimpleMode, SimpleOpts};
+    let mode = SimpleMode::parse(mode)?;
+    let mut opts = SimpleOpts { subdivs, ..Default::default() };
+    let mut rot = axis;
+    if mode == SimpleMode::Bend {
+        let along = crate::deformers::axis_index(axis)?;
+        opts.along = Some(axis);
+        rot = ['x', 'y', 'z'][legacy_bend_axis(along)];
     }
-    let m_low = mode.to_lowercase();
-    let auto_steps = if subdivs > 0 {
-        subdivs.clamp(2, 24)
-    } else if m_low == "taper" {
-        8
-    } else {
-        ((angle_deg.abs() / 12.0).ceil() as usize).clamp(8, 24)
-    };
-
-    // Subdivide along longitudinal axis for smooth curvature
-    let mut out = subdivide_for_deform(mesh, axis, auto_steps, op_id);
-    let bb = out.aabb();
-    let c = bb.center();
-    let sz = bb.size();
-
-    let (min_t, span_t) = match axis {
-        'x' | 'X' => (bb.min.x, sz.x.max(1e-6)),
-        'y' | 'Y' => (bb.min.y, sz.y.max(1e-6)),
-        _ => (bb.min.z, sz.z.max(1e-6)),
-    };
-
-    match m_low.as_str() {
-        "twist" => {
-            let total_rad = angle_deg.to_radians();
-            for v in &mut out.verts {
-                let rel = *v - c;
-                let u = match axis {
-                    'x' | 'X' => (v.x - min_t) / span_t - 0.5,
-                    'y' | 'Y' => (v.y - min_t) / span_t - 0.5,
-                    _ => (v.z - min_t) / span_t - 0.5,
-                };
-                let (s, cs) = (u * total_rad).sin_cos();
-                *v = match axis {
-                    'x' | 'X' => Vec3::new(v.x, c.y + rel.y * cs - rel.z * s, c.z + rel.y * s + rel.z * cs),
-                    'y' | 'Y' => Vec3::new(c.x + rel.x * cs + rel.z * s, v.y, c.z - rel.x * s + rel.z * cs),
-                    _ => Vec3::new(c.x + rel.x * cs - rel.y * s, c.y + rel.x * s + rel.y * cs, v.z),
-                };
-            }
-        }
-        "taper" => {
-            let k = factor.clamp(-0.95, 4.0);
-            for v in &mut out.verts {
-                let rel = *v - c;
-                let u = match axis {
-                    'x' | 'X' => (v.x - min_t) / span_t,
-                    'y' | 'Y' => (v.y - min_t) / span_t,
-                    _ => (v.z - min_t) / span_t,
-                };
-                let sc = (1.0 + k * u).max(0.05);
-                *v = match axis {
-                    'x' | 'X' => Vec3::new(v.x, c.y + rel.y * sc, c.z + rel.z * sc),
-                    'y' | 'Y' => Vec3::new(c.x + rel.x * sc, v.y, c.z + rel.z * sc),
-                    _ => Vec3::new(c.x + rel.x * sc, c.y + rel.y * sc, v.z),
-                };
-            }
-        }
-        "bend" => {
-            let total_rad = angle_deg.to_radians();
-            if total_rad.abs() > 1e-5 {
-                // Arc radius R = L / theta so arc length along neutral center axis is preserved!
-                let radius = span_t / total_rad;
-                for v in &mut out.verts {
-                    let rel = *v - c;
-                    match axis {
-                        // Bend along X (curving toward +Z)
-                        'x' | 'X' => {
-                            let theta = rel.x / radius;
-                            let r = radius - rel.z;
-                            let (s, cs) = theta.sin_cos();
-                            *v = Vec3::new(c.x + r * s, v.y, c.z + radius - r * cs);
-                        }
-                        // Bend along Y (curving toward +Z)
-                        'y' | 'Y' => {
-                            let theta = rel.y / radius;
-                            let r = radius - rel.z;
-                            let (s, cs) = theta.sin_cos();
-                            *v = Vec3::new(v.x, c.y + r * s, c.z + radius - r * cs);
-                        }
-                        // Bend along Z (curving toward +X)
-                        _ => {
-                            let theta = rel.z / radius;
-                            let r = radius - rel.x;
-                            let (s, cs) = theta.sin_cos();
-                            *v = Vec3::new(c.x + radius - r * cs, v.y, c.z + r * s);
-                        }
-                    }
-                }
-            }
-        }
-        other => return Err(format!("deform: unknown mode '{other}' (expected bend|twist|taper|curve|lattice)")),
-    }
-
-    out.ensure_outward_winding();
-    Ok(out)
+    crate::deformers::deform_simple_ext(mesh, mode, rot, angle_deg, factor, &opts, op_id)
 }
 
 /// Deform a mesh smoothly along a 3D polyline/curve using twist-free parallel transport frames.
@@ -928,7 +913,8 @@ pub fn deform_curve(
     if path.len() > 256 {
         return Err("deform_curve exceeds 256 path points".into());
     }
-    let mut out = subdivide_for_deform(mesh, axis, path.len().clamp(8, 24), op_id);
+    let base = deform_base(mesh, axis, path.len().clamp(8, 24), false, op_id);
+    let mut out = base.clone();
     let bb = out.aabb();
     let c = bb.center();
     let sz = bb.size();
@@ -1002,7 +988,14 @@ pub fn deform_curve(
         *v = p + nn * lx + nb * ly;
     }
 
+    crate::validity::split_invalid_polygons(&base, &mut out);
     out.ensure_outward_winding();
+    crate::validity::check_moved(
+        &base,
+        &out,
+        "deform(\"curve\")",
+        "use a path with gentler bends (fillet_path) or a thinner part",
+    )?;
     Ok(out)
 }
 
@@ -1012,7 +1005,8 @@ pub fn deform_lattice(mesh: &PolyMesh, corners: &[Vec3; 8], op_id: u32) -> Resul
     if mesh.faces.is_empty() {
         return Err("lattice: empty mesh".into());
     }
-    let mut out = subdivide_for_deform(mesh, 'z', 6, op_id);
+    let base = deform_base(mesh, 'z', 6, false, op_id);
+    let mut out = base.clone();
     let bb = out.aabb();
     let sz = bb.size();
     let sx = sz.x.max(1e-6);
@@ -1031,6 +1025,8 @@ pub fn deform_lattice(mesh: &PolyMesh, corners: &[Vec3; 8], op_id: u32) -> Resul
         let c1 = c01 * (1.0 - w) + c11 * w;
         *v = c0 * (1.0 - t) + c1 * t;
     }
+    crate::validity::split_invalid_polygons(&base, &mut out);
     out.ensure_outward_winding();
+    crate::validity::check_moved(&base, &out, "deform(\"lattice\")", "move the lattice corners less")?;
     Ok(out)
 }

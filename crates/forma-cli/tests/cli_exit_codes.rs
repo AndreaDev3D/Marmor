@@ -28,7 +28,10 @@ fn run_forma(args: &[&str], stdin_data: &str) -> (i32, String, String) {
 #[test]
 fn issue_84_strict_invariant_failure_exits_with_code_3() {
     // 1. Self-intersecting torus in --strict mode exits 3
-    let (code, _, stderr) = run_forma(&["eval", "--strict", "-"], "a = torus(0.5, 1)\n");
+    // (The old 32 x 16 resolution, given explicitly, so the scene's self-intersection check is
+    // what refuses it; the torus itself also refuses a minor radius >= the major radius under
+    // strict at every resolution, see forma-lang's self_crossing_primitives_lang.)
+    let (code, _, stderr) = run_forma(&["eval", "--strict", "-"], "a = torus(0.5, 1, 32, rings=16)\n");
     assert_eq!(code, 3, "expected exit code 3 for strict self-intersection, stderr={stderr}");
     assert!(stderr.contains("invariant violation"), "stderr={stderr}");
 
@@ -40,7 +43,7 @@ fn issue_84_strict_invariant_failure_exits_with_code_3() {
     assert_eq!(code2, 3, "expected exit code 3 for overlapping shells, stderr={stderr2}");
 
     // 3. JSON mode still exits 3 on strict invariant failure
-    let (code3, stdout3, _) = run_forma(&["eval", "--strict", "--json", "-"], "a = torus(0.5, 1)\n");
+    let (code3, stdout3, _) = run_forma(&["eval", "--strict", "--json", "-"], "a = torus(0.5, 1, 32, rings=16)\n");
     assert_eq!(code3, 3, "expected exit code 3 in --json mode, stdout={stdout3}");
     assert!(stdout3.contains("\"ok\":false"), "stdout={stdout3}");
 
@@ -56,4 +59,25 @@ fn issue_84_strict_invariant_failure_exits_with_code_3() {
     let (code_ok, stdout_ok, _) = run_forma(&["eval", "--strict", "-"], "a = box(1,1,1)\n");
     assert_eq!(code_ok, 0);
     assert!(stdout_ok.contains("WT=ok"));
+}
+
+#[test]
+fn eval_writes_every_out_and_single_output_commands_refuse_a_second() {
+    let dir = std::env::temp_dir().join(format!("forma_multi_out_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let (a, b) = (dir.join("a.3mf"), dir.join("b.step"));
+    let (sa, sb) = (a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned());
+    let (code, _, stderr) = run_forma(&["eval", "--out", &sa, "-o", &sb, "-"], "a = box(1,1,1)\n");
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert!(a.metadata().is_ok_and(|m| m.len() > 0), "first --out written");
+    assert!(b.metadata().is_ok_and(|m| m.len() > 0), "second --out written");
+    let (code, _, stderr) = run_forma(&["eval", "--out", &sa, "--out", &sa, "-"], "a = box(1,1,1)\n");
+    assert_eq!(code, 2, "the same path twice is refused");
+    assert!(stderr.contains("given twice"), "stderr={stderr}");
+    let png = dir.join("p.png").to_string_lossy().into_owned();
+    let png2 = dir.join("q.png").to_string_lossy().into_owned();
+    let (code, _, stderr) = run_forma(&["render", "--out", &png, "--out", &png2, "-"], "a = box(1,1,1)\n");
+    assert_eq!(code, 2, "render writes one file");
+    assert!(stderr.contains("writes one file"), "stderr={stderr}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

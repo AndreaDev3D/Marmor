@@ -76,7 +76,7 @@ fn parse_prim(
             if !sx.is_finite() || !sy.is_finite() || !sz.is_finite() || sx <= 1e-9 || sy <= 1e-9 || sz <= 1e-9 {
                 return Err(format!("line {line}: box requires positive dimensions (sx={sx}, sy={sy}, sz={sz})"));
             }
-            forma_core::primitives::make_box(sx, sy, sz, op_id)
+            crate::pipeline::blender_box(sx, sy, sz, true, op_id)
         }
         "cyl" => {
             if idx + 2 > tokens.len() {
@@ -100,7 +100,7 @@ fn parse_prim(
                     .expect("axis token is non-empty");
                 idx += 1;
             }
-            forma_core::primitives::make_cylinder(r, h, segs, op_id)
+            crate::pipeline::blender_cone(r, r, h, segs, false, op_id).map_err(|e| format!("line {line}: {e}"))?
         }
         "cone" => {
             if idx + 3 > tokens.len() {
@@ -125,7 +125,7 @@ fn parse_prim(
                     .expect("axis token is non-empty");
                 idx += 1;
             }
-            forma_core::primitives::make_cone(r0, r1, h, segs, op_id)
+            crate::pipeline::blender_cone(r0, r1, h, segs, true, op_id).map_err(|e| format!("line {line}: {e}"))?
         }
         "sph" | "sphere" => {
             if idx >= tokens.len() {
@@ -141,7 +141,8 @@ fn parse_prim(
                 segs = parse_f(tokens[idx], line)? as usize;
                 idx += 1;
             }
-            forma_core::primitives::make_sphere(r, segs, (segs / 2).max(12), op_id)
+            // Blender's UV Sphere (16 rings, whatever the segment count), built as the pipe `sphere()`.
+            crate::pipeline::blender_sphere(r, segs, 16, true, op_id)
         }
         "tor" | "torus" => {
             if idx + 2 > tokens.len() {
@@ -153,7 +154,9 @@ fn parse_prim(
             if !maj.is_finite() || !min.is_finite() || maj <= 1e-9 || min <= 1e-9 {
                 return Err(format!("line {line}: torus requires positive major and minor radii"));
             }
-            forma_core::primitives::make_torus(maj, min, 32, 16, op_id)
+            crate::pipeline::torus_self_crossing_check(scene, maj, min, &format!("line {line}: torus"))?;
+            // Blender's Torus (48 major and 12 minor segments), built as the pipe `torus()`.
+            crate::pipeline::blender_torus(maj, min, 48, 12, true, op_id)
         }
         "rev" => {
             if idx + 3 > tokens.len() {
@@ -166,7 +169,11 @@ fn parse_prim(
                 prof.push(parse_pair(tokens[idx], line)?);
                 idx += 1;
             }
-            forma_core::primitives::make_revolve(&prof, segs, op_id)
+            {
+                // Blender's UV map, as the full form's constructor writes it.
+                let _uvs = forma_core::gen_uvs::scope(true);
+                forma_core::primitives::make_revolve(&prof, segs, op_id)
+            }
                 .map_err(|e| format!("line {line}: {e}"))?
         }
         "arc" => {
@@ -203,7 +210,11 @@ fn parse_prim(
                 pts.push(parse_triple(tokens[idx], line)?);
                 idx += 1;
             }
-            forma_core::primitives::make_tube(&pts, r, 12, false, op_id)
+            {
+                // Blender's UV map, as the full form's constructor writes it.
+                let _uvs = forma_core::gen_uvs::scope(true);
+                forma_core::primitives::make_tube(&pts, r, 12, false, op_id)
+            }
                 .map_err(|e| format!("line {line}: {e}"))?
         }
         "ext2" => {
@@ -218,7 +229,11 @@ fn parse_prim(
                 pts.push(parse_pair(tokens[idx], line)?);
                 idx += 1;
             }
-            forma_core::primitives::make_extrude_2d(&pts, z0, z1, op_id)
+            {
+                // Blender's UV map, as the full form's constructor writes it.
+                let _uvs = forma_core::gen_uvs::scope(true);
+                forma_core::primitives::make_extrude_2d(&pts, z0, z1, op_id)
+            }
                 .map_err(|e| format!("line {line}: {e}"))?
         }
         _ => return Err(format!("line {line}: unknown primitive '{kind}'")),
@@ -291,7 +306,7 @@ fn parse_prim(
     if let Some(z0) = z0_opt {
         let bb = mesh.aabb();
         if bb.is_valid() {
-            mesh.translate(Vec3::new(0.0, 0.0, z0 - bb.min.z));
+            mesh.translate_object(Vec3::new(0.0, 0.0, z0 - bb.min.z));
         }
     }
     if placements.is_empty() {
@@ -328,7 +343,7 @@ pub fn eval_compact(scene: &mut Scene, src: &str) -> Result<(), String> {
             "bev" => Some((5, "bev ID edge_sel w [segs]")),
             "shl" => Some((4, "shl ID t [open|closed]")),
             "ext" => Some((4, "ext ID face_sel d")),
-            "ins" => Some((5, "ins ID face_sel a [d]")),
+            "ins" => Some((6, "ins ID face_sel a [d] [individual]")),
             "subdiv" => Some((3, "subdiv ID n")),
             "mov" => Some((5, "mov ID dx dy dz")),
             "rot" => Some((5, "rot ID rx ry rz")),
@@ -372,8 +387,9 @@ pub fn eval_compact(scene: &mut Scene, src: &str) -> Result<(), String> {
                 }
                 let id = tokens[1];
                 let (mut mesh, _, placements) = parse_prim(scene, &tokens, 2, line)?;
+                // The new part's origin is where it is placed (Blender adds at the cursor).
                 if placements[0].len_sq() > 1e-12 {
-                    mesh.translate(placements[0]);
+                    mesh.translate_object(placements[0]);
                 }
                 scene.set_part(id, mesh).map_err(|e| format!("line {line}: {e}"))?;
             }
@@ -390,6 +406,7 @@ pub fn eval_compact(scene: &mut Scene, src: &str) -> Result<(), String> {
                 if is_prim_kw(tokens[2]) {
                     let (prim_mesh, _, placements) = parse_prim(scene, &tokens, 2, line)?;
                     let mut cur = (**scene.get_part(target).map_err(|e| format!("line {line}: {e}"))?).clone();
+                    let origin = cur.origin;
                     for p in placements {
                         let mut inst = prim_mesh.clone();
                         if p.len_sq() > 1e-12 {
@@ -399,6 +416,7 @@ pub fn eval_compact(scene: &mut Scene, src: &str) -> Result<(), String> {
                         cur = forma_core::boolean::boolean_op(&cur, &inst, op_kind, None, op_id)
                             .map_err(|e| format!("line {line}: {e}"))?;
                     }
+                    cur.origin = origin;
                     scene.set_part(target, cur).map_err(|e| format!("line {line}: {e}"))?;
                 } else {
                     let other = tokens[2];
@@ -434,12 +452,18 @@ pub fn eval_compact(scene: &mut Scene, src: &str) -> Result<(), String> {
             }
             "ins" => {
                 if tokens.len() < 4 {
-                    return Err(format!("line {line}: ins requires ID face_sel amt [depth]"));
+                    return Err(format!("line {line}: ins requires ID face_sel amt [depth] [individual]"));
                 }
                 let sel = FaceSelector::parse_simple(tokens[2]).map_err(|e| format!("line {line}: {e}"))?;
                 let amt = parse_f(tokens[3], line)?;
                 let depth = if tokens.len() > 4 { parse_f(tokens[4], line)? } else { 0.0 };
-                scene.inset(tokens[1], &sel, amt, depth).map_err(|e| format!("line {line}: {e}"))?;
+                // Region inset like Forma-Pipe `inset`; a trailing `individual` insets each face alone.
+                let individual = match tokens.get(5) {
+                    None => false,
+                    Some(&"individual") => true,
+                    Some(other) => return Err(format!("line {line}: ins: unexpected trailing token '{other}' (only 'individual' may follow the depth)")),
+                };
+                scene.inset_opts(tokens[1], &sel, amt, depth, individual).map_err(|e| format!("line {line}: {e}"))?;
             }
             "subdiv" => {
                 if tokens.len() < 3 {
@@ -519,7 +543,7 @@ pub fn eval_compact(scene: &mut Scene, src: &str) -> Result<(), String> {
                 reordered.extend_from_slice(&tokens[2..]);
                 let (mut mesh, _, placements) = parse_prim(scene, &reordered, 0, line)?;
                 if placements[0].len_sq() > 1e-12 {
-                    mesh.translate(placements[0]);
+                    mesh.translate_object(placements[0]);
                 }
                 scene.set_part(id, mesh).map_err(|e| format!("line {line}: {e}"))?;
             }

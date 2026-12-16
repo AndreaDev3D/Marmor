@@ -94,8 +94,10 @@ fn pipe_unknown_names_get_a_suggestion_and_the_accepted_list() {
     assert!(e.contains("box()") && e.contains("unknown keyword argument 'foo'") && e.contains("valid:"), "{e}");
     let e = pipe_err("p = box(\"a\",1,1)");
     assert!(e.contains("box()") && e.contains("expected number"), "{e}");
-    let e = pipe_err("p = cyl(1)");
-    assert!(e.contains("cyl()") && e.contains("missing argument 'h'"), "{e}");
+    // cyl(1) is complete since 2026-12-12 (h defaults to 2, Blender's depth); a missing
+    // argument is checked on an op that still needs one.
+    let e = pipe_err("p = box(2,2,2) | groove([(-1.5, 0), (1.5, 0)], 0.2)");
+    assert!(e.contains("groove()") && e.contains("missing argument 'depth'"), "{e}");
 }
 
 #[test]

@@ -3,6 +3,8 @@
 //! Usage:
 //!   forma eval [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--json] [--scene] [--out FILE] [--render PNG] [--draw SVG] [file|-]
 //!   forma render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]
+//!   forma render ... --view back --center X,Y,Z --scale PX_PER_UNIT --size WxH [--mode mask] [--bg transparent] --out view.png
+//!   forma fit --ref calibration.json [--tol PX] [--out fit.png] [--json] [--validate] [file|-]
 //!   forma draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]
 //!   forma inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>
 //!   forma spec [--dialect pipe|compact] [--topic TOPIC] [--gbnf]
@@ -27,19 +29,29 @@ fn print_help() {
            forma eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--critique] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n\
            forma lint [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n\
            forma render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n\
+           forma render ... --view VIEW --scale PX_PER_UNIT --size WxH [--center X,Y,Z | --origin-px PX,PY] [--right AX --up AX] [--mode shaded|mask] [--bg studio|white|transparent] --out view.png\n\
+           forma fit --ref calibration.json [--tol PX] [--parts a,b] [--out fit.png] [--overlay-scale 2] [--no-overlay] [--json] [--validate] [file|-]\n\
            forma draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            forma inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
-           forma spec [--dialect pipe|compact] [--topic deform|curves|uv|remesh|scene] [--gbnf]\n\
+           forma spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes] [--gbnf]\n\
            forma version | --version | -V\n\
            forma --help\n\
          \n\
          KEY OPTIONS:\n\
            --scene               Export/render/draw ALL named parts together\n\
                                  (default without --scene exports ONLY the last-modified part)\n\
-           --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend)\n\
+           --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend); eval takes it\n\
+                                 several times (one file each: --out a.3mf --out b.step)\n\
            --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
            --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
            --size PX             Preview PNG size in pixels (default: 512)\n\
+           --scale PX_PER_UNIT   Measured, pixel-registered ortho camera (render / eval --render): needs --view\n\
+                                 front|back|right|left|top|bottom (or --right/--up axes) and --size WxH;\n\
+                                 --center X,Y,Z = model point at the image centre (or --origin-px of the model origin)\n\
+           --mode mask           Flat silhouette instead of studio shading;  --bg transparent: alpha background\n\
+           --ref JSON            (fit) Reference calibration: per view image, crop, origin_px, px_per_unit, right/up\n\
+                                 axes, traced outline/outline_px polylines or a mask image (see forma spec --topic fit)\n\
+           --tol PX              (fit) Bilateral profile tolerance in reference px (default: calibration tol_px, 2)\n\
            --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n\
            --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n\
            --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n\
@@ -48,13 +60,15 @@ fn print_help() {
          \n\
          EXAMPLES:\n\
            forma eval --scene --out scene.glb --render preview.png scene.forma\n\
-           forma spec --topic deform     # also: curves, uv, remesh, scene\n\
+           forma spec --topic deform     # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes\n\
+           forma fit --ref ref.json --out fit.png --tol 2 model.forma\n\
          \n\
          EXIT CODES:\n\
            0  Success\n\
            1  Script, I/O, or export error\n\
            2  Invalid CLI usage or flag\n\
-           3  Strict manifold/invariant check failed"
+           3  Strict manifold/invariant check failed\n\
+           4  Reference fit outside tolerance (forma fit)"
     );
 }
 
@@ -90,7 +104,7 @@ fn main() {
                     }
                     "--topic" | "-t" => {
                         if i + 1 >= args.len() {
-                            eprintln!("ERR: --topic requires value (deform|curves|uv|remesh|scene)");
+                            eprintln!("ERR: --topic requires value (bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes)");
                             process::exit(2);
                         }
                         topic = Some(args[i + 1].clone());
@@ -228,7 +242,7 @@ fn main() {
             }
             return;
         }
-        "eval" | "lint" | "render" | "draw" => {}
+        "eval" | "lint" | "render" | "draw" | "fit" => {}
         other => {
             eprintln!("ERR: unknown subcommand '{other}'. Run `forma --help`.");
             process::exit(2);
@@ -247,16 +261,118 @@ fn main() {
     let mut include_raw_box = false;
     let mut as_json = false;
     let mut export_scene = false;
-    let mut out_path: Option<PathBuf> = None;
+    // `eval` takes `--out` several times (one export per path, like MCP's `out: [...]`).
+    let mut out_paths: Vec<PathBuf> = Vec::new();
     let mut render_path: Option<PathBuf> = None;
     let mut draw_path: Option<PathBuf> = None;
     let mut render_size: usize = 512;
+    let mut render_size_raw: Option<String> = None;
     let mut render_view: String = "quad".into();
+    let mut view_given = false;
     let mut in_file: Option<String> = None;
+    // measured camera (`--scale` switches render to a pixel-registered orthographic camera)
+    let mut cam_json = serde_json::Map::new();
+    // reference fit
+    let is_fit_cmd = args[0] == "fit";
+    let mut ref_path: Option<PathBuf> = None;
+    let mut fit_tol: Option<f64> = None;
+    let mut fit_overlay = true;
+    let mut fit_overlay_scale: usize = 2;
+    let mut fit_validate_only = false;
+    let mut fit_parts: Option<Vec<String>> = None;
+
+    let need = |i: usize, what: &str| {
+        if i + 1 >= args.len() {
+            eprintln!("ERR: {} requires {what}", args[i]);
+            process::exit(2);
+        }
+    };
+    let nums = |s: &str, n: usize, flag: &str| -> Vec<f64> {
+        let v: Vec<f64> = s
+            .split([',', 'x', 'X'])
+            .map(|t| t.trim().parse::<f64>())
+            .collect::<Result<_, _>>()
+            .unwrap_or_default();
+        if v.len() != n || v.iter().any(|f| !f.is_finite()) {
+            eprintln!("ERR: invalid {flag} '{s}': expected {n} comma-separated numbers");
+            process::exit(2);
+        }
+        v
+    };
 
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
+            "--center" | "--centre" => {
+                need(i, "X,Y,Z (model units)");
+                cam_json.insert("center".into(), serde_json::json!(nums(&args[i + 1], 3, "--center")));
+                i += 2;
+            }
+            "--origin-px" => {
+                need(i, "PX,PY (image px of the model origin)");
+                cam_json.insert("origin_px".into(), serde_json::json!(nums(&args[i + 1], 2, "--origin-px")));
+                i += 2;
+            }
+            "--scale" => {
+                need(i, "pixels per model unit (S or SX,SY)");
+                let s = &args[i + 1];
+                let v = if s.contains(',') { serde_json::json!(nums(s, 2, "--scale")) } else { serde_json::json!(nums(s, 1, "--scale")[0]) };
+                cam_json.insert("scale".into(), v);
+                i += 2;
+            }
+            "--right" | "--up" => {
+                need(i, "an axis (+x|-x|+y|-y|+z|-z)");
+                cam_json.insert(args[i].trim_start_matches('-').into(), serde_json::json!(args[i + 1]));
+                i += 2;
+            }
+            "--mode" => {
+                need(i, "shaded|mask");
+                cam_json.insert("mode".into(), serde_json::json!(args[i + 1]));
+                i += 2;
+            }
+            "--bg" | "--background" => {
+                need(i, "studio|white|transparent");
+                cam_json.insert("background".into(), serde_json::json!(args[i + 1]));
+                i += 2;
+            }
+            "--transparent" => {
+                cam_json.insert("background".into(), serde_json::json!("transparent"));
+                i += 1;
+            }
+            "--ref" if is_fit_cmd => {
+                need(i, "a reference calibration JSON path");
+                ref_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--tol" if is_fit_cmd => {
+                need(i, "a tolerance in reference-image px");
+                fit_tol = Some(args[i + 1].parse::<f64>().ok().filter(|t| t.is_finite() && *t >= 0.0).unwrap_or_else(|| {
+                    eprintln!("ERR: invalid --tol '{}': expected a non-negative number of px", args[i + 1]);
+                    process::exit(2);
+                }));
+                i += 2;
+            }
+            "--no-overlay" if is_fit_cmd => {
+                fit_overlay = false;
+                i += 1;
+            }
+            "--overlay-scale" if is_fit_cmd => {
+                need(i, "an integer 1..8");
+                fit_overlay_scale = args[i + 1].parse::<usize>().ok().filter(|s| (1..=8).contains(s)).unwrap_or_else(|| {
+                    eprintln!("ERR: invalid --overlay-scale '{}': expected 1..8", args[i + 1]);
+                    process::exit(2);
+                });
+                i += 2;
+            }
+            "--parts" if is_fit_cmd => {
+                need(i, "comma-separated part names");
+                fit_parts = Some(args[i + 1].split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect());
+                i += 2;
+            }
+            "--validate" if is_fit_cmd => {
+                fit_validate_only = true;
+                i += 1;
+            }
             "--dialect" | "-d" => {
                 if i + 1 >= args.len() {
                     eprintln!("ERR: --dialect requires value (pipe|compact)");
@@ -284,12 +400,25 @@ fn main() {
                     eprintln!("ERR: --out requires path");
                     process::exit(2);
                 }
-                if is_render_cmd {
-                    render_path = Some(PathBuf::from(&args[i + 1]));
-                } else if is_draw_cmd {
-                    draw_path = Some(PathBuf::from(&args[i + 1]));
+                if is_render_cmd || is_fit_cmd || is_draw_cmd {
+                    let slot = if is_draw_cmd { &mut draw_path } else { &mut render_path };
+                    if let Some(prev) = slot.as_ref() {
+                        eprintln!(
+                            "ERR: `forma {}` writes one file; --out given twice ('{}' and '{}'). Use `forma eval --out a --out b` for several exports",
+                            args[0],
+                            prev.display(),
+                            args[i + 1]
+                        );
+                        process::exit(2);
+                    }
+                    *slot = Some(PathBuf::from(&args[i + 1]));
                 } else {
-                    out_path = Some(PathBuf::from(&args[i + 1]));
+                    let p = PathBuf::from(&args[i + 1]);
+                    if out_paths.contains(&p) {
+                        eprintln!("ERR: --out '{}' given twice", p.display());
+                        process::exit(2);
+                    }
+                    out_paths.push(p);
                 }
                 i += 2;
             }
@@ -314,18 +443,22 @@ fn main() {
                     eprintln!("ERR: --size requires pixel integer");
                     process::exit(2);
                 }
-                render_size = args[i + 1].parse().unwrap_or_else(|_| {
-                    eprintln!("ERR: invalid --size '{}': expected positive integer", args[i + 1]);
-                    process::exit(2);
-                });
+                render_size_raw = Some(args[i + 1].clone());
+                if !args[i + 1].contains(['x', 'X', ',']) {
+                    render_size = args[i + 1].parse().unwrap_or_else(|_| {
+                        eprintln!("ERR: invalid --size '{}': expected positive integer (or WxH with --scale)", args[i + 1]);
+                        process::exit(2);
+                    });
+                }
                 i += 2;
             }
             "--view" => {
                 if i + 1 >= args.len() {
-                    eprintln!("ERR: --view requires value (quad|front|back|right|left|top|iso)");
+                    eprintln!("ERR: --view requires value (quad|front|back|right|left|top|bottom|iso)");
                     process::exit(2);
                 }
                 render_view = args[i + 1].clone();
+                view_given = true;
                 i += 2;
             }
             "--strict" => {
@@ -379,6 +512,81 @@ fn main() {
         }
     }
 
+    let measured: Option<forma_core::render::MeasuredSpec> = if cam_json.is_empty() {
+        None
+    } else {
+        if !cam_json.contains_key("scale") {
+            eprintln!("ERR: measured render flags (--center/--origin-px/--right/--up/--mode/--bg) need --scale PX_PER_UNIT");
+            process::exit(2);
+        }
+        if !cam_json.contains_key("right") && !cam_json.contains_key("up") {
+            if !view_given {
+                eprintln!("ERR: measured render (--scale) needs --view front|back|right|left|top|bottom or --right/--up axes");
+                process::exit(2);
+            }
+            cam_json.insert("view".into(), serde_json::json!(render_view));
+        }
+        let Some(raw) = render_size_raw.as_deref() else {
+            eprintln!("ERR: measured render (--scale) needs --size WxH (or N for square) in pixels");
+            process::exit(2);
+        };
+        let wh = if raw.contains(['x', 'X', ',']) { nums(raw, 2, "--size") } else { vec![nums(raw, 1, "--size")[0]; 2] };
+        cam_json.insert("size".into(), serde_json::json!(wh));
+        match forma_core::render::MeasuredSpec::from_json(&serde_json::Value::Object(cam_json)) {
+            Ok(s) => Some(s),
+            Err(e) => {
+                eprintln!("ERR: {e}");
+                process::exit(2);
+            }
+        }
+    };
+    if measured.is_none() && render_size_raw.as_deref().is_some_and(|s| s.contains(['x', 'X', ','])) {
+        eprintln!("ERR: --size WxH needs a measured camera (--scale); preview renders are square");
+        process::exit(2);
+    }
+
+    let fit_cal: Option<(forma_core::fit::RefCalibration, PathBuf)> = if is_fit_cmd {
+        let Some(rp) = ref_path else {
+            eprintln!("ERR: `forma fit` requires `--ref calibration.json`");
+            process::exit(2);
+        };
+        let text = std::fs::read_to_string(&rp).unwrap_or_else(|e| {
+            eprintln!("ERR: cannot read '{}': {e}", rp.display());
+            process::exit(1);
+        });
+        let mut cal = forma_core::fit::RefCalibration::from_json(&text).unwrap_or_else(|e| {
+            eprintln!("ERR: {e}");
+            process::exit(2);
+        });
+        if let Some(p) = fit_parts.take() {
+            cal.parts = Some(p);
+        }
+        let base = rp.parent().map(PathBuf::from).unwrap_or_default();
+        if fit_validate_only {
+            let load = |p: &str| -> Result<Vec<u8>, String> { std::fs::read(resolve_ref_path(&base, p)).map_err(|e| e.to_string()) };
+            match forma_core::fit::check_images(&cal, &load) {
+                Ok(lines) => {
+                    if as_json {
+                        println!("{}", serde_json::json!({ "ok": true, "calibration": cal.to_value(), "images": lines }));
+                    } else {
+                        println!("OK {}", cal.echo_text());
+                        for l in lines {
+                            println!("  {l}");
+                        }
+                    }
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("ERR: {e}");
+                    process::exit(2);
+                }
+            }
+        }
+        Some((cal, base))
+    } else {
+        None
+    };
+
     if is_render_cmd && render_path.is_none() {
         eprintln!("ERR: `forma render` requires `--out preview.png`");
         process::exit(2);
@@ -417,14 +625,14 @@ fn main() {
     match eval_script(&mut scene, dialect, &src) {
         Ok(obs) => {
             let total_objs = scene.part_names().len() + scene.total_instance_count();
-            let wrote_any = out_path.is_some() || render_path.is_some() || draw_path.is_some();
+            let wrote_any = !is_fit_cmd && (!out_paths.is_empty() || render_path.is_some() || draw_path.is_some());
             if !export_scene && wrote_any && total_objs > 1 {
                 let last = scene.last_part_name().unwrap_or("last");
                 eprintln!(
                     "NOTE: scene has {total_objs} objects, but exported/rendered only the last part ('{last}') because --scene was not set. Pass --scene to export/render all {total_objs} objects together."
                 );
             }
-            if let Some(ref out) = out_path {
+            for out in &out_paths {
                 if export_scene {
                     if let Err(e) = scene.export_scene_path(out) {
                         eprintln!("ERR: scene export failed: {e}");
@@ -435,7 +643,65 @@ fn main() {
                     process::exit(1);
                 }
             }
-            if let Some(ref png) = render_path {
+            if let Some((cal, base)) = &fit_cal {
+                let load = |p: &str| -> Result<Vec<u8>, String> {
+                    std::fs::read(resolve_ref_path(base, p)).map_err(|e| e.to_string())
+                };
+                let opts = forma_core::fit::FitOptions {
+                    tol_px: fit_tol,
+                    overlay: fit_overlay && render_path.is_some(),
+                    overlay_scale: fit_overlay_scale,
+                    ..Default::default()
+                };
+                let out = match scene.fit_reference(cal, &load, &opts) {
+                    Ok(o) => o,
+                    Err(e) => {
+                        if as_json {
+                            println!("{}", serde_json::json!({ "ok": false, "error": e.to_string() }));
+                        } else {
+                            eprintln!("ERR: fit failed: {e}");
+                        }
+                        process::exit(1);
+                    }
+                };
+                if let (Some(png), Some(bytes)) = (&render_path, &out.overlay_png) {
+                    if let Some(parent) = png.parent().filter(|d| !d.as_os_str().is_empty()) {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    if let Err(e) = std::fs::write(png, bytes) {
+                        eprintln!("ERR: cannot write '{}': {e}", png.display());
+                        process::exit(1);
+                    }
+                }
+                if as_json {
+                    let mut v = serde_json::to_value(&out.report).expect("FitReport serialization is infallible");
+                    if let (Some(obj), Some(png)) = (v.as_object_mut(), &render_path) {
+                        obj.insert("overlay".into(), serde_json::json!(png.display().to_string()));
+                    }
+                    println!("{v}");
+                } else {
+                    println!("{}", cal.echo_text());
+                    println!("{}", out.report.text);
+                    if let Some(png) = &render_path {
+                        println!("overlay: {}", png.display());
+                    }
+                }
+                if !obs.ok && strict {
+                    process::exit(3);
+                }
+                process::exit(if out.report.pass { 0 } else { 4 });
+            }
+            if let (Some(png), Some(spec)) = (&render_path, &measured) {
+                let res = scene
+                    .render_measured_bytes(None, export_scene, spec)
+                    .map_err(|e| e.to_string())
+                    .and_then(|b| std::fs::write(png, b).map_err(|e| e.to_string()));
+                if let Err(e) = res {
+                    eprintln!("ERR: render failed: {e}");
+                    process::exit(1);
+                }
+                eprintln!("NOTE: measured render {} -> {}", spec.describe(), png.display());
+            } else if let Some(ref png) = render_path {
                 let res = if export_scene {
                     scene.render_preview_scene_view(png, render_size, &render_view)
                 } else {
@@ -519,5 +785,15 @@ fn main() {
             }
             process::exit(1);
         }
+    }
+}
+
+/// Resolve an image path named in a reference calibration against the calibration file's folder.
+fn resolve_ref_path(base: &std::path::Path, p: &str) -> PathBuf {
+    let path = PathBuf::from(p);
+    if path.is_absolute() || base.as_os_str().is_empty() {
+        path
+    } else {
+        base.join(path)
     }
 }

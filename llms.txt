@@ -1,6 +1,6 @@
 # Forma
 
-> A ~1.7 MB native / ~0.8 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — Unix CLI, WASM library, and minimal-schema MCP server. Single static binary, zero GPU required, strict watertight solid verification, ~16.9 ms cold-start eval + export.
+> A ~8.7 MB native / ~4.2 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — Unix CLI, WASM library, and minimal-schema MCP server. Single static binary, zero GPU required, strict watertight solid verification, ~16.9 ms cold-start eval + export.
 
 ## Repository Map
 
@@ -9,10 +9,10 @@
 - [README.md](README.md): Overview, quickstart, npm/CLI/MCP usage, and full 12-model / 9-lab benchmarks
 - [AGENTS.md](AGENTS.md): Step-by-step integration guide for AI agents (MCP, CLI, constrained decoding, feedback loop)
 - [grammar/forma_pipe.gbnf](grammar/forma_pipe.gbnf): Formal GBNF grammar for zero-syntax-error constrained decoding (llama.cpp, vLLM, XGrammar)
-- [crates/forma-core](crates/forma-core): Pure-Rust double-precision polyhedral mesh kernel, BVH booleans, bevel, shell, subsurf, gear, loft, thread, sweep, text3d, spatial queries, pure-Rust PNG/SVG renderer, GLB/faceted STEP/3MF/STL/OBJ exporters
+- [crates/forma-core](crates/forma-core): Pure-Rust double-precision polyhedral mesh kernel, BVH booleans, bevel, shell, subsurf, gear, loft, thread, sweep, text3d, spatial queries, pure-Rust PNG/SVG renderer, GLB/faceted STEP/3MF/STL/OBJ exporters (crate dependencies: serde, serde_json, thiserror, smallvec and ttf-parser, the pure-Rust font reader behind `text3d(font=)`)
 - [crates/forma-lang](crates/forma-lang): `Forma-Pipe` declarative modeling language evaluator
 - [crates/forma-cli](crates/forma-cli): `forma` CLI (`eval`, `render`, `draw`, `spec`)
-- [crates/forma-mcp](crates/forma-mcp): `forma-mcp` stdio JSON-RPC 2.0 MCP server (4 tools, 721 o200k tokens)
+- [crates/forma-mcp](crates/forma-mcp): `forma-mcp` stdio JSON-RPC 2.0 MCP server (4 tools, ~1,700 o200k tokens)
 - [crates/forma-server](crates/forma-server): Zero-dependency multi-threaded HTTP/1.1 headless microservice (`/health`, `/spec`, `/v1/eval`, `/v1/process`) + `Dockerfile`
 - [crates/forma-wasm](crates/forma-wasm): Zero-dependency WebAssembly core (`wasm/forma.wasm`, powers `forma-3d` on npm)
 - [lib/edge.mjs](lib/edge.mjs): Pure Web-standard WASM API with zero `node:*` imports and automatic trap-recovery eviction (browsers, Vercel/Netlify Edge, Deno Deploy, Supabase Edge Functions, Fastly Compute)
@@ -25,10 +25,10 @@
 ## Quick Commands
 
 ```bash
-# Build release binaries (~1.7–1.8 MB stripped native)
+# Build release binaries (~8.7 MB stripped native with the static-release profile)
 cargo build --release
 
-# Print the concise language spec (~485 o200k tokens) or formal GBNF grammar
+# Print the concise language spec (~1,150 o200k tokens) or formal GBNF grammar
 ./target/release/forma spec
 ./target/release/forma spec --gbnf
 
@@ -49,7 +49,7 @@ cargo build --release
   - `cyl(r, h, segs=32, axis=z, at=, z0=)` (`segs=6` places vertices at `k*60deg`)
   - `cone(r0, r1, h, segs=32, axis=z)`
   - `pipe(r_out, r_in, h, segs=32, axis=z)`
-  - `sphere(r, segs=32)` | `torus(R, r, segs=32)`
+  - `sphere(r=1, segs=32, rings=16)` | `torus(R=1, r=0.25, segs=48, rings=12)`
   - `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` (tooth 0 on `+X`; mesh pair at center dist `m*(z1+z2)/2` with gear 2 rotated `180/z2` deg if `z2` is even, `0` deg if odd)
   - `revolve([(r,z), ...], segs=32)` (around Z, auto-closes to `r=0`)
   - `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08)` (XZ elliptical arc)
@@ -62,7 +62,7 @@ cargo build --release
   - `load("path.glb|obj|stl", yup=)` (import mesh or uploaded asset key in `forma-server`)
 - Pipeline Ops (`mesh | op(...)` or `op(mesh, ...)`):
   - Booleans: `add(b, at=)`, `cut(b, at=)`, `intersect(b)` (batch-accelerated when `at=[...]`)
-  - Modeling: `bevel(edges, w, segs=1)` (`vertical|top_rim|bottom_rim|outer_rim|sharp|all`), `shell(t, open_top=true)`, `extrude(faces, d)`, `inset(faces, amt, depth=0)` (`top|bottom|sides|all`), `subsurf(levels=1, crease=false)`, `mirror(x|y|z)`, `pattern_linear(n, step)` / `array(n, step)`, `pattern_radial(n, r=, axis=z)` / `radial(n, r=, axis=z)`, `decimate(ratio=0.5, faces=)`, `remesh(voxel_size=0.0)`
+  - Modeling: `bevel(edges, w, segs=1)` (`vertical|top_rim|bottom_rim|outer_rim|sharp|all`), `shell(t, open_top=true)`, `extrude(faces, d)`, `inset(faces, amt, depth=0)` (`top|bottom|sides|all`), `subsurf(levels=1, crease=false)`, `mirror(x|y|z)`, `pattern_linear(n, step)` / `array(n, step)`, `pattern_radial(n, r=, axis=z)` / `radial(n, r=, axis=z)`, `decimate(ratio=0.5, faces=)`, `remesh(voxel_size=0.1)` (Blender's default; `"auto"` for small parts)
   - Placement: `move(x,y,z)`, `rot(rx,ry,rz)`, `scale(sx,sy,sz)`, `align(x|y|z, min|center|max, val)`, `on(base, gap=0)`, `align_z0(z)`
   - Materials: `mat(name, color=(r,g,b), metallic=0.1, roughness=0.5, faces=)`, `color(r,g,b)`
 - Spatial Queries & State (emitted in compact observation output):
@@ -74,13 +74,13 @@ cargo build --release
 ## Supported Runtimes & Deployment Targets
 
 - **Edge & Browsers (zero `node:*` imports):** Cloudflare Workers (zero boilerplate — `workerd` condition auto-imports `forma.wasm` via `lib/workerd.mjs`), Vercel Edge / Netlify Edge / Fastly (`import wasm from "forma-3d/forma.wasm"; await exportMesh(code, "glb", { wasm })`), Deno Deploy, Supabase Edge Functions, and browsers/Web Workers (`loadForma(fetch("/forma.wasm"))`).
-- **Cloud & Serverless:** AWS Lambda (`x86_64` & `aarch64` via `forma-3d` Node runtime, static `musl` binary, or Lambda Layer with `sandbox/forma.py`), AWS ECS/Fargate/App Runner, Cloudflare Containers, Google Cloud Run, Fly.io, Azure Container Apps, Railway, Render (via `< 5 MB` `FROM scratch` `Dockerfile`).
+- **Cloud & Serverless:** AWS Lambda (`x86_64` & `aarch64` via `forma-3d` Node runtime, static `musl` binary, or Lambda Layer with `sandbox/forma.py`), AWS ECS/Fargate/App Runner, Cloudflare Containers, Google Cloud Run, Fly.io, Azure Container Apps, Railway, Render (via the ~17 MB `FROM scratch` `Dockerfile`).
 - **Agent VMs & Notebooks:** `boat.dev`, Modal, E2B, Daytona, Google Colab, Kaggle, Codespaces (`npx -y forma-3d` or native binary).
 - **No-Network Sandboxes (ChatGPT VM / Custom GPTs, air-gapped containers):** Upload `forma-sandbox-linux-x86_64.zip` from GitHub Releases (static `x86_64-unknown-linux-musl` `forma` binary + `sandbox/forma.py` + `SKILL.md`).
 
-## MCP Tools (`forma-mcp`, 721 o200k tokens total)
+## MCP Tools (`forma-mcp`, ~1,700 o200k tokens total)
 
 1. `eval({ code, strict? })` — Run transactional Forma-Pipe code (auto-rollback on error; scalar variables persist across calls); returns compact ~100-token diff (`V`, `F`, `WT`, `NM`, `B`, `g` genus, `vol`, `bbox`, `size`, tags, query results).
-2. `inspect({ part?, topic? })` — Return current scene summary without mutating state, compiled CAD facts for `part` (planes, bores/bosses, symmetry, wall thickness), or an on-demand domain spec (`deform|curves|uv|remesh|scene`).
+2. `inspect({ part?, topic? })` — Return current scene summary without mutating state, compiled CAD facts for `part` (planes, bores/bosses, symmetry, wall thickness), or an on-demand domain spec (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes`).
 3. `tx({ action: "checkpoint"|"rollback"|"undo"|"reset", tag? })` — Instant O(1) copy-on-write state control (snapshots both geometry and scalar variables).
-4. `export({ path, part?, scene?, size? })` — Export to `.glb` (PBR + UVs), `.step`, `.3mf`, `.stl`, `.obj`, `.svg` blueprint, `.blend` (via Blender bridge), or render a 4-view `.png` preview (`scene: true` exports/renders all named parts together for `.glb`, `.blend`, `.png`, and `.svg`).
+4. `export({ path, part?, scene?, size? })` — Export to `.glb` (PBR; UVs from the primitives' Blender UV maps or the UV ops), `.step`, `.3mf`, `.stl`, `.obj`, `.svg` blueprint, `.blend` (via Blender bridge), or render a 4-view `.png` preview (`scene: true` exports/renders all named parts together for `.glb`, `.blend`, `.png`, and `.svg`).

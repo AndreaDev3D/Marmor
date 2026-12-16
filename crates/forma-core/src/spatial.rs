@@ -583,6 +583,14 @@ pub fn clearance(a: &PolyMesh, b: &PolyMesh) -> ClearanceReport {
     }
 }
 
+/// Closest distance between the faces of two meshes (no inside/outside test, so it suits open
+/// surfaces; `0` when the faces touch or cross).
+pub fn face_distance(a: &PolyMesh, b: &PolyMesh) -> f64 {
+    let tris_a = mesh_tris(a);
+    let tris_b = mesh_tris(b);
+    closest_surfaces(&tris_a, &tris_b, &b.aabb()).0.sqrt()
+}
+
 /// Pairwise assembly contact classification for Layer A deterministic critique.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ContactKind {
@@ -703,7 +711,11 @@ fn has_deep_penetration(
             if nl < 1e-14 {
                 continue;
             }
-            let p_in = c - n * (nudge / nl);
+            // Step in no further than half the triangle's inradius: from a sliver along an edge
+            // (a groove wall's top row meeting a sloped surface), a full step leaves its own part
+            // through the neighbouring face and lands in a part that only touches it there.
+            let perimeter = (t.v[1] - t.v[0]).len() + (t.v[2] - t.v[1]).len() + (t.v[0] - t.v[2]).len();
+            let p_in = c - n * (nudge.min(0.5 * nl / perimeter) / nl);
             if is_strictly_inside(p_in, dst, dst_bvh, dst_bb) {
                 return true;
             }
@@ -774,6 +786,133 @@ pub fn classify_contact(a: &PolyMesh, b: &PolyMesh, grazing_ratio: f64) -> (Cont
     } else {
         (ContactKind::FlushContact, 0.0)
     }
+}
+
+/// Coincident surface area between two parts: `(same_facing, opposite_facing)`.
+///
+/// Two triangles count when they are parallel (within ~1.8°), lie within `plane_tol` of the same
+/// plane and overlap once projected onto it. Same-facing overlap is z-fighting: both surfaces are
+/// visible and the renderer flickers between them. Opposite-facing overlap is a flush face-to-face
+/// mate, normally hidden inside the assembly.
+pub fn coplanar_overlap_area(a: &PolyMesh, b: &PolyMesh, plane_tol: f64) -> (f64, f64) {
+    let bba = a.aabb();
+    let bbb = b.aabb();
+    if !bba.is_valid() || !bbb.is_valid() || !bba.overlaps(&bbb, plane_tol) {
+        return (0.0, 0.0);
+    }
+    let tris_a = mesh_tris(a);
+    let tris_b = mesh_tris(b);
+    if tris_a.is_empty() || tris_b.is_empty() {
+        return (0.0, 0.0);
+    }
+    let unit_normal = |t: &FastTri| -> Option<Vec3> {
+        let n = (t.v[1] - t.v[0]).cross(t.v[2] - t.v[0]);
+        let l = n.len();
+        (l > 1e-14).then(|| n * (1.0 / l))
+    };
+    let normals_b: Vec<Option<Vec3>> = tris_b.iter().map(unit_normal).collect();
+    let bvh_b = SpatialBvh::build(&tris_b);
+    let pad = Vec3::new(plane_tol, plane_tol, plane_tol);
+    const PARALLEL_COS: f64 = 0.9995;
+    let (mut same, mut opp) = (0.0, 0.0);
+    let mut cands: Vec<u32> = Vec::with_capacity(32);
+    for ta in &tris_a {
+        if !ta.aabb.overlaps(&bbb, plane_tol) {
+            continue;
+        }
+        let Some(na) = unit_normal(ta) else { continue };
+        let q = Aabb { min: ta.aabb.min - pad, max: ta.aabb.max + pad };
+        bvh_b.query_overlap(&q, &mut cands);
+        for &bi in &cands {
+            let tb = &tris_b[bi as usize];
+            let Some(nb) = normals_b[bi as usize] else { continue };
+            let c = na.dot(nb);
+            if c.abs() < PARALLEL_COS {
+                continue;
+            }
+            if tb.v.iter().any(|p| (*p - ta.v[0]).dot(na).abs() > plane_tol) {
+                continue;
+            }
+            let ov = projected_tri_overlap(&ta.v, &tb.v, na);
+            if c > 0.0 {
+                same += ov;
+            } else {
+                opp += ov;
+            }
+        }
+    }
+    (same, opp)
+}
+
+/// Overlap area of two (near-)coplanar triangles, clipped in the plane with normal `n`.
+fn projected_tri_overlap(a: &[Vec3; 3], b: &[Vec3; 3], n: Vec3) -> f64 {
+    // Project onto the two axes other than the dominant normal component, then scale the area
+    // back up by 1/|n_dominant| to measure it in the plane.
+    let ax = if n.x.abs() >= n.y.abs() && n.x.abs() >= n.z.abs() {
+        0
+    } else if n.y.abs() >= n.z.abs() {
+        1
+    } else {
+        2
+    };
+    let p2 = |p: &Vec3| -> (f64, f64) {
+        match ax {
+            0 => (p.y, p.z),
+            1 => (p.z, p.x),
+            _ => (p.x, p.y),
+        }
+    };
+    let signed = |t: &[(f64, f64)]| -> f64 {
+        let mut s = 0.0;
+        for k in 0..t.len() {
+            let (x0, y0) = t[k];
+            let (x1, y1) = t[(k + 1) % t.len()];
+            s += x0 * y1 - x1 * y0;
+        }
+        0.5 * s
+    };
+    let mut pa: Vec<(f64, f64)> = a.iter().map(p2).collect();
+    let mut pb: Vec<(f64, f64)> = b.iter().map(p2).collect();
+    if signed(&pa) < 0.0 {
+        pa.reverse();
+    }
+    if signed(&pb) < 0.0 {
+        pb.reverse();
+    }
+    // Sutherland–Hodgman: clip `pa` by each edge of counter-clockwise `pb`.
+    let mut poly = pa;
+    for k in 0..3 {
+        if poly.is_empty() {
+            break;
+        }
+        let (c, d) = (pb[k], pb[(k + 1) % 3]);
+        let side = |p: (f64, f64)| (d.0 - c.0) * (p.1 - c.1) - (d.1 - c.1) * (p.0 - c.0);
+        let input = std::mem::take(&mut poly);
+        for m in 0..input.len() {
+            let p = input[(m + input.len() - 1) % input.len()];
+            let q = input[m];
+            let (sp, sq) = (side(p), side(q));
+            if sq >= 0.0 {
+                if sp < 0.0 {
+                    let t = sp / (sp - sq);
+                    poly.push((p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1)));
+                }
+                poly.push(q);
+            } else if sp >= 0.0 {
+                let t = sp / (sp - sq);
+                poly.push((p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1)));
+            }
+        }
+    }
+    if poly.len() < 3 {
+        return 0.0;
+    }
+    let dom = match ax {
+        0 => n.x.abs(),
+        1 => n.y.abs(),
+        _ => n.z.abs(),
+    };
+    signed(&poly).abs() / dom.max(1e-12)
 }
 
 /// Exact 2D horizontal cross-section query at elevation `Z = z`.

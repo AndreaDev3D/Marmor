@@ -57,10 +57,26 @@ fn glb_cyclic_and_diamond_dag_return_err_quickly() {
         r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"children":[0,0]}],"meshes":[],"accessors":[],"bufferViews":[]}"#,
         &[],
     );
-    let t0 = Instant::now();
-    let res = read_glb_bytes(&cyclic);
-    assert!(res.is_err(), "cyclic GLB must be rejected");
-    assert!(t0.elapsed().as_secs_f64() < 2.0);
+    // Measured as work, not wall time (a wall-clock bound failed under machine load): the
+    // reader stops at its node-visit budget, so both graphs end after a fixed number of visits.
+    // Without the budget the cycle (cut only at depth 64) and the 40-level diamond chain
+    // (2^40 paths) would not finish at all.
+    let err = read_glb_bytes(&cyclic).expect_err("cyclic GLB must be rejected");
+    assert!(err.contains("traversal budget"), "cyclic GLB: {err}");
+
+    let nodes: Vec<String> = (0..40)
+        .map(|i| format!(r#"{{"children":[{},{}]}}"#, i + 1, i + 1))
+        .chain(std::iter::once("{}".to_string()))
+        .collect();
+    let diamond = make_glb(
+        &format!(
+            r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{}],"meshes":[],"accessors":[],"bufferViews":[]}}"#,
+            nodes.join(",")
+        ),
+        &[],
+    );
+    let err = read_glb_bytes(&diamond).expect_err("diamond DAG GLB must be rejected");
+    assert!(err.contains("traversal budget"), "diamond DAG GLB: {err}");
 }
 
 #[test]
@@ -89,12 +105,31 @@ fn remesh_voxel_handles_huge_and_infinite_voxel_size() {
 
 #[test]
 fn lexer_handles_many_newlines_in_linear_time() {
-    let mut src = "\n".repeat(40_000);
-    src.push_str("p = box(1, 1, 1)\n");
-    let mut s = Scene::new();
-    let t0 = Instant::now();
-    eval_script(&mut s, Dialect::Pipe, &src).expect("linear-time lexing");
-    assert!(t0.elapsed().as_secs_f64() < 2.0);
+    // A ratio against a baseline in the same test, not a wall-clock bound (which failed under
+    // machine load): 4x the newlines must cost well under 16x (quadratic) the time. Each size
+    // takes the fastest of 11 interleaved runs (about 0.2 ms and 0.5 ms; measured ratio 2.1-2.8),
+    // so a load spike has to hit every run of the large script and none of the small one.
+    fn script(newlines: usize) -> String {
+        let mut src = "\n".repeat(newlines);
+        src.push_str("p = box(1, 1, 1)\n");
+        src
+    }
+    let (small, large) = (script(40_000), script(160_000));
+    let (mut t_small, mut t_large) = (f64::INFINITY, f64::INFINITY);
+    for _ in 0..11 {
+        for (src, best) in [(&small, &mut t_small), (&large, &mut t_large)] {
+            let mut s = Scene::new();
+            let t0 = Instant::now();
+            eval_script(&mut s, Dialect::Pipe, src).expect("linear-time lexing");
+            *best = best.min(t0.elapsed().as_secs_f64());
+        }
+    }
+    let ratio = t_large / t_small;
+    eprintln!("lexer 40k -> 160k newlines: {t_small:.2e} s -> {t_large:.2e} s, ratio {ratio:.2}");
+    assert!(
+        ratio < 8.0,
+        "4x newlines took {ratio:.1}x the time ({t_small:.2e} s -> {t_large:.2e} s): lexing is not linear"
+    );
 }
 
 #[test]

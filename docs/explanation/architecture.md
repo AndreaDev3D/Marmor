@@ -11,7 +11,7 @@ flowchart LR
   subgraph OptIn["Opt-In Workspace Crates (excluded from default-members)"]
     W["forma-wasm (wasm32 + wasm-opt)"]
     SRV["forma-server (HTTP/1.1)"]
-    IMG["FROM scratch (< 5 MB musl)"]
+    IMG["FROM scratch (~17 MB musl)"]
     SRV --> IMG
   end
   subgraph Core["default-members (Core)"]
@@ -32,7 +32,7 @@ flowchart LR
 - **`forma-core`**: The double-precision (`f64`) polyhedral modeling kernel. It owns `PolyMesh` storage, semantic face/edge selectors, BVH-localized tolerance-guided CSG booleans with coplanar tie-breaking and perturbation retry, subdivision and bevel/shell/deform/curve/UV/remesh modifiers, the `Scene` transaction manager, `MeshInvariants`, the pure-Rust software PNG rasterizer and SVG orthographic drafter, the `Unit` model, and all native exporters/importers.
 - **`forma-lang`**: The language front end. It implements the `Forma-Pipe` pipeline dialect, the line-oriented `Forma-DSL` compact dialect, the embedded GBNF grammar (`grammar/forma_pipe.gbnf`), and the compiled core and on-demand topic specifications.
 - **`forma-cli`**: The native command-line binary (`forma`). It wires terminal flags and exit codes onto `forma-lang` and `forma-core` (including the `.blend` Blender bridge in `forma-core::export`).
-- **`forma-mcp`**: The native stdio JSON-RPC 2.0 MCP server (`forma-mcp`). It exposes exactly four tools (`eval`, `inspect`, `tx`, `export`) within the strict `< 800` `o200k` token budget (`723` tokens).
+- **`forma-mcp`**: The native stdio JSON-RPC 2.0 MCP server (`forma-mcp`). It exposes exactly four tools (`eval`, `inspect`, `tx`, `export`) in about 1,700 `o200k` tokens.
 
 ### Opt-in surfaces (excluded from `default-members`)
 
@@ -77,7 +77,7 @@ flowchart LR
   STATE --> EXP["export(path, scene?) -> GLB / STEP / 3MF / BLEND / PNG / SVG"]
 ```
 
-- The base tool catalog (`eval`, `inspect`, `tx`, `export`) carries only the compact `Forma-Pipe` core grammar inside `eval`'s description (`723` `o200k` tokens total).
+- The base tool catalog (`eval`, `inspect`, `tx`, `export`) carries only the compact `Forma-Pipe` core grammar inside `eval`'s description (about 1,700 `o200k` tokens in total, of which the spec is about 1,150).
 - Specialized domain capabilities (deformers and solidify, Bezier/NURBS curves, LSCM UV unwrapping and QEM decimation, Surface Nets remeshing and bisect, and multi-object glTF/Blender scene graphs) remain compiled inside `forma-lang` at zero base-prompt cost and are fetched on demand through `inspect(topic)`.
 - Explicit checkpoints (`tx` with `checkpoint`, `rollback`, `undo`, `reset`) complement per-evaluation auto-rollback, letting an agent branch a design safely before exporting meshes or 4-view visual renders.
 

@@ -1,0 +1,773 @@
+//! Signed distance fields as values (parity backlog N3: Blender's Mesh to Volume / Mesh to SDF
+//! Grid, Volume to Mesh / Grid to Mesh, SDF Grid Boolean, Offset, Fillet / Mean filters), and the
+//! everyday shortcut `offset(part, d)`.
+//!
+//! An [`Sdf`] is a small expression tree whose leaves are closed parts. Nothing is sampled until
+//! [`to_mesh`]: then the whole tree is evaluated on one voxel grid (the part leaves in a narrow
+//! band of exact distances wide enough for every offset, blend and displacement above them, signs
+//! from exact crossing parity) and the zero level is meshed with surface nets (the scheme of
+//! `skin` and `remesh`): ambiguous cells are filled so the result is always a closed 2-manifold,
+//! vertices are pulled onto the interpolated zero level inside their cell, and the result is
+//! checked for self-intersection before it is returned.
+//!
+//! Sign convention: negative inside.
+
+use crate::invariants::MeshInvariants;
+use crate::math::{Aabb, Vec3};
+use crate::mesh::PolyMesh;
+use crate::noise::Texture;
+use crate::sampling::MeshSampler;
+use smallvec::smallvec;
+use std::sync::Arc;
+
+/// Cells per axis at most.
+pub const MAX_CELLS_PER_AXIS: usize = 320;
+/// Grid nodes at most.
+pub const MAX_NODES: usize = 12_000_000;
+
+/// A signed distance field expression.
+#[derive(Clone)]
+pub enum Sdf {
+    /// The exact signed distance of a closed part.
+    Part(Arc<PolyMesh>),
+    /// Union of balls of one radius around points (Blender's Points to SDF Grid).
+    Points(Arc<Vec<Vec3>>, f64),
+    /// Union; `blend > 0` is a smooth (polynomial smooth-min) union over about `blend`.
+    Union(Arc<Sdf>, Arc<Sdf>, f64),
+    /// `a` minus `b`, smooth with `blend > 0`.
+    Cut(Arc<Sdf>, Arc<Sdf>, f64),
+    /// Intersection, smooth with `blend > 0`.
+    Intersect(Arc<Sdf>, Arc<Sdf>, f64),
+    /// Grow (`d > 0`) or shrink the solid by a distance.
+    Offset(Arc<Sdf>, f64),
+    /// Hollow: keep a wall of thickness `t` inside the surface.
+    Shell(Arc<Sdf>, f64),
+    /// Mean filter over a radius (rounds edges and small features, like a fillet).
+    Smooth(Arc<Sdf>, f64),
+    /// Grow by `strength * (texture(p * scale) - midlevel)`.
+    Displace(Arc<Sdf>, SdfTexture),
+    /// Grow by a script expression of `x, y, z` (evaluated by the caller); `bound` is the largest
+    /// growth the caller promises (used for the bounds).
+    Expr(Arc<Sdf>, String, f64),
+}
+
+/// A procedural texture displacement.
+#[derive(Clone, Debug)]
+pub struct SdfTexture {
+    pub texture: Texture,
+    pub strength: f64,
+    pub scale: f64,
+    pub midlevel: f64,
+    pub seed: u64,
+}
+
+impl Sdf {
+    /// Leaf of a closed part; open surfaces and empty parts are refused.
+    pub fn part(mesh: &PolyMesh) -> Result<Self, String> {
+        if mesh.surface {
+            return Err("sdf needs a closed solid (this part is an open surface); thicken() it first".into());
+        }
+        if mesh.faces.is_empty() {
+            return Err("sdf needs a part with faces".into());
+        }
+        Ok(Self::Part(Arc::new(mesh.clone())))
+    }
+
+    /// Box the result could fill (`None` = empty).
+    fn bounds(&self) -> Option<Aabb> {
+        let grow = |b: Aabb, d: f64| Aabb { min: b.min - Vec3::splat(d), max: b.max + Vec3::splat(d) };
+        match self {
+            Sdf::Part(m) => Some(m.aabb()),
+            Sdf::Points(p, r) => {
+                let first = *p.first()?;
+                let (lo, hi) = p.iter().fold((first, first), |(lo, hi), q| (lo.min(*q), hi.max(*q)));
+                Some(grow(Aabb { min: lo, max: hi }, *r))
+            }
+            Sdf::Union(a, b, k) => match (a.bounds(), b.bounds()) {
+                (Some(x), Some(y)) => Some(grow(Aabb { min: x.min.min(y.min), max: x.max.max(y.max) }, *k)),
+                (x, y) => x.or(y),
+            },
+            Sdf::Cut(a, _, k) => a.bounds().map(|b| grow(b, *k)),
+            Sdf::Intersect(a, b, _) => {
+                let (x, y) = (a.bounds()?, b.bounds()?);
+                let r = Aabb { min: x.min.max(y.min), max: x.max.min(y.max) };
+                r.is_valid().then_some(r)
+            }
+            Sdf::Offset(a, d) => a.bounds().map(|b| grow(b, d.max(0.0))),
+            Sdf::Shell(a, _) => a.bounds(),
+            Sdf::Smooth(a, r) => a.bounds().map(|b| grow(b, *r)),
+            Sdf::Displace(a, t) => a.bounds().map(|b| grow(b, t.strength.abs())),
+            Sdf::Expr(a, _, bound) => a.bounds().map(|b| grow(b, bound.abs())),
+        }
+    }
+
+    /// The voxel picked from the shape (Forma's automatic size): about 96 cells across the
+    /// largest side, at least 6 across the smallest part and 3 across the thinnest shell wall,
+    /// within the cell limit. `None` for an empty field.
+    pub fn auto_voxel(&self) -> Option<f64> {
+        let size = self.bounds()?.size();
+        let max_axis = size.x.max(size.y).max(size.z);
+        Some((max_axis / 96.0).min(self.min_part_size() / 6.0).min(self.min_wall() / 3.0).max(max_axis / MAX_CELLS_PER_AXIS as f64))
+    }
+
+    /// The smallest part's smallest box side (for the voxel count across it).
+    pub fn smallest_part(&self) -> f64 {
+        self.min_part_size()
+    }
+
+    /// The field survives sampling at voxel `h`: every part at least two voxels across and every
+    /// shell wall at least one (else the mesh would lose pieces or come out empty).
+    pub fn keeps_at(&self, h: f64) -> bool {
+        self.min_part_size() >= 2.0 * h && self.min_wall() >= h
+    }
+
+    /// Smallest feature size hint for the default voxel (the smallest part box side).
+    fn min_part_size(&self) -> f64 {
+        match self {
+            Sdf::Part(m) => {
+                let s = m.aabb().size();
+                s.x.min(s.y).min(s.z)
+            }
+            Sdf::Points(_, r) => 2.0 * r,
+            Sdf::Union(a, b, _) | Sdf::Cut(a, b, _) | Sdf::Intersect(a, b, _) => a.min_part_size().min(b.min_part_size()),
+            Sdf::Offset(a, _) | Sdf::Shell(a, _) | Sdf::Smooth(a, _) | Sdf::Displace(a, _) | Sdf::Expr(a, _, _) => a.min_part_size(),
+        }
+    }
+
+    fn min_wall(&self) -> f64 {
+        match self {
+            Sdf::Part(_) | Sdf::Points(..) => f64::INFINITY,
+            Sdf::Union(a, b, _) | Sdf::Cut(a, b, _) | Sdf::Intersect(a, b, _) => a.min_wall().min(b.min_wall()),
+            Sdf::Shell(a, t) => a.min_wall().min(*t),
+            Sdf::Offset(a, _) | Sdf::Smooth(a, _) | Sdf::Displace(a, _) | Sdf::Expr(a, _, _) => a.min_wall(),
+        }
+    }
+
+    /// A one-line description (for notes and errors).
+    pub fn describe(&self) -> String {
+        match self {
+            Sdf::Part(m) => format!("part({} faces)", m.faces.len()),
+            Sdf::Points(p, r) => format!("points({}, radius={r})", p.len()),
+            Sdf::Union(a, b, k) => format!("union({}, {}{})", a.describe(), b.describe(), blend_txt(*k)),
+            Sdf::Cut(a, b, k) => format!("cut({}, {}{})", a.describe(), b.describe(), blend_txt(*k)),
+            Sdf::Intersect(a, b, k) => format!("intersect({}, {}{})", a.describe(), b.describe(), blend_txt(*k)),
+            Sdf::Offset(a, d) => format!("offset({}, {d})", a.describe()),
+            Sdf::Shell(a, t) => format!("shell({}, {t})", a.describe()),
+            Sdf::Smooth(a, r) => format!("smooth({}, {r})", a.describe()),
+            Sdf::Displace(a, t) => format!("displace({}, {})", a.describe(), t.strength),
+            Sdf::Expr(a, e, _) => format!("displace({}, \"{e}\")", a.describe()),
+        }
+    }
+}
+
+impl std::fmt::Debug for Sdf {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "sdf {}", self.describe())
+    }
+}
+
+fn blend_txt(k: f64) -> String {
+    if k > 0.0 {
+        format!(", blend={k}")
+    } else {
+        String::new()
+    }
+}
+
+/// Options for [`to_mesh`].
+/// Blender's default Voxel Size of Mesh to SDF Grid and Points to SDF Grid.
+pub const BLENDER_VOXEL: f64 = 0.3;
+
+#[derive(Debug, Clone, Copy)]
+pub struct ToMeshOpts {
+    /// Voxel size; `None` picks one from the size of the shape.
+    pub voxel: Option<f64>,
+    /// 0..1: merge faces in flat regions (Blender's adaptivity); 0 keeps the uniform voxel mesh.
+    pub adaptivity: f64,
+}
+
+/// The sampled grid.
+struct Grid {
+    origin: Vec3,
+    h: f64,
+    n: [usize; 3],
+}
+
+impl Grid {
+    fn len(&self) -> usize {
+        self.n[0] * self.n[1] * self.n[2]
+    }
+    fn idx(&self, x: usize, y: usize, z: usize) -> usize {
+        (z * self.n[1] + y) * self.n[0] + x
+    }
+    fn pos(&self, x: usize, y: usize, z: usize) -> Vec3 {
+        self.origin + Vec3::new(x as f64, y as f64, z as f64) * self.h
+    }
+}
+
+/// Per-node evaluator for `Sdf::Expr` leaves: `(expression, point) -> growth`.
+pub type ExprEval<'a> = dyn FnMut(&str, Vec3) -> Result<f64, String> + 'a;
+
+/// Mesh the zero level of `sdf`. Faces are tagged `sdf`.
+pub fn to_mesh(sdf: &Sdf, o: &ToMeshOpts, expr: &mut ExprEval, op_id: u32) -> Result<PolyMesh, String> {
+    let bb = sdf.bounds().ok_or("the field is empty (the intersection of the shapes is empty)")?;
+    let size = bb.size();
+    let max_axis = size.x.max(size.y).max(size.z);
+    if !(max_axis.is_finite() && max_axis > 0.0) {
+        return Err("the field has no extent".into());
+    }
+    let h = match o.voxel {
+        Some(v) if v.is_finite() && v > 0.0 => v,
+        Some(v) => return Err(format!("voxel must be > 0 (got {v})")),
+        None => sdf.auto_voxel().ok_or("the field is empty")?,
+    };
+    let margin = 2.0 * h;
+    let origin = bb.min - Vec3::splat(margin);
+    let span = size + Vec3::splat(2.0 * margin);
+    let n = [(span.x / h).ceil() as usize + 1, (span.y / h).ceil() as usize + 1, (span.z / h).ceil() as usize + 1];
+    if n.iter().any(|&k| k > MAX_CELLS_PER_AXIS + 5) || n[0] * n[1] * n[2] > MAX_NODES {
+        let floor = max_axis / MAX_CELLS_PER_AXIS as f64;
+        return Err(format!("voxel {h:.4} needs a {}x{}x{} grid (at most {MAX_CELLS_PER_AXIS} cells per axis); use voxel >= {floor:.4}", n[0], n[1], n[2]));
+    }
+    let g = Grid { origin, h, n };
+    let mut val = eval(sdf, &g, 3.0 * h, expr)?;
+    // Keep the surface off grid nodes so every crossing is strict; the outer layer is outside.
+    let eps = 1e-7 * h;
+    for v in val.iter_mut() {
+        if !v.is_finite() {
+            *v = f64::MAX;
+        } else if v.abs() < eps {
+            *v = eps;
+        }
+    }
+    for z in 0..n[2] {
+        for y in 0..n[1] {
+            for x in 0..n[0] {
+                if x == 0 || y == 0 || z == 0 || x == n[0] - 1 || y == n[1] - 1 || z == n[2] - 1 {
+                    let i = g.idx(x, y, z);
+                    val[i] = val[i].max(eps);
+                }
+            }
+        }
+    }
+    let mut mesh = polygonize(&g, &mut val, op_id)?;
+    if o.adaptivity > 0.0 {
+        let a = o.adaptivity.clamp(0.0, 1.0);
+        let target = ((mesh.faces.len() as f64) * (1.0 - 0.9 * a)).round() as usize;
+        if let Ok(d) = crate::ops::decimate_mesh(&mesh, 1.0 - 0.9 * a, Some(target.max(8)), op_id) {
+            let inv = MeshInvariants::compute(&d);
+            if inv.is_valid_solid() && no_self_intersection(&d) {
+                mesh = d;
+                mesh.tag_all_faces("sdf");
+            }
+        }
+    }
+    Ok(mesh)
+}
+
+/// Evaluate the tree on every grid node. `need` = how far from the zero level the values must be
+/// exact (everything further only needs the right sign).
+fn eval(sdf: &Sdf, g: &Grid, need: f64, expr: &mut ExprEval) -> Result<Vec<f64>, String> {
+    Ok(match sdf {
+        Sdf::Part(m) => part_grid(m, g, need)?,
+        Sdf::Points(p, r) => points_grid(p, *r, g, need),
+        Sdf::Union(a, b, k) | Sdf::Cut(a, b, k) | Sdf::Intersect(a, b, k) => {
+            let va = eval(a, g, need + k, expr)?;
+            let vb = eval(b, g, need + k, expr)?;
+            let k = *k;
+            va.iter()
+                .zip(&vb)
+                .map(|(&x, &y)| match sdf {
+                    Sdf::Union(..) => smin(x, y, k),
+                    Sdf::Intersect(..) => -smin(-x, -y, k),
+                    _ => -smin(-x, y, k),
+                })
+                .collect()
+        }
+        Sdf::Offset(a, d) => eval(a, g, need + d.abs(), expr)?.into_iter().map(|v| v - d).collect(),
+        Sdf::Shell(a, t) => eval(a, g, need + t, expr)?.into_iter().map(|v| v.max(-(v + t))).collect(),
+        Sdf::Smooth(a, r) => {
+            let v = eval(a, g, need + 2.0 * r, expr)?;
+            mean_filter(g, v, *r)
+        }
+        Sdf::Displace(a, t) => {
+            let mut v = eval(a, g, need + t.strength.abs(), expr)?;
+            for z in 0..g.n[2] {
+                for y in 0..g.n[1] {
+                    for x in 0..g.n[0] {
+                        let i = g.idx(x, y, z);
+                        let p = g.pos(x, y, z);
+                        v[i] -= t.strength * (t.texture.sample(p * t.scale, t.seed) - t.midlevel);
+                    }
+                }
+            }
+            v
+        }
+        Sdf::Expr(a, src, bound) => {
+            let mut v = eval(a, g, need + bound.abs(), expr)?;
+            // Only nodes near the zero level can change sign; far nodes keep the child's value
+            // (the expression is promised to stay within `bound`).
+            let near = need + bound.abs();
+            for z in 0..g.n[2] {
+                for y in 0..g.n[1] {
+                    for x in 0..g.n[0] {
+                        let i = g.idx(x, y, z);
+                        if v[i].abs() > near {
+                            continue;
+                        }
+                        let d = expr(src, g.pos(x, y, z))?;
+                        if !d.is_finite() {
+                            return Err(format!("expression \"{src}\" gave {d}"));
+                        }
+                        v[i] -= d;
+                    }
+                }
+            }
+            v
+        }
+    })
+}
+
+/// Distance to the union of balls of radius `r` around `pts`: exact within `need` of the
+/// surface (every node within `r + need` of a centre is visited), `need` beyond.
+fn points_grid(pts: &[Vec3], r: f64, g: &Grid, need: f64) -> Vec<f64> {
+    let mut val = vec![need; g.len()];
+    let reach = r + need;
+    let cell = |v: f64, o: f64, k: usize| -> (usize, usize) {
+        let lo = ((v - reach - o) / g.h).floor().max(0.0) as usize;
+        let hi = (((v + reach - o) / g.h).ceil().max(0.0) as usize).min(k - 1);
+        (lo.min(k - 1), hi)
+    };
+    for &c in pts {
+        let (x0, x1) = cell(c.x, g.origin.x, g.n[0]);
+        let (y0, y1) = cell(c.y, g.origin.y, g.n[1]);
+        let (z0, z1) = cell(c.z, g.origin.z, g.n[2]);
+        for z in z0..=z1 {
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let i = g.idx(x, y, z);
+                    let d = (g.pos(x, y, z) - c).len() - r;
+                    if d < val[i] {
+                        val[i] = d;
+                    }
+                }
+            }
+        }
+    }
+    val
+}
+
+/// Polynomial smooth minimum over `k` (`k = 0`: plain min).
+fn smin(a: f64, b: f64, k: f64) -> f64 {
+    if k <= 0.0 {
+        return a.min(b);
+    }
+    let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
+    b + (a - b) * h - k * h * (1.0 - h)
+}
+
+/// Signed distance of a closed part on the grid: exact within `need` of its surface, `+-need`
+/// beyond (the sign is always exact: crossing parity along each grid line in x).
+fn part_grid(m: &Arc<PolyMesh>, g: &Grid, need: f64) -> Result<Vec<f64>, String> {
+    let sampler = MeshSampler::from_arc(Arc::clone(m), None);
+    let n = g.n;
+    let mut val = vec![need; g.len()];
+    // Signs.
+    for z in 0..n[2] {
+        for y in 0..n[1] {
+            let p0 = g.pos(0, y, z);
+            let xs = sampler.crossings_x(p0.y, p0.z);
+            if xs.is_empty() {
+                continue;
+            }
+            let mut k = 0usize;
+            for x in 0..n[0] {
+                let px = g.origin.x + x as f64 * g.h;
+                while k < xs.len() && xs[k] <= px {
+                    k += 1;
+                }
+                if k % 2 == 1 {
+                    val[g.idx(x, y, z)] = -need;
+                }
+            }
+        }
+    }
+    // Magnitudes: exact closest points within two cells of every triangle, then propagated
+    // outward (a closest-point transform: each node tries its neighbours' closest surface points,
+    // forward and backward over the grid) until the band `need` is covered.
+    const NONE: Vec3 = Vec3 { x: f64::NAN, y: f64::NAN, z: f64::NAN };
+    let mut cp = vec![NONE; g.len()];
+    let mut best = vec![f64::INFINITY; g.len()];
+    let r = 2usize;
+    let cell = |v: f64, o: f64, k: usize, up: bool| -> usize {
+        let t = (v - o) / g.h;
+        let i = if up { t.ceil() + r as f64 } else { t.floor() - r as f64 };
+        (i.max(0.0) as usize).min(k - 1)
+    };
+    for t in &sampler.tris {
+        let (a, b, c) = (m.verts[t.v[0]], m.verts[t.v[1]], m.verts[t.v[2]]);
+        let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
+        for z in cell(lo.z, g.origin.z, n[2], false)..=cell(hi.z, g.origin.z, n[2], true) {
+            for y in cell(lo.y, g.origin.y, n[1], false)..=cell(hi.y, g.origin.y, n[1], true) {
+                for x in cell(lo.x, g.origin.x, n[0], false)..=cell(hi.x, g.origin.x, n[0], true) {
+                    let i = g.idx(x, y, z);
+                    let p = g.pos(x, y, z);
+                    let q = crate::bvh::closest_pt_on_tri(p, a, b, c);
+                    let d2 = (q - p).len_sq();
+                    if d2 < best[i] {
+                        best[i] = d2;
+                        cp[i] = q;
+                    }
+                }
+            }
+        }
+    }
+    if need > (r as f64 - 0.5) * g.h {
+        let limit2 = (need + 2.0 * g.h) * (need + 2.0 * g.h);
+        let (sx, sy) = (1isize, n[0] as isize);
+        let sz = (n[0] * n[1]) as isize;
+        // The 13 neighbours before a node in x-fastest order, and their mirror images.
+        let mut back: Vec<(isize, isize, isize)> = Vec::new();
+        for dz in -1isize..=1 {
+            for dy in -1isize..=1 {
+                for dx in -1isize..=1 {
+                    let off = dz * sz + dy * sy + dx * sx;
+                    if off < 0 {
+                        back.push((dx, dy, dz));
+                    }
+                }
+            }
+        }
+        let rounds = 2 + (need / g.h / 8.0).ceil() as usize;
+        for _ in 0..rounds.min(8) {
+            let mut changed = false;
+            for dir in [1isize, -1] {
+                let zs: Vec<usize> = if dir > 0 { (0..n[2]).collect() } else { (0..n[2]).rev().collect() };
+                let ys: Vec<usize> = if dir > 0 { (0..n[1]).collect() } else { (0..n[1]).rev().collect() };
+                let xs: Vec<usize> = if dir > 0 { (0..n[0]).collect() } else { (0..n[0]).rev().collect() };
+                for &z in &zs {
+                    for &y in &ys {
+                        for &x in &xs {
+                            let i = g.idx(x, y, z);
+                            let p = g.pos(x, y, z);
+                            for &(dx, dy, dz) in &back {
+                                let (qx, qy, qz) = (x as isize + dx * dir, y as isize + dy * dir, z as isize + dz * dir);
+                                if qx < 0 || qy < 0 || qz < 0 || qx >= n[0] as isize || qy >= n[1] as isize || qz >= n[2] as isize {
+                                    continue;
+                                }
+                                let c = cp[g.idx(qx as usize, qy as usize, qz as usize)];
+                                if c.x.is_nan() {
+                                    continue;
+                                }
+                                let d2 = (c - p).len_sq();
+                                if d2 < best[i] && d2 < limit2 {
+                                    best[i] = d2;
+                                    cp[i] = c;
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    }
+    for (v, b) in val.iter_mut().zip(&best) {
+        let d = b.sqrt();
+        if d < need {
+            *v = if *v < 0.0 { -d } else { d };
+        }
+    }
+    Ok(val)
+}
+
+/// Separable box mean over radius `r`, twice (close to a Gaussian).
+fn mean_filter(g: &Grid, mut v: Vec<f64>, r: f64) -> Vec<f64> {
+    let w = ((r / g.h) / 2.0).round().max(1.0) as usize;
+    for _pass in 0..2 {
+        for axis in 0..3 {
+            let mut out = v.clone();
+            let n = g.n;
+            let (na, nb) = match axis {
+                0 => (n[1], n[2]),
+                1 => (n[0], n[2]),
+                _ => (n[0], n[1]),
+            };
+            for a in 0..na {
+                for b in 0..nb {
+                    let at = |k: usize| match axis {
+                        0 => g.idx(k, a, b),
+                        1 => g.idx(a, k, b),
+                        _ => g.idx(a, b, k),
+                    };
+                    let len = n[axis];
+                    let line: Vec<f64> = (0..len).map(|k| v[at(k)]).collect();
+                    for k in 0..len {
+                        let lo = k.saturating_sub(w);
+                        let hi = (k + w).min(len - 1);
+                        let s: f64 = line[lo..=hi].iter().sum();
+                        out[at(k)] = s / (hi - lo + 1) as f64;
+                    }
+                }
+            }
+            v = out;
+        }
+    }
+    v
+}
+
+const CUBE_EDGES: [(usize, usize); 12] = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)];
+
+/// Surface nets with ambiguity filling (always a closed 2-manifold) and vertex projection.
+fn polygonize(g: &Grid, val: &mut [f64], op_id: u32) -> Result<PolyMesh, String> {
+    let [nx, ny, nz] = g.n;
+    let h = g.h;
+    let eps = 1e-7 * h;
+    let corner = |x: usize, y: usize, z: usize, c: usize| g.idx(x + (c & 1), y + ((c >> 1) & 1), z + ((c >> 2) & 1));
+    let mut inside: Vec<bool> = val.iter().map(|&v| v < 0.0).collect();
+    let connected = |mask: u8, want: bool| -> bool {
+        let members: Vec<usize> = (0..8).filter(|&c| ((mask >> c) & 1 == 1) == want).collect();
+        if members.len() <= 1 {
+            return true;
+        }
+        let mut seen = 1u8 << members[0];
+        loop {
+            let mut grew = false;
+            for &(a, b) in &CUBE_EDGES {
+                let (ia, ib) = (((mask >> a) & 1 == 1) == want, ((mask >> b) & 1 == 1) == want);
+                if !(ia && ib) {
+                    continue;
+                }
+                let (sa, sb) = ((seen >> a) & 1 == 1, (seen >> b) & 1 == 1);
+                if sa != sb {
+                    seen |= (1 << a) | (1 << b);
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        members.iter().all(|&c| (seen >> c) & 1 == 1)
+    };
+    let mask_at = |inside: &[bool], x: usize, y: usize, z: usize| -> u8 {
+        let mut m = 0u8;
+        for c in 0..8 {
+            if inside[corner(x, y, z, c)] {
+                m |= 1 << c;
+            }
+        }
+        m
+    };
+    for _pass in 0..16 {
+        let mut changed = false;
+        for z in 1..nz - 2 {
+            for y in 1..ny - 2 {
+                for x in 1..nx - 2 {
+                    let mask = mask_at(&inside, x, y, z);
+                    if mask == 0 || mask == 255 {
+                        continue;
+                    }
+                    if !connected(mask, true) || !connected(mask, false) {
+                        for c in 0..8 {
+                            let i = corner(x, y, z, c);
+                            if !inside[i] {
+                                inside[i] = true;
+                                val[i] = -eps;
+                            }
+                        }
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut out = PolyMesh::new();
+    let mut cell_vert = vec![u32::MAX; g.len()];
+    for z in 0..nz - 1 {
+        for y in 0..ny - 1 {
+            for x in 0..nx - 1 {
+                let mask = mask_at(&inside, x, y, z);
+                if mask == 0 || mask == 255 {
+                    continue;
+                }
+                let mut sum = Vec3::ZERO;
+                let mut cnt = 0usize;
+                for &(a, b) in &CUBE_EDGES {
+                    if ((mask >> a) & 1) == ((mask >> b) & 1) {
+                        continue;
+                    }
+                    let (ia, ib) = (corner(x, y, z, a), corner(x, y, z, b));
+                    let pa = g.pos(x + (a & 1), y + ((a >> 1) & 1), z + ((a >> 2) & 1));
+                    let pb = g.pos(x + (b & 1), y + ((b >> 1) & 1), z + ((b >> 2) & 1));
+                    let (va, vb) = (val[ia], val[ib]);
+                    let t = if (va - vb).abs() > 1e-300 { (va / (va - vb)).clamp(0.0, 1.0) } else { 0.5 };
+                    sum += pa + (pb - pa) * t;
+                    cnt += 1;
+                }
+                let mut p = sum / cnt as f64;
+                // Pull onto the trilinear zero level, staying inside the cell.
+                let cmin = g.pos(x, y, z);
+                let cmax = cmin + Vec3::splat(h);
+                let cv: [f64; 8] = std::array::from_fn(|c| val[corner(x, y, z, c)]);
+                for _ in 0..4 {
+                    let l = (p - cmin) / h;
+                    let (f, grad) = trilinear(&cv, l.x, l.y, l.z);
+                    let grad = grad / h;
+                    let g2 = grad.len_sq();
+                    if f.abs() < 1e-9 * h || g2 < 1e-18 {
+                        break;
+                    }
+                    p = (p - grad * (f / g2)).max(cmin).min(cmax);
+                }
+                cell_vert[g.idx(x, y, z)] = out.add_vert(p) as u32;
+            }
+        }
+    }
+    let quad = |out: &mut PolyMesh, v: [u32; 4], flip: bool| {
+        let q = if flip { [v[0], v[3], v[2], v[1]] } else { v };
+        out.add_face(smallvec![q[0] as usize, q[1] as usize, q[2] as usize, q[3] as usize], op_id, Some("sdf"));
+    };
+    for z in 1..nz - 1 {
+        for y in 1..ny - 1 {
+            for x in 1..nx - 1 {
+                let s0 = inside[g.idx(x, y, z)];
+                if s0 != inside[g.idx(x + 1, y, z)] {
+                    let v = [cell_vert[g.idx(x, y - 1, z - 1)], cell_vert[g.idx(x, y, z - 1)], cell_vert[g.idx(x, y, z)], cell_vert[g.idx(x, y - 1, z)]];
+                    if v.iter().all(|&i| i != u32::MAX) {
+                        quad(&mut out, v, !s0);
+                    }
+                }
+                if s0 != inside[g.idx(x, y + 1, z)] {
+                    let v = [cell_vert[g.idx(x - 1, y, z - 1)], cell_vert[g.idx(x - 1, y, z)], cell_vert[g.idx(x, y, z)], cell_vert[g.idx(x, y, z - 1)]];
+                    if v.iter().all(|&i| i != u32::MAX) {
+                        quad(&mut out, v, !s0);
+                    }
+                }
+                if s0 != inside[g.idx(x, y, z + 1)] {
+                    let v = [cell_vert[g.idx(x - 1, y - 1, z)], cell_vert[g.idx(x, y - 1, z)], cell_vert[g.idx(x, y, z)], cell_vert[g.idx(x - 1, y, z)]];
+                    if v.iter().all(|&i| i != u32::MAX) {
+                        quad(&mut out, v, !s0);
+                    }
+                }
+            }
+        }
+    }
+    if out.faces.is_empty() {
+        return Err(format!("the result is empty or thinner than one voxel ({h:.4}); use a smaller voxel"));
+    }
+    out.ensure_outward_winding();
+    let inv = MeshInvariants::compute(&out);
+    if !inv.is_valid_solid() {
+        return Err(format!("the voxel grid ({h:.4}) could not mesh this field cleanly (NM={}, B={}); use a smaller voxel", inv.non_manifold_edges, inv.boundary_edges));
+    }
+    if !no_self_intersection(&out) {
+        return Err(format!("the meshed surface passes through itself; use a smaller voxel than {h:.4}"));
+    }
+    Ok(out)
+}
+
+fn no_self_intersection(m: &PolyMesh) -> bool {
+    use crate::boolean::{check_self_intersections, OverlapCheck, SELF_INTERSECTION_BUDGET};
+    !matches!(check_self_intersections(m, SELF_INTERSECTION_BUDGET), OverlapCheck::Overlap)
+}
+
+/// Trilinear value and gradient (per unit cell) at local coordinates in `[0, 1]^3`; corner `c`
+/// sits at `(c & 1, c >> 1 & 1, c >> 2 & 1)`.
+fn trilinear(c: &[f64; 8], x: f64, y: f64, z: f64) -> (f64, Vec3) {
+    let lerp = |a: f64, b: f64, t: f64| a + (b - a) * t;
+    let (c00, c10, c01, c11) = (lerp(c[0], c[1], x), lerp(c[2], c[3], x), lerp(c[4], c[5], x), lerp(c[6], c[7], x));
+    let (c0, c1) = (lerp(c00, c10, y), lerp(c01, c11, y));
+    let f = lerp(c0, c1, z);
+    let dz = c1 - c0;
+    let dy = lerp(c10 - c00, c11 - c01, z);
+    let dx0 = lerp(c[1] - c[0], c[3] - c[2], y);
+    let dx1 = lerp(c[5] - c[4], c[7] - c[6], y);
+    let dx = lerp(dx0, dx1, z);
+    (f, Vec3::new(dx, dy, dz))
+}
+
+/// Options for [`offset_with`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OffsetOpts {
+    /// Voxel size of the distance-field route; giving one forces that route.
+    pub voxel: Option<f64>,
+    /// How grown edges and corners are joined; `None` = round. Miter and chamfer need a convex
+    /// part.
+    pub join: Option<crate::offset_exact::Join>,
+    /// Round joins on convex parts: facets per 90 degrees of arc (default 8).
+    pub segments: Option<usize>,
+    /// Distance-field route: 0..1 face reduction in flat regions (default 0.8; 0 keeps the
+    /// uniform voxel mesh).
+    pub adaptivity: Option<f64>,
+}
+
+/// Default facets per 90 degrees of a round offset of a convex part.
+pub const OFFSET_SEGMENTS: usize = 8;
+/// Default adaptivity of the distance-field offset.
+pub const OFFSET_ADAPTIVITY: f64 = 0.8;
+
+/// `offset(part, d)`: grow (`d > 0`) or shrink a closed part by a distance. Outward offsets round
+/// convex edges with radius `d`; inward offsets round concave ones. Same as [`offset_with`] with
+/// only a voxel size.
+pub fn offset(mesh: &PolyMesh, d: f64, voxel: Option<f64>, op_id: u32) -> Result<PolyMesh, String> {
+    offset_with(mesh, d, &OffsetOpts { voxel, ..OffsetOpts::default() }, op_id)
+}
+
+/// `offset(part, d, join=, segments=, voxel=, adaptivity=)`. A convex part (and no `voxel`) takes
+/// the exact route of [`crate::offset_exact`]: flat faces stay single faces, round joins are
+/// facets on the true rounded surface. Anything else goes through the distance field, meshed at a
+/// voxel size that resolves `d`, then simplified in flat regions by `adaptivity`.
+pub fn offset_with(mesh: &PolyMesh, d: f64, o: &OffsetOpts, op_id: u32) -> Result<PolyMesh, String> {
+    use crate::offset_exact::{offset_convex, Join};
+    if !d.is_finite() {
+        return Err(format!("offset distance must be finite (got {d})"));
+    }
+    let segments = o.segments.unwrap_or(OFFSET_SEGMENTS);
+    if !(1..=64).contains(&segments) {
+        return Err(format!("segments must be 1..64 (got {segments})"));
+    }
+    let adaptivity = o.adaptivity.unwrap_or(OFFSET_ADAPTIVITY);
+    if !(0.0..=1.0).contains(&adaptivity) {
+        return Err(format!("adaptivity must be 0..1 (got {adaptivity})"));
+    }
+    let closed = !mesh.surface && MeshInvariants::compute(mesh).is_valid_solid();
+    if closed && o.voxel.is_none() {
+        if d == 0.0 {
+            return Ok(mesh.clone());
+        }
+        if let Some(m) = offset_convex(mesh, d, o.join.unwrap_or(Join::Round), segments, op_id)? {
+            return Ok(m);
+        }
+    }
+    if let Some(j @ (Join::Miter | Join::Chamfer)) = o.join {
+        let name = if j == Join::Miter { "miter" } else { "chamfer" };
+        return Err(if o.voxel.is_some() {
+            format!("join=\"{name}\" is exact geometry; it does not take voxel=")
+        } else {
+            format!("join=\"{name}\" needs a convex part (this one is not); a round offset works on any closed part")
+        });
+    }
+    let s = Sdf::Offset(Arc::new(Sdf::part(mesh)?), d);
+    let size = mesh.aabb().size();
+    let min_side = size.x.min(size.y).min(size.z);
+    if d < 0.0 && -d * 2.0 >= min_side {
+        // Not a proof of emptiness, but a part thinner than 2|d| everywhere vanishes.
+        let inner = to_mesh(&s, &ToMeshOpts { voxel: o.voxel, adaptivity }, &mut |_, _| Ok(0.0), op_id);
+        return inner.map_err(|_| format!("offset {d} removes the whole part (its thinnest side is {min_side:.4})"));
+    }
+    // Resolve the offset itself: at least 3 voxels across |d| when that stays affordable.
+    let auto = o.voxel.or_else(|| {
+        let max_axis = (size + Vec3::splat(2.0 * d.max(0.0))).x.max(size.y + 2.0 * d.max(0.0)).max(size.z + 2.0 * d.max(0.0));
+        let fine = (d.abs() / 3.0).max(max_axis / 160.0);
+        let default = (max_axis / 96.0).min(min_side / 6.0);
+        Some(fine.min(default).max(max_axis / MAX_CELLS_PER_AXIS as f64))
+    });
+    to_mesh(&s, &ToMeshOpts { voxel: auto, adaptivity }, &mut |_, _| Ok(0.0), op_id)
+}

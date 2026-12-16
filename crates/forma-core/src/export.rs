@@ -127,19 +127,26 @@ fn gltf_material_dedup_key(mat: &Material) -> String {
     )
 }
 
-/// Compute deterministic triplanar box UV coordinates for vertex `p` on a face with normal `n`.
+/// A Forma UV (origin bottom left, V up) as a glTF `TEXCOORD` (origin top left, V down).
 #[inline]
-fn triplanar_uv(p: Vec3, n: Vec3) -> [f32; 2] {
-    let ax = n.x.abs();
-    let ay = n.y.abs();
-    let az = n.z.abs();
-    if az >= ax && az >= ay {
-        [p.x as f32, p.y as f32]
-    } else if ax >= ay {
-        [p.y as f32, p.z as f32]
-    } else {
-        [p.x as f32, p.z as f32]
+fn gltf_uv(uv: [f32; 2]) -> [f32; 2] {
+    [uv[0] + 0.0, 1.0 - uv[1] + 0.0]
+}
+
+/// `x` with `prec` decimals as written to text formats: never a negative zero ("-0.000000" from
+/// -0.0 or a tiny negative), so equal geometry always gives equal bytes.
+pub fn fixed(x: f64, prec: usize) -> String {
+    let s = format!("{:.*}", prec, x);
+    match s.strip_prefix('-') {
+        Some(rest) if rest.bytes().all(|b| b == b'0' || b == b'.') => rest.to_string(),
+        _ => s,
     }
+}
+
+/// A mesh coordinate at the same precision `.stl` stores (shortest text that reads back to the same f32),
+/// so `.3mf` and `.stl` describe the same triangles. `-0` is written as `0`.
+pub fn coord(x: f64) -> String {
+    format!("{}", (x as f32) + 0.0)
 }
 
 #[inline]
@@ -172,6 +179,16 @@ struct PackedGlbPrim {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     uvs: Vec<[f32; 2]>,
+    /// Extra UV maps (`TEXCOORD_1`, ...), one vector per map, parallel to `positions`.
+    extra_uvs: Vec<Vec<[f32; 2]>>,
+    /// The active colour layer as linear RGBA (`COLOR_0`), parallel to `positions` (empty: none).
+    colors: Vec<[f32; 4]>,
+    /// Shape-key position deltas (morph targets), one vector per key, parallel to `positions`.
+    morphs: Vec<Vec<[f32; 3]>>,
+    morph_names: Vec<String>,
+    /// Skin: up to four joints and weights per vertex (`JOINTS_0` / `WEIGHTS_0`; empty: none).
+    joints: Vec<[u16; 4]>,
+    weights: Vec<[f32; 4]>,
     indices: Vec<u32>,
     bmin: [f32; 3],
     bmax: [f32; 3],
@@ -180,14 +197,15 @@ struct PackedGlbPrim {
 /// Build per-material-group compacted, unconditionally welded triangle primitives with
 /// strictly unit-length normals for compact, engine-clean glTF 2.0 export.
 /// Positions are scaled by `scale` (`unit.meters_per_unit()`) to glTF metres.
-fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbPrim> {
+fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<PackedGlbPrim>, String> {
     use std::collections::HashMap;
+    let face_tris = mesh.export_triangles()?;
     let pos_quant = 1e6 / scale.clamp(1e-12, 1.0);
     let conv = |p: Vec3| -> [f32; 3] {
         if yup {
-            [p.x as f32, p.z as f32, (-p.y) as f32]
+            [p.x as f32 + 0.0, p.z as f32 + 0.0, (-p.y) as f32 + 0.0]
         } else {
-            p.to_f32_array()
+            p.to_f32_array().map(|c| c + 0.0)
         }
     };
 
@@ -201,12 +219,36 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
         }
     }
     let corner_normals = mesh.compute_corner_normals();
+    // Extra named UV maps (`uv_map`): every group then carries every map.
+    // `first_layer` replaces the face UVs as TEXCOORD_0 (the active map may be another one).
+    type UvLayer = Vec<Vec<[f32; 2]>>;
+    let (first_layer, extra_layers): (Option<UvLayer>, Vec<UvLayer>) = {
+        let mut layers = crate::marks::uv_layers_for_export(mesh);
+        if layers.len() > 1 {
+            group_has_uvs.iter_mut().for_each(|g| *g = true);
+            let first = layers.remove(0);
+            (Some(first), layers)
+        } else {
+            (None, Vec::new())
+        }
+    };
 
-    type WeldKey = ([i64; 3], [i64; 3], [u32; 2]);
+    // Stored data layers (forma_core::shape_keys): the active colour per corner, shape keys.
+    let layer_colors = crate::shape_keys::corner_colors(mesh);
+    let corner_base = crate::attributes::corner_offsets(mesh);
+    let shape_keys = crate::shape_keys::shape_keys(mesh);
+    let skin = crate::armature::joints_weights(mesh);
+
+    type WeldKey = ([i64; 3], [i64; 3], [u32; 2], u64);
     struct GroupBuilder {
         positions: Vec<[f32; 3]>,
         normals: Vec<[f32; 3]>,
         uvs: Vec<[f32; 2]>,
+        extra_uvs: Vec<Vec<[f32; 2]>>,
+        colors: Vec<[f32; 4]>,
+        morphs: Vec<Vec<[f32; 3]>>,
+        joints: Vec<[u16; 4]>,
+        weights: Vec<[f32; 4]>,
         indices: Vec<u32>,
         bmin: [f32; 3],
         bmax: [f32; 3],
@@ -218,6 +260,11 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
             positions: Vec::new(),
             normals: Vec::new(),
             uvs: Vec::new(),
+            extra_uvs: vec![Vec::new(); extra_layers.len()],
+            colors: Vec::new(),
+            morphs: vec![Vec::new(); shape_keys.len()],
+            joints: Vec::new(),
+            weights: Vec::new(),
             indices: Vec::new(),
             bmin: [f32::INFINITY; 3],
             bmax: [f32::NEG_INFINITY; 3],
@@ -230,10 +277,14 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
         let gid = if has_mats { (f.mat_id as usize).min(num_groups - 1) } else { 0 };
         let emit_group_uvs = group_has_uvs[gid];
         let grp = &mut groups[gid];
-        let has_face_uvs = f.uvs.len() == f.verts.len();
+        let face_uvs: &[[f32; 2]] = match &first_layer {
+            Some(l) => l.get(fi).map(|v| v.as_slice()).unwrap_or(&[]),
+            None => &f.uvs,
+        };
+        let has_face_uvs = face_uvs.len() == f.verts.len();
         let cn = &corner_normals[fi];
 
-        for [ca, cb, cc] in mesh.triangulate_face_corners(fi) {
+        for &[ca, cb, cc] in face_tris[fi].iter() {
             let va = mesh.verts[f.verts[ca]];
             let vb = mesh.verts[f.verts[cb]];
             let vc = mesh.verts[f.verts[cc]];
@@ -242,13 +293,6 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                 conv(tri_n)
             } else {
                 conv(raw_n)
-            };
-            let proj_n = if raw_n.len_sq() > 1e-18 {
-                raw_n
-            } else if tri_n.len_sq() > 1e-18 {
-                tri_n
-            } else {
-                cn[ca]
             };
 
             let mut tri_idx = [0u32; 3];
@@ -259,13 +303,14 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                 let n = normalize_f32_unit(conv(cn[ci]), fallback_n, yup);
                 let uv_opt = if emit_group_uvs {
                     let uv = if has_face_uvs {
-                        let u = f.uvs[ci];
+                        let u = face_uvs[ci];
                         [
                             if u[0].is_finite() { u[0] } else { 0.0 },
                             if u[1].is_finite() { u[1] } else { 0.0 },
                         ]
                     } else {
-                        triplanar_uv(v, proj_n)
+                        // A face the map leaves out: (0, 0), as `.obj` writes it.
+                        [0.0, 0.0]
                     };
                     Some(uv)
                 } else {
@@ -278,6 +323,36 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                     Some(uv) => [uv_bits(uv[0]), uv_bits(uv[1])],
                     None => [0, 0],
                 };
+                let extra: Vec<[f32; 2]> = extra_layers
+                    .iter()
+                    .map(|layer| match layer.get(fi) {
+                        Some(fu) if fu.len() == f.verts.len() => {
+                            let u = fu[ci];
+                            [if u[0].is_finite() { u[0] } else { 0.0 }, if u[1].is_finite() { u[1] } else { 0.0 }]
+                        }
+                        _ => [0.0, 0.0],
+                    })
+                    .collect();
+                // FNV-1a over the extra maps' bits (0 when there are none).
+                let mut extra_key = extra.iter().fold(if extra.is_empty() { 0u64 } else { 0xcbf2_9ce4_8422_2325 }, |h, uv| {
+                    let h = (h ^ uv_bits(uv[0]) as u64).wrapping_mul(0x0100_0000_01b3);
+                    (h ^ uv_bits(uv[1]) as u64).wrapping_mul(0x0100_0000_01b3)
+                });
+                // Data layers split vertices too: colour per corner, shape-key deltas per vertex.
+                let col: Option<[f32; 4]> = layer_colors.as_ref().map(|c| srgb_rgba_to_linear(c[corner_base[fi] + ci]));
+                let morph: Vec<[f32; 3]> = shape_keys.iter().map(|(_, d)| conv(d[vi] * scale)).collect();
+                if col.is_some() || !morph.is_empty() {
+                    extra_key ^= 0x9e37_79b9_7f4a_7c15;
+                    for x in col.iter().flatten().chain(morph.iter().flatten()) {
+                        extra_key = (extra_key ^ uv_bits(*x) as u64).wrapping_mul(0x0100_0000_01b3);
+                    }
+                }
+                let jw = skin.as_ref().map(|(j, w)| (j[vi], w[vi]));
+                if let Some((j, w)) = jw {
+                    for x in j.iter().map(|&x| x as u32).chain(w.iter().map(|&x| uv_bits(x))) {
+                        extra_key = (extra_key ^ x as u64).wrapping_mul(0x0100_0000_01b3);
+                    }
+                }
                 let key = (
                     [
                         (p[0] as f64 * pos_quant).round() as i64,
@@ -290,6 +365,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                         (n[2] as f64 * 1e4).round() as i64,
                     ],
                     uv_key,
+                    extra_key,
                 );
                 let idx = *grp.cache.entry(key).or_insert_with(|| {
                     let id = grp.positions.len() as u32;
@@ -299,8 +375,23 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                     }
                     grp.positions.push(p);
                     grp.normals.push(n);
+                    // glTF puts the UV origin at the top left with V pointing down; Forma's UVs
+                    // (like Blender's and OBJ's) start at the bottom left: write v' = 1 - v.
                     if let Some(uv) = uv_opt {
-                        grp.uvs.push(uv);
+                        grp.uvs.push(gltf_uv(uv));
+                    }
+                    for (layer, uv) in grp.extra_uvs.iter_mut().zip(&extra) {
+                        layer.push(gltf_uv(*uv));
+                    }
+                    if let Some(c) = col {
+                        grp.colors.push(c);
+                    }
+                    for (layer, d) in grp.morphs.iter_mut().zip(&morph) {
+                        layer.push(*d);
+                    }
+                    if let Some((j, w)) = jw {
+                        grp.joints.push(j);
+                        grp.weights.push(w);
                     }
                     id
                 });
@@ -312,7 +403,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
         }
     }
 
-    groups
+    Ok(groups
         .into_iter()
         .enumerate()
         .filter(|(_, g)| !g.indices.is_empty() && !g.positions.is_empty())
@@ -321,11 +412,104 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
             positions: g.positions,
             normals: g.normals,
             uvs: g.uvs,
+            extra_uvs: g.extra_uvs,
+            colors: g.colors,
+            morphs: g.morphs,
+            morph_names: shape_keys.iter().map(|k| k.0.clone()).collect(),
+            joints: g.joints,
+            weights: g.weights,
             indices: g.indices,
             bmin: g.bmin,
             bmax: g.bmax,
         })
-        .collect()
+        .collect())
+}
+
+/// Buffers and accessors of a primitive's data-layer channels (`COLOR_0`, morph-target
+/// `POSITION` deltas). New buffer views and accessors are numbered from `bv_base` / `acc_base`.
+/// Returns the extra vertex attributes and one accessor per morph target.
+fn push_layer_channels(
+    p: &PackedGlbPrim,
+    bin: &mut Vec<u8>,
+    bv_base: usize,
+    acc_base: usize,
+    bviews: &mut Vec<serde_json::Value>,
+    accs: &mut Vec<serde_json::Value>,
+) -> (Vec<(String, usize)>, Vec<usize>) {
+    #[expect(clippy::too_many_arguments, reason = "local helper appending one accessor; a struct would only rename its arguments")]
+    fn push(
+        bin: &mut Vec<u8>,
+        data: &[f32],
+        comps: usize,
+        ty: &str,
+        minmax: bool,
+        (bv_base, acc_base): (usize, usize),
+        bviews: &mut Vec<serde_json::Value>,
+        accs: &mut Vec<serde_json::Value>,
+    ) -> usize {
+        while (bin.len() & 3) != 0 {
+            bin.push(0);
+        }
+        let off = bin.len();
+        for x in data {
+            bin.extend_from_slice(&x.to_le_bytes());
+        }
+        let bv = bv_base + bviews.len();
+        bviews.push(serde_json::json!({"buffer":0,"byteOffset":off,"byteLength":data.len()*4,"target":34962}));
+        let mut acc = serde_json::json!({"bufferView":bv,"componentType":5126,"count":data.len()/comps,"type":ty});
+        if minmax {
+            let mut lo = vec![f32::INFINITY; comps];
+            let mut hi = vec![f32::NEG_INFINITY; comps];
+            for c in data.chunks(comps) {
+                for k in 0..comps {
+                    lo[k] = lo[k].min(c[k]);
+                    hi[k] = hi[k].max(c[k]);
+                }
+            }
+            acc["min"] = serde_json::json!(lo);
+            acc["max"] = serde_json::json!(hi);
+        }
+        let ai = acc_base + accs.len();
+        accs.push(acc);
+        ai
+    }
+    let mut attrs = Vec::new();
+    let mut targets = Vec::new();
+    if !p.colors.is_empty() && p.colors.len() == p.positions.len() {
+        let flat: Vec<f32> = p.colors.iter().flatten().copied().collect();
+        attrs.push(("COLOR_0".to_string(), push(bin, &flat, 4, "VEC4", false, (bv_base, acc_base), bviews, accs)));
+    }
+    for m in &p.morphs {
+        let flat: Vec<f32> = m.iter().flatten().copied().collect();
+        targets.push(push(bin, &flat, 3, "VEC3", true, (bv_base, acc_base), bviews, accs));
+    }
+    if !p.joints.is_empty() && p.joints.len() == p.positions.len() {
+        while (bin.len() & 3) != 0 {
+            bin.push(0);
+        }
+        let off = bin.len();
+        for j in &p.joints {
+            for x in j {
+                bin.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        let bv = bv_base + bviews.len();
+        bviews.push(serde_json::json!({"buffer":0,"byteOffset":off,"byteLength":p.joints.len()*8,"target":34962}));
+        let ai = acc_base + accs.len();
+        accs.push(serde_json::json!({"bufferView":bv,"componentType":5123,"count":p.joints.len(),"type":"VEC4"}));
+        attrs.push(("JOINTS_0".to_string(), ai));
+        let flat: Vec<f32> = p.weights.iter().flatten().copied().collect();
+        attrs.push(("WEIGHTS_0".to_string(), push(bin, &flat, 4, "VEC4", false, (bv_base, acc_base), bviews, accs)));
+    }
+    (attrs, targets)
+}
+
+/// Mesh-level morph-target defaults (`weights`, `extras.targetNames`) for a glTF mesh.
+fn morph_mesh_fields(names: &[String]) -> Option<(serde_json::Value, serde_json::Value)> {
+    if names.is_empty() {
+        return None;
+    }
+    Some((serde_json::json!(vec![0.0f32; names.len()]), serde_json::json!({"targetNames": names})))
 }
 
 /// Serialize a PolyMesh to binary glTF 2.0 (.glb) bytes in memory (zero disk I/O),
@@ -338,7 +522,7 @@ pub fn write_glb_bytes(mesh: &PolyMesh, yup: bool) -> Result<Vec<u8>, String> {
 /// so vertex positions are scaled from `unit` to metres (normals are unaffected).
 pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Result<Vec<u8>, String> {
     let has_mats = !mesh.materials.is_empty();
-    let prims = pack_glb_primitives(mesh, yup, unit.meters_per_unit());
+    let prims = pack_glb_primitives(mesh, yup, unit.meters_per_unit())?;
     if prims.is_empty() {
         return Err("cannot export empty mesh to GLB".into());
     }
@@ -385,6 +569,18 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
         } else {
             None
         };
+        let extra_slices: Vec<(usize, usize)> = p
+            .extra_uvs
+            .iter()
+            .map(|layer| {
+                let off = bin.len();
+                for uv in layer {
+                    bin.extend_from_slice(&uv[0].to_le_bytes());
+                    bin.extend_from_slice(&uv[1].to_le_bytes());
+                }
+                (off, layer.len() * 8)
+            })
+            .collect();
 
         let idx_off = bin.len();
         let use_u16 = p.positions.len() < u16::MAX as usize;
@@ -442,6 +638,14 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
         } else {
             None
         };
+        let mut extra_attrs = String::new();
+        for (n, (off, blen)) in extra_slices.iter().enumerate() {
+            bviews_json.push_str(&format!(r#",{{"buffer":0,"byteOffset":{off},"byteLength":{blen},"target":34962}}"#));
+            accs_json.push_str(&format!(r#",{{"bufferView":{bv_idx},"componentType":5126,"count":{},"type":"VEC2"}}"#, blen / 8));
+            extra_attrs.push_str(&format!(r#","TEXCOORD_{}":{acc_idx}"#, n + 1));
+            bv_idx += 1;
+            acc_idx += 1;
+        }
 
         let idx_bv = bv_idx;
         let idx_acc = acc_idx;
@@ -455,18 +659,41 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
             p.indices.len(),
         ));
 
+        // Data layers: COLOR_0 and morph targets.
+        let (chan_attrs, chan_targets) = {
+            let (mut bvs, mut acs) = (Vec::new(), Vec::new());
+            let r = push_layer_channels(p, &mut bin, bv_idx, acc_idx, &mut bvs, &mut acs);
+            for v in &bvs {
+                bviews_json.push(',');
+                bviews_json.push_str(&v.to_string());
+            }
+            for v in &acs {
+                accs_json.push(',');
+                accs_json.push_str(&v.to_string());
+            }
+            bv_idx += bvs.len();
+            acc_idx += acs.len();
+            r
+        };
+        let chan_str: String = chan_attrs.iter().map(|(n, a)| format!(r#","{n}":{a}"#)).collect();
+        let targets_str = if chan_targets.is_empty() {
+            String::new()
+        } else {
+            let t: Vec<String> = chan_targets.iter().map(|a| format!(r#"{{"POSITION":{a}}}"#)).collect();
+            format!(r#","targets":[{}]"#, t.join(","))
+        };
         let attrs = match uv_acc_opt {
-            Some(uv_acc) => format!(r#"{{"POSITION":{pos_acc},"NORMAL":{nrm_acc},"TEXCOORD_0":{uv_acc}}}"#),
-            None => format!(r#"{{"POSITION":{pos_acc},"NORMAL":{nrm_acc}}}"#),
+            Some(uv_acc) => format!(r#"{{"POSITION":{pos_acc},"NORMAL":{nrm_acc},"TEXCOORD_0":{uv_acc}{extra_attrs}{chan_str}}}"#),
+            None => format!(r#"{{"POSITION":{pos_acc},"NORMAL":{nrm_acc}{chan_str}}}"#),
         };
         if has_mats {
             prims_json.push_str(&format!(
-                r#"{{"attributes":{attrs},"indices":{idx_acc},"material":{},"mode":4}}"#,
+                r#"{{"attributes":{attrs}{targets_str},"indices":{idx_acc},"material":{},"mode":4}}"#,
                 p.gid
             ));
         } else {
             prims_json.push_str(&format!(
-                r#"{{"attributes":{attrs},"indices":{idx_acc},"mode":4}}"#,
+                r#"{{"attributes":{attrs}{targets_str},"indices":{idx_acc},"mode":4}}"#,
             ));
         }
     }
@@ -489,13 +716,72 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
         format!(r#","extensionsUsed":{}"#, serde_json::json!(list))
     };
 
+    // Skin: one joint node per bone (translation from its parent's head) and the inverse bind
+    // matrices (the bones' rest frames are translations to their heads).
+    let mut nodes_json = r#"[{"mesh":0,"name":"forma_mesh"}]"#.to_string();
+    let mut scene_nodes = "[0]".to_string();
+    let mut skins_json = String::new();
+    let bones = crate::attributes::bones(mesh);
+    if !bones.is_empty() && !prims[0].joints.is_empty() {
+        let k = unit.meters_per_unit();
+        let conv = |p: Vec3| -> [f64; 3] {
+            let p = p * k;
+            if yup { [p.x + 0.0, p.z + 0.0, -p.y + 0.0] } else { [p.x + 0.0, p.y + 0.0, p.z + 0.0] }
+        };
+        let mut nodes = vec![serde_json::json!({"mesh":0,"name":"forma_mesh","skin":0})];
+        let mut roots = vec![0usize];
+        for (bi, b) in bones.iter().enumerate() {
+            let h = conv(b.head);
+            let t = match b.parent {
+                Some(pi) => {
+                    let ph = conv(bones[pi].head);
+                    [h[0] - ph[0], h[1] - ph[1], h[2] - ph[2]]
+                }
+                None => {
+                    roots.push(1 + bi);
+                    h
+                }
+            };
+            let children: Vec<usize> = bones.iter().enumerate().filter(|(_, c)| c.parent == Some(bi)).map(|(ci, _)| 1 + ci).collect();
+            let mut n = serde_json::json!({"name": b.name, "translation": t});
+            if !children.is_empty() {
+                n["children"] = serde_json::json!(children);
+            }
+            nodes.push(n);
+        }
+        while (bin.len() & 3) != 0 {
+            bin.push(0);
+        }
+        let off = bin.len();
+        for b in bones {
+            let h = conv(b.head);
+            let m: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -h[0] as f32, -h[1] as f32, -h[2] as f32, 1.0];
+            for x in m {
+                bin.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        bviews_json.push_str(&format!(r#",{{"buffer":0,"byteOffset":{off},"byteLength":{}}}"#, bones.len() * 64));
+        accs_json.push_str(&format!(r#",{{"bufferView":{bv_idx},"componentType":5126,"count":{},"type":"MAT4"}}"#, bones.len()));
+        let joints: Vec<usize> = (1..=bones.len()).collect();
+        skins_json = format!(r#","skins":[{{"inverseBindMatrices":{acc_idx},"joints":{}}}]"#, serde_json::json!(joints));
+        nodes_json = serde_json::Value::Array(nodes).to_string();
+        scene_nodes = serde_json::json!(roots).to_string();
+    }
     let yup_flag = if yup { "true" } else { "false" };
+    let morph_json = match morph_mesh_fields(&prims[0].morph_names) {
+        Some((w, x)) => format!(r#","weights":{w},"extras":{x}"#),
+        None => String::new(),
+    };
     let mut json_bytes = format!(
-        r#"{{"asset":{{"version":"2.0","generator":"forma-core 0.4","extras":{{"forma_yup":{}}}}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"name":"forma_mesh"}}],"meshes":[{{"name":"forma_mesh","primitives":[{}]}}]{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
+        r#"{{"asset":{{"version":"2.0","generator":"forma-core 0.4","extras":{{"forma_yup":{}}}}},"scene":0,"scenes":[{{"nodes":{}}}],"nodes":{},"meshes":[{{"name":"forma_mesh","primitives":[{}]{}}}]{}{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
         yup_flag,
+        scene_nodes,
+        nodes_json,
         prims_json,
+        morph_json,
         mats_json,
         exts_json,
+        skins_json,
         bin.len(),
         bviews_json,
         accs_json,
@@ -561,6 +847,25 @@ pub fn write_scene_glb_bytes_with_options(
     unit: Unit,
     opts: crate::instancing::GlbSceneOptions,
 ) -> Result<Vec<u8>, String> {
+    write_scene_glb_bytes_with_rig(nodes, unit, opts, &std::collections::BTreeMap::new())
+}
+
+/// Rig data for one exported node (see [`crate::rig`]): the node is nested under `parent`'s
+/// node with a parent-local transform, and `joint` goes to `extras.forma_joint`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NodeRig<'a> {
+    pub parent: Option<&'a str>,
+    pub joint: Option<crate::rig::Joint>,
+}
+
+/// [`write_scene_glb_bytes_with_options`] plus part rigging (parent/child nesting and joints).
+/// Rigged nodes are always written as standalone nodes so each keeps its own transform.
+pub fn write_scene_glb_bytes_with_rig(
+    nodes: &[crate::instancing::SceneExportNode<'_>],
+    unit: Unit,
+    opts: crate::instancing::GlbSceneOptions,
+    rig: &std::collections::BTreeMap<&str, NodeRig<'_>>,
+) -> Result<Vec<u8>, String> {
     use crate::instancing::{
         choose_scene_pack_strategy, deduplicate_scene_nodes, partition_spatial_cells,
         ClusterPackFeatures, DedupInstance, ScenePackStrategy,
@@ -572,15 +877,23 @@ pub fn write_scene_glb_bytes_with_options(
         return Err("cannot export empty scene to GLB".into());
     }
 
-    let (prototypes, instances): (Vec<&std::sync::Arc<PolyMesh>>, Vec<DedupInstance<'_>>) =
-        if opts.deduplicate {
-            let dedup = deduplicate_scene_nodes(nodes);
-            (dedup.prototypes, dedup.instances)
+    // Rigged parts (in a parent/child link) keep their own mesh: a deduplicated node would carry
+    // the match's rotation/scale, so its local axes would no longer be the joint's frame.
+    let in_rig = |name: &str| rig.contains_key(name) || rig.values().any(|r| r.parent == Some(name));
+    // Skinned parts (with an armature) keep their own mesh and node too: the skin's joints are
+    // written per node.
+    let skinned = |m: &PolyMesh| !crate::attributes::bones(m).is_empty();
+    let (free_nodes, rigged_nodes): (Vec<_>, Vec<_>) = nodes.iter().copied().partition(|n| !in_rig(n.name) && !skinned(n.mesh));
+    let (prototypes, instances): (Vec<&std::sync::Arc<PolyMesh>>, Vec<DedupInstance<'_>>) = {
+        let (mut protos, mut insts, plain): (Vec<_>, Vec<_>, Vec<_>) = if opts.deduplicate {
+            let dedup = deduplicate_scene_nodes(&free_nodes);
+            (dedup.prototypes, dedup.instances, rigged_nodes)
         } else {
-            let mut protos: Vec<&std::sync::Arc<PolyMesh>> = Vec::new();
+            (Vec::new(), Vec::new(), nodes.to_vec())
+        };
+        {
             let mut ptr_map: HashMap<usize, usize> = HashMap::new();
-            let mut insts: Vec<DedupInstance<'_>> = Vec::with_capacity(nodes.len());
-            for n in nodes {
+            for n in &plain {
                 if n.mesh.faces.is_empty() || n.mesh.verts.is_empty() {
                     continue;
                 }
@@ -597,8 +910,9 @@ pub fn write_scene_glb_bytes_with_options(
                     trs: n.trs,
                 });
             }
-            (protos, insts)
-        };
+        }
+        (protos, insts)
+    };
 
     if prototypes.is_empty() || instances.is_empty() {
         return Err("scene had no non-empty meshes to export".into());
@@ -621,7 +935,7 @@ pub fn write_scene_glb_bytes_with_options(
     for (pi, arc_mesh) in prototypes.iter().enumerate() {
         let mesh = arc_mesh.as_ref();
         let has_mats = !mesh.materials.is_empty();
-        let packed = pack_glb_primitives(mesh, opts.yup, k);
+        let packed = pack_glb_primitives(mesh, opts.yup, k)?;
         if packed.is_empty() {
             continue;
         }
@@ -653,6 +967,25 @@ pub fn write_scene_glb_bytes_with_options(
                 accessors.push(serde_json::json!({"bufferView":uv_bv,"componentType":5126,"count":p.uvs.len(),"type":"VEC2"}));
                 attrs["TEXCOORD_0"] = serde_json::json!(uv_acc);
             }
+            for (n, layer) in p.extra_uvs.iter().enumerate() {
+                let off = bin.len();
+                for uv in layer { for c in uv { bin.extend_from_slice(&c.to_le_bytes()); } }
+                let bv = bviews.len();
+                bviews.push(serde_json::json!({"buffer":0,"byteOffset":off,"byteLength":layer.len()*8,"target":34962}));
+                let acc = accessors.len();
+                accessors.push(serde_json::json!({"bufferView":bv,"componentType":5126,"count":layer.len(),"type":"VEC2"}));
+                attrs[format!("TEXCOORD_{}", n + 1)] = serde_json::json!(acc);
+            }
+            let (chan_attrs, chan_targets) = {
+                let (mut bvs, mut acs) = (Vec::new(), Vec::new());
+                let r = push_layer_channels(p, &mut bin, bviews.len(), accessors.len(), &mut bvs, &mut acs);
+                bviews.extend(bvs);
+                accessors.extend(acs);
+                r
+            };
+            for (n, a) in chan_attrs {
+                attrs[n] = serde_json::json!(a);
+            }
 
             let ioff = bin.len();
             let use_u16 = p.positions.len() < u16::MAX as usize;
@@ -674,6 +1007,9 @@ pub fn write_scene_glb_bytes_with_options(
                 "indices": iacc,
                 "mode": 4
             });
+            if !chan_targets.is_empty() {
+                prim["targets"] = serde_json::json!(chan_targets.iter().map(|a| serde_json::json!({"POSITION": a})).collect::<Vec<_>>());
+            }
             if has_mats {
                 let mat = &mesh.materials[p.gid];
                 let key = gltf_material_dedup_key(mat);
@@ -692,7 +1028,12 @@ pub fn write_scene_glb_bytes_with_options(
             .map(|&ii| instances[ii].name)
             .unwrap_or("mesh");
         let mid = gltf_meshes.len();
-        gltf_meshes.push(serde_json::json!({"name": mesh_name, "primitives": prims}));
+        let mut gmesh = serde_json::json!({"name": mesh_name, "primitives": prims});
+        if let Some((w, x)) = morph_mesh_fields(&packed[0].morph_names) {
+            gmesh["weights"] = w;
+            gmesh["extras"] = x;
+        }
+        gltf_meshes.push(gmesh);
         proto_to_gltf_mesh[pi] = Some(mid);
     }
 
@@ -823,6 +1164,19 @@ pub fn write_scene_glb_bytes_with_options(
         };
         proto_strategies[pi] = choose_scene_pack_strategy(&feats);
     }
+    // Parents and children of rig links need their own nodes.
+    let rigged: std::collections::HashSet<&str> = rig
+        .iter()
+        .flat_map(|(name, r)| std::iter::once(*name).chain(r.parent))
+        .collect();
+    for inst in &instances {
+        if rigged.contains(inst.name) || skinned(prototypes[inst.proto_idx]) {
+            proto_strategies[inst.proto_idx] = ScenePackStrategy::Standalone;
+        }
+    }
+    let mut gltf_skins: Vec<serde_json::Value> = Vec::new();
+    let mut name_to_node: HashMap<&str, (usize, crate::instancing::Trs)> = HashMap::new();
+    let mut pending_children: Vec<(usize, &str, crate::instancing::Trs)> = Vec::new();
 
     let mut emitted_gpu_proto = vec![false; prototypes.len()];
     for inst in &instances {
@@ -831,14 +1185,90 @@ pub fn write_scene_glb_bytes_with_options(
         match strat {
             ScenePackStrategy::Standalone | ScenePackStrategy::DataInstance => {
                 let gtrs = inst.trs.to_gltf_space(opts.yup, k);
-                push_child_node(
-                    emit_trs_node(inst.name, mesh_idx, gtrs),
-                    inst.group,
-                    &mut gltf_nodes,
-                    &mut root_node_indices,
-                    &mut group_node_map,
-                    &mut group_children,
-                );
+                let mut node_obj = emit_trs_node(inst.name, mesh_idx, gtrs);
+                let r = rig.get(inst.name).copied().unwrap_or_default();
+                if let Some(j) = r.joint {
+                    let a = if opts.yup { [j.axis.x, j.axis.z, -j.axis.y] } else { [j.axis.x, j.axis.y, j.axis.z] };
+                    let mut jo = serde_json::json!({"type": j.kind.as_str(), "parent": r.parent});
+                    if j.kind != crate::rig::JointKind::Fixed {
+                        jo["axis"] = serde_json::json!(a);
+                    }
+                    if let Some((lo, hi)) = j.limits {
+                        // prismatic limits are lengths: convert to metres like the geometry
+                        let s = if j.kind == crate::rig::JointKind::Prismatic { k } else { 1.0 };
+                        jo["limits"] = serde_json::json!([lo * s, hi * s]);
+                        jo["limit_unit"] = serde_json::json!(if s == 1.0 { "deg" } else { "m" });
+                    }
+                    node_obj["extras"] = serde_json::json!({"forma_joint": jo});
+                }
+                let node_idx = gltf_nodes.len();
+                name_to_node.insert(inst.name, (node_idx, inst.trs));
+                if let Some(parent) = r.parent {
+                    gltf_nodes.push(node_obj);
+                    pending_children.push((node_idx, parent, inst.trs));
+                } else {
+                    push_child_node(
+                        node_obj,
+                        inst.group,
+                        &mut gltf_nodes,
+                        &mut root_node_indices,
+                        &mut group_node_map,
+                        &mut group_children,
+                    );
+                }
+                let mesh_node = gltf_nodes.len() - 1;
+                let bones = crate::attributes::bones(prototypes[inst.proto_idx]);
+                if !bones.is_empty() {
+                    // Skin: an armature node with the part's transform holds the joint hierarchy
+                    // (bone heads, parent-relative); the skinned mesh node's own transform is
+                    // ignored by glTF, so the joints carry the placement.
+                    let conv = |p: Vec3| -> [f64; 3] {
+                        let p = p * k;
+                        if opts.yup { [p.x + 0.0, p.z + 0.0, -p.y + 0.0] } else { [p.x + 0.0, p.y + 0.0, p.z + 0.0] }
+                    };
+                    let mut arm = emit_trs_node(&format!("{}_armature", inst.name), 0, gtrs);
+                    if let Some(o) = arm.as_object_mut() {
+                        o.remove("mesh");
+                    }
+                    push_child_node(arm, inst.group, &mut gltf_nodes, &mut root_node_indices, &mut group_node_map, &mut group_children);
+                    let arm_idx = gltf_nodes.len() - 1;
+                    let first = gltf_nodes.len();
+                    for (bi, b) in bones.iter().enumerate() {
+                        let h = conv(b.head);
+                        let t = match b.parent {
+                            Some(pi) => {
+                                let ph = conv(bones[pi].head);
+                                [h[0] - ph[0], h[1] - ph[1], h[2] - ph[2]]
+                            }
+                            None => {
+                                group_children.entry(arm_idx).or_default().push(first + bi);
+                                h
+                            }
+                        };
+                        let children: Vec<usize> = bones.iter().enumerate().filter(|(_, c)| c.parent == Some(bi)).map(|(ci, _)| first + ci).collect();
+                        let mut n = serde_json::json!({"name": b.name, "translation": t});
+                        if !children.is_empty() {
+                            n["children"] = serde_json::json!(children);
+                        }
+                        gltf_nodes.push(n);
+                    }
+                    while (bin.len() & 3) != 0 { bin.push(0); }
+                    let off = bin.len();
+                    for b in bones {
+                        let h = conv(b.head);
+                        let m: [f32; 16] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -h[0] as f32, -h[1] as f32, -h[2] as f32, 1.0];
+                        for x in m {
+                            bin.extend_from_slice(&x.to_le_bytes());
+                        }
+                    }
+                    let bv = bviews.len();
+                    bviews.push(serde_json::json!({"buffer":0,"byteOffset":off,"byteLength":bones.len()*64}));
+                    let acc = accessors.len();
+                    accessors.push(serde_json::json!({"bufferView":bv,"componentType":5126,"count":bones.len(),"type":"MAT4"}));
+                    let joints: Vec<usize> = (first..first + bones.len()).collect();
+                    gltf_nodes[mesh_node]["skin"] = serde_json::json!(gltf_skins.len());
+                    gltf_skins.push(serde_json::json!({"inverseBindMatrices": acc, "joints": joints, "skeleton": arm_idx, "name": format!("{}_skin", inst.name)}));
+                }
             }
             ScenePackStrategy::GpuInstance | ScenePackStrategy::GpuInstanceSpatialCells => {
                 if emitted_gpu_proto[inst.proto_idx] {
@@ -964,6 +1394,36 @@ pub fn write_scene_glb_bytes_with_options(
         }
     }
 
+    // Nest rig children under their parent node with parent-local transforms.
+    for (node_idx, parent, world) in pending_children {
+        let local = name_to_node.get(parent).and_then(|&(pidx, pworld)| {
+            let l = pworld.inverse()?.compose(&world)?;
+            Some((pidx, l))
+        });
+        match local {
+            Some((pidx, l)) => {
+                let g = l.to_gltf_space(opts.yup, k);
+                let node = &mut gltf_nodes[node_idx];
+                if let Some(obj) = node.as_object_mut() {
+                    obj.remove("translation");
+                    obj.remove("rotation");
+                    obj.remove("scale");
+                }
+                if g.has_translation() {
+                    node["translation"] = serde_json::json!(g.translation.map(|c| c as f32));
+                }
+                if g.has_rotation() {
+                    node["rotation"] = serde_json::json!(g.rotation.map(|c| c as f32));
+                }
+                if g.has_scale() {
+                    node["scale"] = serde_json::json!(g.scale.map(|c| c as f32));
+                }
+                group_children.entry(pidx).or_default().push(node_idx);
+            }
+            None => root_node_indices.push(node_idx),
+        }
+    }
+
     for (pidx, children) in group_children {
         if !children.is_empty() {
             gltf_nodes[pidx]["children"] = serde_json::json!(children);
@@ -987,6 +1447,9 @@ pub fn write_scene_glb_bytes_with_options(
     });
     if !gltf_materials.is_empty() {
         root["materials"] = serde_json::json!(gltf_materials);
+    }
+    if !gltf_skins.is_empty() {
+        root["skins"] = serde_json::json!(gltf_skins);
     }
     if used_gpu_instancing {
         used_extensions.insert("EXT_mesh_gpu_instancing");
@@ -1031,20 +1494,154 @@ pub fn write_glb_with_unit(mesh: &PolyMesh, path: &Path, yup: bool, unit: Unit) 
     w.flush().map_err(|e| e.to_string())
 }
 
+/// `.obj` bytes without a material library (see [`write_obj_with_mtl_bytes`]).
 pub fn write_obj_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(mesh.verts.len() * 32 + mesh.faces.len() * 20);
     writeln!(out, "# Exported by forma-core 0.4").map_err(|e| e.to_string())?;
-    for v in &mesh.verts {
-        writeln!(out, "v {:.6} {:.6} {:.6}", v.x, v.y, v.z).map_err(|e| e.to_string())?;
-    }
-    for face in &mesh.faces {
-        write!(out, "f").map_err(|e| e.to_string())?;
-        for &vi in &face.verts {
-            write!(out, " {}", vi + 1).map_err(|e| e.to_string())?;
-        }
-        writeln!(out).map_err(|e| e.to_string())?;
-    }
+    write_obj_part(&mut out, mesh, &mut [0, 0, 0], &[]).map_err(|e| e.to_string())?;
     Ok(out)
+}
+
+/// `.obj` bytes that use the material library `mtl_file` (`mtllib`, `usemtl` per run of faces),
+/// and that library's `.mtl` bytes; `None` (and no `mtllib`) when the part has no materials.
+pub fn write_obj_with_mtl_bytes(mesh: &PolyMesh, mtl_file: &str) -> Result<(Vec<u8>, Option<Vec<u8>>), String> {
+    write_scene_obj_with_mtl_bytes(&[("", mesh)], mtl_file)
+}
+
+/// Multi-object `.obj` (`o <name>` per part, when names are given) with a shared material library,
+/// as [`write_obj_with_mtl_bytes`].
+pub fn write_scene_obj_with_mtl_bytes(parts: &[(&str, &PolyMesh)], mtl_file: &str) -> Result<(Vec<u8>, Option<Vec<u8>>), String> {
+    let meshes: Vec<&PolyMesh> = parts.iter().map(|(_, m)| *m).collect();
+    let (lib, slots) = crate::obj_mtl::library(&meshes);
+    let mut out = Vec::new();
+    let scene = parts.len() > 1 || parts.iter().any(|(n, _)| !n.is_empty());
+    let e = |x: std::io::Error| x.to_string();
+    writeln!(out, "# Exported by forma-core 0.4{}", if scene { " (multi-object scene)" } else { "" }).map_err(e)?;
+    if !lib.is_empty() {
+        writeln!(out, "mtllib {}", mtl_file.replace(char::is_whitespace, "_")).map_err(e)?;
+    }
+    let mut offsets = [0usize; 3];
+    for (k, &(name, mesh)) in parts.iter().enumerate() {
+        if mesh.verts.is_empty() || mesh.faces.is_empty() {
+            continue;
+        }
+        if scene {
+            let clean: String = name.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect();
+            writeln!(out, "o {}", if clean.is_empty() { "part" } else { &clean }).map_err(e)?;
+        }
+        write_obj_part(&mut out, mesh, &mut offsets, &slots[k]).map_err(e)?;
+    }
+    Ok((out, (!lib.is_empty()).then(|| crate::obj_mtl::write_mtl(&lib))))
+}
+
+/// Any face carries UVs: only after an explicit UV op (`unwrap`, `uv_project`, ...); plain parts
+/// have none, so their `.obj` has no `vt`. Faces a partial map leaves out are written at (0, 0),
+/// as the `.glb` exporter writes them.
+fn obj_has_uv(mesh: &PolyMesh) -> bool {
+    mesh.faces.iter().any(|f| !f.uvs.is_empty() && f.uvs.len() == f.verts.len())
+}
+
+/// Shading normals for `.obj`: `Some(corner normals, smooth face flags)` when any corner shades
+/// differently from its face (smooth shading, sharp marks or custom normals); `None` when the part
+/// shades flat everywhere, so a flat part keeps its plain `v` / `f` file.
+fn obj_shading(mesh: &PolyMesh) -> Option<(Vec<Vec<Vec3>>, Vec<bool>)> {
+    let normals = mesh.compute_corner_normals();
+    let custom = crate::marks::custom_normals_world(mesh).is_some();
+    let smooth: Vec<bool> = normals
+        .iter()
+        .enumerate()
+        .map(|(fi, cs)| {
+            let n = mesh.face_normal(fi);
+            let n = if n.len_sq() > 1e-18 { n.normalized() } else { return true };
+            cs.iter().any(|c| (*c - n).len_sq() > 1e-12)
+        })
+        .collect();
+    if custom || smooth.iter().any(|&s| s) {
+        Some((normals, smooth))
+    } else {
+        None
+    }
+}
+
+/// OBJ body of one part: `v`, `vt` (when any face has UVs; the others at (0, 0)), `vn` (shared, one per distinct
+/// corner normal, when the part is not flat everywhere) with `s 1` / `s off` before smooth and
+/// flat faces, and `f v`, `v/vt`, `v//vn` or `v/vt/vn`. `offsets` = (v, vt, vn) written before.
+/// `mtl` names each material slot for `usemtl` (empty = no materials written).
+fn write_obj_part(out: &mut Vec<u8>, mesh: &PolyMesh, offsets: &mut [usize; 3], mtl: &[String]) -> std::io::Result<()> {
+    use std::collections::HashMap;
+    let has_uv = obj_has_uv(mesh);
+    let shading = obj_shading(mesh);
+    for v in &mesh.verts {
+        writeln!(out, "v {} {} {}", fixed(v.x, 6), fixed(v.y, 6), fixed(v.z, 6))?;
+    }
+    if has_uv {
+        for f in &mesh.faces {
+            let zeros = vec![[0.0f32; 2]; f.verts.len()];
+            let uvs: &[[f32; 2]] = if f.uvs.len() == f.verts.len() { &f.uvs } else { &zeros };
+            for uv in uvs {
+                writeln!(out, "vt {} {}", fixed(f64::from(uv[0]), 6), fixed(f64::from(uv[1]), 6))?;
+            }
+        }
+    }
+    // Distinct normals by their written text, so the file stays small and exact.
+    let mut vn_index: Vec<Vec<usize>> = Vec::new();
+    let mut vn_count = 0usize;
+    if let Some((normals, _)) = &shading {
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        for cs in normals {
+            let mut row = Vec::with_capacity(cs.len());
+            for n in cs {
+                let text = format!("{} {} {}", fixed(n.x, 6), fixed(n.y, 6), fixed(n.z, 6));
+                let id = match seen.get(&text) {
+                    Some(&i) => i,
+                    None => {
+                        writeln!(out, "vn {text}")?;
+                        seen.insert(text, vn_count);
+                        vn_count += 1;
+                        vn_count - 1
+                    }
+                };
+                row.push(id);
+            }
+            vn_index.push(row);
+        }
+    }
+    let mut corner = 0usize;
+    let mut cur_smooth: Option<bool> = None;
+    let mut cur_mtl: Option<usize> = None;
+    for (fi, face) in mesh.faces.iter().enumerate() {
+        if !mtl.is_empty() {
+            let k = (face.mat_id as usize).min(mtl.len() - 1);
+            if cur_mtl != Some(k) {
+                writeln!(out, "usemtl {}", mtl[k])?;
+                cur_mtl = Some(k);
+            }
+        }
+        if let Some((_, smooth)) = &shading {
+            if cur_smooth != Some(smooth[fi]) {
+                writeln!(out, "{}", if smooth[fi] { "s 1" } else { "s off" })?;
+                cur_smooth = Some(smooth[fi]);
+            }
+        }
+        write!(out, "f")?;
+        for (ci, &vi) in face.verts.iter().enumerate() {
+            corner += 1;
+            let v = offsets[0] + vi + 1;
+            match (has_uv, shading.is_some()) {
+                (true, true) => write!(out, " {v}/{}/{}", offsets[1] + corner, offsets[2] + vn_index[fi][ci] + 1)?,
+                (true, false) => write!(out, " {v}/{}", offsets[1] + corner)?,
+                (false, true) => write!(out, " {v}//{}", offsets[2] + vn_index[fi][ci] + 1)?,
+                (false, false) => write!(out, " {v}")?,
+            }
+        }
+        writeln!(out)?;
+    }
+    offsets[0] += mesh.verts.len();
+    if has_uv {
+        offsets[1] += corner;
+    }
+    offsets[2] += vn_count;
+    Ok(())
 }
 
 /// Export a multi-object named scene to Wavefront `.obj` bytes with `o <name>` object groups.
@@ -1059,7 +1656,8 @@ pub fn write_scene_obj_bytes(parts: &[(&str, &PolyMesh)]) -> Result<Vec<u8>, Str
     }
     let mut out = Vec::with_capacity(total_v * 32 + total_f * 20 + parts.len() * 24);
     writeln!(out, "# Exported by forma-core 0.4 (multi-object scene)").map_err(|e| e.to_string())?;
-    let mut v_offset = 0usize;
+    // v / vt / vn counts written so far.
+    let mut offsets = [0usize; 3];
     for &(name, mesh) in parts {
         if mesh.verts.is_empty() || mesh.faces.is_empty() {
             continue;
@@ -1070,23 +1668,19 @@ pub fn write_scene_obj_bytes(parts: &[(&str, &PolyMesh)]) -> Result<Vec<u8>, Str
             .collect();
         writeln!(out, "o {}", if clean_name.is_empty() { "part" } else { &clean_name })
             .map_err(|e| e.to_string())?;
-        for v in &mesh.verts {
-            writeln!(out, "v {:.6} {:.6} {:.6}", v.x, v.y, v.z).map_err(|e| e.to_string())?;
-        }
-        for face in &mesh.faces {
-            write!(out, "f").map_err(|e| e.to_string())?;
-            for &vi in &face.verts {
-                write!(out, " {}", v_offset + vi + 1).map_err(|e| e.to_string())?;
-            }
-            writeln!(out).map_err(|e| e.to_string())?;
-        }
-        v_offset += mesh.verts.len();
+        write_obj_part(&mut out, mesh, &mut offsets, &[]).map_err(|e| e.to_string())?;
     }
     Ok(out)
 }
 
+/// Write a `.obj`, and next to it a `.mtl` of the same name when the part has materials.
 pub fn write_obj(mesh: &PolyMesh, path: &Path) -> Result<(), String> {
-    let bytes = write_obj_bytes(mesh)?;
+    let mtl_path = path.with_extension("mtl");
+    let mtl_file = mtl_path.file_name().and_then(|s| s.to_str()).unwrap_or("materials.mtl").to_string();
+    let (bytes, mtl) = write_obj_with_mtl_bytes(mesh, &mtl_file)?;
+    if let Some(m) = mtl {
+        std::fs::write(&mtl_path, m).map_err(|e| format!("create {}: {e}", mtl_path.display()))?;
+    }
     let f = File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?;
     let mut w = BufWriter::new(f);
     w.write_all(&bytes).map_err(|e| e.to_string())?;
@@ -1096,9 +1690,11 @@ pub fn write_obj(mesh: &PolyMesh, path: &Path) -> Result<(), String> {
 pub fn write_stl_binary_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
     type StlTri = ([f32; 3], [f32; 3], [f32; 3], [f32; 3]);
     let mut tris: Vec<StlTri> = Vec::new();
-    for fi in 0..mesh.faces.len() {
+    let face_tris = mesh.export_triangles()?;
+    for (fi, (f, ft)) in mesh.faces.iter().zip(&face_tris).enumerate() {
         let n = mesh.face_normal(fi).to_f32_array();
-        for [a, b, c] in mesh.triangulate_face(fi) {
+        let fv = &f.verts;
+        for [a, b, c] in ft.iter().map(|t| t.map(|k| fv[k])) {
             tris.push((
                 n,
                 mesh.verts[a].to_f32_array(),
@@ -1116,7 +1712,7 @@ pub fn write_stl_binary_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
     for (n, a, b, c) in tris {
         for v in [n, a, b, c] {
             for x in v {
-                out.extend_from_slice(&x.to_le_bytes());
+                out.extend_from_slice(&(x + 0.0).to_le_bytes());
             }
         }
         out.extend_from_slice(&0u16.to_le_bytes());
@@ -1173,6 +1769,10 @@ fn package_3mf_zip(model: &str) -> Vec<u8> {
         ("3D/3dmodel.model", model.as_bytes()),
     ];
 
+    // Fixed DOS timestamp 1980-01-01 00:00 (date 0 = "1980-00-00" is not a valid calendar date;
+    // a fixed value keeps the archive byte-reproducible).
+    const DOS_TIME: u16 = 0;
+    const DOS_DATE: u16 = (1 << 5) | 1;
     let mut zip = Vec::with_capacity(model.len() + 1024);
     let mut central = Vec::with_capacity(256);
     for (name, data) in &files {
@@ -1184,8 +1784,8 @@ fn package_3mf_zip(model: &str) -> Vec<u8> {
         zip.extend_from_slice(&20u16.to_le_bytes());
         zip.extend_from_slice(&0u16.to_le_bytes());
         zip.extend_from_slice(&0u16.to_le_bytes());
-        zip.extend_from_slice(&0u16.to_le_bytes());
-        zip.extend_from_slice(&0u16.to_le_bytes());
+        zip.extend_from_slice(&DOS_TIME.to_le_bytes());
+        zip.extend_from_slice(&DOS_DATE.to_le_bytes());
         zip.extend_from_slice(&crc.to_le_bytes());
         zip.extend_from_slice(&len.to_le_bytes());
         zip.extend_from_slice(&len.to_le_bytes());
@@ -1199,8 +1799,8 @@ fn package_3mf_zip(model: &str) -> Vec<u8> {
         central.extend_from_slice(&20u16.to_le_bytes());
         central.extend_from_slice(&0u16.to_le_bytes());
         central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
-        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&DOS_TIME.to_le_bytes());
+        central.extend_from_slice(&DOS_DATE.to_le_bytes());
         central.extend_from_slice(&crc.to_le_bytes());
         central.extend_from_slice(&len.to_le_bytes());
         central.extend_from_slice(&len.to_le_bytes());
@@ -1227,30 +1827,83 @@ fn package_3mf_zip(model: &str) -> Vec<u8> {
     zip
 }
 
+/// The material slot a face is drawn with: its `mat_id`, clamped to the last material.
+fn face_material(mesh: &PolyMesh, fi: usize) -> usize {
+    (mesh.faces[fi].mat_id as usize).min(mesh.materials.len().saturating_sub(1))
+}
+
+/// `#RRGGBBAA` of a material's display sRGB colour and alpha.
+fn hex_rgba(c: [f32; 4]) -> String {
+    let b = |x: f32| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02X}{:02X}{:02X}{:02X}", b(c[0]), b(c[1]), b(c[2]), b(c[3]))
+}
+
+/// One 3MF `<object>` (with its `<basematerials>` group first when the part has materials:
+/// every material by name and display colour, the object's `pid`/`pindex` its first face's
+/// material the one most faces use, `pid` + `p1` on the triangles of other materials).
+/// Returns the object id.
+fn push_3mf_object(model: &mut String, name: Option<&str>, mesh: &PolyMesh, next_id: &mut usize) -> Result<usize, String> {
+    let face_tris = mesh.export_triangles()?;
+    let mats = !mesh.materials.is_empty();
+    let mut pid = String::new();
+    let mut default_mat = 0;
+    let mut bid = 0;
+    if mats {
+        bid = *next_id;
+        *next_id += 1;
+        model.push_str(&format!(r#"<basematerials id="{bid}">"#));
+        for m in &mesh.materials {
+            model.push_str(&format!(r#"<base name="{}" displaycolor="{}"/>"#, xml_escape_attr(&m.name), hex_rgba(m.color)));
+        }
+        model.push_str("</basematerials>");
+        let mut uses = vec![0usize; mesh.materials.len()];
+        for fi in 0..mesh.faces.len() {
+            uses[face_material(mesh, fi)] += 1;
+        }
+        // The most used material (the first on a tie) is the object's; the rest are per triangle.
+        default_mat = (0..uses.len()).max_by_key(|&m| (uses[m], std::cmp::Reverse(m))).unwrap_or(0);
+        pid = format!(r#" pid="{bid}" pindex="{default_mat}""#);
+    }
+    let oid = *next_id;
+    *next_id += 1;
+    let name_attr = name.map(|n| format!(r#" name="{}""#, xml_escape_attr(n))).unwrap_or_default();
+    model.push_str(&format!(r#"<object id="{oid}"{name_attr}{pid} type="model"><mesh><vertices>"#));
+    for v in &mesh.verts {
+        model.push_str(&format!(r#"<vertex x="{}" y="{}" z="{}"/>"#, coord(v.x), coord(v.y), coord(v.z)));
+    }
+    model.push_str("</vertices><triangles>");
+    for (fi, (f, ft)) in mesh.faces.iter().zip(&face_tris).enumerate() {
+        let fv = &f.verts;
+        // The group is named on the triangle too: readers (lib3mf among them) apply `p1` only
+        // with a triangle-level `pid`.
+        let p1 = if mats && face_material(mesh, fi) != default_mat { format!(r#" pid="{bid}" p1="{}""#, face_material(mesh, fi)) } else { String::new() };
+        for [a, b, c] in ft.iter().map(|t| t.map(|k| fv[k])) {
+            model.push_str(&format!(r#"<triangle v1="{a}" v2="{b}" v3="{c}"{p1}/>"#));
+        }
+    }
+    model.push_str("</triangles></mesh></object>");
+    Ok(oid)
+}
+
 /// Export a PolyMesh to 3MF bytes (3D Manufacturing Format: pure-Rust OPC ZIP + XML, zero crates).
 /// Vertices are written in model units and `model/@unit` declares `unit`, so slicers and CAD
-/// tools interpret the coordinates at the right physical size.
+/// tools interpret the coordinates at the right physical size. The part's materials are a
+/// `<basematerials>` group (name and display colour) and every triangle carries its face's.
 pub fn write_3mf_bytes_with_unit(mesh: &PolyMesh, unit: Unit) -> Result<Vec<u8>, String> {
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err("cannot export empty mesh to 3MF".into());
     }
+    if mesh.surface {
+        return Err(crate::surface::needs_solid_msg(".3mf export"));
+    }
     let mut model = String::with_capacity(mesh.verts.len() * 48 + mesh.faces.len() * 40 + 512);
     model.push_str(&format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?><model unit="{}" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices>"#,
+        r#"<?xml version="1.0" encoding="UTF-8"?><model unit="{}" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources>"#,
         unit.threemf_name()
     ));
-    for v in &mesh.verts {
-        model.push_str(&format!(r#"<vertex x="{:.6}" y="{:.6}" z="{:.6}"/>"#, v.x, v.y, v.z));
-    }
-    model.push_str("</vertices><triangles>");
-    for fi in 0..mesh.faces.len() {
-        for [a, b, c] in mesh.triangulate_face(fi) {
-            model.push_str(&format!(r#"<triangle v1="{a}" v2="{b}" v3="{c}"/>"#));
-        }
-    }
-    model.push_str(
-        r#"</triangles></mesh></object></resources><build><item objectid="1"/></build></model>"#,
-    );
+    let mut next_id = 1;
+    let oid = push_3mf_object(&mut model, None, mesh, &mut next_id)?;
+    model.push_str(&format!(r#"</resources><build><item objectid="{oid}"/></build></model>"#));
     Ok(package_3mf_zip(&model))
 }
 
@@ -1264,6 +1917,9 @@ pub fn write_scene_3mf_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit) 
     if non_empty.is_empty() {
         return Err("cannot export empty scene to 3MF".into());
     }
+    if let Some((name, _)) = non_empty.iter().find(|(_, m)| m.surface) {
+        return Err(crate::surface::needs_solid_msg(&format!(".3mf export of '{name}'")));
+    }
     let est_v: usize = non_empty.iter().map(|(_, m)| m.verts.len()).sum();
     let est_f: usize = non_empty.iter().map(|(_, m)| m.faces.len()).sum();
     let mut model = String::with_capacity(est_v * 48 + est_f * 40 + 512 + non_empty.len() * 128);
@@ -1272,23 +1928,9 @@ pub fn write_scene_3mf_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit) 
         unit.threemf_name()
     ));
     let mut ids: Vec<usize> = Vec::with_capacity(non_empty.len());
-    for (idx, &(name, mesh)) in non_empty.iter().enumerate() {
-        let oid = idx + 1;
-        ids.push(oid);
-        model.push_str(&format!(
-            r#"<object id="{oid}" name="{}" type="model"><mesh><vertices>"#,
-            xml_escape_attr(name)
-        ));
-        for v in &mesh.verts {
-            model.push_str(&format!(r#"<vertex x="{:.6}" y="{:.6}" z="{:.6}"/>"#, v.x, v.y, v.z));
-        }
-        model.push_str("</vertices><triangles>");
-        for fi in 0..mesh.faces.len() {
-            for [a, b, c] in mesh.triangulate_face(fi) {
-                model.push_str(&format!(r#"<triangle v1="{a}" v2="{b}" v3="{c}"/>"#));
-            }
-        }
-        model.push_str("</triangles></mesh></object>");
+    let mut next_id = 1;
+    for &(name, mesh) in &non_empty {
+        ids.push(push_3mf_object(&mut model, Some(name), mesh, &mut next_id).map_err(|e| format!("'{name}': {e}"))?);
     }
     model.push_str("</resources><build>");
     for oid in ids {
@@ -1359,11 +2001,30 @@ fn step_escape_str(s: &str) -> String {
         .collect()
 }
 
+/// AP214 presentation of one colour: `COLOUR_RGB` through `PRESENTATION_STYLE_ASSIGNMENT`
+/// (surface style, both sides). Returns the style assignment's id.
+fn push_step_colour(s: &mut String, next_id: &mut usize, name: &str, c: [f32; 4]) -> usize {
+    let id0 = *next_id;
+    *next_id += 7;
+    let f = |x: f32| fixed(x.clamp(0.0, 1.0) as f64, 6);
+    s.push_str(&format!("#{id0}=COLOUR_RGB('{}',{},{},{});\n", step_escape_str(name), f(c[0]), f(c[1]), f(c[2])));
+    s.push_str(&format!("#{}=FILL_AREA_STYLE_COLOUR('',#{id0});\n", id0 + 1));
+    s.push_str(&format!("#{}=FILL_AREA_STYLE('',(#{}));\n", id0 + 2, id0 + 1));
+    s.push_str(&format!("#{}=SURFACE_STYLE_FILL_AREA(#{});\n", id0 + 3, id0 + 2));
+    s.push_str(&format!("#{}=SURFACE_SIDE_STYLE('',(#{}));\n", id0 + 4, id0 + 3));
+    s.push_str(&format!("#{}=SURFACE_STYLE_USAGE(.BOTH.,#{});\n", id0 + 5, id0 + 4));
+    s.push_str(&format!("#{}=PRESENTATION_STYLE_ASSIGNMENT((#{}));\n", id0 + 6, id0 + 5));
+    id0 + 6
+}
+
+/// One solid; with materials, its colour as `STYLED_ITEM`s pushed to `styled` (one on the solid
+/// when every face has the same material, else one per face).
 fn append_step_solid(
     mesh: &PolyMesh,
     solid_name: &str,
     s: &mut String,
     next_id: &mut usize,
+    styled: &mut Vec<usize>,
 ) -> Option<usize> {
     let mut alloc = || {
         let id = *next_id;
@@ -1379,18 +2040,23 @@ fn append_step_solid(
     for v in &mesh.verts {
         let cpid = alloc();
         let vpid = alloc();
-        s.push_str(&format!("#{cpid}=CARTESIAN_POINT('',({:.8},{:.8},{:.8}));\n", v.x, v.y, v.z));
+        s.push_str(&format!("#{cpid}=CARTESIAN_POINT('',({},{},{}));\n", fixed(v.x, 8), fixed(v.y, 8), fixed(v.z, 8)));
         s.push_str(&format!("#{vpid}=VERTEX_POINT('',#{cpid});\n"));
         cp_ids.push(cpid);
         vp_ids.push(vpid);
     }
 
     let mut planar_faces: Vec<Vec<usize>> = Vec::with_capacity(mesh.faces.len());
+    // The source face of each entry of `planar_faces`.
+    let mut pf_src: Vec<usize> = Vec::with_capacity(mesh.faces.len());
+    // Warped faces are written as triangles (placeholders here, filled below).
+    let mut split: Vec<usize> = Vec::new();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = f.verts.len();
         if n < 3 {
             continue;
         }
+        pf_src.push(fi);
         if n == 3 {
             planar_faces.push(f.verts.to_vec());
             continue;
@@ -1404,8 +2070,31 @@ fn append_step_solid(
         if fnrm.len_sq() >= 0.5 && max_dev <= 1e-6 {
             planar_faces.push(f.verts.to_vec());
         } else {
-            for [a, b, c] in mesh.triangulate_face(fi) {
-                planar_faces.push(vec![a, b, c]);
+            split.push(fi);
+            planar_faces.push(Vec::new());
+        }
+    }
+    if !split.is_empty() {
+        // The warped faces' triangles, made to agree with each other and the planar faces (no
+        // diagonal shared); on a clash that cannot be resolved the per-face split is kept.
+        let mut tris: Vec<Option<smallvec::SmallVec<[[usize; 3]; 2]>>> = vec![None; mesh.faces.len()];
+        for &fi in &split {
+            tris[fi] = Some(mesh.triangulate_face_corners_out(fi).into_iter().collect());
+        }
+        let _ = crate::triangulate::resolve_clashes(mesh, &mut tris, true);
+        let mut next = split.iter();
+        let old = std::mem::take(&mut planar_faces);
+        let old_src = std::mem::take(&mut pf_src);
+        for (fv, src) in old.into_iter().zip(old_src) {
+            if !fv.is_empty() {
+                planar_faces.push(fv);
+                pf_src.push(src);
+            } else if let Some(&fi) = next.next() {
+                let f = &mesh.faces[fi].verts;
+                for t in tris[fi].iter().flatten() {
+                    planar_faces.push(t.iter().map(|&k| f[k]).collect());
+                    pf_src.push(fi);
+                }
             }
         }
     }
@@ -1431,7 +2120,7 @@ fn append_step_solid(
                 let vec_id = alloc();
                 let line_id = alloc();
                 let ec_id = alloc();
-                s.push_str(&format!("#{dir_id}=DIRECTION('',({:.8},{:.8},{:.8}));\n", d.x, d.y, d.z));
+                s.push_str(&format!("#{dir_id}=DIRECTION('',({},{},{}));\n", fixed(d.x, 8), fixed(d.y, 8), fixed(d.z, 8)));
                 s.push_str(&format!("#{vec_id}=VECTOR('',#{dir_id},1.0);\n"));
                 s.push_str(&format!("#{line_id}=LINE('',#{},#{vec_id});\n", cp_ids[key.0]));
                 s.push_str(&format!(
@@ -1444,7 +2133,9 @@ fn append_step_solid(
     }
 
     let mut face_ids = Vec::with_capacity(planar_faces.len());
-    for fv in &planar_faces {
+    // Material of each written face.
+    let mut face_mats = Vec::with_capacity(planar_faces.len());
+    for (fv, &src) in planar_faces.iter().zip(&pf_src) {
         let n = fv.len();
         if n < 3 {
             continue;
@@ -1497,12 +2188,13 @@ fn append_step_solid(
         let ax_id = alloc();
         let pl_id = alloc();
         let af_id = alloc();
-        s.push_str(&format!("#{n_dir}=DIRECTION('',({:.8},{:.8},{:.8}));\n", fnrm.x, fnrm.y, fnrm.z));
-        s.push_str(&format!("#{r_dir}=DIRECTION('',({:.8},{:.8},{:.8}));\n", ref_dir.x, ref_dir.y, ref_dir.z));
+        s.push_str(&format!("#{n_dir}=DIRECTION('',({},{},{}));\n", fixed(fnrm.x, 8), fixed(fnrm.y, 8), fixed(fnrm.z, 8)));
+        s.push_str(&format!("#{r_dir}=DIRECTION('',({},{},{}));\n", fixed(ref_dir.x, 8), fixed(ref_dir.y, 8), fixed(ref_dir.z, 8)));
         s.push_str(&format!("#{ax_id}=AXIS2_PLACEMENT_3D('',#{},#{n_dir},#{r_dir});\n", cp_ids[fv[0]]));
         s.push_str(&format!("#{pl_id}=PLANE('',#{ax_id});\n"));
         s.push_str(&format!("#{af_id}=ADVANCED_FACE('',(#{fb_id}),#{pl_id},.T.);\n"));
         face_ids.push(af_id);
+        face_mats.push(if mesh.materials.is_empty() { 0 } else { face_material(mesh, src) });
     }
 
     if face_ids.is_empty() {
@@ -1516,6 +2208,27 @@ fn append_step_solid(
         "#{msb_id}=MANIFOLD_SOLID_BREP('{}',#{sh_id});\n",
         step_escape_str(solid_name)
     ));
+    if !mesh.materials.is_empty() {
+        let mut psa: Vec<Option<usize>> = vec![None; mesh.materials.len()];
+        let mut style = |m: usize, s: &mut String, next_id: &mut usize| -> usize {
+            *psa[m].get_or_insert_with(|| push_step_colour(s, next_id, &mesh.materials[m].name, mesh.materials[m].color))
+        };
+        if face_mats.iter().all(|&m| m == face_mats[0]) {
+            let p = style(face_mats[0], s, next_id);
+            let si = *next_id;
+            *next_id += 1;
+            s.push_str(&format!("#{si}=STYLED_ITEM('color',(#{p}),#{msb_id});\n"));
+            styled.push(si);
+        } else {
+            for (&af, &m) in face_ids.iter().zip(&face_mats) {
+                let p = style(m, s, next_id);
+                let si = *next_id;
+                *next_id += 1;
+                s.push_str(&format!("#{si}=STYLED_ITEM('color',(#{p}),#{af});\n"));
+                styled.push(si);
+            }
+        }
+    }
     Some(msb_id)
 }
 
@@ -1528,6 +2241,9 @@ pub fn write_scene_step_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit)
         .collect();
     if non_empty.is_empty() {
         return Err("cannot export empty scene to STEP".into());
+    }
+    if let Some((name, _)) = non_empty.iter().find(|(_, m)| m.surface) {
+        return Err(crate::surface::needs_solid_msg(&format!(".step export of '{name}'")));
     }
     let est_v: usize = non_empty.iter().map(|(_, m)| m.verts.len()).sum();
     let est_f: usize = non_empty.iter().map(|(_, m)| m.faces.len()).sum();
@@ -1561,8 +2277,9 @@ pub fn write_scene_step_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit)
 
     let mut next_id = 20usize;
     let mut msb_ids = Vec::with_capacity(non_empty.len());
+    let mut styled: Vec<usize> = Vec::new();
     for &(name, mesh) in &non_empty {
-        if let Some(id) = append_step_solid(mesh, name, &mut s, &mut next_id) {
+        if let Some(id) = append_step_solid(mesh, name, &mut s, &mut next_id, &mut styled) {
             msb_ids.push(id);
         }
     }
@@ -1577,6 +2294,11 @@ pub fn write_scene_step_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit)
         msb_list.join(",")
     ));
     s.push_str(&format!("#{sdr_id}=SHAPE_DEFINITION_REPRESENTATION(#8,#{rep_id});\n"));
+    if !styled.is_empty() {
+        // The parts' colours (AP214 presentation), read by CAD tools as the solids' / faces' colours.
+        let list: Vec<String> = styled.iter().map(|id| format!("#{id}")).collect();
+        s.push_str(&format!("#{}=MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION('',({}),#13);\n", sdr_id + 1, list.join(",")));
+    }
     s.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
     Ok(s.into_bytes())
 }
@@ -1587,6 +2309,9 @@ pub fn write_scene_step_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit)
 pub fn write_step_bytes_with_unit(mesh: &PolyMesh, unit: Unit) -> Result<Vec<u8>, String> {
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err("cannot export empty mesh to STEP".into());
+    }
+    if mesh.surface {
+        return Err(crate::surface::needs_solid_msg(".step export"));
     }
     write_scene_step_bytes_with_unit(&[("forma_solid", mesh)], unit)
 }

@@ -5,7 +5,7 @@
 
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
-use smallvec::{smallvec, SmallVec};
+use smallvec::smallvec;
 
 /// Evaluate a Bezier curve (De Casteljau) across `segs` segments.
 pub fn eval_bezier_3d(ctrl: &[Vec3], segs: usize) -> Result<Vec<Vec3>, String> {
@@ -99,6 +99,157 @@ pub fn eval_nurbs_3d(ctrl: &[Vec3], weights: Option<&[f64]>, degree: usize, segs
         *last = ctrl[n - 1];
     }
     Ok(out)
+}
+
+/// One parametric direction of a tensor-product B-spline: degree, knot vector, and the parameter
+/// samples with their basis-function values (`n` control points, wrapped ones included).
+struct SplineDir {
+    /// basis values per sample, `n` entries each (wrapped control points folded back onto the originals)
+    samples: Vec<Vec<f64>>,
+}
+
+/// Cox-de Boor: all `knots.len() - p - 1` basis functions of degree `p` at `u`.
+pub(crate) fn bspline_basis(knots: &[f64], p: usize, u: f64) -> Vec<f64> {
+    let count = knots.len() - p - 1;
+    // degree-0 span; the last non-empty span is closed so u = domain end still lands in it
+    let mut span = None;
+    for i in 0..knots.len() - 1 {
+        if knots[i] < knots[i + 1] && u >= knots[i] && u <= knots[i + 1] {
+            span = Some(i);
+            if u < knots[i + 1] {
+                break;
+            }
+        }
+    }
+    let mut basis = vec![0.0f64; knots.len() - 1];
+    if let Some(i) = span {
+        basis[i] = 1.0;
+    }
+    for d in 1..=p {
+        let mut next = vec![0.0f64; knots.len() - 1 - d];
+        for (i, slot) in next.iter_mut().enumerate() {
+            let d1 = knots[i + d] - knots[i];
+            let d2 = knots[i + d + 1] - knots[i + 1];
+            let a = if d1 > 1e-15 { (u - knots[i]) / d1 * basis[i] } else { 0.0 };
+            let b = if d2 > 1e-15 { (knots[i + d + 1] - u) / d2 * basis[i + 1] } else { 0.0 };
+            *slot = a + b;
+        }
+        basis = next;
+    }
+    basis.truncate(count);
+    basis
+}
+
+impl SplineDir {
+    /// `n` control points along this direction. Open: clamped uniform knots, `segs + 1` samples from end to end
+    /// (the surface passes through the boundary control points). Closed: uniform periodic B-spline over the
+    /// `n` points (C^(p-1) all round), `segs` samples (the seam sample is not repeated).
+    fn new(n: usize, degree: usize, segs: usize, closed: bool) -> Self {
+        let p = degree;
+        let mut samples = Vec::new();
+        if closed {
+            let m = n + p; // wrapped control points
+            let knots: Vec<f64> = (0..=m + p).map(|i| i as f64).collect();
+            for s in 0..segs {
+                let u = p as f64 + n as f64 * s as f64 / segs as f64;
+                let b = bspline_basis(&knots, p, u);
+                let mut folded = vec![0.0f64; n];
+                for (j, v) in b.iter().enumerate() {
+                    folded[j % n] += v;
+                }
+                samples.push(folded);
+            }
+        } else {
+            let m = n + p;
+            let internal = (m - 2 * p).max(1) as f64;
+            let knots: Vec<f64> = (0..=m)
+                .map(|i| if i <= p { 0.0 } else if i >= m - p { 1.0 } else { (i - p) as f64 / internal })
+                .collect();
+            for s in 0..=segs {
+                samples.push(bspline_basis(&knots, p, s as f64 / segs as f64));
+            }
+        }
+        Self { samples }
+    }
+}
+
+/// Evaluate a tensor-product NURBS surface on a regular parameter grid.
+///
+/// `ctrl` is the control net, one row per v (rows) with the same number of points per row (u, columns);
+/// `weights` (optional) has the same shape, every weight > 0. `degree` and `segs` are (u, v). The surface is
+/// clamped (it interpolates the four boundary curves of the net) unless `closed_u`, which makes each row a
+/// periodic loop (smooth all the way round, no seam). The result is a point grid for `make_sheet`: `segs.1 + 1`
+/// rows of `segs.0 + 1` points (`segs.0` when closed, the seam column is not repeated).
+pub fn eval_nurbs_surface(
+    ctrl: &[Vec<Vec3>],
+    weights: Option<&[Vec<f64>]>,
+    degree: (usize, usize),
+    segs: (usize, usize),
+    closed_u: bool,
+) -> Result<Vec<Vec<Vec3>>, String> {
+    let rows = ctrl.len();
+    if rows < 2 {
+        return Err("nurbs_surface needs at least 2 rows of control points".into());
+    }
+    let cols = ctrl[0].len();
+    let min_cols = if closed_u { 3 } else { 2 };
+    if cols < min_cols {
+        return Err(format!("nurbs_surface needs at least {min_cols} control points per row (got {cols})"));
+    }
+    if rows > 64 || cols > 64 {
+        return Err(format!("nurbs_surface control net too large ({rows}x{cols} > 64x64)"));
+    }
+    for (r, row) in ctrl.iter().enumerate() {
+        if row.len() != cols {
+            return Err(format!("nurbs_surface row {r} has {} points, expected {cols} like row 0", row.len()));
+        }
+        if row.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || !p.z.is_finite()) {
+            return Err("nurbs_surface control net contains non-finite coordinates".into());
+        }
+    }
+    if let Some(w) = weights {
+        if w.len() != rows || w.iter().any(|row| row.len() != cols) {
+            return Err(format!("nurbs_surface weights must have the control net's shape ({rows}x{cols})"));
+        }
+        if w.iter().flatten().any(|v| !v.is_finite() || *v <= 0.0) {
+            return Err("nurbs_surface weights must be finite and > 0".into());
+        }
+    }
+    let pu = degree.0.clamp(1, (cols - 1).min(5));
+    let pv = degree.1.clamp(1, (rows - 1).min(5));
+    let su = segs.0.clamp(if closed_u { 3 } else { 1 }, 256);
+    let sv = segs.1.clamp(1, 256);
+    let du = SplineDir::new(cols, pu, su, closed_u);
+    let dv = SplineDir::new(rows, pv, sv, false);
+    let w_at = |r: usize, c: usize| weights.map_or(1.0, |w| w[r][c]);
+
+    let mut grid = Vec::with_capacity(dv.samples.len());
+    for bv in &dv.samples {
+        let mut row = Vec::with_capacity(du.samples.len());
+        for bu in &du.samples {
+            let mut num = Vec3::ZERO;
+            let mut den = 0.0f64;
+            for (r, &nv) in bv.iter().enumerate() {
+                if nv == 0.0 {
+                    continue;
+                }
+                for (c, &nu) in bu.iter().enumerate() {
+                    if nu == 0.0 {
+                        continue;
+                    }
+                    let k = nv * nu * w_at(r, c);
+                    num += ctrl[r][c] * k;
+                    den += k;
+                }
+            }
+            if den <= 1e-300 {
+                return Err("nurbs_surface: degenerate basis (zero denominator)".into());
+            }
+            row.push(num / den);
+        }
+        grid.push(row);
+    }
+    Ok(grid)
 }
 
 pub(crate) fn poly_area_2d(pts: &[(f64, f64)]) -> f64 {
@@ -378,14 +529,26 @@ pub fn make_extrude_2d_with_holes(
     }
 
     // Build side walls: outer (CCW -> outward) and inner holes (CW -> inward toward hole cavity!)
+    // Blender's extruded-curve UVs: U = point / points round each loop in Blender's order
+    // (clockwise outside, counter-clockwise in holes: Forma's reversed), V 0 at the low end and
+    // 1 at the high end; the caps take Blender's cap rule over all the loops in turn.
+    let mut cap_index: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut cap_total = 0usize;
     for (li, (bl, tl)) in bot_loops.iter().zip(top_loops.iter()).enumerate() {
         let k = bl.len();
         let tag = if li == 0 { "side" } else { "hole" };
         for i in 0..k {
             let ni = (i + 1) % k;
-            m.add_face(smallvec![bl[i], bl[ni], tl[ni], tl[i]], op_id, Some(tag));
+            let fi = m.add_face(smallvec![bl[i], bl[ni], tl[ni], tl[i]], op_id, Some(tag));
+            let (ai, aj) = crate::gen_uvs::reversed_pair(i, k);
+            let uv = |a: usize, v: usize| crate::gen_uvs::surf(a, k, v, 1);
+            crate::gen_uvs::set(&mut m, fi, vec![uv(ai, 0), uv(aj, 0), uv(aj, 1), uv(ai, 1)]);
+            cap_index.insert(bl[i], cap_total + k - 1 - i);
+            cap_index.insert(tl[i], cap_total + k - 1 - i);
         }
+        cap_total += k;
     }
+    let cap_uvs = |f: &[usize]| -> Vec<[f32; 2]> { f.iter().map(|v| crate::gen_uvs::cap(cap_index[v], cap_total)).collect() };
 
     // Bridge all holes into the outer polygon (sorted descending by max-X vertex of each hole)
     let mut hole_order: Vec<(usize, usize, f64)> = holes
@@ -482,10 +645,12 @@ pub fn make_extrude_2d_with_holes(
     let top_tris = ear_clip_2d(&stitched_pts, &stitched_top);
     let bot_tris = ear_clip_2d(&stitched_pts, &stitched_bot);
     for [a, b, c] in top_tris {
-        m.add_face(smallvec![a, b, c], op_id, Some("top"));
+        let fi = m.add_face(smallvec![a, b, c], op_id, Some("top"));
+        crate::gen_uvs::set(&mut m, fi, cap_uvs(&[a, b, c]));
     }
     for [a, b, c] in bot_tris {
-        m.add_face(smallvec![a, c, b], op_id, Some("bottom"));
+        let fi = m.add_face(smallvec![a, c, b], op_id, Some("bottom"));
+        crate::gen_uvs::set(&mut m, fi, cap_uvs(&[a, c, b]));
     }
 
     m.ensure_outward_winding();
@@ -510,8 +675,10 @@ pub fn make_sweep_advanced(
     if path.len() > 256 {
         return Err("sweep path exceeds 256 points".into());
     }
-    let mut prof = profile_2d.to_vec();
-    if poly_area_2d(&prof) < 0.0 {
+    // Profile y points up (+Z on a path along +X), like Blender's bevel object.
+    let mut prof: Vec<(f64, f64)> = profile_2d.iter().map(|&(x, y)| (x, -y)).collect();
+    let rev = poly_area_2d(&prof) < 0.0;
+    if rev {
         prof.reverse();
     }
     let n = path.len();
@@ -525,21 +692,7 @@ pub fn make_sweep_advanced(
         prof.iter().map(|&(px, py)| ((px * ct - py * st) * sc, (px * st + py * ct) * sc)).collect()
     })?;
 
-    let seg_count = if closed { n } else { n - 1 };
-    let np = prof.len();
-    for i in 0..seg_count {
-        let ni = (i + 1) % n;
-        for j in 0..np {
-            let nj = (j + 1) % np;
-            m.add_face(smallvec![rings[i][j], rings[ni][j], rings[ni][nj], rings[i][nj]], op_id, Some("sweep"));
-        }
-    }
-    if !closed {
-        let start_cap: SmallVec<[usize; 4]> = rings[0].iter().copied().collect();
-        m.add_face(start_cap, op_id, Some("cap_start"));
-        let end_cap: SmallVec<[usize; 4]> = rings[n - 1].iter().rev().copied().collect();
-        m.add_face(end_cap, op_id, Some("cap_end"));
-    }
+    crate::primitives::sweep_walls_and_caps(&mut m, &rings, closed, rev, op_id);
     m.ensure_outward_winding();
     Ok(m)
 }

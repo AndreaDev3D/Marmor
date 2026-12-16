@@ -1,4 +1,4 @@
-use forma_core::boolean::has_overlapping_components;
+use forma_core::boolean::{has_overlapping_components, overlap_check_work, OverlapCheck};
 use forma_core::export::{write_glb_bytes, write_scene_glb_bytes};
 use forma_core::import::read_glb_bytes;
 use forma_core::math::Vec3;
@@ -7,7 +7,6 @@ use forma_core::primitives::{make_box, make_cylinder};
 use forma_core::render::{render_blueprint_svg_string, render_quad_png_bytes, render_view_png_bytes};
 use forma_core::uv::unwrap_lscm;
 use std::sync::Arc;
-use std::time::Instant;
 
 fn parse_glb(bytes: &[u8]) -> (serde_json::Value, &[u8]) {
     let json_len = u32::from_le_bytes(bytes[12..16].try_into().expect("4-byte json len")) as usize;
@@ -230,29 +229,46 @@ fn test_renderer_per_view_tight_framing_on_elongated_prop() {
     assert!(svg.contains("0.400 m"));
 }
 
-#[test]
-fn test_sweep_and_prune_many_disjoint_shells_fast_and_accurate() {
-    // 10 x 10 x 10 = 1,000 disjoint shells verified via sweep-and-prune broadphase.
+/// `n x n x n` unit boxes on a grid with a gap between neighbours.
+fn box_grid(n: usize) -> PolyMesh {
     let mut grid = PolyMesh::new();
     let unit = make_box(0.5, 0.5, 0.5, 1);
-    for ix in 0..10 {
-        for iy in 0..10 {
-            for iz in 0..10 {
+    for ix in 0..n {
+        for iy in 0..n {
+            for iz in 0..n {
                 let mut c = unit.clone();
-                c.translate(Vec3::new(ix as f64 * 1.0, iy as f64 * 1.0, iz as f64 * 1.0));
+                c.translate(Vec3::new(ix as f64, iy as f64, iz as f64));
                 grid.append_mesh(&c);
             }
         }
     }
-    let t0 = Instant::now();
-    let ov = has_overlapping_components(&grid);
-    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    assert!(!ov, "disjoint 1,000-shell grid must not report overlap");
-    let max_ms = if cfg!(debug_assertions) { 2000.0 } else { 250.0 };
+    grid
+}
+
+#[test]
+fn test_sweep_and_prune_many_disjoint_shells_fast_and_accurate() {
+    // 10 x 10 x 10 = 1,000 disjoint shells verified via sweep-and-prune broadphase. The check's
+    // cost is measured in its own work units (candidate pairs and tree visits), not in wall-clock
+    // time, so the test does not depend on how busy the machine is.
+    let (small, small_work) = overlap_check_work(&box_grid(5));
+    let mut grid = box_grid(10);
+    let (big, big_work) = overlap_check_work(&grid);
+    assert_eq!(small, OverlapCheck::Clear, "disjoint 125-shell grid must not report overlap");
+    assert_eq!(big, OverlapCheck::Clear, "disjoint 1,000-shell grid must not report overlap");
+    // Eight times the shells: near-linear work grows about eight times; an all-pairs check
+    // would grow 64 times.
+    let ratio = big_work as f64 / small_work.max(1) as f64;
+    eprintln!("overlap work: 125 shells {small_work}, 1,000 shells {big_work}, ratio {ratio:.2}");
+    assert!(ratio < 12.0, "overlap check work grew {ratio:.1}x for 8x the shells ({small_work} -> {big_work})");
+    // About 50 units per triangle today (each box meets its own and its neighbours' triangles
+    // in the tree); an all-pairs check would be about 6,000.
+    let tris = 12 * 1000;
     assert!(
-        elapsed_ms < max_ms,
-        "1,000-shell overlap check took too long: {elapsed_ms:.2} ms (limit {max_ms:.0} ms)"
+        big_work < 100 * tris,
+        "overlap check did {big_work} work units for {tris} triangles (limit {})",
+        100 * tris
     );
+    assert!(!has_overlapping_components(&grid));
 
     // Inject one overlapping shell into the grid -> must return true
     let mut collider = make_box(0.6, 0.6, 0.6, 2);
@@ -390,10 +406,10 @@ fn test_auto_smooth_default_propagation_and_smooth_render() {
     use forma_core::primitives::make_sphere;
     use forma_core::render::render_view_png_bytes;
 
-    // 1. Primitives default to 35° weighted auto-smooth
+    // 1. Primitives default to 30° auto-smooth (Blender's Shade Auto Smooth) with corner-angle weighting (Blender's Shade Smooth)
     let sphere = make_sphere(1.0, 24, 16, 1);
     assert_eq!(sphere.smooth_angle_deg, Some(DEFAULT_SMOOTH_ANGLE_DEG));
-    assert!(sphere.weighted_normals);
+    assert!(!sphere.weighted_normals);
 
     let mut flat_sphere = sphere.clone();
     flat_sphere.smooth_angle_deg = None;
@@ -415,7 +431,7 @@ fn test_auto_smooth_default_propagation_and_smooth_render() {
     );
     assert!(smooth_glb.len() < flat_glb.len());
 
-    // 2. Sharp 90° box and 60° hex prism remain razor-sharp flat under 35° auto-smooth
+    // 2. Sharp 90° box and 60° hex prism remain razor-sharp flat under 30° auto-smooth
     for sharp_mesh in [make_box(2.0, 2.0, 2.0, 2), make_cylinder(1.0, 2.0, 6, 3)] {
         let cn = sharp_mesh.compute_corner_normals();
         for (fi, face_cn) in cn.iter().enumerate() {
@@ -430,15 +446,15 @@ fn test_auto_smooth_default_propagation_and_smooth_render() {
     let hole = make_cylinder(0.4, 3.0, 24, 4);
     let cut_res = boolean_op(&sphere, &hole, BoolOp::Difference, Some("hole"), 5).unwrap();
     assert_eq!(cut_res.smooth_angle_deg, Some(DEFAULT_SMOOTH_ANGLE_DEG));
-    assert!(cut_res.weighted_normals);
+    assert!(!cut_res.weighted_normals);
 
     let sub = subsurf_catmull_clark_creased(&make_box(1.0, 1.0, 1.0, 6), 1, Some(35.0), 7);
     assert_eq!(sub.smooth_angle_deg, Some(DEFAULT_SMOOTH_ANGLE_DEG));
-    assert!(sub.weighted_normals);
+    assert!(!sub.weighted_normals);
 
     let dec = decimate_mesh(&sphere, 0.6, None, 8).unwrap();
     assert_eq!(dec.smooth_angle_deg, Some(DEFAULT_SMOOTH_ANGLE_DEG));
-    assert!(dec.weighted_normals);
+    assert!(!dec.weighted_normals);
 
     let flat_cut = boolean_op(&flat_sphere, &hole, BoolOp::Difference, Some("hole"), 9).unwrap();
     assert!(flat_cut.smooth_angle_deg.is_none());

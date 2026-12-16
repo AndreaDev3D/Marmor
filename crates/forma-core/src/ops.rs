@@ -12,8 +12,9 @@ use smallvec::{smallvec, SmallVec};
 use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 
-/// Extrude selected faces along their average normal (or explicit offset vector),
-/// replacing the selected patch with clean side walls and an extruded cap.
+/// Extrude selected faces by `dist` (negative = into the part). Without `dir`, every vertex moves
+/// along its normal with even thickness (a flat region simply translates along its normal); with
+/// `dir`, the region translates along that direction. See [`crate::extrude`].
 pub fn extrude_faces(
     mesh: &PolyMesh,
     sel: &FaceSelector,
@@ -21,147 +22,41 @@ pub fn extrude_faces(
     dir: Option<Vec3>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
-    let selected: HashSet<usize> = sel.select(mesh).into_iter().collect();
-    if selected.is_empty() {
-        return Err("extrude: face selector matched 0 faces".into());
-    }
-    let avg_normal = if let Some(d) = dir {
-        d.normalized()
-    } else {
-        let mut s = Vec3::ZERO;
-        for &fi in &selected {
-            s += mesh.face_normal(fi);
-        }
-        s.normalized()
-    };
-    if avg_normal.len_sq() < 1e-12 {
-        return Err("extrude: selected faces have zero average normal".into());
-    }
-    let offset = avg_normal * dist;
-    if !offset.is_finite() {
-        return Err(format!("extrude: distance must be finite (got {dist})"));
-    }
-
-    // Inward extrusion (offset against the selected faces' own normals) cannot be built by
-    // stitching walls: they would fold back through the solid and the moved cap would pass
-    // through it. It is a pocket: subtract the swept prism from the part instead.
-    let mut own_normal = Vec3::ZERO;
-    for &fi in &selected {
-        own_normal += mesh.face_normal(fi) * mesh.face_area(fi);
-    }
-    if offset.dot(own_normal) < 0.0 {
-        return extrude_inward_pocket(mesh, &selected, offset, dist, op_id);
-    }
-
-    let mut out = mesh.clone();
-    // Collect boundary directed edges of the selected region
-    let mut sel_dir_edges: HashSet<(usize, usize)> = HashSet::new();
-    let mut sel_verts: HashSet<usize> = HashSet::new();
-    for &fi in &selected {
-        let fv = &mesh.faces[fi].verts;
-        let n = fv.len();
-        for i in 0..n {
-            sel_verts.insert(fv[i]);
-            sel_dir_edges.insert((fv[i], fv[(i + 1) % n]));
-        }
-    }
-
-    // Duplicate vertices belonging to the selected patch
-    let mut dup_map: HashMap<usize, usize> = HashMap::new();
-    let mut sorted_verts: Vec<usize> = sel_verts.into_iter().collect();
-    sorted_verts.sort_unstable();
-    for v in sorted_verts {
-        let nv = out.add_vert(mesh.verts[v] + offset);
-        dup_map.insert(v, nv);
-    }
-
-    // Move selected faces onto duplicated vertices (preserving tags + adding "cap")
-    for &fi in &selected {
-        for vi in &mut out.faces[fi].verts {
-            *vi = dup_map[vi];
-        }
-        out.faces[fi].add_tag("cap");
-        out.faces[fi].op_id = op_id;
-    }
-
-    // Stitch boundary edges of the selected region with quad walls
-    let mut wall_edges: Vec<(usize, usize)> = sel_dir_edges
-        .iter()
-        .copied()
-        .filter(|&(u, v)| !sel_dir_edges.contains(&(v, u)))
-        .collect();
-    wall_edges.sort_unstable();
-    for (u, v) in wall_edges {
-        let nu = dup_map[&u];
-        let nv = dup_map[&v];
-        out.add_face(smallvec![u, v, nv, nu], op_id, Some("wall"));
-    }
-
-    out.compact_unused_verts();
-    out.ensure_outward_winding();
-    Ok(out)
+    extrude_faces_mode(mesh, sel, dist, crate::extrude::ExtrudeMode::Normals, dir, op_id)
 }
 
-/// Inward `extrude`: removes the prism swept by the selected faces along `offset`.
-fn extrude_inward_pocket(
+/// [`extrude_faces`] with an explicit mode (`Normals`, `Region` or `Individual`).
+pub fn extrude_faces_mode(
     mesh: &PolyMesh,
-    selected: &HashSet<usize>,
-    offset: Vec3,
+    sel: &FaceSelector,
     dist: f64,
+    mode: crate::extrude::ExtrudeMode,
+    dir: Option<Vec3>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
-    let mut sel_sorted: Vec<usize> = selected.iter().copied().collect();
-    sel_sorted.sort_unstable();
-    let mut tool = PolyMesh::new();
-    let mut top: HashMap<usize, usize> = HashMap::new();
-    let mut bot: HashMap<usize, usize> = HashMap::new();
-    let mut dir_edges: HashSet<(usize, usize)> = HashSet::new();
-    for &fi in &sel_sorted {
-        let fv = &mesh.faces[fi].verts;
-        let n = fv.len();
-        for i in 0..n {
-            let v = fv[i];
-            top.entry(v).or_insert_with(|| {
-                let t = tool.add_vert(mesh.verts[v]);
-                let b = tool.add_vert(mesh.verts[v] + offset);
-                bot.insert(v, b);
-                t
-            });
-            dir_edges.insert((v, fv[(i + 1) % n]));
+    let selected = sel.select(mesh);
+    crate::extrude::extrude_selected(mesh, &selected, dist, mode, dir, op_id)
+}
+/// Blender's Inset Faces: `individual=false` insets the selected region as a whole (its border
+/// loops offset along the surface, see [`crate::bevel::inset_region`]), `individual=true` insets
+/// every face on its own ([`inset_faces`]). `outset` grows the rim outside the region instead.
+pub fn inset_faces_opts(
+    mesh: &PolyMesh,
+    sel: &FaceSelector,
+    amount: f64,
+    depth: f64,
+    individual: bool,
+    outset: bool,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    if individual {
+        if outset {
+            return Err("inset: outset=true works on a region (use individual=false)".into());
         }
+        return inset_faces(mesh, sel, amount, depth, op_id);
     }
-    for &fi in &sel_sorted {
-        let fv = &mesh.faces[fi].verts;
-        let up: SmallVec<[usize; 4]> = fv.iter().map(|v| top[v]).collect();
-        let down: SmallVec<[usize; 4]> = fv.iter().rev().map(|v| bot[v]).collect();
-        tool.add_face(up, op_id, None);
-        tool.add_face(down, op_id, None);
-    }
-    let mut walls: Vec<(usize, usize)> = dir_edges.iter().copied().filter(|&(u, v)| !dir_edges.contains(&(v, u))).collect();
-    walls.sort_unstable();
-    for (u, v) in walls {
-        tool.add_face(smallvec![top[&v], top[&u], bot[&u], bot[&v]], op_id, None);
-    }
-    let tool_vol = tool.signed_volume();
-    if !tool_vol.is_finite() || tool_vol.abs() < 1e-300 {
-        return Err(format!("extrude: distance {dist} sweeps no volume (selected faces are parallel to the extrusion direction)"));
-    }
-    if tool_vol < 0.0 {
-        tool.flip_winding();
-    }
-    let mut out = crate::boolean::boolean_op(mesh, &tool, crate::boolean::BoolOp::Difference, Some("extrude"), op_id)
-        .map_err(|e| format!("extrude: inward distance {dist} could not be cut as a pocket ({e})"))?;
-    if out.faces.is_empty() {
-        return Err(format!("extrude: inward distance {dist} pushes the selected faces through the whole part (nothing would remain)"));
-    }
-    let dir = offset.normalized();
-    for fi in 0..out.faces.len() {
-        if out.faces[fi].has_tag("bool:extrude") {
-            let tag = if out.face_normal(fi).dot(dir) < -0.5 { "cap" } else { "wall" };
-            out.faces[fi].add_tag(tag);
-        }
-    }
-    Ok(out)
+    let selected = sel.select(mesh);
+    crate::bevel::inset_region(mesh, &selected, amount, depth, outset, op_id)
 }
 
 /// Inset each selected face by a uniform border `amount` wide (every edge offset inward by
@@ -253,6 +148,8 @@ pub fn inset_faces(
                 Some("rim"),
             );
             out.faces[rim_fi].mat_id = f.mat_id;
+            // Its corners read the inset face (Blender interpolates rim loops in it), raised or sunk.
+            out.faces[rim_fi].lineage = f.lineage;
         }
         // Inner face
         let mut inner_tags = f.tags.clone();
@@ -290,17 +187,27 @@ pub fn bevel_edges_with_warning(
     segments: usize,
     op_id: u32,
 ) -> Result<(PolyMesh, Option<String>), String> {
+    bevel_edges_at_angle(mesh, sel, width, segments, &crate::bevel::BevelOptions::default(), op_id)
+}
+
+/// [`bevel_edges_with_warning`] with the angle limit and seam completion of `limits` on the
+/// general path.
+fn bevel_edges_at_angle(
+    mesh: &PolyMesh,
+    sel: &EdgeSelector,
+    width: f64,
+    segments: usize,
+    limits: &crate::bevel::BevelOptions,
+    op_id: u32,
+) -> Result<(PolyMesh, Option<String>), String> {
     if width <= 1e-7 {
         return Ok((mesh.clone(), None));
     }
     let mut warnings: Vec<String> = Vec::new();
-    let clamped_segs = segments.clamp(1, 8);
-    if segments != clamped_segs {
-        warnings.push(format!(
-            "bevel: segs={segments} clamped to {clamped_segs} (supported range 1..=8)"
-        ));
+    let max = crate::bevel::MAX_BEVEL_SEGMENTS;
+    if segments == 0 || segments > max {
+        return Err(format!("bevel: segs must be 1..={max} (got {segments})"));
     }
-    let segments = clamped_segs;
     let edges = sel.select(mesh);
     if edges.is_empty() {
         return Err("bevel: edge selector matched 0 edges".into());
@@ -343,19 +250,76 @@ pub fn bevel_edges_with_warning(
         }
     }
 
-    // General path: chamfer/bevel arbitrary selected edges via vertex-split & corner bridging
-    if segments > 1 {
-        warnings.push(format!(
-            "bevel: segs={segments} is only supported on prism/rim edges; fell back to 1-segment chamfer"
-        ));
+    // General path: any manifold edge selection, any segment count (crate::bevel).
+    let opts = crate::bevel::BevelOptions {
+        width,
+        segments,
+        angle_deg: limits.angle_deg,
+        complete_seams: limits.complete_seams,
+        loop_slide: limits.loop_slide,
+        ..Default::default()
+    };
+    match crate::bevel::bevel_edge_list(mesh, &edges, &opts, op_id) {
+        Ok(res) => {
+            warnings.extend(res.warnings);
+            Ok((res.mesh, join_warnings(warnings)))
+        }
+        Err(e) if segments == 1 => {
+            // Legacy one-segment chamfer (vertex split + corner bridging) as a last resort; same
+            // segment count, so nothing is downgraded.
+            match bevel_general_polyhedron(mesh, &edges, width, op_id) {
+                Ok((out, clamped_w)) => {
+                    if let Some(w_used) = clamped_w {
+                        warnings.push(format!("bevel: width={width} clamped to {w_used:.4} to fit edge geometry"));
+                    }
+                    Ok((out, join_warnings(warnings)))
+                }
+                Err(_) => Err(e),
+            }
+        }
+        Err(e) => Err(e),
     }
-    let (out, clamped_w) = bevel_general_polyhedron(mesh, &edges, width, op_id)?;
-    if let Some(w_used) = clamped_w {
-        warnings.push(format!(
-            "bevel: width={width} clamped to {w_used:.4} to fit edge geometry"
-        ));
+}
+
+/// Bevel with every option of [`crate::bevel::BevelOptions`] (profile, width mode, angle limit,
+/// clamp, vertex bevel). Default options on the prism/rim selectors keep their exact fast paths.
+pub fn bevel_edges_opts(
+    mesh: &PolyMesh,
+    sel: &EdgeSelector,
+    opts: &crate::bevel::BevelOptions,
+    op_id: u32,
+) -> Result<(PolyMesh, Option<String>), String> {
+    let d = crate::bevel::BevelOptions::default();
+    let plain = (opts.profile - d.profile).abs() < 1e-12
+        && opts.mode == d.mode
+        && opts.clamp
+        && !opts.vertices
+        && !opts.vmesh_cutoff
+        && opts.custom_profile.is_none()
+        && opts.miter_outer == crate::bevel::Miter::Sharp
+        && opts.miter_inner == crate::bevel::Miter::Sharp
+        && opts.edge_scale.is_none()
+        && opts.vertex_scale.is_none()
+        && !opts.clamp_blender
+        && opts.corner_rule == crate::bevel::CornerRule::default()
+        && (opts.angle_deg.abs() < 1e-12 || (opts.angle_deg - d.angle_deg).abs() < 1e-12);
+    if plain {
+        let (mut out, warn) = bevel_edges_at_angle(mesh, sel, opts.width, opts.segments, opts, op_id)?;
+        crate::bevel::finish_shading(mesh, &mut out, op_id, opts.harden_normals, opts.mark_sharp);
+        crate::bevel::finish_marks(mesh, &mut out, op_id, opts);
+        return Ok((out, warn));
     }
-    Ok((out, join_warnings(warnings)))
+    if !opts.width.is_finite() || opts.width <= 0.0 {
+        return Err(format!("bevel: width must be a finite amount > 0 (got {})", opts.width));
+    }
+    let edges = sel.select(mesh);
+    if edges.is_empty() {
+        return Err("bevel: edge selector matched 0 edges".into());
+    }
+    let mut res = crate::bevel::bevel_edge_list(mesh, &edges, opts, op_id)?;
+    crate::bevel::finish_shading(mesh, &mut res.mesh, op_id, opts.harden_normals, opts.mark_sharp);
+    crate::bevel::finish_marks(mesh, &mut res.mesh, op_id, opts);
+    Ok((res.mesh, if res.warnings.is_empty() { None } else { Some(res.warnings.join("; ")) }))
 }
 
 fn simplify_collinear_2d(pts: &[(f64, f64)], rel_eps: f64) -> Vec<(f64, f64)> {
@@ -699,6 +663,11 @@ fn try_bevel_vertical_prism(
         if cos_turn > cos_sharp_thresh {
             rounded.push(curr);
             continue;
+        }
+        // A 2D fillet measures the width along the edges, which is Blender's offset only at a
+        // right angle: other corners take the general bevel (its offset and profile).
+        if cos_turn.abs() > 1e-9 {
+            return None;
         }
         beveled_any = true;
 
@@ -1666,10 +1635,16 @@ pub fn array_linear_bounded(
     if count > MAX_TOTAL {
         return Err(format!("array count {count} exceeds limit ({MAX_TOTAL})"));
     }
+    // A non-finite step (or one whose last copy overflows) would put every copied vertex at NaN
+    // or infinity.
+    if !(step * (count - 1) as f64).is_finite() {
+        return Err(format!("array step must be finite (got ({}, {}, {}))", step.x, step.y, step.z));
+    }
     let mut acc = mesh.clone();
     let mut inst_bbs: Vec<crate::math::Aabb> = Vec::with_capacity(count);
     inst_bbs.push(mesh.aabb());
     let mut csg_unions = 0usize;
+    let mut crossed = false;
     for i in 1..count {
         let mut inst = mesh.clone();
         inst.translate(step * (i as f64));
@@ -1681,7 +1656,11 @@ pub fn array_linear_bounded(
                     "overlapping array CSG unions exceed limit ({MAX_CSG_UNIONS}); separate instances or reduce count"
                 ));
             }
+            let before = acc.signed_volume() + inst.signed_volume();
             acc = boolean_op(&acc, &inst, BoolOp::Union, None, op_id)?;
+            // Copies overlapping in volume (not only touching) leave flush faces split with
+            // T-vertices: see `seam_dissolve`.
+            crossed |= acc.signed_volume() < before - 1e-9 * before.abs();
             if max_faces > 0 && acc.faces.len() > max_faces {
                 return Err(format!(
                     "array union exceeded face limit ({} > {max_faces}); reduce count or simplify input",
@@ -1699,7 +1678,7 @@ pub fn array_linear_bounded(
         }
         inst_bbs.push(ibb);
     }
-    Ok(acc)
+    Ok(if crossed { crate::seam_dissolve::dissolve_flush_seams(&acc) } else { acc })
 }
 
 /// Repeat a mesh radially around the specified axis (`'x'`, `'y'`, or `'z'`), optionally
@@ -1812,7 +1791,7 @@ pub fn array_radial(
     array_radial_ex(mesh, count, 0.0, 'z', union_all, op_id)
 }
 
-/// Topology-preserving Quadric Error Metric (QEM) mesh decimation with Edelsbrunner Link-Condition.
+/// Blender's Decimate, Collapse mode ([`crate::decimate_qem::decimate`]), all triangles.
 /// Reduces face count toward `target_ratio` (in `(0.05..=1.0]`) or `target_faces` while keeping
 /// watertight manifold solids watertight (`NM=0`) and preventing normal flips.
 pub fn decimate_mesh(
@@ -1821,337 +1800,19 @@ pub fn decimate_mesh(
     target_faces: Option<usize>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
-    use std::cmp::Ordering;
-    use std::collections::{BinaryHeap, HashSet};
+    decimate_mesh_weighted(mesh, target_ratio, target_faces, None, op_id)
+}
 
-    if mesh.faces.is_empty() || mesh.verts.is_empty() {
-        return Err("decimate: empty mesh".into());
-    }
-    let ratio = target_ratio.clamp(0.05, 1.0);
-    // Triangulate into working mesh
-    let mut verts: Vec<Vec3> = mesh.verts.clone();
-    let mut tris: Vec<([usize; 3], u16, SmallVec<[String; 2]>)> = Vec::new();
-    for (fi, f) in mesh.faces.iter().enumerate() {
-        for tri in mesh.triangulate_face(fi) {
-            if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
-                tris.push((tri, f.mat_id, f.tags.clone()));
-            }
-        }
-    }
-    let orig_tris = tris.len();
-    let goal = target_faces
-        .map(|tf| tf.max(4))
-        .unwrap_or_else(|| ((orig_tris as f64) * ratio).round().max(4.0) as usize);
-    if orig_tris <= goal {
-        return Ok(mesh.clone());
-    }
-
-    // Per-vertex 4x4 symmetric Quadric Error Matrix stored as 10 upper-triangular floats
-    #[derive(Clone, Copy, Default)]
-    struct Quadric([f64; 10]);
-    impl Quadric {
-        #[inline]
-        fn from_plane(a: f64, b: f64, c: f64, d: f64) -> Self {
-            Self([
-                a * a, a * b, a * c, a * d,
-                b * b, b * c, b * d,
-                c * c, c * d,
-                d * d,
-            ])
-        }
-        #[inline]
-        fn add_assign(&mut self, o: &Quadric) {
-            for i in 0..10 { self.0[i] += o.0[i]; }
-        }
-        #[inline]
-        fn add(&self, o: &Quadric) -> Quadric {
-            let mut r = Quadric::default();
-            for i in 0..10 { r.0[i] = self.0[i] + o.0[i]; }
-            r
-        }
-        #[inline]
-        fn eval(&self, p: Vec3) -> f64 {
-            let (x, y, z) = (p.x, p.y, p.z);
-            let q = &self.0;
-            (x * (q[0] * x + 2.0 * (q[1] * y + q[2] * z + q[3]))
-                + y * (q[4] * y + 2.0 * (q[5] * z + q[6]))
-                + z * (q[7] * z + 2.0 * q[8])
-                + q[9])
-            .max(0.0)
-        }
-    }
-
-    let mut quadrics = vec![Quadric::default(); verts.len()];
-    let mut v_tris: Vec<Vec<usize>> = vec![Vec::new(); verts.len()];
-    let mut alive_tri = vec![true; tris.len()];
-    let mut alive_vert = vec![true; verts.len()];
-
-    for (ti, (t, _, _)) in tris.iter().enumerate() {
-        let p0 = verts[t[0]];
-        let p1 = verts[t[1]];
-        let p2 = verts[t[2]];
-        let cr = (p1 - p0).cross(p2 - p0);
-        let area2 = cr.len();
-        if area2 > 1e-12 {
-            let scale = (area2 * 0.5).sqrt().max(1e-4) / area2;
-            let nw = cr * scale;
-            let dw = -nw.dot(p0);
-            let pq = Quadric::from_plane(nw.x, nw.y, nw.z, dw);
-            for &vi in t {
-                quadrics[vi].add_assign(&pq);
-            }
-        }
-        for &vi in t {
-            v_tris[vi].push(ti);
-        }
-    }
-
-    #[derive(Clone, Copy)]
-    struct EdgeItem {
-        cost: f64,
-        u: usize,
-        v: usize,
-        ver_u: u32,
-        ver_v: u32,
-        best_pt: Vec3,
-    }
-    impl PartialEq for EdgeItem {
-        fn eq(&self, other: &Self) -> bool {
-            self.cost.total_cmp(&other.cost) == Ordering::Equal
-                && self.u == other.u
-                && self.v == other.v
-        }
-    }
-    impl Eq for EdgeItem {}
-    impl PartialOrd for EdgeItem {
-        fn partial_cmp(&self, other: &Self) -> Option<Ordering> { Some(self.cmp(other)) }
-    }
-    impl Ord for EdgeItem {
-        fn cmp(&self, other: &Self) -> Ordering {
-            other.cost.total_cmp(&self.cost).then_with(|| self.u.cmp(&other.u)).then_with(|| self.v.cmp(&other.v))
-        }
-    }
-
-    let qem_aabb_pad: f64 = 0.25;
-    let qem_det_eps: f64 = 1e-8;
-    let eval_edge = |u: usize, v: usize, verts: &[Vec3], quadrics: &[Quadric]| -> (f64, Vec3) {
-        let q = quadrics[u].add(&quadrics[v]);
-        let pu = verts[u];
-        let pv = verts[v];
-        let pm = (pu + pv) * 0.5;
-        let mut best = (q.eval(pm), pm);
-        let eu = q.eval(pu);
-        if eu < best.0 { best = (eu, pu); }
-        let ev = q.eval(pv);
-        if ev < best.0 { best = (ev, pv); }
-
-        // Exact Garland-Heckbert 3x3 symmetric QEM optimal point: A * x = -b
-        let a00 = q.0[0]; let a01 = q.0[1]; let a02 = q.0[2]; let b0 = -q.0[3];
-        let a11 = q.0[4]; let a12 = q.0[5]; let b1 = -q.0[6];
-        let a22 = q.0[7]; let b2 = -q.0[8];
-        let c00 = a11 * a22 - a12 * a12;
-        let c01 = a02 * a12 - a01 * a22;
-        let c02 = a01 * a12 - a02 * a11;
-        let det = a00 * c00 + a01 * c01 + a02 * c02;
-        if det.abs() > qem_det_eps {
-            let inv_d = 1.0 / det;
-            let c11 = a00 * a22 - a02 * a02;
-            let c12 = a01 * a02 - a00 * a12;
-            let c22 = a00 * a11 - a01 * a01;
-            let opt = Vec3::new(
-                (c00 * b0 + c01 * b1 + c02 * b2) * inv_d,
-                (c01 * b0 + c11 * b1 + c12 * b2) * inv_d,
-                (c02 * b0 + c12 * b1 + c22 * b2) * inv_d,
-            );
-            let elen = (pu - pv).len() * qem_aabb_pad;
-            let mn = Vec3::new(pu.x.min(pv.x) - elen, pu.y.min(pv.y) - elen, pu.z.min(pv.z) - elen);
-            let mx = Vec3::new(pu.x.max(pv.x) + elen, pu.y.max(pv.y) + elen, pu.z.max(pv.z) + elen);
-            if opt.x.is_finite() && opt.y.is_finite() && opt.z.is_finite()
-                && opt.x >= mn.x && opt.x <= mx.x
-                && opt.y >= mn.y && opt.y <= mx.y
-                && opt.z >= mn.z && opt.z <= mx.z
-            {
-                let eo = q.eval(opt);
-                if eo < best.0 {
-                    best = (eo, opt);
-                }
-            }
-        }
-        let len_pen = (pu - pv).len_sq() * 1e-10;
-        (best.0 + len_pen, best.1)
-    };
-
-    let mut vert_ver = vec![0u32; verts.len()];
-    let mut seen_edges: HashSet<(usize, usize)> = HashSet::with_capacity(tris.len() * 2);
-    let mut heap: BinaryHeap<EdgeItem> = BinaryHeap::with_capacity(tris.len() * 2);
-
-    for (t, _, _) in &tris {
-        for &(a, b) in &[(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
-            let e = if a < b { (a, b) } else { (b, a) };
-            if seen_edges.insert(e) {
-                let (cost, best_pt) = eval_edge(e.0, e.1, &verts, &quadrics);
-                heap.push(EdgeItem { cost, u: e.0, v: e.1, ver_u: 0, ver_v: 0, best_pt });
-            }
-        }
-    }
-
-    let mut live_count = orig_tris;
-    let mut nbrs_u: Vec<usize> = Vec::with_capacity(16);
-    let mut nbrs_v: Vec<usize> = Vec::with_capacity(16);
-
-    while live_count > goal {
-        let Some(item) = heap.pop() else { break };
-        let (u, v) = (item.u, item.v);
-        if !alive_vert[u] || !alive_vert[v] || vert_ver[u] != item.ver_u || vert_ver[v] != item.ver_v {
-            continue;
-        }
-
-        // Gather neighbors of u and v across live incident triangles
-        nbrs_u.clear();
-        nbrs_v.clear();
-        let mut shared_tris = 0usize;
-        for &ti in &v_tris[u] {
-            if !alive_tri[ti] { continue; }
-            let t = tris[ti].0;
-            let has_v = t[0] == v || t[1] == v || t[2] == v;
-            if has_v { shared_tris += 1; }
-            for &w in &t {
-                if w != u && !nbrs_u.contains(&w) { nbrs_u.push(w); }
-            }
-        }
-        if shared_tris != 2 {
-            // Skip boundary or non-2-manifold edges to guarantee closed manifold preservation
-            continue;
-        }
-        for &ti in &v_tris[v] {
-            if !alive_tri[ti] { continue; }
-            for &w in &tris[ti].0 {
-                if w != v && !nbrs_v.contains(&w) { nbrs_v.push(w); }
-            }
-        }
-
-        // Full Edelsbrunner Link-Condition:
-        // 0-simplex: lk(u) ∩ lk(v) must equal the 2 opposite vertices (c0, c1) of the shared tris.
-        // 1-simplex: (c0, c1) cannot simultaneously form surviving triangles with both u and v
-        // (which collapses a 4-tri tetrahedron component into two zero-volume opposing triangles).
-        let mut common_verts = [0usize; 2];
-        let mut common = 0usize;
-        for &w in &nbrs_u {
-            if w != v && nbrs_v.contains(&w) {
-                if common < 2 {
-                    common_verts[common] = w;
-                }
-                common += 1;
-            }
-        }
-        if common != 2 {
-            continue;
-        }
-        let (c0, c1) = (common_verts[0], common_verts[1]);
-        let u_has_c0c1 = v_tris[u].iter().any(|&ti| {
-            alive_tri[ti] && {
-                let t = tris[ti].0;
-                t.contains(&c0) && t.contains(&c1)
-            }
-        });
-        let v_has_c0c1 = v_tris[v].iter().any(|&ti| {
-            alive_tri[ti] && {
-                let t = tris[ti].0;
-                t.contains(&c0) && t.contains(&c1)
-            }
-        });
-        if u_has_c0c1 && v_has_c0c1 {
-            continue;
-        }
-
-        // Normal-flip & degeneracy check on all surviving incident triangles
-        let new_p = item.best_pt;
-        let mut bad = false;
-        for &ti in v_tris[u].iter().chain(v_tris[v].iter()) {
-            if !alive_tri[ti] { continue; }
-            let t = tris[ti].0;
-            if (t[0] == u || t[1] == u || t[2] == u) && (t[0] == v || t[1] == v || t[2] == v) {
-                continue; // collapsed triangle
-            }
-            let old_n = (verts[t[1]] - verts[t[0]]).cross(verts[t[2]] - verts[t[0]]);
-            let old_l = old_n.len();
-            if old_l < 1e-12 { continue; }
-            let p0 = if t[0] == u || t[0] == v { new_p } else { verts[t[0]] };
-            let p1 = if t[1] == u || t[1] == v { new_p } else { verts[t[1]] };
-            let p2 = if t[2] == u || t[2] == v { new_p } else { verts[t[2]] };
-            let new_n = (p1 - p0).cross(p2 - p0);
-            let new_l = new_n.len();
-            if new_l < 1e-12 || (old_n.dot(new_n) / (old_l * new_l)) < 0.25 {
-                bad = true;
-                break;
-            }
-        }
-        if bad {
-            continue;
-        }
-
-        // Perform collapse: merge v into u at new_p
-        verts[u] = new_p;
-        quadrics[u] = quadrics[u].add(&quadrics[v]);
-        alive_vert[v] = false;
-        vert_ver[u] = vert_ver[u].wrapping_add(1);
-
-        let moved = std::mem::take(&mut v_tris[v]);
-        for ti in moved {
-            if !alive_tri[ti] { continue; }
-            let t = &mut tris[ti].0;
-            if t[0] == u || t[1] == u || t[2] == u {
-                alive_tri[ti] = false;
-                live_count = live_count.saturating_sub(1);
-            } else {
-                for slot in t.iter_mut() {
-                    if *slot == v { *slot = u; }
-                }
-                v_tris[u].push(ti);
-            }
-        }
-        v_tris[u].retain(|&ti| alive_tri[ti]);
-
-        // Re-score incident edges of u
-        let mut uniq_n: Vec<usize> = Vec::with_capacity(16);
-        for &ti in &v_tris[u] {
-            for &w in &tris[ti].0 {
-                if w != u && alive_vert[w] && !uniq_n.contains(&w) {
-                    uniq_n.push(w);
-                }
-            }
-        }
-        for w in uniq_n {
-            let (a, b) = if u < w { (u, w) } else { (w, u) };
-            let (cost, best_pt) = eval_edge(a, b, &verts, &quadrics);
-            heap.push(EdgeItem { cost, u: a, v: b, ver_u: vert_ver[a], ver_v: vert_ver[b], best_pt });
-        }
-    }
-
-    // Compact live vertices and triangles into output PolyMesh
-    let mut out = PolyMesh::new();
-    out.materials = mesh.materials.clone();
-    out.smooth_angle_deg = mesh.smooth_angle_deg;
-    out.weighted_normals = mesh.weighted_normals;
-    let mut remap: Vec<Option<usize>> = vec![None; verts.len()];
-    for (ti, (t, mat_id, tags)) in tris.into_iter().enumerate() {
-        if !alive_tri[ti] { continue; }
-        let mut nv = SmallVec::<[usize; 4]>::new();
-        for vi in t {
-            let mapped = match remap[vi] {
-                Some(id) => id,
-                None => {
-                    let id = out.add_vert(verts[vi]);
-                    remap[vi] = Some(id);
-                    id
-                }
-            };
-            nv.push(mapped);
-        }
-        let fi = out.add_face(nv, op_id, None);
-        out.faces[fi].mat_id = mat_id;
-        out.faces[fi].tags = tags;
-    }
-    out.ensure_outward_winding();
-    Ok(out)
+/// [`decimate_mesh`] with Blender's Decimate vertex group (`weights`, `factor`): an edge with a
+/// vertex of weight 0 never collapses, and every other edge's cost grows by
+/// `length * (2 - (w1 + w2)) * factor`, so low weights keep their detail; a merged vertex takes
+/// the weight interpolated along the collapsed edge.
+pub fn decimate_mesh_weighted(
+    mesh: &PolyMesh,
+    target_ratio: f64,
+    target_faces: Option<usize>,
+    weights: Option<(&[f64], f64)>,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    crate::decimate_qem::decimate(mesh, target_ratio, target_faces, weights, None, op_id)
 }

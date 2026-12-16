@@ -136,6 +136,93 @@ export interface FormaObservation {
   text: string;
 }
 
+/** Measured, pixel-registered orthographic camera (MCP `camera`, CLI `--center/--scale/--size`). */
+export interface FormaMeasuredCamera {
+  /** Named axis: `front|back|right|left|top|bottom` (or give `right` + `up`). */
+  view?: "front" | "back" | "right" | "left" | "top" | "bottom" | string;
+  /** Image-right axis such as `"+x"` or `"-y"` (with `up`, instead of `view`). */
+  right?: string;
+  /** Image-up axis such as `"+z"`. */
+  up?: string;
+  /** Model point at the image centre (model units). */
+  center?: [number, number, number];
+  /** Image pixel of the model origin (alternative to `center`). */
+  origin_px?: [number, number];
+  /** Pixels per model unit (number or `[sx, sy]`). */
+  scale?: number | [number, number];
+  px_per_unit?: number | [number, number];
+  /** Image size: square side or `[w, h]`. */
+  size?: number | [number, number];
+  width?: number;
+  height?: number;
+  /** `shaded` (default) or `mask` (flat silhouette). */
+  mode?: "shaded" | "mask";
+  /** `studio` (default), `white`, or `transparent`. */
+  background?: "studio" | "white" | "transparent";
+  transparent?: boolean;
+}
+
+export interface FormaFitDirStats {
+  samples: number;
+  mean_px: number;
+  max_outside_px: number;
+  max_inside_px: number;
+}
+
+export interface FormaFitDeviation {
+  rank: number;
+  side: "outside" | "inside";
+  max_px: number;
+  max_units: number;
+  mean_px: number;
+  length_px: number;
+  px_box: [number, number, number, number];
+  axes: [string, string];
+  range_a: [number, number];
+  range_b: [number, number];
+  within_tol: boolean;
+  text: string;
+}
+
+export interface FormaFitView {
+  name: string;
+  informational: boolean;
+  /** Camera description, e.g. `back view, origin_px=(1035,380) ...`. */
+  camera: string;
+  /** Sheet-px to model mapping, e.g. `x = (1035 - px)/4.66, z = (380 - py)/4.66`. */
+  mapping: string;
+  /** Silhouette IoU (closed references only). */
+  iou: number | null;
+  area_model: number;
+  area_ref: number | null;
+  model_to_ref: FormaFitDirStats | null;
+  ref_to_model: FormaFitDirStats | null;
+  hausdorff_px: number | null;
+  hausdorff_units: number | null;
+  mean_px: number | null;
+  mean_units: number | null;
+  /** Percentage of contour samples inside the ±tol band. */
+  within_tol_pct: number | null;
+  tol_px: number;
+  tol_units: number;
+  /** `null` when no verdict could be made (e.g. model not visible). */
+  pass: boolean | null;
+  worst: FormaFitDeviation[];
+  notes: string[];
+}
+
+/** Reference-fit report (`inspect({fit})`, CLI `forma fit --json`). */
+export interface FormaFitReport {
+  /** All non-informational views passed. */
+  pass: boolean;
+  unit: string;
+  views: FormaFitView[];
+  elapsed_ms: number;
+  /** Validated calibration echo. */
+  calibration: Record<string, unknown>;
+  text: string;
+}
+
 export interface LoadFormaOptions {
   /** Create a fresh WebAssembly.Instance instead of reusing the cached engine. */
   fresh?: boolean;
@@ -207,6 +294,11 @@ export class FormaSession {
   exportScenePngBytes(size?: number, view?: FormaView | string): Uint8Array;
   /** Render a named view (`quad|front|back|right|left|top|iso`) PNG for a part or the full scene. */
   exportViewPngBytes(opts?: { part?: string; size?: number; view?: FormaView | string; scene?: boolean }): Uint8Array;
+  /** Render with a measured, pixel-registered orthographic camera (same object as MCP `camera`). */
+  renderMeasuredPngBytes(camera: FormaMeasuredCamera | string, opts?: { part?: string; scene?: boolean }): Uint8Array;
+  /** Reference fit against a calibration (attach its images with `insertAsset` first); report or overlay PNG. */
+  fit(calibration: object | string, opts?: { tol?: number; overlay?: false }): FormaFitReport;
+  fit(calibration: object | string, opts: { tol?: number; overlay: true }): Uint8Array;
   /** Render a 1200x900 dimensioned SVG blueprint of all named scene parts combined. */
   exportSceneSvg(): string;
   /** Compute topological & spatial invariants for the current or named part. */
@@ -222,7 +314,7 @@ export class FormaEngine {
   constructor(instance: WebAssembly.Instance);
   /** Return the compact language reference or formal GBNF grammar. */
   spec(opts?: EngineSpecOptions): string;
-  /** Return an on-demand domain spec (`deform|curves|uv|remesh|scene`). */
+  /** Return an on-demand domain spec (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes`). */
   specTopic(topic: string): string;
   /** Create a new stateful modeling session. */
   createSession(): FormaSession;
@@ -244,5 +336,5 @@ export function renderPng(code: string, size?: number, opts?: ExportOptions): Pr
 export function drawSvg(code: string, opts?: ExportOptions): Promise<string>;
 /** Return the compact language reference or formal GBNF grammar. */
 export function getSpec(opts?: SpecOptions): Promise<string>;
-/** Return an on-demand domain spec (`deform|curves|uv|remesh|scene`). */
+/** Return an on-demand domain spec (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes`). */
 export function getSpecTopic(topic: string, opts?: TopicOptions): Promise<string>;

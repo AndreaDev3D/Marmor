@@ -4,7 +4,7 @@ Use this guide to connect an AI coding agent, cloud VM, or local LLM to Forma ov
 
 ## Option A: Connect via MCP (recommended for interactive agents)
 
-Forma exposes a stdio JSON-RPC 2.0 MCP server (`protocolVersion: "2024-11-05"`) with four tools (`eval`, `inspect`, `tx`, `export`) totaling `721` `o200k` tokens.
+Forma exposes a stdio JSON-RPC 2.0 MCP server (`protocolVersion: "2024-11-05"`) with four tools (`eval`, `inspect`, `tx`, `export`) totaling about 1,700 `o200k` tokens.
 
 ### Zero-install setup with npm (`forma-3d-mcp`)
 
@@ -56,8 +56,9 @@ Expected result: two JSON-RPC response lines where `id: 2` lists `eval`, `inspec
    - `{"topic": "deform"}`: `solidify`, `deform("bend"|"twist"|"taper"|"curve"|"lattice")`.
    - `{"topic": "curves"}`: `bezier`, `nurbs`, `extrude2d(..., holes=...)`, `sweep`.
    - `{"topic": "uv"}` (alias `"normals"`): `smooth`, `flat`, `unwrap`, `decimate`.
-   - `{"topic": "remesh"}`: `remesh`, `bisect`, `load`.
+   - `{"topic": "remesh"}`: `remesh`, `bisect`, `knife`, `imprint`, `limited_dissolve`, `dissolve` and clean-up ops, `load`.
    - `{"topic": "scene"}`: multi-part scene export & rendering (`export(..., scene: true)` for `.glb`, `.blend`, `.png`, and `.svg`), `_tmp` locals, and `del("name")`.
+   - Also `"bevel"`, `"surface"`, `"fit"`, `"edit"`, `"modifiers"`, `"topo"`, `"procedural"` and `"attributes"` (`forma spec --topic <name>` prints the same text).
 4. **Preview once and export:** Call `export` with `{"path": "preview.png", "scene": true, "size": 512}` (or `{"path": "blueprint.svg", "scene": true}`) to visually verify all named scene parts together with their materials — no dummy boolean-merged assembly needed — then export the final asset (`{"path": "model.glb"}`, `{"path": "model.blend"}`, or `{"path": "scene.glb", "scene": true}`).
 
 ## Option B: Drive Forma from a shell-capable agent or VM (`boat.dev`, E2B, Modal)

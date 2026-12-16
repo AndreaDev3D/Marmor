@@ -1,6 +1,7 @@
 //! Pure-Rust mm-scaled Deflate `.3mf` (with Bambu/Orca/Prusa slicer metadata and
 //! 256x256 studio thumbnail) and mm-scaled faceted AP214 `.step` exporter.
 
+use forma_core::export::{coord, fixed};
 use crate::profiles::{MaterialProfile, PrinterProfile};
 use crate::units::{scale_mesh_to_mm, scale_scene_to_mm};
 use crate::PrintError;
@@ -921,13 +922,17 @@ fn export_3mf_parts(
         let mut tri_offset = 0usize;
         let is_mod = options.modifier_parts.iter().any(|m| m == part_name);
 
+        let face_tris = mesh
+            .export_triangles()
+            .map_err(|e| PrintError::InvalidMesh(format!("'{part_name}': {e}")))?;
         for (&slot, face_indices) in groups {
             let mut remap = vec![usize::MAX; mesh.verts.len()];
             let mut sub_verts: Vec<Vec3> = Vec::new();
             let mut sub_tris: Vec<[usize; 3]> = Vec::new();
 
             for &fi in face_indices {
-                for [a, b, c] in mesh.triangulate_face(fi) {
+                let fv = &mesh.faces[fi].verts;
+                for [a, b, c] in face_tris[fi].iter().map(|t| t.map(|k| fv[k])) {
                     let mut map_v = |vi: usize| -> usize {
                         if remap[vi] == usize::MAX {
                             remap[vi] = sub_verts.len();
@@ -955,8 +960,8 @@ fn export_3mf_parts(
             for v in &sub_verts {
                 let _ = write!(
                     model_xml,
-                    r#"<vertex x="{:.6}" y="{:.6}" z="{:.6}"/>"#,
-                    v.x, v.y, v.z
+                    r#"<vertex x="{}" y="{}" z="{}"/>"#,
+                    coord(v.x), coord(v.y), coord(v.z)
                 );
             }
             model_xml.push_str("</vertices><triangles>");
@@ -1351,8 +1356,8 @@ pub fn export_step_scaled_mm_bytes(mesh: &PolyMesh, scale_to_mm: f64) -> crate::
         let vpid = alloc();
         let _ = writeln!(
             s,
-            "#{cpid}=CARTESIAN_POINT('',({:.6},{:.6},{:.6}));",
-            v.x, v.y, v.z
+            "#{cpid}=CARTESIAN_POINT('',({},{},{}));",
+            fixed(v.x, 6), fixed(v.y, 6), fixed(v.z, 6)
         );
         let _ = writeln!(s, "#{vpid}=VERTEX_POINT('',#{cpid});");
         cp_ids[vi] = cpid;
@@ -1384,8 +1389,8 @@ pub fn export_step_scaled_mm_bytes(mesh: &PolyMesh, scale_to_mm: f64) -> crate::
             let ec_id = alloc();
             let _ = writeln!(
                 s,
-                "#{dir_id}=DIRECTION('',({:.8},{:.8},{:.8}));",
-                d.x, d.y, d.z
+                "#{dir_id}=DIRECTION('',({},{},{}));",
+                fixed(d.x, 8), fixed(d.y, 8), fixed(d.z, 8)
             );
             let _ = writeln!(s, "#{vec_id}=VECTOR('',#{dir_id},1.0);");
             let _ = writeln!(s, "#{line_id}=LINE('',#{},#{vec_id});", cp_ids[key.0]);
@@ -1456,13 +1461,13 @@ pub fn export_step_scaled_mm_bytes(mesh: &PolyMesh, scale_to_mm: f64) -> crate::
         let af_id = alloc();
         let _ = writeln!(
             s,
-            "#{n_dir}=DIRECTION('',({:.8},{:.8},{:.8}));",
-            fnrm.x, fnrm.y, fnrm.z
+            "#{n_dir}=DIRECTION('',({},{},{}));",
+            fixed(fnrm.x, 8), fixed(fnrm.y, 8), fixed(fnrm.z, 8)
         );
         let _ = writeln!(
             s,
-            "#{r_dir}=DIRECTION('',({:.8},{:.8},{:.8}));",
-            ref_dir.x, ref_dir.y, ref_dir.z
+            "#{r_dir}=DIRECTION('',({},{},{}));",
+            fixed(ref_dir.x, 8), fixed(ref_dir.y, 8), fixed(ref_dir.z, 8)
         );
         let _ = writeln!(
             s,
@@ -1865,9 +1870,9 @@ pub(crate) mod tests {
         assert!(model.contains("http://schemas.microsoft.com/3dmanufacturing/material/2015/05"));
         assert!(model.contains("<basematerials id=\"1\">"));
         assert!(model.contains("<m:colorgroup id=\"2\">"));
-        assert!(model.contains(r#"x="20.000000""#));
-        assert!(model.contains(r#"y="15.000000""#));
-        assert!(model.contains(r#"z="20.000000""#));
+        assert!(model.contains(r#"x="20""#));
+        assert!(model.contains(r#"y="15""#));
+        assert!(model.contains(r#"z="20""#));
 
         let ct = std::str::from_utf8(&entries["[Content_Types].xml"].data).unwrap();
         assert!(ct.contains(r#"Extension="png""#));

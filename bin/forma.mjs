@@ -22,7 +22,7 @@ function printHelp() {
       `  forma-3d lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  forma-3d render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n` +
       `  forma-3d draw [--scene] --out blueprint.svg [file|-]\n` +
-      `  forma-3d spec [--dialect pipe|compact] [--topic deform|curves|uv|remesh|scene] [--gbnf]\n` +
+      `  forma-3d spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes] [--gbnf]\n` +
       `  forma-3d mcp\n` +
       `  forma-3d version | --version | -V\n\n` +
       `KEY OPTIONS:\n` +
@@ -39,7 +39,7 @@ function printHelp() {
       `  --json                Emit machine-readable JSON observation to stdout\n\n` +
       `EXAMPLES:\n` +
       `  forma-3d eval --scene --out scene.glb --render preview.png scene.forma\n` +
-      `  forma-3d spec --topic deform   # also: curves, uv, remesh, scene\n\n` +
+      `  forma-3d spec --topic deform   # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes\n\n` +
       `EXIT CODES:\n` +
       `  0  Success\n` +
       `  1  Script, I/O, or export error\n` +
@@ -97,7 +97,7 @@ async function main() {
       if (a === "--dialect" || a === "-d") {
         dialect = requireVal(args, i++, a, "value (pipe|compact)");
       } else if (a === "--topic" || a === "-t") {
-        topic = requireVal(args, i++, a, "value (deform|curves|uv|remesh|scene)");
+        topic = requireVal(args, i++, a, "value (bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes)");
       } else if (a === "--gbnf") {
         gbnf = true;
       } else if (a.startsWith("-")) {
@@ -189,6 +189,21 @@ async function main() {
   }
 
   const src = !inFile || inFile === "-" ? await readStdin() : await readFile(inFile, "utf-8");
+  // WASM has no file system: attach the mesh and font files the script names as session assets.
+  async function preloadLocalAssets(session, code) {
+    const re = /(?:\b(?:load|import)\s*\(\s*(?:(?:path|file)\s*=\s*)?|\b(?:bold_italic_|bold_|italic_)?font\s*=\s*)["']([^"']+)["']/g;
+    const seen = new Set();
+    for (const m of code.matchAll(re)) {
+      const key = m[1].trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      try {
+        session.insertAsset(key, await readFile(key));
+      } catch {
+        // Forma's own load()/text3d() report missing or invalid files.
+      }
+    }
+  }
   const session = engine.createSession();
   try {
     if (unit !== null) {
@@ -198,6 +213,7 @@ async function main() {
         usageErr(err instanceof Error ? err.message : String(err));
       }
     }
+    await preloadLocalAssets(session, src);
     const obs = session.eval(src, { dialect, strict });
 
     const partCount = Object.keys(obs.parts ?? {}).length;

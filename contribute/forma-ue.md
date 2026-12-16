@@ -7,7 +7,7 @@
 - **Tracks:** [Milestone #3](https://github.com/wrong-nebula/forma/milestone/3) · Proposal [#87](https://github.com/wrong-nebula/forma/issues/87) · Bridges [#65](https://github.com/wrong-nebula/forma/issues/65) (`COLOR_0`), [#67](https://github.com/wrong-nebula/forma/issues/67) (`box_uv`), [#68](https://github.com/wrong-nebula/forma/issues/68) (non-boolean merge & hierarchies)
 
 > [!IMPORTANT]
-> **Zero-Bloat Guarantee:** `crates/forma-ue` sits in `workspace.members` but is excluded from `default-members` (the exact same pattern proven by `crates/forma-print` and `crates/forma-server`). When not built or enabled, it adds **`0 bytes`** to core `forma` / `forma-mcp` / `forma.wasm` and **`0 tokens`** to `forma-mcp`'s `<800`-token schema.
+> **Zero-Bloat Guarantee:** `crates/forma-ue` sits in `workspace.members` but is excluded from `default-members` (the exact same pattern proven by `crates/forma-print` and `crates/forma-server`). When not built or enabled, it adds **`0 bytes`** to core `forma` / `forma-mcp` / `forma.wasm` and **`0 tokens`** to `forma-mcp`'s ~1,700-token schema.
 
 ---
 

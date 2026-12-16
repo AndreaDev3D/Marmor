@@ -47,6 +47,7 @@ flowchart LR
 | Look up CLI flags, exit codes, and native vs WASM parity | [Reference: CLI (forma and forma-3d)](reference/cli.md) |
 | Look up `Forma-Pipe`, `Forma-DSL`, spec topics, and formats | [Reference: Language, units, and formats](reference/language-and-formats.md) |
 | Look up MCP tool schemas, JS/TS/Edge API, and HTTP endpoints | [Reference: MCP, JS/TS, and HTTP APIs](reference/apis.md) |
+| See which Blender modelling features Forma covers and what is planned | [Reference: Blender modelling parity matrix](reference/blender-parity.md) |
 | Understand why Forma uses polyhedral invariants and strict budgets | [Explanation: Why Forma exists](explanation/why-forma.md) |
 | Understand the 6-crate workspace and transactional kernel | [Explanation: Architecture](explanation/architecture.md) |
 

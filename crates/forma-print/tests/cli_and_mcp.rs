@@ -173,8 +173,9 @@ fn test_cli_check_formats_units_heatmap_and_exit_codes() {
     dims.sort_by(|a, b| a.total_cmp(b));
     assert!((dims[0] - 40.0).abs() < 0.1 && (dims[1] - 60.0).abs() < 0.1 && (dims[2] - 80.0).abs() < 0.1);
 
-    // stdin "-" check + multi-color ams_swaps & purge_grams
-    let ams_script = b"combo = (box(0.03, 0.03, 0.01, z0=0) | mat(\"r\", color=(0.9,0.1,0.1))) | add(box(0.02, 0.02, 0.01, z0=0.009) | mat(\"b\", color=(0.1,0.2,0.9)))";
+    // stdin "-" check + multi-color ams_swaps & purge_grams (`material_mode="transfer"`: a union
+    // keeps each operand's material; Blender's default, "index", keeps only the first part's)
+    let ams_script = b"combo = (box(0.03, 0.03, 0.01, z0=0) | mat(\"r\", color=(0.9,0.1,0.1))) | add(box(0.02, 0.02, 0.01, z0=0.009) | mat(\"b\", color=(0.1,0.2,0.9)), material_mode=\"transfer\")";
     let stdin_chk = run_cli(&["check", "-", "--printer=bambu_x1c", "--json"], Some(ams_script));
     assert_eq!(stdin_chk.status.code(), Some(0));
     let stdin_json: Value = serde_json::from_slice(&stdin_chk.stdout).unwrap();

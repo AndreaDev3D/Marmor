@@ -127,6 +127,27 @@ impl Trs {
         )
     }
 
+    /// Inverse transform. `None` for zero scale, or rotation combined with non-uniform scale
+    /// (whose inverse would need shear).
+    pub fn inverse(&self) -> Option<Trs> {
+        let [sx, sy, sz] = self.scale;
+        if sx.abs() < 1e-12 || sy.abs() < 1e-12 || sz.abs() < 1e-12 {
+            return None;
+        }
+        if self.is_nonuniform_scale() && self.has_rotation() {
+            return None;
+        }
+        let q = self.rotation;
+        let mut inv = Trs {
+            translation: [0.0, 0.0, 0.0],
+            rotation: [-q[0], -q[1], -q[2], q[3]],
+            scale: [1.0 / sx, 1.0 / sy, 1.0 / sz],
+        };
+        let t = inv.apply_point(Vec3::new(self.translation[0], self.translation[1], self.translation[2]));
+        inv.translation = [-t.x, -t.y, -t.z];
+        Some(inv)
+    }
+
     /// Compose `self * inner` (applying `inner` first, then `self`).
     /// Returns `None` if the composition introduces shear (e.g. rotated non-uniform scale).
     pub fn compose(&self, inner: &Trs) -> Option<Trs> {
@@ -365,6 +386,8 @@ struct MeshSignature {
     weighted_normals: bool,
     mat_hash: u64,
     topo_uv_hash: u64,
+    /// Data layers (colour layers, shape keys, ...): written per mesh, so they must match too.
+    attr_hash: u64,
 }
 
 #[inline]
@@ -412,7 +435,19 @@ fn compute_mesh_signature(mesh: &PolyMesh) -> MeshSignature {
         }
     }
 
+    let mut attr_hash = FNV_OFFSET;
+    for l in &mesh.attrs.layers {
+        for &b in l.name.as_bytes() {
+            attr_hash = fnv_mix(attr_hash, b as u64);
+        }
+        attr_hash = fnv_mix(attr_hash, l.data.len() as u64);
+        for &x in &l.data {
+            attr_hash = fnv_mix(attr_hash, x.to_bits() as u64);
+        }
+    }
+
     MeshSignature {
+        attr_hash,
         n_verts: mesh.verts.len(),
         n_faces: mesh.faces.len(),
         smooth_bits: mesh.smooth_angle_deg.map(|d| d.to_bits()).unwrap_or(u64::MAX),

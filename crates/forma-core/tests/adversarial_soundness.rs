@@ -282,16 +282,24 @@ fn balanced_pm45_fin_mesh(n_per_dir: usize) -> PolyMesh {
 fn balanced_pm45_diagonal_fins_clear_and_detect_overlap() {
     // 10,000 fins total (5,000 at +45 deg, 5,000 at -45 deg): isotropic XY covariance.
     let mut fins = balanced_pm45_fin_mesh(5000);
-    let t0 = Instant::now();
+    let small = balanced_pm45_fin_mesh(1250);
     let r = check_overlapping_components(&fins);
-    let dt = t0.elapsed().as_secs_f64();
-    assert_eq!(
-        r,
-        OverlapCheck::Clear,
-        "balanced +/-45 deg disjoint fins must return Clear, not Unverified (took {dt:.3}s)"
-    );
-    let limit = if cfg!(debug_assertions) { 10.0 } else { 2.0 };
-    assert!(dt < limit, "balanced +/-45 deg fins took {dt:.2}s (limit {limit:.1}s)");
+    assert_eq!(r, OverlapCheck::Clear, "balanced +/-45 deg disjoint fins must return Clear, not Unverified");
+    assert_eq!(check_overlapping_components(&small), OverlapCheck::Clear);
+    // Complexity, not wall clock: best-of-3 at n and 4n (near-linear ~4-6x, quadratic ~16x), so a
+    // busy machine cannot fail it but a regression to all-pairs testing still does.
+    let best = |m: &PolyMesh| {
+        (0..3)
+            .map(|_| {
+                let t0 = Instant::now();
+                std::hint::black_box(check_overlapping_components(m));
+                t0.elapsed().as_secs_f64()
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    let (dt_small, dt) = (best(&small), best(&fins));
+    let ratio = dt / dt_small.max(2e-4);
+    assert!(ratio < 10.0, "balanced +/-45 deg fins: 4x the fins took {ratio:.1}x the time ({dt_small:.4}s -> {dt:.4}s)");
 
     // Add one fin that pierces the +45 deg layer -> must return Overlap.
     add_tet(

@@ -53,6 +53,15 @@ pub struct MeshInvariants {
     pub bbox_max: [f64; 3],
     pub size: [f64; 3],
     pub tags: BTreeMap<String, usize>,
+    /// Open-surface part kind (see [`crate::surface`]); solid checks do not apply.
+    #[serde(default)]
+    pub surface: bool,
+    /// Closed chains of boundary edges (counted for surfaces only).
+    #[serde(default)]
+    pub boundary_loops: usize,
+    /// Stored attribute layers, described (`w(vgroup)`, `col(corner color)`; see [`crate::attributes`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attrs: Vec<String>,
 }
 
 impl MeshInvariants {
@@ -344,6 +353,34 @@ impl MeshInvariants {
             bbox_max: bmax,
             size: sz,
             tags: mesh.tag_histogram(),
+            surface: mesh.surface,
+            boundary_loops: if mesh.surface && boundary_edges > 0 {
+                crate::surface::boundary_loops(mesh).len()
+            } else {
+                0
+            },
+            attrs: crate::attributes::layers(mesh).iter().filter(|l| !matches!(l.role, crate::attributes::Role::Members | crate::attributes::Role::Internal)).map(|l| l.describe()).collect(),
+        }
+    }
+
+    /// Surface-kind invariants: manifold edges (at most two faces each), consistent winding, no
+    /// degenerate faces and finite coordinates. Open boundary edges are allowed; volume is not
+    /// required.
+    pub fn is_valid_surface(&self) -> bool {
+        self.faces > 0
+            && self.non_manifold_edges == 0
+            && self.consistent_winding
+            && self.degenerate_faces == 0
+            && self.nan_verts == 0
+    }
+
+    /// Validity for this part's kind: [`Self::is_valid_surface`] for surfaces, otherwise
+    /// [`Self::is_valid_solid`].
+    pub fn is_valid(&self) -> bool {
+        if self.surface {
+            self.is_valid_surface()
+        } else {
+            self.is_valid_solid()
         }
     }
 
@@ -382,7 +419,28 @@ impl MeshInvariants {
         } else {
             "BAD"
         };
-        let mut s = format!(
+        let mut s = if self.surface {
+            format!(
+                "- {name}: kind=surface V={} F={} S={} NM={} B={} loops={} area={:.3} bbox=[{:.2},{:.2},{:.2}]..[{:.2},{:.2},{:.2}] size=[{:.2},{:.2},{:.2}]",
+                self.verts,
+                self.faces,
+                if self.is_valid_surface() { "ok" } else { "BAD" },
+                self.non_manifold_edges,
+                self.boundary_edges,
+                self.boundary_loops,
+                self.surface_area,
+                self.bbox_min[0],
+                self.bbox_min[1],
+                self.bbox_min[2],
+                self.bbox_max[0],
+                self.bbox_max[1],
+                self.bbox_max[2],
+                self.size[0],
+                self.size[1],
+                self.size[2],
+            )
+        } else {
+            format!(
             "- {name}: V={} F={} WT={wt} NM={} B={} g={} vol={:.3} bbox=[{:.2},{:.2},{:.2}]..[{:.2},{:.2},{:.2}] size=[{:.2},{:.2},{:.2}]",
             self.verts,
             self.faces,
@@ -399,19 +457,34 @@ impl MeshInvariants {
             self.size[0],
             self.size[1],
             self.size[2],
-        );
+        )
+        };
         if !self.tags.is_empty() {
-            let tag_str: Vec<String> = self
+            let mut tag_str: Vec<String> = self
                 .tags
                 .iter()
                 .take(8)
                 .map(|(k, v)| format!("{k}({v})"))
                 .collect();
+            if self.tags.len() > 8 {
+                tag_str.push(format!("+{} more", self.tags.len() - 8));
+            }
             s.push_str(&format!("\n  tags: {}", tag_str.join(" ")));
+        }
+        if !self.attrs.is_empty() {
+            let mut a: Vec<String> = self.attrs.iter().take(10).cloned().collect();
+            if self.attrs.len() > 10 {
+                a.push(format!("+{} more", self.attrs.len() - 10));
+            }
+            s.push_str(&format!("\n  attrs: {}", a.join(" ")));
         }
         s
     }
 }
+
+/// Contacts listed on the `contacts:` line of [`LintReport::full_text`] (the rest are counted;
+/// all of them stay in [`LintReport::contacts`]).
+const MAX_CONTACTS_SHOWN: usize = 64;
 
 /// Severity of a deterministic Layer A craftsmanship lint finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -436,7 +509,8 @@ impl LintSeverity {
 pub struct LintOptions {
     /// Minimum `(2 * vol / area) / bbox_diag` ratio before flagging paper-thin walls (default `0.005`).
     pub wall_proxy_min: f64,
-    /// Maximum `max_dim / min_dim` ratio before flagging needle/sheet aspect ratios (default `20.0`).
+    /// Maximum `max_dim / middle_dim` ratio before flagging needles and rods (default `20.0`; flat
+    /// plates are not flagged: thin plates are `THIN_WALL`'s finding).
     pub aspect_max: f64,
     /// Maximum `degenerate_faces / faces` ratio before flagging sliver faces (default `0.005`).
     pub degen_ratio_max: f64,
@@ -512,9 +586,10 @@ impl LintReport {
             }
         }
         if !self.contacts.is_empty() {
-            let summary: Vec<String> = self
+            let mut summary: Vec<String> = self
                 .contacts
                 .iter()
+                .take(MAX_CONTACTS_SHOWN)
                 .map(|c| {
                     if c.min_distance > 0.0 {
                         format!("{}<->{}={}({:.4})", c.a, c.b, c.kind.as_str(), c.min_distance)
@@ -523,6 +598,9 @@ impl LintReport {
                     }
                 })
                 .collect();
+            if self.contacts.len() > MAX_CONTACTS_SHOWN {
+                summary.push(format!("+{} more", self.contacts.len() - MAX_CONTACTS_SHOWN));
+            }
             lines.push(format!("contacts: {}", summary.join(", ")));
         }
         lines.join("\n")
@@ -537,6 +615,31 @@ pub fn lint_part_invariants(
     opts: LintOptions,
     out: &mut Vec<LintFinding>,
 ) {
+    if inv.surface {
+        // Open surfaces are intentional: only their own invariants and loose shells are linted
+        // (thickness and aspect checks describe solids).
+        if !inv.is_valid_surface() {
+            out.push(LintFinding {
+                severity: LintSeverity::Warn,
+                code: "INVALID_SURFACE".into(),
+                part: name.into(),
+                message: format!(
+                    "broken surface (CW={} NM={} degenerate={} NaN={})",
+                    inv.consistent_winding, inv.non_manifold_edges, inv.degenerate_faces, inv.nan_verts
+                ),
+            });
+            return;
+        }
+        if inv.components > 1 {
+            out.push(LintFinding {
+                severity: LintSeverity::Warn,
+                code: "FLOATING_SHELL".into(),
+                part: name.into(),
+                message: format!("{} disconnected surface pieces in one part (bridge them or split into named parts)", inv.components),
+            });
+        }
+        return;
+    }
     if !inv.is_valid_solid() {
         out.push(LintFinding {
             severity: LintSeverity::Warn,
@@ -592,15 +695,17 @@ pub fn lint_part_invariants(
             });
         }
     }
-    if dims[0] > 1e-12 {
-        let aspect = dims[2] / dims[0];
+    // Needles and rods only: the longest side over the middle one. A flat plate (two long sides,
+    // one short) is ordinary; a plate too thin for its size is THIN_WALL's finding.
+    if dims[1] > 1e-12 {
+        let aspect = dims[2] / dims[1];
         if aspect > opts.aspect_max {
             out.push(LintFinding {
                 severity: LintSeverity::Warn,
                 code: "EXTREME_ASPECT".into(),
                 part: name.into(),
                 message: format!(
-                    "extreme aspect ratio ({aspect:.1}:1 > {:.1}:1)",
+                    "needle/rod aspect ratio (longest side {aspect:.1}x the middle one > {:.1}:1)",
                     opts.aspect_max
                 ),
             });

@@ -7,15 +7,10 @@ use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::smallvec;
 
-/// Fast exact X-scanline Jordan-curve ray-triangle parity voxelizer + Surface Nets dual contourer.
-/// Computes exact triangle crossings per `(y, z)` scanline in O(T * tri_bbox_yz + N^3) — 20x-100x faster
-/// than brute-force O(N^3 * T) winding numbers while staying 100% watertight and deterministic!
-pub fn remesh_voxel(mesh: &PolyMesh, voxel_size: f64, op_id: u32) -> Result<PolyMesh, String> {
-    if mesh.faces.is_empty() || mesh.verts.is_empty() {
-        return Err("remesh: empty mesh".into());
-    }
-    let bb = mesh.aabb();
-    let sz = bb.size();
+/// The voxel [`remesh_voxel`] samples `mesh` at for `voxel_size` (0 = the bounding-box diagonal
+/// / 28): at most 128 cells along the longest side and at most twice the diagonal.
+pub fn voxel_used(mesh: &PolyMesh, voxel_size: f64) -> f64 {
+    let sz = mesh.aabb().size();
     let diag = sz.len().max(1e-4);
     let mut h = if voxel_size.is_finite() && voxel_size > 1e-5 { voxel_size } else { diag / 28.0 };
     let max_axis = sz.x.max(sz.y).max(sz.z);
@@ -26,6 +21,19 @@ pub fn remesh_voxel(mesh: &PolyMesh, voxel_size: f64, op_id: u32) -> Result<Poly
     if !h.is_finite() || h > max_h {
         h = max_h;
     }
+    h
+}
+
+/// Fast exact X-scanline Jordan-curve ray-triangle parity voxelizer + Surface Nets dual contourer.
+/// Computes exact triangle crossings per `(y, z)` scanline in O(T * tri_bbox_yz + N^3) — 20x-100x faster
+/// than brute-force O(N^3 * T) winding numbers while staying 100% watertight and deterministic!
+pub fn remesh_voxel(mesh: &PolyMesh, voxel_size: f64, op_id: u32) -> Result<PolyMesh, String> {
+    if mesh.faces.is_empty() || mesh.verts.is_empty() {
+        return Err("remesh: empty mesh".into());
+    }
+    let bb = mesh.aabb();
+    let sz = bb.size();
+    let h = voxel_used(mesh, voxel_size);
 
     let c = bb.center();
     let inv_h = 1.0 / h;
@@ -506,16 +514,20 @@ fn bisect_plane_direct(
         idx
     };
 
+    // Source face of every output face, to merge the triangles back into polygons at the end.
+    let mut prov: Vec<Option<crate::face_restore::FaceSource>> = Vec::new();
     // Clip every triangulated face of `mesh`, preserving original material & face tag.
     for fi in 0..mesh.faces.len() {
         let mat_id = mesh.faces[fi].mat_id;
         let tags = mesh.faces[fi].tags.clone();
         let face_op = mesh.faces[fi].op_id;
-        let emit = |out: &mut PolyMesh, a: usize, b: usize, c: usize| {
+        let src = Some(crate::face_restore::FaceSource { src: 0, face: fi as u32 });
+        let mut emit = |out: &mut PolyMesh, a: usize, b: usize, c: usize| {
             if a != b && b != c && c != a {
                 let id = out.add_face(smallvec![a, b, c], face_op, None);
                 out.faces[id].mat_id = mat_id;
                 out.faces[id].tags = tags.clone();
+                prov.push(src);
             }
         };
         for tri in mesh.triangulate_face(fi) {
@@ -702,19 +714,25 @@ fn bisect_plane_direct(
         assigned_holes[oi].push((h_pts, h_idx));
     }
 
-    for ((o_pts, o_idx, _), o_holes) in outers.into_iter().zip(assigned_holes) {
+    for (ci, ((o_pts, o_idx, _), o_holes)) in outers.into_iter().zip(assigned_holes).enumerate() {
         let cap_tris = crate::curves::triangulate_polygon_with_holes_2d(&o_pts, &o_idx, &o_holes);
         if cap_tris.is_empty() {
             return None;
         }
         for [a, b, c] in cap_tris {
             out.add_face(smallvec![a, b, c], op_id, Some("bisect_cap"));
+            // The cap is a virtual flat source (index past the one real source).
+            prov.push(Some(crate::face_restore::FaceSource { src: 1, face: ci as u32 }));
         }
     }
 
     let inv = MeshInvariants::compute(&out);
     if inv.watertight && inv.consistent_winding && inv.non_manifold_edges == 0 && inv.boundary_edges == 0 {
-        Some(out)
+        // Clipping worked triangle by triangle: merge the triangles back into the polygons.
+        match crate::face_restore::restore_polygons(&out, &prov, &[mesh]) {
+            Some((m, _)) => Some(m),
+            None => Some(out),
+        }
     } else {
         None
     }
@@ -735,6 +753,20 @@ pub fn bisect_mesh(
     }
     let dir = if clear_inner { -n } else { n };
     let d_plane = if clear_inner { -offset } else { offset };
+    // A plane with the whole part on its cleared side (or on it, as the default z=0 plane on a
+    // part standing on z=0) keeps nothing; say so instead of a boolean's "empty result".
+    let reach = mesh.verts.iter().map(|p| p.dot(dir)).fold(f64::INFINITY, f64::min);
+    let tol = 1e-9 * mesh.aabb().size().len().max(1e-9);
+    if mesh.verts.is_empty() || reach >= d_plane - tol {
+        let side = if clear_inner { ">=" } else { "<=" };
+        return Err(format!(
+            "the plane n.x = {offset} (n = ({:.3}, {:.3}, {:.3})) leaves nothing on the kept side (n.x {side} {offset}): the part lies on or past it. Move the plane (offset=), turn it (normal=) or keep the other side (clear_inner={})",
+            n.x,
+            n.y,
+            n.z,
+            !clear_inner
+        ));
+    }
 
     // Fast, exact direct half-space clip + 2D planar cap (zero 3D CSG splitting artifacts).
     if let Some(res) = bisect_plane_direct(mesh, dir, d_plane, op_id) {

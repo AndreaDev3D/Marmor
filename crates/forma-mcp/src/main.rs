@@ -1,4 +1,4 @@
-//! forma-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,000 o200k tokens across 4 tools).
+//! forma-mcp: Compact stdio JSON-RPC 2.0 MCP server (~1,700 o200k tokens across 4 tools).
 //!
 //! Tools:
 //!   1. `eval`    — Execute transactional Forma-Pipe code; returns compact state & spatial diff
@@ -6,6 +6,8 @@
 //!   3. `tx`      — Copy-on-write snapshot control (`checkpoint`, `rollback`, `undo`, `reset`)
 //!   4. `export`  — Export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via Blender bridge), or 4-view `.png`
 
+use forma_core::fit::{FitOptions, RefCalibration};
+use forma_core::render::MeasuredSpec;
 use forma_core::{Scene, SceneError};
 use forma_lang::{eval_script, spec_topic, Dialect, SPEC_PIPE};
 use serde_json::{json, Value};
@@ -84,7 +86,8 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
-                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso"] }
+                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso"] },
+                    "camera": { "type": "object", "description": "Measured ortho PNG: {view|right+up, center:[x,y,z]|origin_px, scale:px/unit, size:[w,h], mode:shaded|mask, background:transparent}" }
                 },
                 "required": ["code"]
             }
@@ -97,11 +100,14 @@ fn tools_schema() -> Value {
                 "properties": {
                     "topic": {
                         "type": "string",
-                        "enum": ["deform", "curves", "uv", "remesh", "scene"],
+                        "enum": forma_lang::SPEC_TOPICS,
                         "description": "Spec topic."
                     },
                     "part": { "type": "string" },
-                    "lint": { "type": "boolean" }
+                    "lint": { "type": "boolean" },
+                    "fit": { "description": "Reference fit: calibration JSON path or object (topic fit)." },
+                    "tol": { "type": "number", "description": "Fit tolerance, reference px." },
+                    "out": { "type": "string", "description": "Fit overlay PNG path." }
                 }
             }
         },
@@ -128,7 +134,8 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer", "description": "PNG px." },
-                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso" }
+                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso" },
+                    "camera": { "type": "object", "description": "Measured ortho PNG (see eval.camera)." }
                 }
             }
         }
@@ -205,6 +212,7 @@ fn export_single_path(
     is_scene: bool,
     size: usize,
     view: &str,
+    camera: Option<&MeasuredSpec>,
 ) -> Result<(String, Option<Vec<u8>>), String> {
     let path = PathBuf::from(p);
     if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
@@ -215,6 +223,31 @@ fn export_single_path(
         .and_then(|s| s.to_str())
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
+
+    if forma_core::uv_layout::is_layout_path(&path) {
+        let bytes = forma_core::uv_layout::write_scene_layout(scene, &path, part, is_scene).map_err(|e| format!("ERR: {e}"))?;
+        scene.mark_exported();
+        return Ok((format!("OK wrote UV layout '{p}' ({bytes} bytes)"), None));
+    }
+
+    if let (Some(spec), "png") = (camera, ext.as_str()) {
+        let t0 = Instant::now();
+        let bytes = scene
+            .render_measured_bytes(part, is_scene, spec)
+            .and_then(|bytes| {
+                std::fs::write(&path, &bytes)
+                    .map(|()| bytes)
+                    .map_err(|e| SceneError::OpFailed(e.to_string()))
+            })
+            .map_err(|e| format!("ERR: {e}"))?;
+        scene.mark_rendered();
+        let msg = format!(
+            "OK rendered measured {} '{p}' [{:.2}ms]",
+            spec.describe(),
+            t0.elapsed().as_secs_f64() * 1000.0
+        );
+        return Ok((msg, Some(bytes)));
+    }
 
     if is_scene {
         if ext == "png" {
@@ -287,16 +320,69 @@ fn export_single_path(
     } else {
         let inv = scene.export(&path, part).map_err(|e| format!("ERR: {e}"))?;
         scene.mark_exported();
-        let msg = format!(
-            "OK exported '{p}' V={} F={} WT={} NM={} vol={:.3}",
-            inv.verts,
-            inv.faces,
-            if inv.watertight { "ok" } else { "BAD" },
-            inv.non_manifold_edges,
-            inv.volume
-        );
+        let msg = if inv.surface {
+            format!(
+                "OK exported '{p}' V={} F={} kind=surface B={} area={:.3}",
+                inv.verts, inv.faces, inv.boundary_edges, inv.surface_area
+            )
+        } else {
+            format!(
+                "OK exported '{p}' V={} F={} WT={} NM={} vol={:.3}",
+                inv.verts,
+                inv.faces,
+                if inv.watertight { "ok" } else { "BAD" },
+                inv.non_manifold_edges,
+                inv.volume
+            )
+        };
         Ok((msg, None))
     }
+}
+
+fn parse_camera(args: &Value) -> Result<Option<MeasuredSpec>, String> {
+    match args.get("camera") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => MeasuredSpec::from_json(v).map(Some).map_err(|e| format!("ERR: camera: {e}")),
+    }
+}
+
+/// `inspect(fit=...)`: measure the scene against a reference calibration (JSON path or inline object).
+fn run_fit(scene: &Scene, fit: &Value, args: &Value) -> Result<ToolCallResult, String> {
+    let (cal, base) = if let Some(p) = fit.as_str() {
+        let path = PathBuf::from(p.trim());
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("cannot read '{}': {e}", path.display()))?;
+        (RefCalibration::from_json(&text)?, path.parent().map(Path::to_path_buf).unwrap_or_default())
+    } else {
+        (RefCalibration::from_value(fit)?, PathBuf::new())
+    };
+    let load = |p: &str| -> Result<Vec<u8>, String> {
+        let q = PathBuf::from(p);
+        let q = if q.is_absolute() || base.as_os_str().is_empty() { q } else { base.join(q) };
+        std::fs::read(&q).map_err(|e| e.to_string())
+    };
+    let out = args
+        .get("out")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let opts = FitOptions {
+        tol_px: args.get("tol").and_then(Value::as_f64),
+        overlay: out.is_some(),
+        ..FitOptions::default()
+    };
+    let res = scene.fit_reference(&cal, &load, &opts).map_err(|e| e.to_string())?;
+    let mut text = format!("{}\n{}", cal.echo_text(), res.report.text);
+    let mut pngs = Vec::new();
+    if let (Some(p), Some(bytes)) = (out, res.overlay_png) {
+        let path = PathBuf::from(p);
+        if let Some(parent) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+        text.push_str(&format!("\noverlay: {p}"));
+        pngs.push(bytes);
+    }
+    Ok(ToolCallResult::ok_with_pngs(text, pngs))
 }
 
 fn multi_part_single_export_note(scene: &Scene, part: Option<&str>, is_scene: bool) -> Option<String> {
@@ -321,6 +407,10 @@ fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResu
             };
             let out_paths = match collect_eval_out_paths(args) {
                 Ok(p) => p,
+                Err(e) => return ToolCallResult::err(e),
+            };
+            let camera = match parse_camera(args) {
+                Ok(c) => c,
                 Err(e) => return ToolCallResult::err(e),
             };
             scene.strict_manifold = args.get("strict").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -350,7 +440,7 @@ fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResu
                 .unwrap_or("quad");
             let mut pngs = Vec::new();
             for p in &out_paths {
-                match export_single_path(scene, p, part, is_scene, size, view) {
+                match export_single_path(scene, p, part, is_scene, size, view, camera.as_ref()) {
                     Ok((msg, maybe_png)) => {
                         lines.push(msg);
                         if let Some(bytes) = maybe_png {
@@ -381,6 +471,11 @@ fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResu
             {
                 match spec_topic(topic) {
                     Ok(s) => ToolCallResult::ok(s),
+                    Err(e) => ToolCallResult::err(format!("ERR: {e}")),
+                }
+            } else if let Some(fit) = args.get("fit").filter(|v| !v.is_null()) {
+                match run_fit(scene, fit, args) {
+                    Ok(res) => res,
                     Err(e) => ToolCallResult::err(format!("ERR: {e}")),
                 }
             } else if args.get("lint").and_then(|v| v.as_bool()).unwrap_or(false) {
@@ -451,6 +546,10 @@ fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResu
                 Ok(p) => p,
                 Err(e) => return ToolCallResult::err(e),
             };
+            let camera = match parse_camera(args) {
+                Ok(c) => c,
+                Err(e) => return ToolCallResult::err(e),
+            };
             let part = args
                 .get("part")
                 .and_then(|v| v.as_str())
@@ -468,7 +567,7 @@ fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResu
             let mut messages = Vec::with_capacity(paths.len() + 1);
             let mut pngs = Vec::new();
             for p in &paths {
-                match export_single_path(scene, p, part, is_scene, size, view) {
+                match export_single_path(scene, p, part, is_scene, size, view, camera.as_ref()) {
                     Ok((msg, maybe_png)) => {
                         messages.push(msg);
                         if let Some(bytes) = maybe_png {
@@ -703,8 +802,12 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["deform", "curves", "uv", "remesh", "scene"])
+            json!(["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes"])
         );
+        // Every topic the schema offers resolves.
+        for t in forma_lang::SPEC_TOPICS {
+            assert!(spec_topic(t).is_ok(), "{t}");
+        }
         assert!(topic_prop["description"].as_str().is_some());
 
         let export = tools.iter().find(|t| t["name"] == "export").unwrap();
@@ -974,12 +1077,78 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
     }
 
     #[test]
+    fn measured_camera_and_reference_fit() {
+        let tmp_dir = std::env::temp_dir().join(format!("forma-mcp-fit-{}", std::process::id()));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let mut scene = Scene::new();
+
+        // eval + camera: pixel-registered transparent mask (box ±1 at 10 px/unit, centred in 40x40).
+        let png = tmp_dir.join("cam.png");
+        let cam = json!({ "view": "front", "center": [0, 0, 0], "scale": 10, "size": [40, 40], "mode": "mask", "background": "transparent" });
+        let r = handle_tool_call(
+            &mut scene,
+            "eval",
+            &json!({ "code": "a = box(2,2,2)", "out": [png.to_string_lossy()], "camera": cam }),
+        );
+        assert!(!r.is_error, "{}", r.text);
+        assert!(r.text.contains("measured"), "{}", r.text);
+        assert_eq!(r.png_blocks.len(), 1);
+        let img = forma_core::image::decode_image(&std::fs::read(&png).unwrap()).unwrap();
+        assert_eq!((img.width, img.height), (40, 40));
+        assert_eq!(img.get(20, 20)[3], 255, "centre is opaque");
+        assert_eq!(img.get(10, 10)[3], 255, "silhouette starts at px 10");
+        assert_eq!(img.get(9, 20)[3], 0, "outside is transparent");
+        assert_eq!(img.get(30, 20)[3], 0, "silhouette ends before px 30");
+
+        // export + camera, and a bad camera is rejected before writing.
+        let png2 = tmp_dir.join("cam2.png");
+        let r = handle_tool_call(&mut scene, "export", &json!({ "path": png2.to_string_lossy(), "camera": cam }));
+        assert!(!r.is_error, "{}", r.text);
+        assert_eq!(std::fs::read(&png).unwrap(), std::fs::read(&png2).unwrap(), "deterministic");
+        let bad = handle_tool_call(&mut scene, "export", &json!({ "path": png2.to_string_lossy(), "camera": { "view": "sideways" } }));
+        assert!(bad.is_error);
+        assert!(bad.text.contains("camera"), "{}", bad.text);
+
+        // inspect(fit) with an inline calibration (crop defines the grid; no image needed).
+        let cal = json!({ "views": [{ "name": "front", "crop": [0, 0, 40, 40], "view": "front", "origin_px": [20, 20],
+            "px_per_unit": 10, "outline_px": [[10, 10], [30, 10], [30, 30], [10, 30]] }] });
+        let fit = handle_tool_call(&mut scene, "inspect", &json!({ "fit": cal }));
+        assert!(!fit.is_error, "{}", fit.text);
+        assert!(fit.text.contains("FIT PASS"), "{}", fit.text);
+        assert!(fit.text.contains("IoU=1.000"), "{}", fit.text);
+        assert!(fit.png_blocks.is_empty());
+
+        // From a JSON path, with an overlay and a reference 3 px wider on the right: fails at tol 2.
+        let cal_wide = json!({ "views": [{ "name": "front", "crop": [0, 0, 40, 40], "view": "front", "origin_px": [20, 20],
+            "px_per_unit": 10, "outline_px": [[10, 10], [33, 10], [33, 30], [10, 30]] }] });
+        let ref_path = tmp_dir.join("ref.json");
+        std::fs::write(&ref_path, cal_wide.to_string()).unwrap();
+        let overlay = tmp_dir.join("fit.png");
+        let fit = handle_tool_call(
+            &mut scene,
+            "inspect",
+            &json!({ "fit": ref_path.to_string_lossy(), "tol": 2, "out": overlay.to_string_lossy() }),
+        );
+        assert!(!fit.is_error, "{}", fit.text);
+        assert!(fit.text.contains("FIT FAIL"), "{}", fit.text);
+        assert!(fit.text.contains("inside"), "{}", fit.text);
+        assert!(fit.text.contains("overlay:"), "{}", fit.text);
+        assert_eq!(fit.png_blocks.len(), 1);
+        assert!(overlay.exists());
+
+        let topic = handle_tool_call(&mut scene, "inspect", &json!({ "topic": "fit" }));
+        assert!(!topic.is_error && topic.text.contains("Reference Fit"), "{}", topic.text);
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
     fn fuzz_250_mcp_session_state_machine_invariants() {
         let tmp_dir = std::env::temp_dir().join(format!("forma-mcp-fuzz-{}", std::process::id()));
         std::fs::create_dir_all(&tmp_dir).unwrap();
         let log_file = tmp_dir.join("fuzz_session.jsonl");
         let views = ["quad", "front", "back", "right", "left", "top", "iso"];
-        let topics = ["deform", "curves", "uv", "remesh", "scene"];
+        let topics = ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes"];
 
         let mut rng: u64 = 0x5A6E_4721_CAFE_BEEF;
         let mut next_u64 = || -> u64 {

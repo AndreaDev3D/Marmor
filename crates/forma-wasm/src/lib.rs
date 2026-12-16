@@ -140,7 +140,7 @@ pub extern "C" fn forma_spec(dialect: u32, gbnf: u32) -> u32 {
     STATE.with(|st| st.borrow_mut().set_ok_str(text))
 }
 
-/// Return progressive on-demand domain spec for `topic` (`deform|curves|uv|remesh|scene`).
+/// Return progressive on-demand domain spec for `topic` (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes`).
 ///
 /// # Safety
 ///
@@ -668,6 +668,106 @@ pub unsafe extern "C" fn forma_session_export_view_png(
             Ok(bytes) => {
                 scene.mark_rendered();
                 s.set_ok_bytes(bytes)
+            }
+            Err(e) => s.set_err(e.to_string()),
+        }
+    })
+}
+
+/// Render a part (or the whole scene) with a measured, pixel-registered orthographic camera to PNG bytes.
+/// `camera_json` is the same object as MCP `camera` / `MeasuredSpec::from_json`, e.g.
+/// `{"view":"back","center":[0,0,30],"scale":4.66,"size":[560,270],"mode":"mask","background":"transparent"}`.
+///
+/// # Safety
+///
+/// When non-zero, `part_ptr`/`part_len` and `cam_ptr`/`cam_len` must be valid for reads of
+/// their respective byte lengths.
+#[no_mangle]
+pub unsafe extern "C" fn forma_session_render_measured(
+    id: u32,
+    part_ptr: *const u8,
+    part_len: usize,
+    cam_ptr: *const u8,
+    cam_len: usize,
+    is_scene: u32,
+) -> u32 {
+    // SAFETY: Caller upholds the `# Safety` contract for `part_ptr`/`part_len`.
+    let part_opt = match unsafe { read_utf8(part_ptr, part_len) } {
+        Ok(s) if !s.is_empty() => Some(s),
+        Ok(_) => None,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    // SAFETY: Caller upholds the `# Safety` contract for `cam_ptr`/`cam_len`.
+    let cam_text = match unsafe { read_utf8(cam_ptr, cam_len) } {
+        Ok(s) => s,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    let spec = match serde_json::from_str::<serde_json::Value>(&cam_text)
+        .map_err(|e| format!("camera JSON: {e}"))
+        .and_then(|v| forma_core::render::MeasuredSpec::from_json(&v))
+    {
+        Ok(s) => s,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    STATE.with(|st| {
+        let mut s = st.borrow_mut();
+        let Some(scene) = s.sessions.get_mut(&id) else {
+            return s.set_err(format!("invalid session id {id}"));
+        };
+        match scene.render_measured_bytes(part_opt.as_deref(), is_scene != 0, &spec) {
+            Ok(bytes) => {
+                scene.mark_rendered();
+                s.set_ok_bytes(bytes)
+            }
+            Err(e) => s.set_err(e.to_string()),
+        }
+    })
+}
+
+/// Reference fit of the session's scene against a calibration JSON (see `forma spec --topic fit`).
+/// Images named in the calibration are read from the session's in-memory assets
+/// (`forma_session_insert_asset`). `overlay = 0` returns the JSON report; non-zero returns the diff overlay PNG.
+///
+/// # Safety
+///
+/// When `ref_len > 0`, `ref_ptr` must be valid for reads of `ref_len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn forma_session_fit(id: u32, ref_ptr: *const u8, ref_len: usize, tol_px: f64, overlay: u32) -> u32 {
+    // SAFETY: Caller upholds the `# Safety` contract for `ref_ptr`/`ref_len`.
+    let text = match unsafe { read_utf8(ref_ptr, ref_len) } {
+        Ok(s) => s,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    let cal = match forma_core::fit::RefCalibration::from_json(&text) {
+        Ok(c) => c,
+        Err(e) => return STATE.with(|st| st.borrow_mut().set_err(e)),
+    };
+    STATE.with(|st| {
+        let mut s = st.borrow_mut();
+        let Some(scene) = s.sessions.get(&id) else {
+            return s.set_err(format!("invalid session id {id}"));
+        };
+        let load = |p: &str| -> Result<Vec<u8>, String> {
+            scene
+                .assets
+                .get(p)
+                .cloned()
+                .ok_or_else(|| format!("image '{p}' not attached; call forma_session_insert_asset first"))
+        };
+        let opts = forma_core::fit::FitOptions {
+            tol_px: (tol_px.is_finite() && tol_px > 0.0).then_some(tol_px),
+            overlay: overlay != 0,
+            ..Default::default()
+        };
+        match scene.fit_reference(&cal, &load, &opts) {
+            Ok(out) => {
+                if overlay != 0 {
+                    s.set_ok_bytes(out.overlay_png.unwrap_or_default())
+                } else {
+                    let payload = serde_json::to_string(&out.report)
+                        .unwrap_or_else(|e| json!({ "ok": false, "text": format!("ERR: {e}") }).to_string());
+                    s.set_ok_str(payload)
+                }
             }
             Err(e) => s.set_err(e.to_string()),
         }

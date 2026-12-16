@@ -23,6 +23,23 @@ thread_local! {
     };
 }
 
+/// Edge function of the directed edge `a -> b` at `(px, py)`. Evaluated directly for every pixel
+/// (not stepped incrementally): the two triangles sharing an edge then get exactly opposite
+/// values, so no pixel centre on a shared edge is missed by both. Stepping it in f32 drifted by
+/// several units across a wide triangle and left one-pixel cracks of background that the
+/// silhouette pass outlined as stray dark dashes on smooth surfaces.
+#[inline(always)]
+fn edge_fn(a: [f32; 3], b: [f32; 3], px: f32, py: f32) -> f32 {
+    (a[0] - px) * (b[1] - py) - (b[0] - px) * (a[1] - py)
+}
+
+/// Whether the pixel centre `(px, py)` is inside (or on an edge of) the triangle; `sign` is the
+/// sign of its doubled screen area.
+#[inline(always)]
+fn covers(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], sign: f32, px: f32, py: f32) -> bool {
+    edge_fn(p1, p2, px, py) * sign >= -1e-4 && edge_fn(p2, p0, px, py) * sign >= -1e-4 && edge_fn(p0, p1, px, py) * sign >= -1e-4
+}
+
 struct Framebuffer {
     w: usize,
     h: usize,
@@ -108,11 +125,8 @@ impl Framebuffer {
         let sign = area.signum();
         let inv_area_s = 1.0 / abs_area;
 
-        // Precompute exact partial derivatives of w0, w1, w2 wrt px and py (Pineda half-space rasterizer)
-        // w0(px,py) = ((p1.x - px)*(p2.y - py) - (p2.x - px)*(p1.y - py)) * sign
-        //   dw0/dpx = (p1.y - p2.y) * sign,  dw0/dpy = (p2.x - p1.x) * sign
-        let e0_dx = (p1[1] - p2[1]) * sign;
-        let e0_dy = (p2[0] - p1[0]) * sign;
+        // Partial derivatives of the edge functions w1, w2 wrt px and py (Pineda half-space
+        // rasterizer), used to step depth; coverage itself is tested exactly per pixel (`covers`).
         let e1_dx = (p2[1] - p0[1]) * sign;
         let e1_dy = (p0[0] - p2[0]) * sign;
         let e2_dx = (p0[1] - p1[1]) * sign;
@@ -126,9 +140,8 @@ impl Framebuffer {
 
         let px0 = x0 as f32 + 0.5;
         let py0 = y0 as f32 + 0.5;
-        let mut w0_row = ((p1[0] - px0) * (p2[1] - py0) - (p2[0] - px0) * (p1[1] - py0)) * sign;
-        let mut w1_row = ((p2[0] - px0) * (p0[1] - py0) - (p0[0] - px0) * (p2[1] - py0)) * sign;
-        let mut w2_row = ((p0[0] - px0) * (p1[1] - py0) - (p1[0] - px0) * (p0[1] - py0)) * sign;
+        let w1_row = ((p2[0] - px0) * (p0[1] - py0) - (p0[0] - px0) * (p2[1] - py0)) * sign;
+        let w2_row = ((p0[0] - px0) * (p1[1] - py0) - (p1[0] - px0) * (p0[1] - py0)) * sign;
         let mut z_row = z0_s + w1_row * dz_dw1 + w2_row * dz_dw2;
 
         let c0 = color[0];
@@ -140,13 +153,11 @@ impl Framebuffer {
             let row = y as usize * self.w;
             let z_slice = &mut self.zbuf[row + x0u..=row + x1u];
             let rgb_slice = &mut self.rgb[(row + x0u) * 3..(row + x1u + 1) * 3];
-            let mut w0 = w0_row;
-            let mut w1 = w1_row;
-            let mut w2 = w2_row;
+            let py = y as f32 + 0.5;
             let mut z = z_row;
             let mut entered = false;
             for (dx, zslot) in z_slice.iter_mut().enumerate() {
-                if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                if covers(p0, p1, p2, sign, (x0u + dx) as f32 + 0.5, py) {
                     entered = true;
                     if z < *zslot {
                         *zslot = z;
@@ -159,14 +170,8 @@ impl Framebuffer {
                     // Triangle is convex: once we exit on this scanline we cannot re-enter!
                     break;
                 }
-                w0 += e0_dx;
-                w1 += e1_dx;
-                w2 += e2_dx;
                 z += dz_dx;
             }
-            w0_row += e0_dy;
-            w1_row += e1_dy;
-            w2_row += e2_dy;
             z_row += dz_dy;
         }
     }
@@ -207,8 +212,6 @@ impl Framebuffer {
         let sign = area.signum();
         let inv_area_s = 1.0 / abs_area;
 
-        let e0_dx = (p1[1] - p2[1]) * sign;
-        let e0_dy = (p2[0] - p1[0]) * sign;
         let e1_dx = (p2[1] - p0[1]) * sign;
         let e1_dy = (p0[0] - p2[0]) * sign;
         let e2_dx = (p0[1] - p1[1]) * sign;
@@ -236,9 +239,8 @@ impl Framebuffer {
 
         let px0 = x0 as f32 + 0.5;
         let py0 = y0 as f32 + 0.5;
-        let mut w0_row = ((p1[0] - px0) * (p2[1] - py0) - (p2[0] - px0) * (p1[1] - py0)) * sign;
-        let mut w1_row = ((p2[0] - px0) * (p0[1] - py0) - (p0[0] - px0) * (p2[1] - py0)) * sign;
-        let mut w2_row = ((p0[0] - px0) * (p1[1] - py0) - (p1[0] - px0) * (p0[1] - py0)) * sign;
+        let w1_row = ((p2[0] - px0) * (p0[1] - py0) - (p0[0] - px0) * (p2[1] - py0)) * sign;
+        let w2_row = ((p0[0] - px0) * (p1[1] - py0) - (p1[0] - px0) * (p0[1] - py0)) * sign;
         let mut z_row = p0[2] + w1_row * dz_dw1 + w2_row * dz_dw2;
         let mut r_row = c0[0] + w1_row * dr_dw1 + w2_row * dr_dw2;
         let mut g_row = c0[1] + w1_row * dg_dw1 + w2_row * dg_dw2;
@@ -250,16 +252,14 @@ impl Framebuffer {
             let row = y as usize * self.w;
             let z_slice = &mut self.zbuf[row + x0u..=row + x1u];
             let rgb_slice = &mut self.rgb[(row + x0u) * 3..(row + x1u + 1) * 3];
-            let mut w0 = w0_row;
-            let mut w1 = w1_row;
-            let mut w2 = w2_row;
+            let py = y as f32 + 0.5;
             let mut z = z_row;
             let mut r = r_row;
             let mut g = g_row;
             let mut b = b_row;
             let mut entered = false;
             for (dx, zslot) in z_slice.iter_mut().enumerate() {
-                if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                if covers(p0, p1, p2, sign, (x0u + dx) as f32 + 0.5, py) {
                     entered = true;
                     if z < *zslot {
                         *zslot = z;
@@ -271,17 +271,11 @@ impl Framebuffer {
                 } else if entered {
                     break;
                 }
-                w0 += e0_dx;
-                w1 += e1_dx;
-                w2 += e2_dx;
                 z += dz_dx;
                 r += dr_dx;
                 g += dg_dx;
                 b += db_dx;
             }
-            w0_row += e0_dy;
-            w1_row += e1_dy;
-            w2_row += e2_dy;
             z_row += dz_dy;
             r_row += dr_dy;
             g_row += dg_dy;
@@ -332,8 +326,6 @@ impl Framebuffer {
         let sign = area.signum();
         let inv_area_s = 1.0 / abs_area;
 
-        let e0_dx = (p1[1] - p2[1]) * sign;
-        let e0_dy = (p2[0] - p1[0]) * sign;
         let e1_dx = (p2[1] - p0[1]) * sign;
         let e1_dy = (p0[0] - p2[0]) * sign;
         let e2_dx = (p0[1] - p1[1]) * sign;
@@ -361,9 +353,8 @@ impl Framebuffer {
 
         let px0 = x0 as f32 + 0.5;
         let py0 = y0 as f32 + 0.5;
-        let mut w0_row = ((p1[0] - px0) * (p2[1] - py0) - (p2[0] - px0) * (p1[1] - py0)) * sign;
-        let mut w1_row = ((p2[0] - px0) * (p0[1] - py0) - (p0[0] - px0) * (p2[1] - py0)) * sign;
-        let mut w2_row = ((p0[0] - px0) * (p1[1] - py0) - (p1[0] - px0) * (p0[1] - py0)) * sign;
+        let w1_row = ((p2[0] - px0) * (p0[1] - py0) - (p0[0] - px0) * (p2[1] - py0)) * sign;
+        let w2_row = ((p0[0] - px0) * (p1[1] - py0) - (p1[0] - px0) * (p0[1] - py0)) * sign;
         let mut z_row = p0[2] + w1_row * dz_dw1 + w2_row * dz_dw2;
         let mut r_row = c0[0] + w1_row * dr_dw1 + w2_row * dr_dw2;
         let mut g_row = c0[1] + w1_row * dg_dw1 + w2_row * dg_dw2;
@@ -375,16 +366,14 @@ impl Framebuffer {
             let row = y as usize * self.w;
             let z_slice = &self.zbuf[row + x0u..=row + x1u];
             let rgb_slice = &mut self.rgb[(row + x0u) * 3..(row + x1u + 1) * 3];
-            let mut w0 = w0_row;
-            let mut w1 = w1_row;
-            let mut w2 = w2_row;
+            let py = y as f32 + 0.5;
             let mut z = z_row;
             let mut r = r_row;
             let mut g = g_row;
             let mut b = b_row;
             let mut entered = false;
             for (dx, &zslot) in z_slice.iter().enumerate() {
-                if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                if covers(p0, p1, p2, sign, (x0u + dx) as f32 + 0.5, py) {
                     entered = true;
                     if z < zslot {
                         let ci = dx * 3;
@@ -398,17 +387,11 @@ impl Framebuffer {
                 } else if entered {
                     break;
                 }
-                w0 += e0_dx;
-                w1 += e1_dx;
-                w2 += e2_dx;
                 z += dz_dx;
                 r += dr_dx;
                 g += dg_dx;
                 b += db_dx;
             }
-            w0_row += e0_dy;
-            w1_row += e1_dy;
-            w2_row += e2_dy;
             z_row += dz_dy;
             r_row += dr_dy;
             g_row += dg_dy;
@@ -528,10 +511,32 @@ fn render_views_to_png(
     views: &[ViewSpec<'_>],
     draw_crosshairs: bool,
 ) -> Result<Vec<u8>, String> {
+    let size = size.clamp(128, 2048);
+    let rgb = render_views_rgb(mesh, size, size, views, draw_crosshairs, None)?;
+    Ok(encode_png_rgb(size as u32, size as u32, &rgb))
+}
+
+/// Fixed (measured) screen mapping: `px = off_x + u * sx`, `py = off_y - v * sy` for `u = p.right`, `v = p.up`.
+#[derive(Debug, Clone, Copy)]
+struct Framing {
+    off_x: f64,
+    off_y: f64,
+    sx: f64,
+    sy: f64,
+}
+
+fn render_views_rgb(
+    mesh: &PolyMesh,
+    width: usize,
+    height: usize,
+    views: &[ViewSpec<'_>],
+    draw_crosshairs: bool,
+    fixed: Option<Framing>,
+) -> Result<Vec<u8>, String> {
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err("cannot render empty mesh".into());
     }
-    let size = size.clamp(128, 2048);
+    let size = width;
     let half = size / 2;
 
     // Pre-extract indexed triangles with face + corner normals & base colors (avoids re-projecting shared verts per face)
@@ -546,13 +551,32 @@ fn render_views_to_png(
         double_sided: bool,
     }
 
-    let corner_normals = if mesh.smooth_angle_deg.is_some() {
+    let corner_normals = if mesh.smooth_angle_deg.is_some() || crate::marks::custom_normals_world(mesh).is_some() {
         Some(mesh.compute_corner_normals())
     } else {
         None
     };
 
+    // The active colour attribute (vcolor) multiplies the material colour, averaged per triangle.
+    let layer_cols = crate::shape_keys::corner_colors(mesh);
+    let corner_base = if layer_cols.is_some() { crate::attributes::corner_offsets(mesh) } else { Vec::new() };
+    let tint = |fi: usize, base: [f32; 3], corners: [usize; 3]| -> [f32; 3] {
+        let Some(cols) = &layer_cols else { return base };
+        let mut avg = [0.0f32; 3];
+        for c in corners {
+            let col = cols[corner_base[fi] + c];
+            for k in 0..3 {
+                avg[k] += col[k] / 3.0;
+            }
+        }
+        // Without a material the colour attribute is the colour (Blender's Attribute viewport colour).
+        if mesh.materials.get(mesh.faces[fi].mat_id as usize).is_none() {
+            return avg;
+        }
+        [base[0] * avg[0], base[1] * avg[1], base[2] * avg[2]]
+    };
     let mut tris: Vec<RenderTri> = Vec::with_capacity(mesh.faces.len() * 2);
+    let face_tris = mesh.render_triangles();
     let mut face_normals: Vec<Vec3> = Vec::with_capacity(mesh.faces.len());
     let mut face_translucent: Vec<bool> = Vec::with_capacity(mesh.faces.len());
     let mut edge_runs: Vec<(u64, u32)> = Vec::with_capacity(mesh.faces.len() * 4);
@@ -597,7 +621,7 @@ fn render_views_to_png(
         }
         if let Some(ref all_cn) = corner_normals {
             let cn = &all_cn[fi];
-            for [ca, cb, cc] in mesh.triangulate_face_corners(fi) {
+            for &[ca, cb, cc] in face_tris[fi].iter() {
                 let n0 = cn[ca];
                 let n1 = cn[cb];
                 let n2 = cn[cc];
@@ -609,20 +633,25 @@ fn render_views_to_png(
                     face_n: n,
                     corner_n: [n0, n1, n2],
                     is_smooth,
-                    base: base_rgb,
+                    base: tint(fi, base_rgb, [ca, cb, cc]),
                     emissive: emissive_rgb,
                     alpha,
                     double_sided,
                 });
             }
         } else {
-            for tri in mesh.triangulate_face(fi) {
+            for tri in face_tris[fi].iter().map(|t| t.map(|k| f.verts[k])) {
+                let corners = if layer_cols.is_some() {
+                    tri.map(|v| f.verts.iter().position(|&w| w == v).unwrap_or(0))
+                } else {
+                    [0, 0, 0]
+                };
                 tris.push(RenderTri {
                     verts: tri,
                     face_n: n,
                     corner_n: [n, n, n],
                     is_smooth: false,
-                    base: base_rgb,
+                    base: tint(fi, base_rgb, corners),
                     emissive: emissive_rgb,
                     alpha,
                     double_sided,
@@ -635,7 +664,9 @@ fn render_views_to_png(
     // Collect crisp feature edges (respecting smooth_angle_deg so smooth curved surfaces stay clean)
     edge_runs.sort_unstable_by_key(|&(k, _)| k);
     let edge_angle_deg = mesh.smooth_angle_deg.map(|a| a.clamp(22.0, 89.0)).unwrap_or(22.0);
-    let cos_thresh = edge_angle_deg.to_radians().cos();
+    // The shading's rule (crate::normals::sharp_cos): an edge exactly at the angle is smooth, so
+    // it gets no line either.
+    let cos_thresh = crate::normals::sharp_cos(edge_angle_deg);
     let mut feature_edges: Vec<(usize, usize)> = Vec::new();
     let mut ei = 0usize;
     while ei < edge_runs.len() {
@@ -662,42 +693,44 @@ fn render_views_to_png(
 
     RENDER_POOL.with(|pool| {
         let mut fb = pool.borrow_mut();
-        fb.reset(size, size);
+        fb.reset(width, height);
 
         for (label, cam, vp) in views {
             let vpw = (vp.2 - vp.0) as f64;
             let vph = (vp.3 - vp.1) as f64;
             let (u_min, u_max, v_min, v_max, d_min, d_max) = project_view_bounds(&mesh.verts, cam);
-            let u_mid = 0.5 * (u_min + u_max);
-            let v_mid = 0.5 * (v_min + v_max);
-            let u_span = (u_max - u_min).max(1e-4);
-            let v_span = (v_max - v_min).max(1e-4);
             let d_span = (d_max - d_min).max(1e-4);
             let inv_d_span = 1.0 / d_span;
-            let label_pad = 22.0f64.min(vph * 0.12);
-            let scale = (0.86 * vpw / u_span).min(0.86 * (vph - label_pad) / v_span);
-            let cx = vp.0 as f64 + 0.5 * vpw;
-            let cy = vp.1 as f64 + 0.5 * label_pad + 0.5 * vph;
+            let frame = fixed.unwrap_or_else(|| {
+                let u_mid = 0.5 * (u_min + u_max);
+                let v_mid = 0.5 * (v_min + v_max);
+                let u_span = (u_max - u_min).max(1e-4);
+                let v_span = (v_max - v_min).max(1e-4);
+                let label_pad = 22.0f64.min(vph * 0.12);
+                let scale = (0.86 * vpw / u_span).min(0.86 * (vph - label_pad) / v_span);
+                let cx = vp.0 as f64 + 0.5 * vpw;
+                let cy = vp.1 as f64 + 0.5 * label_pad + 0.5 * vph;
+                Framing { off_x: cx - u_mid * scale, off_y: cy + v_mid * scale, sx: scale, sy: scale }
+            });
 
             for (dst, &p) in proj_verts.iter_mut().zip(&mesh.verts) {
-                let sx = cx + (p.dot(cam.right) - u_mid) * scale;
-                let sy = cy - (p.dot(cam.up) - v_mid) * scale;
+                let sx = frame.off_x + p.dot(cam.right) * frame.sx;
+                let sy = frame.off_y - p.dot(cam.up) * frame.sy;
                 let sz = (p.dot(cam.fwd) - d_min) * inv_d_span;
                 *dst = [sx as f32, sy as f32, sz as f32];
             }
 
-            // Light attached gently to camera (studio key + hemisphere fill + rim)
-            let key_dir = (cam.right * 0.45 + cam.up * 0.65 - cam.fwd * 0.62).normalized();
-            let fill_dir = (-cam.right * 0.6 + cam.up * 0.3 - cam.fwd * 0.5).normalized();
+            // Lights attached to the camera (studio key + fill + sky/ground hemisphere)
+            let lights = StudioLights::for_camera(cam.right, cam.up, cam.fwd);
 
             // Tight screen bounds derived directly from projected extents (zero per-triangle overhead!)
-            let half_u = 0.5 * (u_max - u_min) * scale;
-            let half_v = 0.5 * (v_max - v_min) * scale;
+            let (bx0, bx1) = (frame.off_x + u_min * frame.sx, frame.off_x + u_max * frame.sx);
+            let (by0, by1) = (frame.off_y - v_max * frame.sy, frame.off_y - v_min * frame.sy);
             let ssao_vp = (
-                ((cx - half_u).floor() as i32 - 2).max(vp.0),
-                ((cy - half_v).floor() as i32 - 2).max(vp.1),
-                ((cx + half_u).ceil() as i32 + 2).min(vp.2),
-                ((cy + half_v).ceil() as i32 + 2).min(vp.3),
+                ((bx0.min(bx1)).floor() as i32 - 2).max(vp.0),
+                ((by0.min(by1)).floor() as i32 - 2).max(vp.1),
+                ((bx0.max(bx1)).ceil() as i32 + 2).min(vp.2),
+                ((by0.max(by1)).ceil() as i32 + 2).min(vp.3),
             );
 
             let mut translucent_indices: Vec<(f32, usize)> = Vec::new();
@@ -717,18 +750,7 @@ fn render_views_to_png(
                 }
                 let flip = if back_facing { -1.0 } else { 1.0 };
                 if t.is_smooth {
-                    let shade = |nv: Vec3| -> [f32; 3] {
-                        let nv = nv * flip;
-                        let ndotk = nv.dot(key_dir).max(0.0);
-                        let ndotf = nv.dot(fill_dir).max(0.0);
-                        let hemi = 0.5 + 0.5 * nv.z;
-                        let lum = (0.24 + 0.16 * hemi + 0.52 * ndotk + 0.18 * ndotf) as f32;
-                        [
-                            ((t.base[0] * lum + t.emissive[0]) * 255.0).clamp(0.0, 255.0),
-                            ((t.base[1] * lum + t.emissive[1]) * 255.0).clamp(0.0, 255.0),
-                            ((t.base[2] * lum + t.emissive[2]) * 255.0).clamp(0.0, 255.0),
-                        ]
-                    };
+                    let shade = |nv: Vec3| lights.shade(nv * flip, OPAQUE_LIGHT, t.base, t.emissive);
                     fb.raster_tri_gouraud(
                         p0,
                         p1,
@@ -739,16 +761,10 @@ fn render_views_to_png(
                         *vp,
                     );
                 } else {
-                    let n = t.face_n * flip;
-                    let ndotk = n.dot(key_dir).abs();
-                    let ndotf = n.dot(fill_dir).max(0.0);
-                    let hemi = 0.5 + 0.5 * n.z;
-                    let lum = (0.24 + 0.16 * hemi + 0.52 * ndotk + 0.18 * ndotf) as f32;
-                    let col = [
-                        ((t.base[0] * lum + t.emissive[0]) * 255.0).clamp(0.0, 255.0) as u8,
-                        ((t.base[1] * lum + t.emissive[1]) * 255.0).clamp(0.0, 255.0) as u8,
-                        ((t.base[2] * lum + t.emissive[2]) * 255.0).clamp(0.0, 255.0) as u8,
-                    ];
+                    // Same lighting as the smooth path, so a flat face and a smooth face with the
+                    // same normal get the same colour (no false step beside hardened bevels).
+                    let c = lights.shade(t.face_n * flip, OPAQUE_LIGHT, t.base, t.emissive);
+                    let col = [c[0] as u8, c[1] as u8, c[2] as u8];
                     fb.raster_tri(p0, p1, p2, col, *vp);
                 }
             }
@@ -773,18 +789,7 @@ fn render_views_to_png(
                     let p0 = proj_verts[t.verts[0]];
                     let p1 = proj_verts[t.verts[1]];
                     let p2 = proj_verts[t.verts[2]];
-                    let shade = |nv: Vec3| -> [f32; 3] {
-                        let nv = nv * flip;
-                        let ndotk = nv.dot(key_dir).max(0.0);
-                        let ndotf = nv.dot(fill_dir).max(0.0);
-                        let hemi = 0.5 + 0.5 * nv.z;
-                        let lum = (0.28 + 0.16 * hemi + 0.48 * ndotk + 0.18 * ndotf) as f32;
-                        [
-                            ((t.base[0] * lum + t.emissive[0]) * 255.0).clamp(0.0, 255.0),
-                            ((t.base[1] * lum + t.emissive[1]) * 255.0).clamp(0.0, 255.0),
-                            ((t.base[2] * lum + t.emissive[2]) * 255.0).clamp(0.0, 255.0),
-                        ]
-                    };
+                    let shade = |nv: Vec3| lights.shade(nv * flip, TRANSLUCENT_LIGHT, t.base, t.emissive);
                     let (c0, c1, c2) = if t.is_smooth {
                         (shade(t.corner_n[0]), shade(t.corner_n[1]), shade(t.corner_n[2]))
                     } else {
@@ -795,7 +800,9 @@ fn render_views_to_png(
                 }
             }
 
-            fb.draw_label(vp.0 + 8, vp.1 + 8, label);
+            if !label.is_empty() {
+                fb.draw_label(vp.0 + 8, vp.1 + 8, label);
+            }
         }
 
         if draw_crosshairs {
@@ -807,7 +814,7 @@ fn render_views_to_png(
             }
         }
 
-        Ok(encode_png_rgb(size as u32, size as u32, &fb.rgb))
+        Ok(fb.rgb[..width * height * 3].to_vec())
     })
 }
 
@@ -894,6 +901,48 @@ pub fn render_view_png(mesh: &PolyMesh, path: &Path, size: usize, view: &str) ->
     let mut w = BufWriter::new(f);
     w.write_all(&bytes).map_err(|e| e.to_string())?;
     w.flush().map_err(|e| e.to_string())
+}
+
+/// Ambient and key-light weights of one surface class (the hemisphere and fill weights are shared).
+#[derive(Clone, Copy)]
+struct LightWeights {
+    ambient: f64,
+    key: f64,
+}
+
+const OPAQUE_LIGHT: LightWeights = LightWeights { ambient: 0.24, key: 0.52 };
+/// Glass and other translucent faces: a little more ambient, a little less key.
+const TRANSLUCENT_LIGHT: LightWeights = LightWeights { ambient: 0.28, key: 0.48 };
+
+/// The preview's studio lights, attached to the camera.
+struct StudioLights {
+    key_dir: Vec3,
+    fill_dir: Vec3,
+}
+
+impl StudioLights {
+    fn for_camera(right: Vec3, up: Vec3, fwd: Vec3) -> Self {
+        Self {
+            key_dir: (right * 0.45 + up * 0.65 - fwd * 0.62).normalized(),
+            fill_dir: (-right * 0.6 + up * 0.3 - fwd * 0.5).normalized(),
+        }
+    }
+
+    /// Colour (0..255 per channel) of a surface with camera-facing normal `n`. The one lighting
+    /// function for flat, smooth and translucent faces: equal normals give equal colours. Key and
+    /// fill are Lambert terms (a face turned away from a light gets none of it), so a face turned
+    /// away from the key falls to ambient + sky/ground hemisphere + fill and stays readable.
+    fn shade(&self, n: Vec3, w: LightWeights, base: [f32; 3], emissive: [f32; 3]) -> [f32; 3] {
+        let ndotk = n.dot(self.key_dir).max(0.0);
+        let ndotf = n.dot(self.fill_dir).max(0.0);
+        let hemi = 0.5 + 0.5 * n.z;
+        let lum = (w.ambient + 0.16 * hemi + w.key * ndotk + 0.18 * ndotf) as f32;
+        [
+            ((base[0] * lum + emissive[0]) * 255.0).clamp(0.0, 255.0),
+            ((base[1] * lum + emissive[1]) * 255.0).clamp(0.0, 255.0),
+            ((base[2] * lum + emissive[2]) * 255.0).clamp(0.0, 255.0),
+        ]
+    }
 }
 
 /// Fast branchless screen-space ambient occlusion (cavity darkening) + outer/step depth silhouette pass.
@@ -1147,7 +1196,21 @@ impl BitWriter {
 /// Zero-dependency pure-Rust L1-streaming PNG encoder (2-row ring buffer = ~3 KB instead of 786 KB!).
 /// Combines PNG Sub-filter + RFC 1951 Fixed-Huffman LZ77/RLE + incremental Adler-32 in one L1-hot pass.
 fn encode_png_rgb(w: u32, h: u32, rgb: &[u8]) -> Vec<u8> {
-    let row_len = (w as usize) * 3;
+    encode_png_px(w, h, rgb, 3)
+}
+
+/// Encode an 8-bit RGB raster (row-major, top row first) as PNG bytes.
+pub fn encode_png_rgb_bytes(w: u32, h: u32, rgb: &[u8]) -> Vec<u8> {
+    encode_png_px(w, h, rgb, 3)
+}
+
+/// Encode an 8-bit RGBA raster (row-major, top row first, straight alpha) as PNG bytes.
+pub fn encode_png_rgba(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+    encode_png_px(w, h, rgba, 4)
+}
+
+fn encode_png_px(w: u32, h: u32, rgb: &[u8], bpp: usize) -> Vec<u8> {
+    let row_len = (w as usize) * bpp;
     let stride = 1 + row_len;
     let raw_len = (h as usize) * stride;
     let check_stride = stride <= 32768;
@@ -1170,11 +1233,11 @@ fn encode_png_rgb(w: u32, h: u32, rgb: &[u8]) -> Vec<u8> {
         cur_row[0] = 1u8;
         let off = y * row_len;
         let src_row = &rgb[off..off + row_len];
-        cur_row[1..4].copy_from_slice(&src_row[0..3]);
-        for ((d, &cur), &left) in cur_row[4..]
+        cur_row[1..1 + bpp].copy_from_slice(&src_row[0..bpp]);
+        for ((d, &cur), &left) in cur_row[1 + bpp..]
             .iter_mut()
-            .zip(&src_row[3..])
-            .zip(&src_row[..row_len - 3])
+            .zip(&src_row[bpp..])
+            .zip(&src_row[..row_len - bpp])
         {
             *d = cur.wrapping_sub(left);
         }
@@ -1296,7 +1359,7 @@ fn encode_png_rgb(w: u32, h: u32, rgb: &[u8]) -> Vec<u8> {
     ihdr[0..4].copy_from_slice(&w.to_be_bytes());
     ihdr[4..8].copy_from_slice(&h.to_be_bytes());
     ihdr[8] = 8; // bit depth
-    ihdr[9] = 2; // color type 2 = truecolor RGB
+    ihdr[9] = if bpp == 4 { 6 } else { 2 }; // 6 = RGBA, 2 = truecolor RGB
     ihdr[10] = 0; // compression
     ihdr[11] = 0; // filter
     ihdr[12] = 0; // interlace
@@ -1458,7 +1521,13 @@ pub fn render_blueprint_svg_string_with_unit(
     }
 
     // ISO Engineering Title Block
-    let wt_str = if inv.watertight && inv.non_manifold_edges == 0 { "WATERTIGHT (NM=0)" } else { "NON-MANIFOLD" };
+    let wt_str = if inv.surface {
+        if inv.is_valid_surface() { "OPEN SURFACE (NM=0)" } else { "NON-MANIFOLD SURFACE" }
+    } else if inv.watertight && inv.non_manifold_edges == 0 {
+        "WATERTIGHT (NM=0)"
+    } else {
+        "NON-MANIFOLD"
+    };
     let esc_title = title.replace('&', "&amp;").replace('<', "&lt;");
     let version = env!("CARGO_PKG_VERSION");
     svg.push_str(&format!(
@@ -1528,4 +1597,529 @@ fn crc32(tag: &[u8; 4], data: &[u8]) -> u32 {
         crc = CRC32_TABLE[((crc ^ b as u32) & 0xFF) as usize] ^ (crc >> 8);
     }
     !crc
+}
+
+// ------------------------------------------------------------------------------------------------
+// Measured (pixel-registered) orthographic camera
+// ------------------------------------------------------------------------------------------------
+
+/// How a [`MeasuredCamera`] render paints the model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MeasuredMode {
+    /// Studio shading (same look as the preview renderer), measured framing.
+    #[default]
+    Shaded,
+    /// Flat silhouette: opaque black where the model covers a pixel centre, nothing else.
+    Mask,
+}
+
+impl MeasuredMode {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "shaded" | "shade" | "studio" => Ok(Self::Shaded),
+            "mask" | "silhouette" | "sil" => Ok(Self::Mask),
+            other => Err(format!("unknown render mode '{other}' (expected shaded|mask)")),
+        }
+    }
+}
+
+/// A deterministic orthographic camera registered to a pixel grid.
+///
+/// Image coordinates are continuous: pixel `(i, j)` covers `[i, i+1) x [j, j+1)` and is sampled at its centre.
+/// A model point `p` lands at `px = origin_px[0] + (p . right) * px_per_unit[0]`,
+/// `py = origin_px[1] - (p . up) * px_per_unit[1]` (image y grows downwards). Same arguments, same pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeasuredCamera {
+    /// Model direction that increases towards image +x.
+    pub right: Vec3,
+    /// Model direction that increases towards image up (-y).
+    pub up: Vec3,
+    /// Image position (continuous px) of the model origin.
+    pub origin_px: [f64; 2],
+    /// Pixels per model unit along image x and y (equal for a true-scale drawing).
+    pub px_per_unit: [f64; 2],
+    pub width: usize,
+    pub height: usize,
+}
+
+/// Largest measured image side, in pixels.
+pub const MEASURED_MAX_SIDE: usize = 8192;
+
+/// Parse an axis name such as `+x`, `-z`, `y` into a unit vector.
+pub fn parse_axis(s: &str) -> Result<Vec3, String> {
+    let t = s.trim().to_ascii_lowercase();
+    let (sign, name) = if let Some(rest) = t.strip_prefix('-') {
+        (-1.0, rest)
+    } else if let Some(rest) = t.strip_prefix('+') {
+        (1.0, rest)
+    } else {
+        (1.0, t.as_str())
+    };
+    match name {
+        "x" => Ok(Vec3::X * sign),
+        "y" => Ok(Vec3::Y * sign),
+        "z" => Ok(Vec3::Z * sign),
+        _ => Err(format!("bad axis '{s}' (expected +x|-x|+y|-y|+z|-z)")),
+    }
+}
+
+/// Signed axis label of a principal direction (`+x`, `-z`, ...), or a short vector for anything else.
+pub fn axis_label(v: Vec3) -> String {
+    for (axis, name) in [(Vec3::X, "x"), (Vec3::Y, "y"), (Vec3::Z, "z")] {
+        let d = v.dot(axis);
+        if (d.abs() - 1.0).abs() < 1e-9 {
+            return format!("{}{name}", if d > 0.0 { '+' } else { '-' });
+        }
+    }
+    format!("({:.3},{:.3},{:.3})", v.x, v.y, v.z)
+}
+
+/// Image `(right, up)` model axes of a named orthographic view, matching the preview renderer:
+/// `front` (seen from -y): +x, +z; `back` (from +y): -x, +z; `right` (from +x): +y, +z; `left` (from -x): -y, +z;
+/// `top` (from +z): +x, +y; `bottom` (from -z): -x, +y.
+pub fn view_axes(view: &str) -> Result<(Vec3, Vec3), String> {
+    match view.trim().to_ascii_lowercase().as_str() {
+        "front" | "f" => Ok((Vec3::X, Vec3::Z)),
+        "back" | "b" => Ok((-Vec3::X, Vec3::Z)),
+        "right" | "r" => Ok((Vec3::Y, Vec3::Z)),
+        "left" | "l" => Ok((-Vec3::Y, Vec3::Z)),
+        "top" | "t" => Ok((Vec3::X, Vec3::Y)),
+        "bottom" => Ok((-Vec3::X, Vec3::Y)),
+        other => Err(format!(
+            "unknown measured view '{other}' (expected front|back|right|left|top|bottom, or explicit right/up axes)"
+        )),
+    }
+}
+
+impl MeasuredCamera {
+    /// Camera for a named view, centred on the model point `center`, at `px_per_unit` pixels per model unit.
+    pub fn from_view_center(
+        view: &str,
+        center: Vec3,
+        px_per_unit: [f64; 2],
+        width: usize,
+        height: usize,
+    ) -> Result<Self, String> {
+        let (right, up) = view_axes(view)?;
+        Self::from_axes_center(right, up, center, px_per_unit, width, height)
+    }
+
+    /// Camera from explicit image axes, centred on the model point `center`.
+    pub fn from_axes_center(
+        right: Vec3,
+        up: Vec3,
+        center: Vec3,
+        px_per_unit: [f64; 2],
+        width: usize,
+        height: usize,
+    ) -> Result<Self, String> {
+        let cu = center.dot(right);
+        let cv = center.dot(up);
+        let cam = Self {
+            right,
+            up,
+            origin_px: [
+                0.5 * width as f64 - cu * px_per_unit[0],
+                0.5 * height as f64 + cv * px_per_unit[1],
+            ],
+            px_per_unit,
+            width,
+            height,
+        };
+        cam.validate()?;
+        Ok(cam)
+    }
+
+    /// Check axes are unit and perpendicular, scales positive and the image size sane.
+    pub fn validate(&self) -> Result<(), String> {
+        if (self.right.len() - 1.0).abs() > 1e-6 || (self.up.len() - 1.0).abs() > 1e-6 {
+            return Err("camera right/up axes must be unit vectors".into());
+        }
+        if self.right.dot(self.up).abs() > 1e-6 {
+            return Err(format!(
+                "camera right ({}) and up ({}) axes must be perpendicular",
+                axis_label(self.right),
+                axis_label(self.up)
+            ));
+        }
+        if !(self.px_per_unit[0].is_finite()
+            && self.px_per_unit[1].is_finite()
+            && self.px_per_unit[0] > 0.0
+            && self.px_per_unit[1] > 0.0)
+        {
+            return Err("camera scale (px per model unit) must be positive".into());
+        }
+        if !(self.origin_px[0].is_finite() && self.origin_px[1].is_finite()) {
+            return Err("camera origin/centre must be finite".into());
+        }
+        if self.width == 0 || self.height == 0 || self.width > MEASURED_MAX_SIDE || self.height > MEASURED_MAX_SIDE {
+            return Err(format!(
+                "measured image size {}x{} out of range (1..{MEASURED_MAX_SIDE} per side)",
+                self.width, self.height
+            ));
+        }
+        Ok(())
+    }
+
+    /// View direction (from the camera into the scene) for a right-handed screen frame.
+    pub fn forward(&self) -> Vec3 {
+        self.up.cross(self.right)
+    }
+
+    /// Image position (continuous px) of a model point.
+    #[inline]
+    pub fn project(&self, p: Vec3) -> (f64, f64) {
+        (
+            self.origin_px[0] + p.dot(self.right) * self.px_per_unit[0],
+            self.origin_px[1] - p.dot(self.up) * self.px_per_unit[1],
+        )
+    }
+
+    /// In-plane model coordinates `(u, v)` along `right` / `up` of an image position.
+    #[inline]
+    pub fn unproject(&self, px: f64, py: f64) -> (f64, f64) {
+        (
+            (px - self.origin_px[0]) / self.px_per_unit[0],
+            (self.origin_px[1] - py) / self.px_per_unit[1],
+        )
+    }
+
+    /// Same camera on an `n`-times finer pixel grid (pixel edges stay aligned).
+    pub fn oversampled(&self, n: usize) -> Self {
+        let n = n.max(1);
+        let k = n as f64;
+        Self {
+            origin_px: [self.origin_px[0] * k, self.origin_px[1] * k],
+            px_per_unit: [self.px_per_unit[0] * k, self.px_per_unit[1] * k],
+            width: self.width * n,
+            height: self.height * n,
+            ..*self
+        }
+    }
+
+    /// One-line description, e.g. `right=-x up=+z 4.66px/u origin_px=(315,260) 560x270`.
+    pub fn describe(&self) -> String {
+        let s = if (self.px_per_unit[0] - self.px_per_unit[1]).abs() < 1e-12 {
+            format!("{}px/u", fmt_num(self.px_per_unit[0]))
+        } else {
+            format!("{}x{}px/u", fmt_num(self.px_per_unit[0]), fmt_num(self.px_per_unit[1]))
+        };
+        format!(
+            "right={} up={} {s} origin_px=({},{}) {}x{}",
+            axis_label(self.right),
+            axis_label(self.up),
+            fmt_num(self.origin_px[0]),
+            fmt_num(self.origin_px[1]),
+            self.width,
+            self.height
+        )
+    }
+}
+
+/// Compact number formatting (up to 4 decimals, trailing zeros trimmed).
+pub fn fmt_num(v: f64) -> String {
+    let s = format!("{v:.4}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" {
+        "0".into()
+    } else {
+        s.to_string()
+    }
+}
+
+/// Exact binary silhouette of `mesh` on the camera's pixel grid (1 = pixel centre covered by any triangle,
+/// front- or back-facing, opaque or not). Deterministic f64 half-space test at pixel centres.
+pub fn silhouette_mask(mesh: &PolyMesh, cam: &MeasuredCamera) -> Vec<u8> {
+    let (w, h) = (cam.width, cam.height);
+    let mut m = vec![0u8; w * h];
+    if w == 0 || h == 0 {
+        return m;
+    }
+    let proj: Vec<(f64, f64)> = mesh.verts.iter().map(|&p| cam.project(p)).collect();
+    let face_tris = mesh.render_triangles();
+    for (f, ft) in mesh.faces.iter().zip(&face_tris) {
+        let fv = &f.verts;
+        for t in ft.iter().map(|t| t.map(|k| fv[k])) {
+            let (Some(&a), Some(&b), Some(&c)) = (proj.get(t[0]), proj.get(t[1]), proj.get(t[2])) else {
+                continue;
+            };
+            fill_triangle_mask(&mut m, w, h, a, b, c);
+        }
+    }
+    m
+}
+
+/// Fill the pixels whose centres lie inside (or on) triangle `abc` (any winding).
+pub(crate) fn fill_triangle_mask(m: &mut [u8], w: usize, h: usize, a: (f64, f64), b: (f64, f64), c: (f64, f64)) {
+    let area = (b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1);
+    if !area.is_finite() || area.abs() < 1e-12 {
+        return;
+    }
+    let s = area.signum();
+    let minx = a.0.min(b.0).min(c.0);
+    let maxx = a.0.max(b.0).max(c.0);
+    let miny = a.1.min(b.1).min(c.1);
+    let maxy = a.1.max(b.1).max(c.1);
+    let x0 = (minx - 0.5).ceil().max(0.0) as i64;
+    let x1 = (maxx - 0.5).floor().min(w as f64 - 1.0) as i64;
+    let y0 = (miny - 0.5).ceil().max(0.0) as i64;
+    let y1 = (maxy - 0.5).floor().min(h as f64 - 1.0) as i64;
+    if x0 > x1 || y0 > y1 {
+        return;
+    }
+    // Edge functions with a tiny distance tolerance so shared interior edges never leave cracks.
+    let edges = [(b, c), (c, a), (a, b)];
+    let tol: [f64; 3] = edges.map(|(p, q)| 1e-9 * (q.0 - p.0).hypot(q.1 - p.1).max(1e-12));
+    for y in y0..=y1 {
+        let py = y as f64 + 0.5;
+        let row = y as usize * w;
+        for x in x0..=x1 {
+            let px = x as f64 + 0.5;
+            let inside = edges
+                .iter()
+                .zip(&tol)
+                .all(|(&(p, q), &t)| ((q.0 - p.0) * (py - p.1) - (q.1 - p.1) * (px - p.0)) * s >= -t);
+            if inside {
+                m[row + x as usize] = 1;
+            }
+        }
+    }
+}
+
+/// Render `mesh` with a measured camera to straight-alpha RGBA bytes (`width * height * 4`).
+/// `transparent` clears the background (alpha = silhouette); otherwise the studio gradient (shaded) or white (mask).
+pub fn render_measured_rgba(
+    mesh: &PolyMesh,
+    cam: &MeasuredCamera,
+    mode: MeasuredMode,
+    transparent: bool,
+) -> Result<Vec<u8>, String> {
+    cam.validate()?;
+    if mesh.faces.is_empty() || mesh.verts.is_empty() {
+        return Err("cannot render empty mesh".into());
+    }
+    let (w, h) = (cam.width, cam.height);
+    let mask = silhouette_mask(mesh, cam);
+    let mut out = vec![0u8; w * h * 4];
+    match mode {
+        MeasuredMode::Mask => {
+            for (px, &m) in out.chunks_exact_mut(4).zip(&mask) {
+                let c = if m != 0 {
+                    [0, 0, 0, 255]
+                } else if transparent {
+                    [0, 0, 0, 0]
+                } else {
+                    [255, 255, 255, 255]
+                };
+                px.copy_from_slice(&c);
+            }
+        }
+        MeasuredMode::Shaded => {
+            let ocam = OrthoCam { right: cam.right, up: cam.up, fwd: cam.forward() };
+            let frame = Framing {
+                off_x: cam.origin_px[0],
+                off_y: cam.origin_px[1],
+                sx: cam.px_per_unit[0],
+                sy: cam.px_per_unit[1],
+            };
+            let views: [ViewSpec<'_>; 1] = [("", ocam, (0, 0, w as i32, h as i32))];
+            let rgb = render_views_rgb(mesh, w, h, &views, false, Some(frame))?;
+            for ((px, src), &m) in out.chunks_exact_mut(4).zip(rgb.chunks_exact(3)).zip(&mask) {
+                px[..3].copy_from_slice(src);
+                px[3] = if transparent && m == 0 { 0 } else { 255 };
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// [`render_measured_rgba`] encoded as PNG (RGBA when transparent, else RGB).
+pub fn render_measured_png_bytes(
+    mesh: &PolyMesh,
+    cam: &MeasuredCamera,
+    mode: MeasuredMode,
+    transparent: bool,
+) -> Result<Vec<u8>, String> {
+    let rgba = render_measured_rgba(mesh, cam, mode, transparent)?;
+    let (w, h) = (cam.width as u32, cam.height as u32);
+    if transparent {
+        Ok(encode_png_rgba(w, h, &rgba))
+    } else {
+        let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        Ok(encode_png_rgb(w, h, &rgb))
+    }
+}
+
+/// A full measured-render request: camera, paint mode and background.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MeasuredSpec {
+    pub camera: MeasuredCamera,
+    pub mode: MeasuredMode,
+    pub transparent: bool,
+}
+
+fn json_f64(v: &serde_json::Value, what: &str) -> Result<f64, String> {
+    v.as_f64()
+        .filter(|f| f.is_finite())
+        .ok_or_else(|| format!("camera {what} must be a finite number"))
+}
+
+fn json_vec(v: &serde_json::Value, n: usize, what: &str) -> Result<Vec<f64>, String> {
+    let a = v
+        .as_array()
+        .filter(|a| a.len() == n)
+        .ok_or_else(|| format!("camera {what} must be an array of {n} numbers"))?;
+    a.iter().map(|x| json_f64(x, what)).collect()
+}
+
+impl MeasuredSpec {
+    /// Parse a measured camera request, e.g.
+    /// `{"view":"back","center":[0,0,30],"scale":4.66,"size":[560,270],"mode":"mask","background":"transparent"}`.
+    /// Keys: `view` (front|back|right|left|top|bottom) or `right` + `up` axes (`"-x"`, `"+z"`, ...);
+    /// `center` `[x,y,z]` (model point at the image centre, default origin) or `origin_px` `[px,py]`
+    /// (image position of the model origin); `scale` px per model unit (number or `[sx,sy]`);
+    /// `size` (number or `[w,h]`) or `width` + `height`; `mode` shaded|mask; `background` studio|white|transparent.
+    pub fn from_json(v: &serde_json::Value) -> Result<Self, String> {
+        let obj = v.as_object().ok_or("camera must be a JSON object")?;
+        const KEYS: [&str; 12] = [
+            "view", "right", "up", "center", "origin_px", "scale", "px_per_unit", "size", "width", "height", "mode",
+            "background",
+        ];
+        for k in obj.keys() {
+            if !KEYS.contains(&k.as_str()) && k != "transparent" {
+                return Err(format!("unknown camera key '{k}' (expected {})", KEYS.join(", ")));
+            }
+        }
+        let (right, up) = match (obj.get("right"), obj.get("up"), obj.get("view")) {
+            (Some(r), Some(u), _) => (
+                parse_axis(r.as_str().ok_or("camera right must be an axis string")?)?,
+                parse_axis(u.as_str().ok_or("camera up must be an axis string")?)?,
+            ),
+            (None, None, Some(vn)) => view_axes(vn.as_str().ok_or("camera view must be a string")?)?,
+            (None, None, None) => return Err("camera needs a view (front|back|right|left|top|bottom) or right+up axes".into()),
+            _ => return Err("camera needs both right and up axes".into()),
+        };
+        let sv = obj
+            .get("scale")
+            .or_else(|| obj.get("px_per_unit"))
+            .ok_or("camera needs scale (pixels per model unit)")?;
+        let scale = if sv.is_array() {
+            let s = json_vec(sv, 2, "scale")?;
+            [s[0], s[1]]
+        } else {
+            let s = json_f64(sv, "scale")?;
+            [s, s]
+        };
+        let (width, height) = match (obj.get("size"), obj.get("width"), obj.get("height")) {
+            (Some(s), _, _) if s.is_array() => {
+                let s = json_vec(s, 2, "size")?;
+                (s[0], s[1])
+            }
+            (Some(s), _, _) => {
+                let s = json_f64(s, "size")?;
+                (s, s)
+            }
+            (None, Some(w), Some(h)) => (json_f64(w, "width")?, json_f64(h, "height")?),
+            _ => return Err("camera needs size [w,h] (or width + height) in pixels".into()),
+        };
+        if width < 1.0 || height < 1.0 || width.fract() != 0.0 || height.fract() != 0.0 {
+            return Err("camera size must be whole positive pixels".into());
+        }
+        let (w, h) = (width as usize, height as usize);
+        let camera = if let Some(o) = obj.get("origin_px") {
+            if obj.contains_key("center") {
+                return Err("give camera center or origin_px, not both".into());
+            }
+            let o = json_vec(o, 2, "origin_px")?;
+            let cam = MeasuredCamera { right, up, origin_px: [o[0], o[1]], px_per_unit: scale, width: w, height: h };
+            cam.validate()?;
+            cam
+        } else {
+            let c = match obj.get("center") {
+                Some(c) => json_vec(c, 3, "center")?,
+                None => vec![0.0; 3],
+            };
+            MeasuredCamera::from_axes_center(right, up, Vec3::new(c[0], c[1], c[2]), scale, w, h)?
+        };
+        let mode = match obj.get("mode") {
+            Some(m) => MeasuredMode::parse(m.as_str().ok_or("camera mode must be a string")?)?,
+            None => MeasuredMode::Shaded,
+        };
+        let transparent = match (obj.get("background"), obj.get("transparent")) {
+            (Some(b), _) => match b.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+                Some("transparent" | "none" | "alpha") => true,
+                Some("studio" | "white" | "opaque") => false,
+                _ => return Err("camera background must be studio|white|transparent".into()),
+            },
+            (None, Some(t)) => t.as_bool().ok_or("camera transparent must be true/false")?,
+            (None, None) => false,
+        };
+        Ok(Self { camera, mode, transparent })
+    }
+
+    /// One-line description for tool output.
+    pub fn describe(&self) -> String {
+        format!(
+            "{} mode={} bg={}",
+            self.camera.describe(),
+            match self.mode {
+                MeasuredMode::Shaded => "shaded",
+                MeasuredMode::Mask => "mask",
+            },
+            if self.transparent { "transparent" } else { "opaque" }
+        )
+    }
+}
+
+#[cfg(test)]
+mod raster_tests {
+    use super::*;
+
+    /// A plain smooth sphere must show no interior lines: before the per-pixel edge test, f32
+    /// drift in the stepped edge functions left one-pixel background cracks between triangles
+    /// that the silhouette pass outlined as stray dark dashes.
+    #[test]
+    fn smooth_sphere_has_no_interior_line_pixels() {
+        let mut m = crate::primitives::make_sphere(1.0, 48, 24, 1);
+        m.rotate_deg(180.0, 0.0, 0.0);
+        let size = 700usize;
+        let vp = (0, 0, size as i32, size as i32);
+        let views = [("TOP", OrthoCam::from_dir(Vec3::new(0.0, 0.0, -1.0), Vec3::Y), vp)];
+        let rgb = render_views_rgb(&m, size, size, &views, false, None).unwrap();
+        let lum = |x: usize, y: usize| {
+            let i = (y * size + x) * 3;
+            (rgb[i] as i32 * 3 + rgb[i + 1] as i32 * 6 + rgb[i + 2] as i32) / 10
+        };
+        // The disk: pixels clearly darker than the light studio background (below the label).
+        let (mut x0, mut x1, mut y0, mut y1) = (size, 0, size, 0);
+        for y in 40..size {
+            for x in 0..size {
+                if lum(x, y) < 215 {
+                    x0 = x0.min(x);
+                    x1 = x1.max(x);
+                    y0 = y0.min(y);
+                    y1 = y1.max(y);
+                }
+            }
+        }
+        let (cx, cy) = ((x0 + x1) as f64 * 0.5, (y0 + y1) as f64 * 0.5);
+        let r = (x1 - x0).min(y1 - y0) as f64 * 0.5;
+        assert!(r > 200.0, "sphere disk not found (r = {r})");
+        let mut bad = Vec::new();
+        for y in 2..size - 2 {
+            for x in 2..size - 2 {
+                let d = ((x as f64 - cx).powi(2) + (y as f64 - cy).powi(2)).sqrt();
+                if d > 0.92 * r {
+                    continue;
+                }
+                let l = lum(x, y);
+                let ring = [(x - 2, y), (x + 2, y), (x, y - 2), (x, y + 2), (x - 2, y - 2), (x + 2, y + 2), (x - 2, y + 2), (x + 2, y - 2)];
+                let mean = ring.iter().map(|&(a, b)| lum(a, b)).sum::<i32>() / 8;
+                if (l - mean).abs() > 25 {
+                    bad.push((x, y, l, mean));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} line/crack pixels inside the sphere, e.g. {:?}", bad.len(), &bad[..bad.len().min(5)]);
+    }
 }

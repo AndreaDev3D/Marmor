@@ -58,6 +58,34 @@ section(flange, 0.0)
   assert.ok(s.inspect().text.includes("parts=2"));
   assert.ok(s.tx("rollback", "v1").includes("parts=1"));
   s.free();
+  // Fonts on WASM: no file system, so text3d(font=) reads the bytes from the session's assets.
+  const fs2 = engine.createSession();
+  let noFont;
+  try {
+    noFont = fs2.eval(`t = text3d("Hi", size=1, font="missing.ttf", extrude=0.1)`, {});
+  } catch (err) {
+    noFont = { ok: false, text: String(err?.message ?? err) };
+  }
+  assert.equal(noFont.ok, false);
+  assert.ok(noFont.text.includes("insertAsset"), `font error names the asset route: ${noFont.text}`);
+  const sysFont = [
+    "C:/Windows/Fonts/arial.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/TTF/DejaVuSans.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+  ].find((p) => {
+    try {
+      return statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  });
+  if (sysFont) {
+    fs2.insertAsset(sysFont, readFileSync(sysFont));
+    const withFont = fs2.eval(`t = text3d("Hi", size=1, font="${sysFont}", extrude=0.1)`, { strict: true });
+    assert.equal(withFont.ok, true, withFont.text);
+  }
+  fs2.free();
   console.log("PASS 1/5: JS/WASM ESM API (GLB/STEP/3MF/STL/OBJ/PNG/SVG + stateful tx)");
 
   // 1b. Cloudflare Workers / Edge / Browser compatibility (zero node:* imports + WebAssembly.Module + Response + trap recovery)
@@ -224,7 +252,7 @@ section(flange, 0.0)
   // Issue #84: strict invariant violation exits with status 3 (while syntax error exits 1)
   let strictFailCode = 0;
   try {
-    execFileSync(process.execPath, [cli, "eval", "--strict", "-"], { input: "a = torus(0.5, 1)\n", stdio: "pipe" });
+    execFileSync(process.execPath, [cli, "eval", "--strict", "-"], { input: "a = torus(0.5, 1, 32, rings=16)\n", stdio: "pipe" });
   } catch (err) {
     strictFailCode = err.status;
   }
@@ -392,7 +420,7 @@ section(flange, 0.0)
   assert.ok(clashText.includes("lint[WARN|PART_INTERSECTION]"), clashText);
   // Verify progressive-topic op error includes inline usage hint
   assert.equal(mcpResponses[10].result.isError, true);
-  assert.ok(mcpResponses[10].result.content[0].text.includes("(usage: solidify(t, offset=-1.0, open_top=false))"), mcpResponses[10].result.content[0].text);
+  assert.ok(mcpResponses[10].result.content[0].text.includes("(usage: solidify(t, offset=-1.0, open_top=false)"), mcpResponses[10].result.content[0].text);
   // Verify partial eval(out=[...]) export failure preserves obs.text and reports committed revision
   assert.equal(mcpResponses[11].result.isError, true);
   const partialText = mcpResponses[11].result.content[0].text;

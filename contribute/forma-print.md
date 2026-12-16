@@ -6,7 +6,7 @@
 - **Design Review:** Required before multi-PR implementation (see [`CONTRIBUTING.md`](../CONTRIBUTING.md))
 
 > [!IMPORTANT]
-> **Zero-Bloat Guarantee:** `crates/forma-print` sits in `workspace.members` but is excluded from `default-members` (the exact same pattern as `forma-server`). When not installed/enabled, it adds **`0 bytes`** to core `forma` / `forma-mcp` / `forma.wasm` and **`0 tokens`** to `forma-mcp`'s `<800`-token schema.
+> **Zero-Bloat Guarantee:** `crates/forma-print` sits in `workspace.members` but is excluded from `default-members` (the exact same pattern as `forma-server`). When not installed/enabled, it adds **`0 bytes`** to core `forma` / `forma-mcp` / `forma.wasm` and **`0 tokens`** to `forma-mcp`'s ~1,700-token schema.
 
 ---
 
@@ -106,9 +106,9 @@ Dragging a `forma-print`-exported `.3mf` into **Bambu Studio, OrcaSlicer, or Pru
 
 ```mermaid
 flowchart LR
-    Core["forma-core + forma-lang\n(unchanged core crates)"] --> CLI["forma (~1.7 MB)\nGit-style dispatch: forma print ..."]
-    Core --> MCP["forma-mcp (<800 tok)\n0 extra tokens"]
-    Core --> WASM["forma-3d (~0.8 MB WASM)\n0 extra bytes"]
+    Core["forma-core + forma-lang\n(unchanged core crates)"] --> CLI["forma (~8.7 MB)\nGit-style dispatch: forma print ..."]
+    Core --> MCP["forma-mcp (~1,700 tok)\n0 extra tokens"]
+    Core --> WASM["forma-3d (~4.2 MB WASM)\n0 extra bytes"]
     Core -. "opt-in crate\n(excluded from default-members)" .-> Print["forma-print (standalone binary)\nCLI + --mcp (~380 tok) + --features print"]
     Print -. "optional npm" .-> PrintWasm["@forma-3d/print\nBrowser WASM 3MF + DFM"]
 ```

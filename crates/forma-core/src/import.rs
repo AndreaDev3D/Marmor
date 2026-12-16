@@ -18,23 +18,81 @@ fn ensure_outward_winding_if_closed(mesh: &mut PolyMesh) {
     }
 }
 
-fn weld_key(v: Vec3) -> (i64, i64, i64) {
-    (
-        (v.x * 1e5).round() as i64,
-        (v.y * 1e5).round() as i64,
-        (v.z * 1e5).round() as i64,
-    )
+/// One kept OBJ face: corners (weld representatives), per-corner normals, smoothing group, material.
+type ObjFace = (SmallVec<[usize; 4]>, Vec<(usize, Option<usize>)>, Option<u32>, Option<String>);
+
+/// The default weld: points on the same 1e-5 grid cell are one vertex.
+pub const WELD_DISTANCE: f64 = 1e-5;
+
+/// How an import joins points: `weld` is the grid spacing points are joined on (`None`: every
+/// point of the file stays its own vertex); `yup` overrides a `.glb`'s up axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ImportOptions {
+    pub yup: Option<bool>,
+    pub weld: Option<f64>,
+}
+
+impl Default for ImportOptions {
+    fn default() -> Self {
+        Self { yup: None, weld: Some(WELD_DISTANCE) }
+    }
+}
+
+/// Grid cell of `v` at `scale` cells per unit (the default weld: 1e5, as always).
+fn weld_key_at(v: Vec3, scale: f64) -> (i64, i64, i64) {
+    ((v.x * scale).round() as i64, (v.y * scale).round() as i64, (v.z * scale).round() as i64)
+}
+
+/// Cells per unit for a weld distance (`None` = no weld), refusing a distance that is not a
+/// positive finite number.
+fn weld_scale(weld: Option<f64>) -> Result<Option<f64>, String> {
+    match weld {
+        None => Ok(None),
+        Some(d) if d == WELD_DISTANCE => Ok(Some(1e5)),
+        Some(d) if d.is_finite() && d > 0.0 => Ok(Some(1.0 / d)),
+        Some(d) => Err(format!("weld distance must be a finite amount > 0 (got {d})")),
+    }
 }
 
 /// Import a Wavefront `.obj` mesh from bytes (supports `v`, `f`, `v/vt/vn`, negative indices, n-gons).
+/// Materials need the `.mtl` files: see [`read_obj_bytes_with_mtl`].
 pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
+    read_obj_bytes_with_mtl(bytes, &|_: &str| None)
+}
+
+/// [`read_obj_bytes`] with materials: `load_mtl` returns the text of a `mtllib` file by its name.
+/// Faces take the material of the `usemtl` before them ([`crate::obj_mtl::read_mtl`]); a name no
+/// library defines gets the default material under that name. Without any library found,
+/// `usemtl` is ignored.
+pub fn read_obj_bytes_with_mtl(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<String>) -> Result<PolyMesh, String> {
+    read_obj_bytes_opts(bytes, load_mtl, Some(WELD_DISTANCE))
+}
+
+/// [`read_obj_bytes_with_mtl`] with a weld distance (`None`: no weld). The vertices keep the
+/// file's order: vertex k of the mesh is the k-th `v` line that a face uses (with a weld, the
+/// first of the points joined into it); `v` lines no face uses are dropped.
+pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<String>, weld: Option<f64>) -> Result<PolyMesh, String> {
+    let weld_scale = weld_scale(weld)?;
     if bytes.len() > MAX_IMPORT_BYTES {
         return Err(format!("OBJ exceeds max size ({MAX_IMPORT_BYTES} bytes)"));
     }
     let text = std::str::from_utf8(bytes).map_err(|e| format!("OBJ invalid UTF-8: {e}"))?;
     let mut raw_verts: Vec<Vec3> = Vec::new();
     let mut mesh = PolyMesh::new();
-    let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::new();
+    // `vn` normals and, per face, each corner's file vertex and normal (mapped to the welded
+    // vertices once every `v` line is read).
+    let mut raw_normals: Vec<Vec3> = Vec::new();
+    let mut raw_faces: Vec<Vec<(usize, Option<usize>)>> = Vec::new();
+    let mut face_normals: Vec<Vec<(usize, Option<usize>)>> = Vec::new();
+    // Smoothing group (`s`) per kept face: `None` = flat (`s off` / `s 0`), before any `s` line too.
+    let mut cur_group: Option<u32> = None;
+    let mut any_s = false;
+    let mut face_groups: Vec<Option<u32>> = Vec::new();
+    // Materials: libraries found (`mtllib`), current `usemtl`, its name per kept face.
+    let mut library: Vec<Material> = Vec::new();
+    let mut any_lib = false;
+    let mut cur_mtl: Option<String> = None;
+    let mut face_mtl: Vec<Option<String>> = Vec::new();
 
     for line in text.lines() {
         let l = line.trim();
@@ -51,13 +109,45 @@ pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
                 return Err("OBJ contains non-finite vertex coordinate".into());
             }
             raw_verts.push(Vec3::new(x, y, z));
+        } else if tag == "mtllib" {
+            for name in parts {
+                if let Some(t) = load_mtl(name) {
+                    any_lib = true;
+                    library.extend(crate::obj_mtl::read_mtl(&t));
+                }
+            }
+        } else if tag == "usemtl" {
+            let name = l["usemtl".len()..].trim();
+            cur_mtl = (!name.is_empty()).then(|| name.to_string());
+        } else if tag == "s" {
+            any_s = true;
+            cur_group = match parts.next().unwrap_or("off") {
+                "off" | "0" => None,
+                g => Some(g.parse::<u32>().unwrap_or(1)),
+            };
+        } else if tag == "vn" {
+            let mut c = [0.0f64; 3];
+            for (k, slot) in c.iter_mut().enumerate() {
+                *slot = parts.next().ok_or("OBJ vn needs 3 components")?.parse().map_err(|e| format!("OBJ vn {k}: {e}"))?;
+            }
+            raw_normals.push(Vec3::new(c[0], c[1], c[2]));
         } else if tag == "f" {
-            if mesh.faces.len() >= MAX_IMPORT_FACES {
+            if raw_faces.len() >= MAX_IMPORT_FACES {
                 return Err(format!("OBJ exceeds max face budget ({MAX_IMPORT_FACES})"));
             }
-            let mut face_verts: SmallVec<[usize; 4]> = SmallVec::new();
+            let mut corner_n: Vec<(usize, Option<usize>)> = Vec::new();
             for tok in parts {
                 let idx_str = tok.split('/').next().unwrap_or("");
+                // `v/vt/vn` or `v//vn`: the normal index (1-based, negative = from the end).
+                let n_idx = tok.split('/').nth(2).and_then(|s| s.parse::<isize>().ok()).and_then(|r| {
+                    if r > 0 && (r as usize) <= raw_normals.len() {
+                        Some(r as usize - 1)
+                    } else if r < 0 && r.unsigned_abs() <= raw_normals.len() {
+                        Some(raw_normals.len() - r.unsigned_abs())
+                    } else {
+                        None
+                    }
+                });
                 if idx_str.is_empty() {
                     continue;
                 }
@@ -76,29 +166,149 @@ pub fn read_obj_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
                 if vi >= raw_verts.len() {
                     return Err(format!("OBJ vertex index {raw_idx} out of range"));
                 }
-                let p = raw_verts[vi];
-                let mapped = *weld.entry(weld_key(p)).or_insert_with(|| mesh.add_vert(p));
-                if face_verts.last().copied() != Some(mapped) {
-                    face_verts.push(mapped);
-                }
+                corner_n.push((vi, n_idx));
             }
-            if face_verts.len() >= 3 && face_verts.first() == face_verts.last() {
-                face_verts.pop();
-            }
-            if face_verts.len() >= 3 {
-                mesh.add_face(face_verts, 0, Some("imported"));
-            }
+            raw_faces.push(corner_n);
+            face_groups.push(cur_group);
+            face_mtl.push(cur_mtl.clone());
         }
+    }
+    // Vertices in file order: each `v` line joins the first earlier line in its weld cell; the
+    // kept faces' points are then numbered in the order of their first `v` line.
+    let mut rep: Vec<usize> = (0..raw_verts.len()).collect();
+    if let Some(k) = weld_scale {
+        let mut cells: HashMap<(i64, i64, i64), usize> = HashMap::new();
+        for (vi, &p) in raw_verts.iter().enumerate() {
+            rep[vi] = *cells.entry(weld_key_at(p, k)).or_insert(vi);
+        }
+    }
+    // Faces: repeated corners (after the weld) dropped; faces left with fewer than 3 skipped.
+    let mut kept: Vec<ObjFace> = Vec::new();
+    let (groups_all, mtl_all) = (std::mem::take(&mut face_groups), std::mem::take(&mut face_mtl));
+    for ((f, g), m) in raw_faces.iter().zip(groups_all).zip(mtl_all) {
+        let mut face_verts: SmallVec<[usize; 4]> = SmallVec::new();
+        let mut corner_n: Vec<(usize, Option<usize>)> = Vec::with_capacity(f.len());
+        for &(vi, n) in f {
+            let r = rep[vi];
+            if face_verts.last().copied() != Some(r) {
+                face_verts.push(r);
+            }
+            corner_n.push((r, n));
+        }
+        if face_verts.len() >= 3 && face_verts.first() == face_verts.last() {
+            face_verts.pop();
+        }
+        if face_verts.len() >= 3 {
+            kept.push((face_verts, corner_n, g, m));
+        }
+    }
+    let mut used = vec![false; raw_verts.len()];
+    for (fv, _, _, _) in &kept {
+        for &r in fv {
+            used[r] = true;
+        }
+    }
+    let mut map = vec![usize::MAX; raw_verts.len()];
+    for (vi, &p) in raw_verts.iter().enumerate() {
+        if used[vi] {
+            map[vi] = mesh.add_vert(p);
+        }
+    }
+    for (fv, cn, g, m) in kept {
+        mesh.add_face(fv.iter().map(|&r| map[r]).collect::<SmallVec<[usize; 4]>>(), 0, Some("imported"));
+        face_normals.push(cn.into_iter().map(|(r, n)| (map[r], n)).collect());
+        face_groups.push(g);
+        face_mtl.push(m);
     }
     if mesh.faces.is_empty() {
         return Err("OBJ contained no valid faces".into());
     }
+    if any_lib && face_mtl.iter().any(|m| m.is_some()) {
+        // Slots in order of first use; faces before any `usemtl` take the default material.
+        let mut names: Vec<Option<String>> = Vec::new();
+        for (fi, m) in face_mtl.iter().enumerate() {
+            let slot = match names.iter().position(|n| n == m) {
+                Some(k) => k,
+                None => {
+                    names.push(m.clone());
+                    names.len() - 1
+                }
+            };
+            mesh.faces[fi].mat_id = slot as u16;
+        }
+        mesh.materials = names
+            .iter()
+            .map(|n| match n {
+                Some(n) => library.iter().find(|m| &m.name == n).cloned().unwrap_or(Material { name: n.clone(), ..Material::default() }),
+                None => Material::default(),
+            })
+            .collect();
+    }
     ensure_outward_winding_if_closed(&mut mesh);
+    if any_s {
+        apply_obj_smoothing(&mut mesh, &face_groups);
+    }
+    apply_obj_normals(&mut mesh, &raw_normals, &face_normals);
     Ok(mesh)
+}
+
+/// `s` smoothing groups (as Blender reads them): all faces flat = flat shading; otherwise smooth
+/// shading with sharp marks on the edges between different groups and around flat faces.
+fn apply_obj_smoothing(mesh: &mut PolyMesh, groups: &[Option<u32>]) {
+    if groups.len() != mesh.faces.len() {
+        return;
+    }
+    if groups.iter().all(|g| g.is_none()) {
+        mesh.smooth_angle_deg = None;
+        return;
+    }
+    mesh.smooth_angle_deg = Some(180.0);
+    let mut owner: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        let k = f.verts.len();
+        for i in 0..k {
+            owner.entry(crate::mesh::edge_key(f.verts[i], f.verts[(i + 1) % k])).or_default().push(fi);
+        }
+    }
+    let sharp: Vec<(usize, usize)> = owner
+        .into_iter()
+        .filter(|(_, fs)| fs.len() == 2 && (groups[fs[0]].is_none() || groups[fs[1]].is_none() || groups[fs[0]] != groups[fs[1]]))
+        .map(|(e, _)| e)
+        .collect();
+    if !sharp.is_empty() {
+        crate::marks::set_edge_marks(mesh, crate::marks::EdgeMark::Sharp, Some(&sharp), true);
+    }
+}
+
+/// `vn` normals given on every corner become the part's custom split normals (as Blender keeps
+/// them on import); a file with no or partial normals keeps Forma's own shading.
+fn apply_obj_normals(mesh: &mut PolyMesh, normals: &[Vec3], faces: &[Vec<(usize, Option<usize>)>]) {
+    if normals.is_empty() || faces.len() != mesh.faces.len() {
+        return;
+    }
+    let mut world: Vec<Vec<Vec3>> = Vec::with_capacity(mesh.faces.len());
+    for (f, corners) in mesh.faces.iter().zip(faces) {
+        let mut cs = Vec::with_capacity(f.verts.len());
+        for v in &f.verts {
+            match corners.iter().find(|c| c.0 == *v).and_then(|c| c.1).map(|i| normals[i]) {
+                Some(n) if n.is_finite() && n.len_sq() > 1e-18 => cs.push(n.normalized()),
+                _ => return,
+            }
+        }
+        world.push(cs);
+    }
+    crate::marks::set_custom_normals(mesh, &world);
 }
 
 /// Import a binary or ASCII `.stl` mesh from bytes with automatic vertex welding.
 pub fn read_stl_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
+    read_stl_bytes_opts(bytes, WELD_DISTANCE)
+}
+
+/// [`read_stl_bytes`] with a weld distance. STL stores each triangle's corners apart, so it is
+/// always welded.
+pub fn read_stl_bytes_opts(bytes: &[u8], weld: f64) -> Result<PolyMesh, String> {
+    let cells = weld_scale(Some(weld))?.unwrap_or(1e5);
     if bytes.len() > MAX_IMPORT_BYTES {
         return Err(format!("STL exceeds max size ({MAX_IMPORT_BYTES} bytes)"));
     }
@@ -120,7 +330,7 @@ pub fn read_stl_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
                         return Err("STL contains non-finite vertex".into());
                     }
                     let p = Vec3::new(x, y, z);
-                    *slot = *weld.entry(weld_key(p)).or_insert_with(|| mesh.add_vert(p));
+                    *slot = *weld.entry(weld_key_at(p, cells)).or_insert_with(|| mesh.add_vert(p));
                 }
                 if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
                     mesh.add_face(SmallVec::from_slice(&tri), 0, Some("imported"));
@@ -150,7 +360,7 @@ pub fn read_stl_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
                 return Err("ASCII STL contains non-finite vertex".into());
             }
             let p = Vec3::new(x, y, z);
-            let vi = *weld.entry(weld_key(p)).or_insert_with(|| mesh.add_vert(p));
+            let vi = *weld.entry(weld_key_at(p, cells)).or_insert_with(|| mesh.add_vert(p));
             cur.push(vi);
             if cur.len() == 3 {
                 if mesh.faces.len() >= MAX_IMPORT_FACES {
@@ -266,6 +476,13 @@ pub fn read_glb_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
 
 /// Import a glTF 2.0 binary `.glb` mesh from bytes with an optional explicit `yup` axis override.
 pub fn read_glb_bytes_with_opts(bytes: &[u8], yup_override: Option<bool>) -> Result<PolyMesh, String> {
+    read_glb_bytes_opts(bytes, yup_override, Some(WELD_DISTANCE))
+}
+
+/// [`read_glb_bytes_with_opts`] with a weld distance in the file's units (`None`: no weld). The
+/// vertices keep the file's order (each primitive's POSITION accessor in turn).
+pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: Option<f64>) -> Result<PolyMesh, String> {
+    let weld_scale = weld_scale(weld_dist)?;
     if bytes.len() < 20 {
         return Err("GLB too short".into());
     }
@@ -464,7 +681,10 @@ pub fn read_glb_bytes_with_opts(bytes: &[u8], yup_override: Option<bool>) -> Res
                 } else {
                     wp_raw
                 };
-                let vi = *weld.entry(weld_key(wp)).or_insert_with(|| out.add_vert(wp));
+                let vi = match weld_scale {
+                    Some(k) => *weld.entry(weld_key_at(wp, k)).or_insert_with(|| out.add_vert(wp)),
+                    None => out.add_vert(wp),
+                };
                 local_v.push(vi);
             }
 
@@ -614,10 +834,19 @@ pub fn read_glb_bytes_with_opts(bytes: &[u8], yup_override: Option<bool>) -> Res
 
 /// Import mesh bytes by format extension (`glb`, `obj`, `stl`) with optional `yup` override for `.glb`.
 pub fn import_mesh_bytes_with_opts(bytes: &[u8], ext: &str, yup: Option<bool>) -> Result<PolyMesh, String> {
+    import_mesh_bytes_opts(bytes, ext, &ImportOptions { yup, ..Default::default() }, &|_: &str| None)
+}
+
+/// Import mesh bytes by format extension with [`ImportOptions`]; `load_mtl` finds an OBJ's
+/// `.mtl` libraries. STL is always welded (`weld: None` is refused).
+pub fn import_mesh_bytes_opts(bytes: &[u8], ext: &str, opts: &ImportOptions, load_mtl: &dyn Fn(&str) -> Option<String>) -> Result<PolyMesh, String> {
     match ext.trim_start_matches('.').to_lowercase().as_str() {
-        "glb" => read_glb_bytes_with_opts(bytes, yup),
-        "obj" => read_obj_bytes(bytes),
-        "stl" => read_stl_bytes(bytes),
+        "glb" => read_glb_bytes_opts(bytes, opts.yup, opts.weld),
+        "obj" => read_obj_bytes_opts(bytes, load_mtl, opts.weld),
+        "stl" => match opts.weld {
+            Some(d) => read_stl_bytes_opts(bytes, d),
+            None => Err("an STL file is always welded (it stores every triangle's corners apart); give a weld distance or leave weld= out".into()),
+        },
         other => Err(format!("unsupported import extension '.{other}' (supported: .glb, .obj, .stl)")),
     }
 }
@@ -629,12 +858,27 @@ pub fn import_mesh_bytes(bytes: &[u8], ext: &str) -> Result<PolyMesh, String> {
 
 /// Import mesh file from disk by extension (`.glb`, `.obj`, `.stl`) with optional `yup` override for `.glb`.
 pub fn import_mesh_with_opts(path: &Path, yup: Option<bool>) -> Result<PolyMesh, String> {
+    import_mesh_opts(path, &ImportOptions { yup, ..Default::default() })
+}
+
+/// Import mesh file from disk by extension with [`ImportOptions`] (an OBJ's `.mtl` libraries are
+/// read from beside it).
+pub fn import_mesh_opts(path: &Path, opts: &ImportOptions) -> Result<PolyMesh, String> {
     let ext = path
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("");
     let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    import_mesh_bytes_with_opts(&bytes, ext, yup)
+    if ext.eq_ignore_ascii_case("obj") {
+        // `.mtl` libraries next to the file.
+        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let load = |name: &str| -> Option<String> {
+            let file = Path::new(name).file_name()?;
+            std::fs::read_to_string(dir.join(file)).ok()
+        };
+        return import_mesh_bytes_opts(&bytes, ext, opts, &load);
+    }
+    import_mesh_bytes_opts(&bytes, ext, opts, &|_: &str| None)
 }
 
 /// Import mesh file from disk by extension (`.glb`, `.obj`, `.stl`).

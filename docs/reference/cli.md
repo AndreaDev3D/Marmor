@@ -50,7 +50,7 @@ Forma ships two command-line executables backed by the same `forma-lang` and `fo
 
 ### `spec`
 
-- Both CLIs: `spec [--dialect pipe|compact] [--topic <deform|curves|uv|normals|remesh|scene>] [--gbnf]` (also accepts topic as a positional argument, e.g. `forma spec deform`).
+- Both CLIs: `spec [--dialect pipe|compact] [--topic <bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes>] [--gbnf]` (also accepts topic as a positional argument, e.g. `forma spec deform`).
 
 ## Exit codes
 

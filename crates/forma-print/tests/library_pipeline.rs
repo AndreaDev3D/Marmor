@@ -539,7 +539,7 @@ fn test_all_9_dfm_checks_pass_and_fail_e2e() {
 
     // 9. AMS swaps & purge mass (Prusa XL toolchanger < Bambu X1C AMS)
     let ams = load_forma_script(
-        "combo = (box(0.03, 0.03, 0.01, z0=0) | mat(\"red\", color=(0.9,0.1,0.1))) | add(box(0.02, 0.02, 0.01, z0=0.009) | mat(\"blue\", color=(0.1,0.2,0.9))) | add(box(0.01, 0.01, 0.01, z0=0.018) | mat(\"white\", color=(0.95,0.95,0.95)))",
+        "combo = (box(0.03, 0.03, 0.01, z0=0) | mat(\"red\", color=(0.9,0.1,0.1))) | add(box(0.02, 0.02, 0.01, z0=0.009) | mat(\"blue\", color=(0.1,0.2,0.9)), material_mode=\"transfer\") | add(box(0.01, 0.01, 0.01, z0=0.018) | mat(\"white\", color=(0.95,0.95,0.95)), material_mode=\"transfer\")",
         "ams",
     )
     .unwrap();

@@ -369,7 +369,7 @@ wheel = gear(z2, m=m, h=h, bore=8, rot=(0, 0, 180 / z2), at=(center_dist, 0, 0),
 #[test]
 fn test_spec_smooth_hollow_loft_and_draped_poncho_sheet() {
     // 1. Core SPEC_PIPE exposes smooth/flat and sheet/loft thickness directly
-    assert!(forma_lang::SPEC_PIPE.contains("smooth(angle=35)"));
+    assert!(forma_lang::SPEC_PIPE.contains("smooth(angle=30)"));
     assert!(forma_lang::SPEC_PIPE.contains("flat()"));
     assert!(forma_lang::SPEC_PIPE.contains("sheet("));
 
@@ -404,7 +404,8 @@ poncho = sheet([
 
     let dome = s.get_part("dome").unwrap();
     assert_eq!(dome.smooth_angle_deg, Some(forma_core::mesh::DEFAULT_SMOOTH_ANGLE_DEG));
-    assert!(dome.weighted_normals);
+    // Corner-angle weighting by default, as Blender's Shade Smooth.
+    assert!(!dome.weighted_normals);
 
     let faceted = s.get_part("faceted").unwrap();
     assert!(faceted.smooth_angle_deg.is_none());

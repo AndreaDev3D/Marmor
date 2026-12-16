@@ -515,12 +515,18 @@ fn test_seeded_extreme_argument_chains_end_valid_or_in_a_clean_error() {
     struct PanicHookGuard(Option<PanicHook>);
     impl Drop for PanicHookGuard {
         fn drop(&mut self) {
+            // `set_hook` panics on a panicking thread, which would turn a failed assert into an
+            // abort with no message ("non-unwinding panic"). The guard is dropped before the
+            // asserts below; this covers any other panic.
+            if std::thread::panicking() {
+                return;
+            }
             if let Some(prev) = self.0.take() {
                 std::panic::set_hook(prev);
             }
         }
     }
-    let _hook_guard = PanicHookGuard(Some(std::panic::take_hook()));
+    let hook_guard = PanicHookGuard(Some(std::panic::take_hook()));
     std::panic::set_hook(Box::new(|_| {}));
 
     // Chains run on a worker so a hang is reported with its seed instead of stalling the suite.
@@ -539,9 +545,11 @@ fn test_seeded_extreme_argument_chains_end_valid_or_in_a_clean_error() {
     let mut finished = 0u64;
     let mut current = 0u64;
     let mut slowest = (0.0f64, 0u64);
+    let mut total_s = 0.0f64;
     let mut started = Instant::now();
     while finished < chains {
-        let limit: u64 = std::env::var("FORMA_FUZZ_TIMEOUT").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
+        // A hang never finishes; the limit is generous so a loaded machine does not trip it.
+        let limit: u64 = std::env::var("FORMA_FUZZ_TIMEOUT").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
         match rx.recv_timeout(Duration::from_secs(limit)) {
             Ok((seed, None)) => {
                 current = seed;
@@ -550,6 +558,7 @@ fn test_seeded_extreme_argument_chains_end_valid_or_in_a_clean_error() {
             Ok((seed, Some(res))) => {
                 finished += 1;
                 let dt = started.elapsed().as_secs_f64();
+                total_s += dt;
                 if dt > slowest.0 {
                     slowest = (dt, seed);
                 }
@@ -560,17 +569,44 @@ fn test_seeded_extreme_argument_chains_end_valid_or_in_a_clean_error() {
             Err(_) => {
                 // The worker silences the panic hook, so print before panicking.
                 eprintln!("chain seed {current} did not finish within {limit} s (hang); failures so far: {failures:#?}");
+                drop(hook_guard);
                 panic!("chain seed {current} did not finish within {limit} s (hang)");
             }
         }
     }
-    println!("chains={chains} slowest={:.2}s (seed {})", slowest.0, slowest.1);
+    // No single chain may cost more than a fixed share of all the others together (seed 153, a
+    // bevel on 3D text, is about 0.5 on a quiet machine). A ratio of two times taken in the same
+    // run, not a clock limit, so machine load does not decide it.
+    // If the ratio is over the limit, a load spike during the slow chain is ruled out by timing
+    // it again, interleaved with a sample of the other chains, fastest of three each.
+    const MAX_SHARE: f64 = 1.5;
+    let others_s = (total_s - slowest.0).max(1e-9);
+    let mut share = slowest.0 / others_s;
+    if share >= MAX_SHARE && chains > 10 {
+        let sample: Vec<u64> = (first..first + chains).filter(|&s| s != slowest.1).step_by(5).collect();
+        let scale = (chains - 1) as f64 / sample.len() as f64;
+        let time = |seeds: &[u64]| {
+            let t = Instant::now();
+            for &s in seeds {
+                let _ = std::panic::catch_unwind(|| run_chain(s));
+            }
+            t.elapsed().as_secs_f64()
+        };
+        let (mut slow_min, mut sample_min) = (f64::INFINITY, f64::INFINITY);
+        for _ in 0..3 {
+            slow_min = slow_min.min(time(&[slowest.1]));
+            sample_min = sample_min.min(time(&sample));
+        }
+        share = slow_min / (sample_min * scale).max(1e-9);
+    }
+    // Put the previous hook back before the asserts, so a failure prints its message.
+    drop(hook_guard);
+    println!("chains={chains} slowest={:.2}s (seed {}) others={others_s:.2}s share={share:.3} (limit {MAX_SHARE})", slowest.0, slowest.1);
     for f in &failures {
         eprintln!("FUZZ FAILURE: {f}");
     }
     assert!(failures.is_empty(), "{} of {chains} chains failed:\n{}", failures.len(), failures.join("\n"));
-    let max_chain_s = if cfg!(debug_assertions) { 25.0 } else { 10.0 };
-    assert!(slowest.0 < max_chain_s, "chain seed {} took {:.1}s (limit {max_chain_s:.0}s)", slowest.1, slowest.0);
+    assert!(share < MAX_SHARE, "chain seed {} costs {share:.2}x all other chains together (limit {MAX_SHARE}); it took {:.1}s", slowest.1, slowest.0);
 }
 
 /// Same script, byte-identical exports in every format: across repeated runs (every HashMap gets

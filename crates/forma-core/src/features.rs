@@ -1158,7 +1158,7 @@ pub fn extract_features(mesh: &PolyMesh) -> MeshFeatures {
         .map(|fi| if face_valid[fi] { mesh.face_area(fi) } else { 0.0 })
         .collect();
     let face_c: Vec<Vec3> = (0..nf)
-        .map(|fi| if face_valid[fi] { mesh.face_centroid(fi) } else { Vec3::ZERO })
+        .map(|fi| if face_valid[fi] { point_in_face(mesh, fi) } else { Vec3::ZERO })
         .collect();
     let total_area: f64 = face_a.iter().filter(|a| a.is_finite()).sum();
 
@@ -1209,4 +1209,30 @@ pub fn extract_features(mesh: &PolyMesh) -> MeshFeatures {
         planes,
         cylinders,
     }
+}
+
+/// A point of face `fi` for sampling: its centroid when the face is convex, else the centroid
+/// of its largest triangle (the centroid of a concave polygon, such as a cap around a hole, can
+/// lie outside it).
+fn point_in_face(mesh: &PolyMesh, fi: usize) -> Vec3 {
+    let f = &mesh.faces[fi].verts;
+    let n = mesh.face_normal(fi);
+    let k = f.len();
+    let convex = k <= 3
+        || (0..k).all(|i| {
+            let (a, b, c) = (mesh.verts[f[(i + k - 1) % k]], mesh.verts[f[i]], mesh.verts[f[(i + 1) % k]]);
+            (b - a).cross(c - b).dot(n) >= 0.0
+        });
+    if convex {
+        return mesh.face_centroid(fi);
+    }
+    let mut best = (-1.0, mesh.face_centroid(fi));
+    for [a, b, c] in mesh.triangulate_face(fi) {
+        let (pa, pb, pc) = (mesh.verts[a], mesh.verts[b], mesh.verts[c]);
+        let ar = (pb - pa).cross(pc - pa).len();
+        if ar > best.0 {
+            best = (ar, (pa + pb + pc) * (1.0 / 3.0));
+        }
+    }
+    best.1
 }

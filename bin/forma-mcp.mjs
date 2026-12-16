@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * forma-3d-mcp — Compact stdio JSON-RPC 2.0 MCP server (4 tools, ~1,000 o200k tokens).
+ * forma-3d-mcp — Compact stdio JSON-RPC 2.0 MCP server (4 tools, ~1,700 o200k tokens).
  * Powered by Forma's bundled pure-Rust WebAssembly engine (zero external dependencies).
  * Full parity with native `forma-mcp`: fused `eval(out=[...])`, batched `export(paths=[...])`,
  * named `view`, single-part `inspect(part=...)`, staleness tracking, and `--log`/`FORMA_MCP_LOG`.
@@ -8,7 +8,7 @@
 
 import { readFileSync } from "node:fs";
 import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, extname } from "node:path";
+import { dirname, extname, isAbsolute, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { createInterface } from "node:readline";
 import { loadForma } from "../lib/index.mjs";
@@ -40,6 +40,11 @@ function buildToolsSchema(specPipe) {
             type: "string",
             enum: ["quad", "front", "back", "right", "left", "top", "iso"],
           },
+          camera: {
+            type: "object",
+            description:
+              "Measured ortho PNG: {view|right+up, center:[x,y,z]|origin_px, scale:px/unit, size:[w,h], mode:shaded|mask, background:transparent}",
+          },
         },
         required: ["code"],
       },
@@ -52,11 +57,14 @@ function buildToolsSchema(specPipe) {
         properties: {
           topic: {
             type: "string",
-            enum: ["deform", "curves", "uv", "remesh", "scene"],
+            enum: ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes"],
             description: "Spec topic.",
           },
           part: { type: "string" },
           lint: { type: "boolean" },
+          fit: { description: "Reference fit: calibration JSON path or object (topic fit)." },
+          tol: { type: "number", description: "Fit tolerance, reference px." },
+          out: { type: "string", description: "Fit overlay PNG path." },
         },
       },
     },
@@ -84,6 +92,7 @@ function buildToolsSchema(specPipe) {
           scene: { type: "boolean", description: "All parts." },
           size: { type: "integer", description: "PNG px." },
           view: { type: "string", description: "quad|front|back|right|left|top|iso" },
+          camera: { type: "object", description: "Measured ortho PNG (see eval.camera)." },
         },
       },
     },
@@ -151,12 +160,19 @@ function collectExportPaths(args) {
   return out;
 }
 
-async function exportSinglePath(session, p, { part, isScene, size, view }) {
+async function exportSinglePath(session, p, { part, isScene, size, view, camera }) {
   const parent = dirname(p);
   if (parent && parent !== ".") {
     await mkdir(parent, { recursive: true });
   }
   const ext = extname(p).replace(/^\./, "").toLowerCase();
+  if (ext === "png" && camera) {
+    const t0 = performance.now();
+    const bytes = session.renderMeasuredPngBytes(camera, { part, scene: isScene });
+    await writeFile(p, bytes);
+    const ms = performance.now() - t0;
+    return [`OK rendered measured ${isScene ? "scene " : ""}preview '${p}' [${ms.toFixed(2)}ms]`, bytes];
+  }
   if (isScene) {
     const partsCount = Object.keys(session.inspect().parts ?? {}).length;
     if (ext === "png") {
@@ -223,7 +239,9 @@ function multiPartSingleExportNote(session, part, isScene) {
 }
 
 async function preloadLocalAssets(session, code) {
-  const re = /\b(?:load|import)\s*\(\s*(?:(?:path|file)\s*=\s*)?["']([^"']+)["']/g;
+  // Mesh files named in load()/import() and font files named in font=/bold_font=/italic_font=/
+  // bold_italic_font= (WASM has no file system; the engine reads them from the session's assets).
+  const re = /(?:\b(?:load|import)\s*\(\s*(?:(?:path|file)\s*=\s*)?|\b(?:bold_italic_|bold_|italic_)?font\s*=\s*)["']([^"']+)["']/g;
   const seen = new Set();
   for (const m of code.matchAll(re)) {
     const key = m[1].trim();
@@ -238,6 +256,51 @@ async function preloadLocalAssets(session, code) {
   }
 }
 
+function parseCamera(args) {
+  const cam = args?.camera;
+  if (cam == null) return null;
+  if (typeof cam !== "object" || Array.isArray(cam)) {
+    throw new Error("camera: expected an object");
+  }
+  return cam;
+}
+
+/** `inspect(fit=...)`: attach the calibration's images, then report (+ overlay PNG when `out` is set). */
+async function runFit(session, fit, args) {
+  let cal = fit;
+  let base = "";
+  if (typeof fit === "string") {
+    const p = fit.trim();
+    cal = JSON.parse(await readFile(p, "utf-8"));
+    base = dirname(p);
+  }
+  if (!cal || typeof cal !== "object" || !Array.isArray(cal.views)) {
+    throw new Error("fit: calibration needs a 'views' array");
+  }
+  for (const v of cal.views) {
+    for (const key of ["image", "mask"]) {
+      const rel = v?.[key];
+      if (typeof rel !== "string" || !rel) continue;
+      const full = base && !isAbsolute(rel) ? join(base, rel) : rel;
+      session.insertAsset(rel, await readFile(full));
+    }
+  }
+  const tol = typeof args.tol === "number" ? args.tol : 0;
+  const report = session.fit(cal, { tol });
+  const lines = [report.text];
+  const out = typeof args.out === "string" ? args.out.trim() : "";
+  const pngs = [];
+  if (out) {
+    const bytes = session.fit(cal, { tol, overlay: true });
+    const parent = dirname(out);
+    if (parent && parent !== ".") await mkdir(parent, { recursive: true });
+    await writeFile(out, bytes);
+    lines.push(`overlay: ${out}`);
+    pngs.push(bytes);
+  }
+  return [false, lines.join("\n"), pngs];
+}
+
 async function handleToolCall(engine, session, name, args) {
   try {
     if (name === "eval") {
@@ -245,6 +308,7 @@ async function handleToolCall(engine, session, name, args) {
         return [true, "ERR: missing 'code' string", []];
       }
       const outPaths = collectEvalOutPaths(args);
+      const camera = parseCamera(args);
       const strict = args.strict == null ? true : Boolean(args.strict);
       await preloadLocalAssets(session, args.code);
       const obs = session.eval(args.code, { strict });
@@ -264,7 +328,7 @@ async function handleToolCall(engine, session, name, args) {
       const pngs = [];
       for (const p of outPaths) {
         try {
-          const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view });
+          const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view, camera });
           lines.push(msg);
           if (pngBytes) pngs.push(pngBytes);
         } catch (exportErr) {
@@ -281,6 +345,9 @@ async function handleToolCall(engine, session, name, args) {
     if (name === "inspect") {
       if (typeof args?.topic === "string" && args.topic.trim().length > 0) {
         return [false, engine.specTopic(args.topic), []];
+      }
+      if (args?.fit != null) {
+        return await runFit(session, args.fit, args);
       }
       if (args?.lint === true) {
         return [false, session.lint().text, []];
@@ -307,10 +374,11 @@ async function handleToolCall(engine, session, name, args) {
       const size = Number.isInteger(args.size) ? args.size : 512;
       const view =
         typeof args.view === "string" && args.view.trim().length > 0 ? args.view.trim() : "quad";
+      const camera = parseCamera(args);
       const lines = [];
       const pngs = [];
       for (const p of paths) {
-        const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view });
+        const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view, camera });
         lines.push(msg);
         if (pngBytes) pngs.push(pngBytes);
       }

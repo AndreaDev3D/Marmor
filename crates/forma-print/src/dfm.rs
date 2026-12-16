@@ -1311,11 +1311,20 @@ pub fn audit_mesh(
             }
 
             // Tier B: Narrow-region or <= 20 deg convex edge per-face centroid fallback
+            let mut tier_b: Vec<(Vec3, usize)> = Vec::with_capacity(patch.faces.len());
             for &fi in &patch.faces {
-                if face_areas[fi] < 1e-6 {
-                    continue;
+                if mesh.faces[fi].verts.len() <= 4 && face_areas[fi] >= 1e-6 {
+                    tier_b.push((mesh.face_centroid(fi), fi));
                 }
-                let c3 = mesh.face_centroid(fi);
+            }
+            // A polygon (a boolean result keeps its n-gons) can be narrow in one part only:
+            // sample each of its triangles instead of its centroid.
+            for tri in &patch_tris {
+                if mesh.faces[tri.face_idx].verts.len() > 4 && tri.area2 * 0.5 >= 1e-6 {
+                    tier_b.push(((tri.va + tri.vb + tri.vc) * (1.0 / 3.0), tri.face_idx));
+                }
+            }
+            for (c3, fi) in tier_b {
                 let d_vec = c3 - patch.origin;
                 let c2 = (d_vec.dot(patch.u_axis), d_vec.dot(patch.v_axis));
                 let Some((nearest_be, d_bnd)) =

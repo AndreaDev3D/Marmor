@@ -30,17 +30,43 @@ list-comp      ::= expr [ \t\r\n]+ "for" [ \t\r\n]+ ident [ \t\r\n]+ "in" [ \t\r
 range-args     ::= expr (ws-nl "," ws-nl expr (ws-nl "," ws-nl expr)?)?
 
 pipe-op    ::= "add" | "union" | "cut" | "sub" | "diff" | "intersect"
-             | "bevel" | "shell" | "extrude" | "inset" | "subsurf" | "subdiv"
+             | "bevel" | "fillet" | "shell" | "extrude" | "inset" | "subsurf" | "subdiv"
              | "move" | "translate" | "rot" | "rotate" | "scale"
-             | "align_z0" | "align" | "on" | "place_on" | "mirror"
+             | "align_z0" | "align" | "on" | "place_on" | "shrinkwrap" | "conform" | "weld" | "mirror"
              | "pattern_linear" | "pattern_radial" | "array" | "radial"
              | "mat" | "material" | "color"
              | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform"
-             | "unwrap" | "uv" | "remesh" | "bisect" | "group"
+             | "unwrap" | "uv" | "remesh" | "bisect" | "group" | "pivot" | "joint"
+             | "thicken" | "delete" | "fill" | "extrude_edges" | "bridge"
+             | "triangulate" | "subdivide" | "convex_hull" | "cast" | "smooth_verts"
+             | "transform" | "tag" | "shear" | "push_pull" | "shrink_fatten" | "to_sphere" | "hook" | "snap"
+             | "imprint" | "knife"
+             | "resample" | "trim" | "reverse" | "subdivide_path" | "smooth_path" | "fillet_path" | "offset_path"
+             | "merge" | "merge_by_distance" | "symmetrize" | "wireframe"
+             | "poke" | "build" | "vertex_random" | "randomize" | "tris_to_quads" | "beautify" | "edge_split"
+             | "limited_dissolve" | "dissolve" | "make_planar" | "split_nonplanar" | "split_concave"
+             | "delete_loose" | "dissolve_degenerate"
+             | "displace" | "set_position" | "laplacian_smooth" | "corrective_smooth" | "inflate" | "relax" | "sharpen" | "warp" | "wave"
+             | "mesh_deform" | "surface_deform" | "laplacian_deform" | "vertex_warp"
+             | "loop_cut" | "edge_slide" | "vert_slide" | "offset_edge_loops" | "subdivide_edge_ring" | "connect" | "groove" | "split" | "rip" | "join" | "grid_fill" | "collapse" | "delete_edge_loop" | "snap_to_symmetry"
+             | "spin" | "extrude_verts" | "face_from" | "rip_edge" | "lasso_trim" | "box_trim" | "line_project"
+             | "seam" | "clear_seam" | "seams_from_islands" | "pack_islands" | "average_island_scale"
+             | "minimize_stretch" | "uv_map" | "uv_project" | "uv_warp" | "lightmap_pack" | "follow_active_quads"
+             | "smart_project" | "uv_pin" | "uv_reset" | "uvs_rotate" | "uvs_reverse" | "uv_map_remove" | "align_rotation"
+             | "uv_randomize" | "uv_align" | "uv_weld" | "uv_merge" | "uv_snap" | "copy_mirrored_faces" | "arrange_islands"
+             | "uv_stitch" | "uv_transform" | "uv_overlap" | "uv_rip" | "mark_sharp" | "clear_sharp" | "point_normals" | "average_normals"
+             | "set_normals_from_faces" | "merge_normals" | "split_normals" | "clear_custom_normals" | "face_strength"
+             | "weighted_normal" | "normal_edit" | "normals_tools" | "smooth_normals" | "rotate_normals" | "flip_normals"
+             | "offset" | "sdf_points" | "sdf_union" | "sdf_cut" | "sdf_intersect" | "sdf_offset" | "sdf_shell" | "sdf_smooth"
+             | "sdf_displace" | "to_mesh" | "dual_mesh" | "scale_elements" | "flip_faces" | "split_edges"
+             | "multires" | "multires_level" | "apply_base" | "rebuild_subdiv" | "unsubdivide" | "multires_apply" | "sculpt" | "detail_flood_fill" | "sculpt_expand"
+             | "attr" | "attr_remove" | "vgroup" | "vgroup_remove" | "vgroup_normalize" | "vgroup_invert" | "vgroup_smooth" | "vgroup_levels" | "vgroup_clean" | "vgroup_quantize" | "vgroup_mirror" | "vgroup_limit" | "vgroup_lock" | "vgroup_sort" | "vgroup_copy"
+             | "crease" | "bevel_weight" | "mask" | "vweight_edit" | "vweight_mix" | "vweight_proximity" | "data_transfer"
+             | "vcolor" | "face_set" | "sculpt_mask" | "mask_filter" | "shape_key" | "shape_mix" | "shape_blend" | "shape_propagate" | "shape_key_mirror" | "shape_key_move" | "vcolor_rotate" | "vcolor_reverse" | "vcolor_convert" | "armature" | "pose" | "bone" | "pose_bone"
 
 ident      ::= [a-zA-Z_] [a-zA-Z0-9_]*
 number     ::= ([0-9]+ ("." [0-9]*)? | "." [0-9]+) ([eE] [+-]? [0-9]+)?
-string     ::= "\"" [^"\\\n]* "\"" | "'" [^'\\\n]* "'"
+string     ::= "\"" [^"]* "\"" | "'" [^']* "'"
 nl         ::= ([ \t]* ("#" [^\n]*)? ("\r"? "\n" | ";"))+ [ \t]*
-ws-nl      ::= ([ \t\r\n] | "#" [^\n]* "\n")*
-ws         ::= [ \t]*
+ws-nl      ::= ([ \t\r\n] | "\\" "\r"? "\n" | "#" [^\n]* "\n")*
+ws         ::= ([ \t] | "\\" "\r"? "\n")*

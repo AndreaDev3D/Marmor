@@ -65,40 +65,60 @@ fn loose_shell_mesh(n: usize) -> PolyMesh {
     m
 }
 
+/// Best (smallest) wall time of `runs` calls of `f`, in seconds. The minimum is what the
+/// algorithm costs; a busy machine only ever adds time, so it does not make the minimum flaky.
+fn best_time<T>(runs: usize, mut f: impl FnMut() -> T) -> f64 {
+    (0..runs)
+        .map(|_| {
+            let t = Instant::now();
+            std::hint::black_box(f());
+            t.elapsed().as_secs_f64()
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// Growth check instead of a wall-clock limit: four times the input may cost at most `max_ratio`
+/// times as much (near-linear work gives ~4-6x; quadratic work gives ~16x).
+fn assert_scales(what: &str, small: f64, large: f64, max_ratio: f64) {
+    // Floor the small time so timer resolution cannot blow the ratio up.
+    let ratio = large / small.max(2e-4);
+    println!("{what}: 1x {small:.4}s, 4x {large:.4}s, ratio {ratio:.1}");
+    assert!(ratio < max_ratio, "{what}: 4x the input took {ratio:.1}x the time ({small:.4}s -> {large:.4}s); quadratic growth?");
+}
+
 #[test]
 fn overlap_check_is_near_linear_on_thousands_of_shells() {
-    // Parallel diagonal slivers (overlapping AABBs) and jittered loose shells must both clear rapidly.
-    let slivers = sliver_mesh(8000);
-    let t0 = Instant::now();
-    let r = check_overlapping_components(&slivers);
-    let dt_sliver = t0.elapsed().as_secs_f64();
-    assert_eq!(r, OverlapCheck::Clear, "parallel slivers do not overlap");
+    // Parallel diagonal slivers (overlapping AABBs) and jittered loose shells must both clear in
+    // near-linear time: compare the best-of-3 time at n and 4n instead of an absolute limit.
+    let (s_small, s_large) = (sliver_mesh(2000), sliver_mesh(8000));
+    assert_eq!(check_overlapping_components(&s_large), OverlapCheck::Clear, "parallel slivers do not overlap");
+    assert_eq!(check_overlapping_components(&s_small), OverlapCheck::Clear, "parallel slivers do not overlap");
+    let t_small = best_time(3, || check_overlapping_components(&s_small));
+    let t_large = best_time(3, || check_overlapping_components(&s_large));
+    assert_scales("overlap_check slivers 2000 -> 8000", t_small, t_large, 10.0);
 
-    let loose = loose_shell_mesh(6000);
-    let t1 = Instant::now();
-    let r2 = check_overlapping_components(&loose);
-    let dt_loose = t1.elapsed().as_secs_f64();
-    assert_eq!(r2, OverlapCheck::Clear, "jittered grid shells do not overlap");
-
-    println!("overlap_check: 8000 slivers {dt_sliver:.3}s, 6000 loose shells {dt_loose:.3}s");
-    let sliver_limit = if cfg!(debug_assertions) { 5.0 } else { 1.0 };
-    let loose_limit = if cfg!(debug_assertions) { 5.0 } else { 1.0 };
-    assert!(dt_sliver < sliver_limit, "8000 slivers took {dt_sliver:.2}s (limit {sliver_limit:.1}s)");
-    assert!(dt_loose < loose_limit, "6000 loose shells took {dt_loose:.2}s (limit {loose_limit:.1}s)");
+    let (l_small, l_large) = (loose_shell_mesh(1500), loose_shell_mesh(6000));
+    assert_eq!(check_overlapping_components(&l_large), OverlapCheck::Clear, "jittered grid shells do not overlap");
+    assert_eq!(check_overlapping_components(&l_small), OverlapCheck::Clear, "jittered grid shells do not overlap");
+    let t_small = best_time(3, || check_overlapping_components(&l_small));
+    let t_large = best_time(3, || check_overlapping_components(&l_large));
+    assert_scales("overlap_check loose shells 1500 -> 6000", t_small, t_large, 10.0);
 }
 
 #[test]
 fn strict_eval_path_on_slivers_is_fast_and_ok() {
-    let mut s = Scene::new();
-    s.strict_manifold = true;
-    let t0 = Instant::now();
-    let inv = s.set_part("m", sliver_mesh(4000)).expect("valid disjoint slivers pass strict");
-    let obs = s.observe(0.0, None);
-    let dt = t0.elapsed().as_secs_f64();
-    assert_eq!(inv.components, 4000);
-    assert!(obs.warnings.iter().all(|w| !w.contains("overlap")), "{:?}", obs.warnings);
-    let eval_limit = if cfg!(debug_assertions) { 15.0 } else { 2.0 };
-    assert!(dt < eval_limit, "strict set_part + observe on 4000 slivers took {dt:.2}s (limit {eval_limit:.1}s)");
+    let run = |n: usize| {
+        let mut s = Scene::new();
+        s.strict_manifold = true;
+        let inv = s.set_part("m", sliver_mesh(n)).expect("valid disjoint slivers pass strict");
+        let obs = s.observe(0.0, None);
+        assert_eq!(inv.components, n);
+        assert!(obs.warnings.iter().all(|w| !w.contains("overlap")), "{:?}", obs.warnings);
+    };
+    // Strict set_part + observe must stay near-linear in the number of shells.
+    let t_small = best_time(3, || run(1000));
+    let t_large = best_time(3, || run(4000));
+    assert_scales("strict set_part + observe 1000 -> 4000 slivers", t_small, t_large, 10.0);
 }
 
 #[test]
@@ -374,9 +394,9 @@ fn corners_sit_on_the_true_bisector_for_unequal_legs_and_sharp_turns() {
     let sharp = [xyz(0.0, 0.0, 0.0), xyz(1.0, 0.0, 0.0), xyz(0.5, 0.75f64.sqrt(), 0.0)];
     let t = make_tube(&sharp, 0.1, 12, false, 1).unwrap();
     assert_near(section_z(&t, 0.0).area, 0.4, "120-degree turn section"); // 0.2 * 2
-    // Issue #71: a 50 x 200 mm moulding swept inside a 6 x 4 m room.
+    // Issue #71: a 50 x 200 mm moulding swept inside a 6 x 4 m room (profile y up, as in Blender).
     let room = [xyz(0.0, 0.0, 0.0), xyz(0.0, 4.0, 0.0), xyz(6.0, 4.0, 0.0), xyz(6.0, 0.0, 0.0)];
-    let moulding = [(0.0, 0.0), (0.05, 0.0), (0.05, -0.2), (0.0, -0.2)];
+    let moulding = [(0.0, 0.0), (0.05, 0.0), (0.05, 0.2), (0.0, 0.2)];
     for sweep in both_sweeps(&moulding, &room, true) {
         assert_near(sweep.signed_volume(), 0.198, "moulding volume"); // (24 - 5.9 * 3.9) * 0.2
         for (x, y) in [(0.05, 0.05), (0.05, 3.95), (5.95, 3.95), (5.95, 0.05)] {
@@ -388,7 +408,8 @@ fn corners_sit_on_the_true_bisector_for_unequal_legs_and_sharp_turns() {
 }
 
 /// Pins the frame convention: on a straight path every ring is the plain cross-section, tube rings
-/// start at +Z and turn toward -Y, and sweep profiles map x to -Y and y to -Z.
+/// start at +Z and turn toward -Y, and sweep profiles map x to -Y and y to +Z (Blender's bevel
+/// object mapping).
 #[test]
 fn straight_paths_keep_their_rings_and_frame_orientation() {
     use forma_core::primitives::make_tube;
@@ -405,8 +426,16 @@ fn straight_paths_keep_their_rings_and_frame_orientation() {
         }
         for (j, &(px, py)) in bar.iter().enumerate() {
             let v = sweeps[0].verts[i * 4 + j];
+            // The bar is symmetric, so its mirrored, CCW-rewound profile lists the same points.
             assert!((v - xyz(p.x, -px, -py)).len() < 1e-12, "sweep ring {i} vertex {j}: {v:?}");
         }
+    }
+    // An off-centre profile: y = 0..0.2 stands on the path (z 0..0.2), x = 0..0.5 lies on -Y.
+    let step = [(0.0, 0.0), (0.5, 0.0), (0.5, 0.2), (0.0, 0.2)];
+    for s in both_sweeps(&step, &line, false) {
+        let bb = s.aabb();
+        assert!((bb.min.z - 0.0).abs() < 1e-12 && (bb.max.z - 0.2).abs() < 1e-12, "{bb:?}");
+        assert!((bb.min.y + 0.5).abs() < 1e-12 && bb.max.y.abs() < 1e-12, "{bb:?}");
     }
 }
 

@@ -1,11 +1,11 @@
 ---
 name: forma
-description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Forma (a ~1.7 MB native / ~0.8 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
+description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Forma (a ~8.7 MB native / ~4.2 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
 ---
 
 # Forma — Headless 3D Modeling Skill
 
-Forma is a lightweight pure-Rust headless 3D modeling engine (~1.7 MB native / ~0.8 MB WASM) built for AI agents. It evaluates a compact declarative pipe language (`Forma-Pipe`) into strict, watertight polyhedral solid geometry in ~5–17 ms with zero GPU required.
+Forma is a lightweight pure-Rust headless 3D modeling engine (~8.7 MB native / ~4.2 MB WASM) built for AI agents. It evaluates a compact declarative pipe language (`Forma-Pipe`) into strict, watertight polyhedral solid geometry in ~5–17 ms with zero GPU required.
 
 ## 1. Choose Your Interface
 
@@ -21,17 +21,17 @@ Connect `forma-mcp` (native binary) or `npx -y -p forma-3d forma-3d-mcp` (zero-i
   }
 }
 ```
-Exposed tools (4 tools, 900 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
+Exposed tools (4 tools, ~1,700 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
 - `eval` — Run transactional `Forma-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
-- `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "deform"|"curves"|"uv"|"remesh"|"scene"`).
+- `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "bevel"|"deform"|"curves"|"uv"|"remesh"|"scene"|"surface"|"fit"|"edit"|"modifiers"|"topo"|"procedural"|"sculpt"|"attributes"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
 - `export` — Export to `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (~2.8 ms studio render), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`.
 
 ### Option B — CLI (single-shot Unix pipes)
 Use either the compiled native binary (`forma`) or the cross-platform npm CLI (`npx -y forma-3d`):
 ```bash
-forma spec                                       # Print ~485-token core language reference
-forma spec --topic deform                        # Load advanced topic: deform | curves | uv | remesh | scene
+forma spec                                       # Print ~1,150-token core language reference
+forma spec --topic deform                        # Load advanced topic: bevel | deform | curves | uv | remesh | scene | surface | fit | edit | modifiers | topo | procedural | sculpt | attributes
 forma spec --gbnf                                # Print GBNF grammar for constrained decoding
 forma lint --json script.forma                   # Deterministic Layer A lint + contact graph
 
@@ -83,24 +83,27 @@ Minimize round-trips and output tokens by treating `Forma-Pipe` as a parametric 
 | `gear(teeth, module=1.0, h=1.0, pressure_angle=20, bore=0)` | Involute spur gear (tooth 0 on `+X`; mesh pair at center distance `m*(z1+z2)/2` with gear 2 rotated `180/z2` deg if `z2` is even, `0` deg if `z2` is odd) |
 | `extrude2d([(x,y), ...], z0, z1, holes=)` | Extrude closed 2D polygon with optional inner holes |
 | `revolve([(r,z), ...], segs=32)` | Lathe profile around Z (auto-closes at `r=0`) |
-| `loft([(z, [(x,y), ...]), ...], segs=24)` | Multi-section smooth loft (`segs` 8..128; warns if clamped) |
+| `loft([(z, [(x,y), ...]), ...], segs=, exact=)` | Multi-section loft. Sections with the same point count keep their own points (corners stay sharp, ruled faces); `segs=n` (8..128; warns if clamped), different counts or a wall `t=` resample every section to n points (24 by default) |
 | `thread(r0, r1, pitch, turns)` | Watertight helical screw thread |
 | `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08)` | Curved handle / arc sweep |
-| `tube([(x,y,z), ...], r=0.08)` | Polyline pipe sweep |
+| `tube([(x,y,z), ...], r=0.08, cap="flat")` | Polyline pipe sweep; `cap="round"` = hemisphere end centred on the path end (adds `r`), a number = rounded-rim fillet radius (adds that much), `(start, end)` or `cap_start=`/`cap_end=` per end |
 | `text3d("TEXT", height=0.3, depth=0.08)` | Watertight 3D extruded vector text |
 | `load("path.glb\|obj\|stl")` | Import existing `.glb`, `.obj`, or `.stl` mesh (or uploaded asset key in `forma-server`) |
 
 ### Operations & Selectors
 - **Booleans:** `add(b, at=)`, `cut(b, at=)`, `intersect(b)` — `at=[...]` runs fast batch CSG.
+  - `weld(b, r, segs=4)` or `add(b, blend=r)` — SDF smooth union (weld a floater into its base; not Blender's Weld modifier, which is `merge_by_distance(d)`): a soft fillet reaching about `r` up the detail and `r` out along the base. Only the blend band is refined (edges ~`r/segs`) and moved, so flat faces and sharp edges elsewhere stay exact; only the visible seam blends (a thin base's underside is left alone). The parts must overlap: sink the floater slightly into the base first (e.g. `conform()` then `move`). Example: `boss = cyl(0.3, 0.5, z0=0.05) | weld(plate, 0.1)`.
 - **Features:**
-  - `bevel(edges, w, segs=1)` — semantic selectors: `vertical`, `top_rim`, `bottom_rim`, `outer_rim`, `sharp`, `all` (never guess integer edge indices).
+  - `bevel(edges, w, segs=1, profile=0.5)` — semantic selectors: `vertical`, `top_rim`, `bottom_rim`, `outer_rim`, `sharp`, `all` (never guess integer edge indices). Works on curved chains (boolean seams, loft rims) too; options `mode=`, `angle=`, `clamp=`, `affect="vertices"` in `inspect(topic="bevel")`.
   - `shell(t, open_top=true)` — hollow solid with wall thickness `t`.
-  - `subsurf(levels=1, crease=false)` — Catmull-Clark subdivision (`crease=true` preserves sharp rims).
-  - `extrude(faces, d)` | `inset(faces, amt, depth=0)` — face selectors: `top`, `bottom`, `sides`, `all`.
-  - `mirror(x|y|z)` | `pattern_linear(n, step=(dx,dy,dz))` / `array(n, step=)` | `pattern_radial(n, r=, axis=z)` / `radial(n, r=, axis=z)` | `decimate(ratio=0.5, faces=)` (QEM LOD reduction preserving watertightness)
+  - `subsurf(levels=1, crease=false)` — Catmull-Clark subdivision with Blender's limit-surface positions (`crease=true` preserves sharp rims; `limit_surface=false` keeps the cage positions).
+  - `extrude(faces, d, mode="normals"|"region"|"individual")` | `inset(faces, amt, depth=0, individual=false, outset=false)` (even on curved regions; `spec --topic bevel`) — face selectors: `top`, `bottom`, `sides`, `all`.
+  - `mirror(x|y|z)` | `pattern_linear(n, step=(dx,dy,dz))` / `array(n, step=)` | `pattern_radial(n, r=, axis=z)` / `radial(n, r=, axis=z)` | `decimate(ratio=1, faces=)` (QEM LOD reduction preserving watertightness)
 - **Transforms & Relational Placement:**
   - `move(x, y, z)` | `rot(rx, ry, rz)` (degrees) | `scale(sx, sy, sz)`
   - `on(base)` (rests cleanly on top of `base`) | `align(x|y|z, min|center|max, val)` | `align_z0(z)`
+  - `conform(part, dir=(0,0,-1), gap=0)` — slide rigidly along `dir` until it touches `part` (exact contact on curved/any shape; backs out of an overlap).
+  - `shrinkwrap(part, mode="nearest"|"project"|"nearest_vertex"|"target_project"|"drape", snap=, dir=, offset=0, subdivs=0, falloff=0)` — Blender's Shrinkwrap; fit a floater (boss, badge, bezel) onto `part`'s surface. `subdivs=3` lets a flat base follow a curve; `falloff=d` fades the wrap over height `d` above the part's bottom and lets everything higher ride rigidly, so a boss base hugs while its top stays flat; `mode="drape"` bends a plate onto the surface keeping its thickness. Example: `boss = cyl(0.3, 0.2, z0=1.1) | shrinkwrap(ball, dir="-z", subdivs=3, falloff=0.05)`. Faces between snapped vertices are chords, so on a faceted target the base dips slightly (lint `PART_INTERSECTION`): add a small `offset`, raise the target's `segs`, or `add()` the floater in.
 - **Materials, State & Spatial Queries:**
   - `mat("name", color=(r,g,b[,a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r,g,b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)` | `color(r,g,b[,a], alpha=)`
     - Colors are display **sRGB** (`0..1`) and automatically converted to linear RGB in glTF `.glb` export (matching Forma's PNG preview).
@@ -109,11 +112,12 @@ Minimize round-trips and output tokens by treating `Forma-Pipe` as a parametric 
   - `section(part, z)` — returns 2D cross-section loop count & area at plane `Z`.
   - `clearance(a, b)` — returns exact minimum 3D distance between parts `a` and `b`.
 - **Advanced Topics (load via `forma spec --topic <name>` or MCP `inspect({ topic })`):**
-  - `deform`: `solidify(t, offset=-1.0, open_top=false)`, `deform("bend"|"twist"|"taper"|"curve"|"lattice", ...)`
-  - `curves`: `bezier([...])`, `nurbs([...])`, `sweep(profile2d, path3d, scale_end=, twist=)`
-  - `uv`: `smooth(angle=35)`, `flat()`, `unwrap()`, `decimate(ratio=)`
-  - `remesh`: `remesh(voxel_size=)`, `bisect(normal=, offset=)`
+  - `deform`: `solidify(t=0.01)` (Blender Simple; `solidify(t, mitre=true)` = mitred shell), `deform("bend"|"twist"|"taper"|"curve"|"lattice", ...)`, `shrinkwrap`/`conform`/`weld` details
+  - `curves`: `bezier([...])`, `nurbs([...])`, `nurbs_surface([[...],...], degree=, segs=, weights=, closed=)` (NURBS patch grid; thicken with `sheet(grid, t=)`), `sweep(profile2d, path3d, scale_end=, twist=)`
+  - `uv`: `smooth()` (Shade Smooth; parts start auto smoothed at 30) / `smooth(angle=30)`, `flat()`, `unwrap()`, `decimate(ratio=)`
+  - `remesh`: `remesh(voxel_size=)`, `bisect(normal=, offset=)`, `knife(normal=, offset=)`, `imprint(outline|part, dir=, tag=)`, `limited_dissolve(angle=)`, `dissolve(sel)`
   - `scene`: multi-part `--scene` / `scene: true` exports across `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`
+  - also `bevel` (bevel, fillet, extrude, inset), `surface` (open surfaces), `fit` (reference fit), `edit` (selections, transform, merge), `modifiers` (Generate modifiers), `topo` (loop tools), `procedural` (scatter, SDF), `attributes` (data layers, vertex groups)
 
 ---
 
@@ -173,6 +177,19 @@ _handle = arc_tube(center=(0.48, 0, 0.5), rx=0.26, rz=0.28, start=-85, end=85, r
 mug = _body | add(_handle)
   | mat("terracotta", color=(0.72, 0.36, 0.24), metallic=0.0, roughness=0.72)
 ```
+
+### Fit a Model to a Reference Drawing (Measured Camera + Reference Fit)
+When matching a turnaround sheet or blueprint, register each drawn view in a calibration JSON (`forma spec --topic fit`) and let Forma measure the silhouette instead of eyeballing renders:
+```json
+{"image": "sheet.jpg", "tol_px": 2,
+ "views": [{"name": "side", "crop": [720,120,1280,390], "view": "back", "origin_px": [1035,380], "px_per_unit": 4.66,
+            "outline": [[-40,0],[40,0],[40,25],[-40,25]]}]}
+```
+```bash
+forma fit --ref ref.json model.forma --out fit.png --tol 2 --json   # exit 4 = outside tolerance
+forma render model.forma --out side.png --view back --origin-px 315,260 --scale 4.66 --size 560x270 --mode mask --transparent
+```
+MCP: `inspect(fit="ref.json", tol=2, out="fit.png")`; measured PNGs via `eval`/`export` `camera={view, center|origin_px, scale, size, mode, background}`. Each view reports IoU, Hausdorff/mean contour distance (px and model units), PASS/FAIL against the ±tol band and ranked worst runs with model coordinates; the overlay shows red = model outside, blue = model inside, green = band. Mark inconsistent views `"informational": true`.
 
 ---
 

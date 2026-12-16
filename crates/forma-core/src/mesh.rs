@@ -143,7 +143,37 @@ pub struct PolyMesh {
     pub smooth_angle_deg: Option<f64>,
     #[serde(default)]
     pub weighted_normals: bool,
+    /// Open-surface part kind (opt-in, see [`crate::surface`]): open boundary edges are allowed
+    /// and solid-only checks, operations and exports do not apply. `false` = closed solid.
+    #[serde(default)]
+    pub surface: bool,
+    /// Stored edge marks (seams, sharp), extra UV maps and custom normals; see [`crate::marks`].
+    #[serde(default, skip_serializing_if = "crate::marks::MeshMarks::is_empty")]
+    pub marks: crate::marks::MeshMarks,
+    /// Named data layers on points, edges, faces and corners; see [`crate::attributes`].
+    #[serde(default, skip_serializing_if = "crate::attributes::Attributes::is_empty")]
+    pub attrs: crate::attributes::Attributes,
+    /// Multiresolution stack (base cage, levels, displacement); see [`crate::multires`].
+    #[serde(skip)]
+    pub multires: Option<std::sync::Arc<crate::multires::Multires>>,
+    /// The part's object origin in world coordinates (Blender's object location): (0,0,0) for a
+    /// new part, set by a primitive's `at=` / `center=` / `z0=`, moved with the whole part by
+    /// [`PolyMesh::translate_object`], [`PolyMesh::rotate_object_deg`] and
+    /// [`PolyMesh::scale_object`]; geometry edits leave it where it is. Simple Deform, Wave,
+    /// Cast, Displace (local), Normal Edit and Vertex Weight Proximity work about it, as Blender's
+    /// modifiers work about the object origin. The plain `translate` / `rotate_deg` / `scale`
+    /// move the vertices only.
+    #[serde(default = "origin_zero", skip_serializing_if = "origin_is_zero")]
+    pub origin: Vec3,
     next_lineage: LineageId,
+}
+
+fn origin_zero() -> Vec3 {
+    Vec3::ZERO
+}
+
+fn origin_is_zero(o: &Vec3) -> bool {
+    *o == Vec3::ZERO
 }
 
 impl Default for PolyMesh {
@@ -152,9 +182,9 @@ impl Default for PolyMesh {
     }
 }
 
-/// Default auto-smooth dihedral threshold in degrees (keeps 45°/60°/90° hard edges crisp
-/// while smoothly shading curved primitives, multi-segment bevels, and organic surfaces).
-pub const DEFAULT_SMOOTH_ANGLE_DEG: f64 = 35.0;
+/// Auto-smooth dihedral threshold in degrees: new parts are auto smoothed at Blender's Shade
+/// Auto Smooth / Smooth by Angle default (30), and `smooth(by_angle=true)` uses it too.
+pub const DEFAULT_SMOOTH_ANGLE_DEG: f64 = 30.0;
 
 impl PolyMesh {
     pub fn new() -> Self {
@@ -163,7 +193,13 @@ impl PolyMesh {
             faces: Vec::new(),
             materials: Vec::new(),
             smooth_angle_deg: Some(DEFAULT_SMOOTH_ANGLE_DEG),
-            weighted_normals: true,
+            // Corner-angle weighting, as Blender's Shade Smooth (`smooth(weight="area")` opts in).
+            weighted_normals: false,
+            surface: false,
+            marks: Default::default(),
+            attrs: Default::default(),
+            multires: None,
+            origin: Vec3::ZERO,
             next_lineage: 1,
         }
     }
@@ -172,6 +208,16 @@ impl PolyMesh {
     /// When `smooth_angle_deg` is `None`, returns flat face normals with guaranteed unit-length
     /// fallback from incident non-degenerate faces on collinear/micro-sliver faces.
     pub fn compute_corner_normals(&self) -> Vec<Vec<Vec3>> {
+        // Custom split normals and per-edge sharp marks (crate::normals) take over when present.
+        if let Some(out) = crate::normals::marked_corner_normals(self) {
+            return out;
+        }
+        // Smooth shading groups flat patches, so splitting faces without changing the shape
+        // (imprint, knife, seams) does not change it (crate::shading).
+        if let Some(angle) = self.smooth_angle_deg {
+            let w = if self.weighted_normals { crate::normals::Weighting::AreaAngle } else { crate::normals::Weighting::Angle };
+            return crate::shading::corner_normals(self, Some(angle), &std::collections::HashSet::new(), w);
+        }
         let nf = self.faces.len();
         let face_n: Vec<Vec3> = (0..nf).map(|fi| self.face_normal(fi)).collect();
         let any_degen = face_n.iter().any(|n| n.len_sq() <= 1e-18);
@@ -274,26 +320,18 @@ impl PolyMesh {
         out
     }
 
-    /// Triangulate face `fi` returning local corner index triples `[ci0, ci1, ci2]` into `faces[fi].verts`.
+    /// Triangulate face `fi` returning local corner index triples `[ci0, ci1, ci2]` into `faces[fi].verts`
+    /// (see `crate::triangulate` for the rules every consumer shares).
     pub fn triangulate_face_corners(&self, fi: usize) -> Vec<[usize; 3]> {
-        let f = &self.faces[fi];
-        let n = f.verts.len();
-        if n < 3 {
-            return Vec::new();
-        }
-        if n == 3 {
-            return vec![[0, 1, 2]];
-        }
-        let mut idx_map: HashMap<usize, usize> = HashMap::with_capacity(n);
-        for (ci, &vi) in f.verts.iter().enumerate() {
-            idx_map.entry(vi).or_insert(ci);
-        }
-        self.triangulate_face(fi)
-            .into_iter()
-            .filter_map(|[a, b, c]| {
-                Some([*idx_map.get(&a)?, *idx_map.get(&b)?, *idx_map.get(&c)?])
-            })
-            .collect()
+        let pts: SmallVec<[Vec3; 16]> = self.faces[fi].verts.iter().map(|&v| self.verts[v]).collect();
+        crate::triangulate::triangulate_stable(&pts).into_vec()
+    }
+
+    /// [`Self::triangulate_face_corners`] for exports and rendering: the same surface, with
+    /// well-shaped triangles on flat faces (`crate::triangulate`).
+    pub fn triangulate_face_corners_out(&self, fi: usize) -> Vec<[usize; 3]> {
+        let pts: SmallVec<[Vec3; 16]> = self.faces[fi].verts.iter().map(|&v| self.verts[v]).collect();
+        crate::triangulate::triangulate(&pts).into_vec()
     }
 
     /// Register a PBR material on this mesh (deduplicating by name/params) and return its material slot index.
@@ -454,97 +492,56 @@ impl PolyMesh {
         d.acos()
     }
 
-    /// Triangulate a single face using fan (for convex) or ear-clipping (for concave n-gons).
+    /// Triangulate a single face into vertex-index triples (modelling, booleans, checks, volume;
+    /// `crate::triangulate`).
     pub fn triangulate_face(&self, fi: usize) -> SmallVec<[[usize; 3]; 2]> {
         let fv = &self.faces[fi].verts;
-        let n = fv.len();
-        let mut out = SmallVec::new();
-        if n < 3 {
-            return out;
-        }
-        if n == 3 {
+        if fv.len() == 3 {
+            let mut out = SmallVec::new();
             out.push([fv[0], fv[1], fv[2]]);
             return out;
         }
-        if n == 4 {
-            // Split along shorter diagonal to avoid sliver triangles on quads
-            let d02 = (self.verts[fv[0]] - self.verts[fv[2]]).len_sq();
-            let d13 = (self.verts[fv[1]] - self.verts[fv[3]]).len_sq();
-            if d02 <= d13 {
-                out.push([fv[0], fv[1], fv[2]]);
-                out.push([fv[0], fv[2], fv[3]]);
-            } else {
-                out.push([fv[1], fv[2], fv[3]]);
-                out.push([fv[1], fv[3], fv[0]]);
-            }
-            return out;
-        }
+        let pts: SmallVec<[Vec3; 16]> = fv.iter().map(|&v| self.verts[v]).collect();
+        crate::triangulate::triangulate_stable(&pts).into_iter().map(|[a, b, c]| [fv[a], fv[b], fv[c]]).collect()
+    }
 
-        // General ear-clipping projected onto face normal plane
-        let normal = self.face_normal(fi);
-        if normal.len_sq() < 1e-18 {
-            return out;
+    /// [`Self::triangulate_face`] of every face (vertex indices), made to agree across faces: two
+    /// faces sharing a path of edges through a vertex only they use would otherwise cut the same
+    /// diagonal and give the same triangle twice, so the triangle soup of a valid solid had doubled
+    /// edges and every boolean or imprint on the part failed, however far from it the cut was.
+    /// Only clashing faces differ from [`Self::triangulate_face`].
+    pub fn kernel_triangles(&self) -> Vec<SmallVec<[[usize; 3]; 2]>> {
+        match crate::triangulate::mesh_triangles(self, false) {
+            Ok(t) => t
+                .into_iter()
+                .zip(&self.faces)
+                .map(|(ts, f)| ts.into_iter().map(|c| c.map(|k| f.verts[k])).collect())
+                .collect(),
+            Err(_) => (0..self.faces.len()).map(|fi| self.triangulate_face(fi)).collect(),
         }
-        let u_axis = if normal.x.abs() < 0.9 {
-            normal.cross(Vec3::X).normalized()
-        } else {
-            normal.cross(Vec3::Y).normalized()
-        };
-        let v_axis = normal.cross(u_axis).normalized();
-        let origin = self.verts[fv[0]];
+    }
 
-        let proj = |vi: usize| -> (f64, f64) {
-            let d = self.verts[vi] - origin;
-            (d.dot(u_axis), d.dot(v_axis))
-        };
+    /// [`Self::triangulate_face`] for exports and rendering: the same surface, with well-shaped
+    /// triangles on flat faces (best ears, Delaunay flips; `crate::triangulate`).
+    pub fn triangulate_face_out(&self, fi: usize) -> SmallVec<[[usize; 3]; 2]> {
+        let fv = &self.faces[fi].verts;
+        let pts: SmallVec<[Vec3; 16]> = fv.iter().map(|&v| self.verts[v]).collect();
+        crate::triangulate::triangulate(&pts).into_iter().map(|[a, b, c]| [fv[a], fv[b], fv[c]]).collect()
+    }
 
-        let mut poly: Vec<usize> = fv.iter().copied().collect();
-        let mut guard = poly.len() * poly.len() + 10;
-        while poly.len() > 3 && guard > 0 {
-            guard -= 1;
-            let m = poly.len();
-            let mut clipped = false;
-            for i in 0..m {
-                let prev = poly[(i + m - 1) % m];
-                let curr = poly[i];
-                let next = poly[(i + 1) % m];
-                let a = proj(prev);
-                let b = proj(curr);
-                let c = proj(next);
-                let cross = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
-                if cross <= 1e-12 {
-                    continue;
-                }
-                let mut any_inside = false;
-                for &vj in &poly[..m] {
-                    if vj == prev || vj == curr || vj == next {
-                        continue;
-                    }
-                    if point_in_tri_2d(proj(vj), a, b, c) {
-                        any_inside = true;
-                        break;
-                    }
-                }
-                if !any_inside {
-                    out.push([prev, curr, next]);
-                    poly.remove(i);
-                    clipped = true;
-                    break;
-                }
-            }
-            if !clipped {
-                // Fallback fan if polygon is slightly non-planar
-                for i in 1..(poly.len() - 1) {
-                    out.push([poly[0], poly[i], poly[i + 1]]);
-                }
-                poly.clear();
-                break;
-            }
-        }
-        if poly.len() == 3 {
-            out.push([poly[0], poly[1], poly[2]]);
-        }
-        out
+    /// Triangles of every face for exports: [`Self::triangulate_face_out`] per face, made to
+    /// agree across faces (no diagonal cut by two faces, none on an edge) and checked, so the
+    /// triangle mesh of a valid solid is a valid solid; an error names the place otherwise
+    /// ([`crate::triangulate::resolve_clashes`]). Corner indices per face.
+    pub fn export_triangles(&self) -> Result<Vec<SmallVec<[[usize; 3]; 2]>>, String> {
+        crate::triangulate::mesh_triangles(self, true).map_err(|e| format!("export {e}"))
+    }
+
+    /// [`Self::export_triangles`] for drawing: falls back to each face on its own when the
+    /// faces cannot be made to agree (the picture is the same).
+    pub fn render_triangles(&self) -> Vec<SmallVec<[[usize; 3]; 2]>> {
+        self.export_triangles()
+            .unwrap_or_else(|_| (0..self.faces.len()).map(|fi| self.triangulate_face_corners_out(fi).into_iter().collect()).collect())
     }
 
     pub fn triangulated(&self) -> PolyMesh {
@@ -553,6 +550,7 @@ impl PolyMesh {
         out.materials = self.materials.clone();
         out.smooth_angle_deg = self.smooth_angle_deg;
         out.weighted_normals = self.weighted_normals;
+        out.surface = self.surface;
         out.next_lineage = self.next_lineage;
         for (fi, f) in self.faces.iter().enumerate() {
             let has_uvs = f.uvs.len() == f.verts.len();
@@ -602,12 +600,34 @@ impl PolyMesh {
         }
     }
 
+    /// Move the whole part, its origin included (an object move).
+    pub fn translate_object(&mut self, delta: Vec3) {
+        self.translate(delta);
+        self.origin += delta;
+    }
+
+    /// Rotate the whole part about the world origin, its origin included (Forma's `rot`).
+    pub fn rotate_object_deg(&mut self, rx: f64, ry: f64, rz: f64) {
+        self.rotate_deg(rx, ry, rz);
+        self.origin = self.origin.mul_mat3(&Vec3::euler_xyz_deg_matrix(rx, ry, rz));
+    }
+
+    /// Scale the whole part about the world origin, its origin included (Forma's `scale`).
+    pub fn scale_object(&mut self, s: Vec3) {
+        self.scale(s);
+        self.origin = Vec3::new(self.origin.x * s.x, self.origin.y * s.y, self.origin.z * s.z);
+    }
+
     pub fn flip_winding(&mut self) {
+        let attrs_valid = crate::attributes::valid(self);
         for f in &mut self.faces {
             f.verts.reverse();
             if f.uvs.len() == f.verts.len() {
                 f.uvs.reverse();
             }
+        }
+        if attrs_valid {
+            crate::attributes::reverse_corners(self);
         }
     }
 
@@ -625,6 +645,10 @@ impl PolyMesh {
     }
 
     pub fn ensure_outward_winding(&mut self) -> bool {
+        // An open surface has no inside: its winding is the author's choice, never "fixed".
+        if self.surface {
+            return false;
+        }
         if self.signed_volume() < 0.0 {
             self.flip_winding();
             true
@@ -755,6 +779,8 @@ impl PolyMesh {
 
     /// Merge another mesh's geometry and materials into self (disjoint append, no boolean).
     pub fn append_mesh(&mut self, other: &PolyMesh) {
+        // Appending open-surface geometry yields open geometry.
+        self.surface |= other.surface;
         let offset = self.verts.len();
         self.verts.extend_from_slice(&other.verts);
         let default_other_mat = if other.materials.is_empty() && !self.materials.is_empty() && !other.faces.is_empty() {
@@ -780,7 +806,10 @@ impl PolyMesh {
             } else if let Some(def_id) = default_other_mat {
                 nf.mat_id = def_id;
             }
-            nf.lineage = self.alloc_lineage();
+            // Origin stamps of the attribute carry (crate::attributes) stay; others are renewed.
+            if f.lineage & crate::attributes::PROV_BIT == 0 {
+                nf.lineage = self.alloc_lineage();
+            }
             self.faces.push(nf);
         }
     }
@@ -794,11 +823,4 @@ impl PolyMesh {
         }
         map
     }
-}
-
-fn point_in_tri_2d(p: (f64, f64), a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> bool {
-    let s1 = (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0);
-    let s2 = (c.0 - b.0) * (p.1 - b.1) - (c.1 - b.1) * (p.0 - b.0);
-    let s3 = (a.0 - c.0) * (p.1 - c.1) - (a.1 - c.1) * (p.0 - c.0);
-    s1 >= -1e-12 && s2 >= -1e-12 && s3 >= -1e-12
 }

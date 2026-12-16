@@ -1,6 +1,6 @@
 //! forma-server: Zero-dependency multi-threaded headless HTTP/1.1 3D microservice.
 //!
-//! Designed as a lightweight (~1.3 MB, <5 MB scratch container) drop-in runtime service
+//! Designed as a lightweight (~8.2 MB static-release binary, `FROM scratch` container) drop-in runtime service
 //! replacing heavy headless cloud Blender workers for procedural 3D synthesis and runtime
 //! asset processing (import .glb/.obj/.stl -> decimate/transform/boolean -> export).
 //!
@@ -117,7 +117,7 @@ fn parse_args() -> Config {
                      USAGE: forma-server [--bind 127.0.0.1:8080] [--workers 4]\n\
                      ENDPOINTS:\n\
                        GET  /health\n\
-                       GET  /spec[?dialect=compact|gbnf=1|topic=deform|curves|uv|remesh|scene]\n\
+                       GET  /spec[?dialect=compact|gbnf=1|topic=bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes]\n\
                        POST /v1/eval\n\
                        POST /v1/process"
                 );
@@ -713,45 +713,43 @@ mod tests {
         assert_eq!(parse_worker_count(Some("8"), 4), 8);
     }
 
+    /// Sends `request` on a fresh loopback connection, runs `handle_connection` on the accepted end
+    /// in this thread and returns everything the server wrote. The whole request is in the socket
+    /// before the server reads it and the whole reply before the client reads it, so the test does
+    /// not depend on another thread getting the CPU in time. The threaded version failed once in a
+    /// full CI run on a busy machine (8.7 s); the likely cause is the server thread waiting for CPU,
+    /// but a stall that long could not be reproduced (500 exchanges under load closed within 0.07 ms
+    /// of the body; under 12 busy loops at Idle priority the first byte waited up to 2.5 s, and the
+    /// old test, like this one, passed 30 of 30 runs there). If this test fails again, note the
+    /// time it took.
+    fn exchange(request: &[u8]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client.write_all(request).unwrap();
+        let (server_end, _) = listener.accept().unwrap();
+        handle_connection(server_end, 2);
+        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut reply = String::new();
+        client.read_to_string(&mut reply).unwrap();
+        reply
+    }
+
     #[test]
     fn handle_connection_supports_expect_100_continue_and_rejects_bad_content_length() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        let srv = thread::spawn(move || {
-            for _ in 0..2 {
-                let (stream, _) = listener.accept().unwrap();
-                handle_connection(stream, 2);
-            }
-        });
-
-        // 1. Expect: 100-continue POST /v1/eval
-        let mut c1 = TcpStream::connect(addr).unwrap();
-        c1.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // 1. Expect: 100-continue POST /v1/eval: the interim 100 comes first, then the answer.
         let body = r#"{"code":"p = box(1,1,1)"}"#;
-        write!(
-            c1,
-            "POST /v1/eval HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nContent-Length: {}\r\n\r\n",
+        let req = format!(
+            "POST /v1/eval HTTP/1.1\r\nHost: localhost\r\nExpect: 100-continue\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
-        )
-        .unwrap();
-        let mut interim = [0u8; 25];
-        c1.read_exact(&mut interim).unwrap();
-        assert_eq!(&interim, b"HTTP/1.1 100 Continue\r\n\r\n");
-        c1.write_all(body.as_bytes()).unwrap();
-        let mut resp1 = String::new();
-        c1.read_to_string(&mut resp1).unwrap();
-        assert!(resp1.starts_with("HTTP/1.1 200 OK\r\n"), "got: {resp1}");
+        );
+        let resp1 = exchange(req.as_bytes());
+        let final1 = resp1
+            .strip_prefix("HTTP/1.1 100 Continue\r\n\r\n")
+            .unwrap_or_else(|| panic!("no interim 100 Continue first: {resp1}"));
+        assert!(final1.starts_with("HTTP/1.1 200 OK\r\n"), "got: {final1}");
 
-        // 2. Malformed Content-Length -> 400 Bad Request
-        let mut c2 = TcpStream::connect(addr).unwrap();
-        c2.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        c2.write_all(b"POST /v1/eval HTTP/1.1\r\nHost: localhost\r\nContent-Length: nope\r\n\r\n")
-            .unwrap();
-        let mut resp2 = String::new();
-        c2.read_to_string(&mut resp2).unwrap();
+        // 2. Malformed Content-Length -> 400 Bad Request (and no interim 100).
+        let resp2 = exchange(b"POST /v1/eval HTTP/1.1\r\nHost: localhost\r\nContent-Length: nope\r\n\r\n");
         assert!(resp2.starts_with("HTTP/1.1 400 Bad Request\r\n"), "got: {resp2}");
-
-        srv.join().unwrap();
     }
 }

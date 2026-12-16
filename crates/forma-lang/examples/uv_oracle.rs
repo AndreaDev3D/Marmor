@@ -240,7 +240,7 @@ fn gen_family_script(family_idx: usize, rng: &mut Rng) -> (&'static str, String)
                 }
                 1 => {
                     let ang = rng.f64(30.0, 120.0);
-                    format!("m = box({l:.3}, {w:.3}, {d:.3}) | deform(\"bend\", axis=x, angle={ang:.1})")
+                    format!("m = box({l:.3}, {w:.3}, {d:.3}) | deform(\"bend\", along=x, angle={ang:.1})")
                 }
                 _ => {
                     let fac = rng.f64(-0.6, 0.6);
