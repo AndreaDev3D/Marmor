@@ -1,32 +1,49 @@
-# Forma
+# Marmor
 
-**A ~8.7 MB native / ~4.2 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
+> Marmor is a modified version of [Forma](https://github.com/wrong-nebula/sculta) by wrong-nebula (upstream is now called Sculta), under the same GPL-3.0-or-later licence. See [NOTICE](NOTICE) for what changed.
+
+**A ~8.7 MB native / ~5.5 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
 
 <p align="center">
-  <img src="assets/readme_hero.png" alt="Forma — Pure-Rust Rewrite of Headless Blender for AI Agents" width="100%" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/marmor-logo-on-dark.png" />
+    <img src="assets/brand/marmor-logo-light.png" alt="Marmor" width="440" />
+  </picture>
 </p>
 
-Forma replaces headless Blender's 3D mesh modeling, boolean, and studio-preview workflow for AI agents with a single pure-Rust binary—trading the 953 MB desktop stack and brittle `bpy` scripting for a compact declarative pipe language (`Forma-Pipe`), semantic edge/face selectors, strict-by-default manifold CSG booleans, transactional snapshots, and a built-in zero-GPU studio renderer.
+<p align="center"><em>Solid modelling for AI agents</em></p>
 
-| Metric | Stock Headless Blender 5.3 (`bpy`) | **Forma** | Improvement |
+Marmor replaces headless Blender's 3D mesh modeling, boolean, and studio-preview workflow for AI agents with a single pure-Rust binary—trading the 953 MB desktop stack and brittle `bpy` scripting for a compact declarative pipe language (`Marmor-Pipe`), semantic edge/face selectors, strict-by-default manifold CSG booleans, transactional snapshots, and a built-in zero-GPU studio renderer.
+
+| Metric | Stock Headless Blender 5.3 (`bpy`) | **Marmor** | Improvement |
 |---|---:|---:|---:|
 | **Cold-Start Eval + GLB Export** | 1,306.8 ms | **15.3 ms** 8-model suite (`3.9 ms` batch flange) | **~77×–89× faster** |
 | **Completion Tokens (12-model avg)** | 294,661 total | **84,551 total** | **3.49× fewer** (up to **15.5×**) |
 | **Pass Rate (12 models / 9 labs)** | 79.1% (`bpy`) | **95.5% – 100%** | **+16.4 pp** |
-| **Binary / Install Footprint** | 953 MB | **~8.7 MB** native (**~4.2 MB** WASM) | **~110× smaller** |
+| **Binary / Install Footprint** | 953 MB | **~8.7 MB** native (**~5.5 MB** WASM) | **~110× smaller** |
 | **Peak Memory RSS** | 223 MB | **~6–14 MB** (`6.1 MB` macOS / `13.5 MB` Linux) | **~16×–36× less RAM** |
 | **MCP Tool Schema Budget** | — | **~1,700 `o200k` tokens** (4 tools, Native = WASM) | Fused 1-turn `eval+out[]` |
 
 ---
 
+## Gallery
+
+Five models an AI coding agent built with Marmor scripts, each from one reference sheet. Left: the reference drawing. Right: the result, exported as `.glb` and rendered in Blender.
+
+<p align="center">
+  <img src="assets/brand/marmor-gallery.jpg" alt="Reference drawings next to the models built with Marmor: dispenser, tent, rifle, graphics card, motocross bike" width="100%" />
+</p>
+
+---
+
 ## Features
 
-- **Declarative `Forma-Pipe` Language:** Chain primitives and ops cleanly (`box | bevel | shell | cut`) with semantic selectors (`vertical`, `top_rim`, `bottom_rim`, `outer_rim`, `top`, `sides`)—zero fragile integer vertex indices.
+- **Declarative `Marmor-Pipe` Language:** Chain primitives and ops cleanly (`box | bevel | shell | cut`) with semantic selectors (`vertical`, `top_rim`, `bottom_rim`, `outer_rim`, `top`, `sides`)—zero fragile integer vertex indices.
 - **Fast, Watertight Pure-Rust Kernel:** Double-precision polyhedral mesh kernel (watertight manifold polygons/triangles), BVH-localized booleans with automatic batch chunking & fallback for multi-hole patterns, Link-Condition coplanar mesh simplification, ring-preserving bevels, shell/solidify, crease-aware Catmull-Clark subsurf, `pipe`, `loft` (`segs` 8..128), helical `thread`, `sweep`, `text3d`, and `pattern_linear`/`pattern_radial`.
-- **Spatial Constraints, Feature Queries & Deterministic Craftsmanship Lint:** Relational placement (`| on(base)`, `| align(axis, min|center|max, val)`), BVH-accelerated 3D `clearance(a, b)`, 2D `section(part, z)` loop/area queries, deterministic `features(part)` geometric fact extraction (planes, bores/bosses, symmetry, `min`/`p01`/`med` wall thickness — cached lazily per part and available via `forma inspect <mesh>` or MCP `inspect(part=...)`), Euler genus (`g`) diagnostics, and `forma lint` / `--critique` / MCP `inspect({ lint: true })` (zero-ML-weight craftsmanship checks + pairwise assembly contact graph: `INTERSECTING`, `CONTACT`, `NEAR_GAP`, `DISJOINT`; emits 0 extra tokens on clean builds).
-- **Zero-GPU Rendering & Blueprints:** Built-in 4-view (`quad`) or single-view (`front|back|right|left|top|iso`) studio PNG renderer with branchless SSAO-lite + depth silhouettes + L1-streaming pure-Rust Deflate compression (`~20–75 KB` PNG in ~2.8 ms), plus dimensioned 1200×900 vector SVG technical blueprints (`forma draw`).
-- **Universal Import, Decimation & Export:** Pure-Rust `.glb` (glTF 2.0 Y-up), `.obj`, and `.stl` importers (`load("item.glb")`), topology-preserving QEM mesh decimation (`| decimate(0.5)`), native `.glb` (PBR, plus LSCM/triplanar UVs after a UV op), faceted ISO 10303-21 `.step` (watertight planar-face solid; no analytic cylinders/NURBS), `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, and `.blend` (via optional Blender bridge). Declare your model unit with `units("mm")` (or `forma eval --unit mm`; default metres) and `.3mf`/`.step` carry it, `.glb` is scaled to metres.
-- **Optional Headless Server (`forma-server`):** Separate opt-in HTTP/1.1 worker crate (`cargo build --release -p forma-server`, compact static binary, ~17 MB `FROM scratch` `Dockerfile` image holding `forma-server` and `forma`) with zero impact on the core `forma` CLI, `forma-mcp`, or `forma-3d` npm/WASM bundle.
+- **Spatial Constraints, Feature Queries & Deterministic Craftsmanship Lint:** Relational placement (`| on(base)`, `| align(axis, min|center|max, val)`), BVH-accelerated 3D `clearance(a, b)`, 2D `section(part, z)` loop/area queries, deterministic `features(part)` geometric fact extraction (planes, bores/bosses, symmetry, `min`/`p01`/`med` wall thickness — cached lazily per part and available via `marmor inspect <mesh>` or MCP `inspect(part=...)`), Euler genus (`g`) diagnostics, and `marmor lint` / `--critique` / MCP `inspect({ lint: true })` (zero-ML-weight craftsmanship checks + pairwise assembly contact graph: `INTERSECTING`, `CONTACT`, `NEAR_GAP`, `DISJOINT`; emits 0 extra tokens on clean builds).
+- **Zero-GPU Rendering & Blueprints:** Built-in 4-view (`quad`) or single-view (`front|back|right|left|top|iso`) studio PNG renderer with branchless SSAO-lite + depth silhouettes + L1-streaming pure-Rust Deflate compression (`~20–75 KB` PNG in ~2.8 ms), plus dimensioned 1200×900 vector SVG technical blueprints (`marmor draw`).
+- **Universal Import, Decimation & Export:** Pure-Rust `.glb` (glTF 2.0 Y-up), `.obj`, and `.stl` importers (`load("item.glb")`), topology-preserving QEM mesh decimation (`| decimate(0.5)`), native `.glb` (PBR, plus LSCM/triplanar UVs after a UV op), faceted ISO 10303-21 `.step` (watertight planar-face solid; no analytic cylinders/NURBS), `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, and `.blend` (via optional Blender bridge). Declare your model unit with `units("mm")` (or `marmor eval --unit mm`; default metres) and `.3mf`/`.step` carry it, `.glb` is scaled to metres.
+- **Optional Headless Server (`marmor-server`):** Separate opt-in HTTP/1.1 worker crate (`cargo build --release -p marmor-server`, compact static binary, ~17 MB `FROM scratch` `Dockerfile` image holding `marmor-server` and `marmor`) with zero impact on the core `marmor` CLI, `marmor-mcp`, or `marmor-3d` npm/WASM bundle.
 
 ---
 
@@ -35,7 +52,7 @@ Forma replaces headless Blender's 3D mesh modeling, boolean, and studio-preview 
 ### Option 1 — Zero-Install via npm (Cross-Platform WASM)
 
 ```bash
-npx -y forma-3d eval --strict --out flange.glb --render flange.png --draw flange.svg <<'EOF'
+npx -y marmor-3d eval --strict --out flange.glb --render flange.png --draw flange.svg <<'EOF'
 flange = box(4, 2, 0.4)
   | mat("brushed_steel", color=(0.55, 0.68, 0.85), metallic=0.9, roughness=0.25)
   | cut(cyl(0.5, 1))
@@ -47,10 +64,10 @@ EOF
 ### Option 2 — Build Native Rust Binary (~8.7 MB with `--profile static-release`)
 
 ```bash
-git clone https://github.com/wrong-nebula/forma.git
-cd forma
+git clone https://github.com/AndreaDev3D/Marmor.git
+cd marmor
 cargo build --release
-./target/release/forma eval --strict --out flange.glb --render flange.png --draw flange.svg <<'EOF'
+./target/release/marmor eval --strict --out flange.glb --render flange.png --draw flange.svg <<'EOF'
 flange = box(4, 2, 0.4)
   | mat("brushed_steel", color=(0.55, 0.68, 0.85), metallic=0.9, roughness=0.25)
   | cut(cyl(0.5, 1))
@@ -67,28 +84,28 @@ EOF
 
 ## For AI Agents
 
-Forma is designed for drop-in agent use via **MCP**, **CLI**, **Agent Skills**, or **GBNF constrained decoding**:
+Marmor is designed for drop-in agent use via **MCP**, **CLI**, **Agent Skills**, or **GBNF constrained decoding**:
 
-- **Let your coding agent set Forma up:** paste into Claude Code, Codex, Cursor, or Antigravity:
+- **Let your coding agent set Marmor up:** paste into Claude Code, Codex, Cursor, or Antigravity:
   ```text
-  Run `curl -fsSL https://raw.githubusercontent.com/wrong-nebula/forma/main/docs/agent-setup.md`, read all of it, and set up Forma for me.
+  Run `curl -fsSL https://raw.githubusercontent.com/AndreaDev3D/Marmor/main/docs/agent-setup.md`, read all of it, and set up Marmor for me.
   ```
 - **Agent setup runbook:** [`docs/agent-setup.md`](docs/agent-setup.md)
 - **LLM Agent Skill:** [`SKILL.md`](SKILL.md)
 - **Machine-readable index:** [`llms.txt`](llms.txt)
 - **Full agent integration guide:** [`AGENTS.md`](AGENTS.md)
-- **Constrained-decoding grammar:** [`grammar/forma_pipe.gbnf`](grammar/forma_pipe.gbnf) (`forma spec --gbnf`)
+- **Constrained-decoding grammar:** [`grammar/marmor_pipe.gbnf`](grammar/marmor_pipe.gbnf) (`marmor spec --gbnf`)
 
-### MCP Server Setup (`forma-mcp` / `npx -p forma-3d forma-3d-mcp`)
+### MCP Server Setup (`marmor-mcp` / `npx -p marmor-3d marmor-3d-mcp`)
 
-Add Forma's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1,700 `o200k` tokens** total, with fused `eval(out=[])`, batched `export(paths=[])`, named `view`, `inspect(part/lint)`, delta-first `observe()`, staleness `sync:`, and opt-in `--log` JSONL session journaling across native & WASM) to any MCP client:
+Add Marmor's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1,700 `o200k` tokens** total, with fused `eval(out=[])`, batched `export(paths=[])`, named `view`, `inspect(part/lint)`, delta-first `observe()`, staleness `sync:`, and opt-in `--log` JSONL session journaling across native & WASM) to any MCP client:
 
 ```json
 {
   "mcpServers": {
-    "forma": {
+    "marmor": {
       "command": "npx",
-      "args": ["-y", "-p", "forma-3d", "forma-3d-mcp"]
+      "args": ["-y", "-p", "marmor-3d", "marmor-3d-mcp"]
     }
   }
 }
@@ -96,30 +113,30 @@ Add Forma's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **~1,700 
 
 Or invoke directly from any shell-capable agent:
 ```bash
-forma spec                                                # ~1,150-token language reference
-forma eval --strict --critique --out out.glb script.forma # transactional eval + 0-tok clean critique
-forma inspect part.stl                                    # invariants + compiled CAD facts (planes, bores, wall thickness)
-forma lint --json script.forma                            # Layer A geometric lint + contact graph
-forma render --out preview.png script.forma               # 4-view studio PNG (~2.8 ms, zero GPU)
-forma draw --out blueprint.svg script.forma               # dimensioned vector engineering blueprint
+marmor spec                                                # ~1,150-token language reference
+marmor eval --strict --critique --out out.glb script.marmor # transactional eval + 0-tok clean critique
+marmor inspect part.stl                                    # invariants + compiled CAD facts (planes, bores, wall thickness)
+marmor lint --json script.marmor                            # Layer A geometric lint + contact graph
+marmor render --out preview.png script.marmor               # 4-view studio PNG (~2.8 ms, zero GPU)
+marmor draw --out blueprint.svg script.marmor               # dimensioned vector engineering blueprint
 ```
 
 ---
 
-## npm Package (`forma-3d`)
+## npm Package (`marmor-3d`)
 
-[![npm version](https://img.shields.io/npm/v/forma-3d?color=7ae08c&label=npm%20forma-3d)](https://www.npmjs.com/package/forma-3d)
+[![npm version](https://img.shields.io/npm/v/marmor-3d?color=7ae08c&label=npm%20marmor-3d)](https://www.npmjs.com/package/marmor-3d)
 
-Install or run Forma's zero-dependency WebAssembly engine directly from npm ([**npmjs.com/package/forma-3d**](https://www.npmjs.com/package/forma-3d)) on macOS, Linux, Windows, or in JavaScript/TypeScript:
+Install or run Marmor's zero-dependency WebAssembly engine directly from npm ([**npmjs.com/package/marmor-3d**](https://www.npmjs.com/package/marmor-3d)) on macOS, Linux, Windows, or in JavaScript/TypeScript:
 
 ```bash
-npm install forma-3d          # JS/TS ESM + WASM library + CLI + MCP server
-npx -y forma-3d eval --strict --out part.glb script.forma
-npx -y -p forma-3d forma-3d-mcp  # stdio MCP server
+npm install marmor-3d          # JS/TS ESM + WASM library + CLI + MCP server
+npx -y marmor-3d eval --strict --out part.glb script.marmor
+npx -y -p marmor-3d marmor-3d-mcp  # stdio MCP server
 ```
 
 ```js
-import { evalPipe, exportMesh, renderPng } from "forma-3d";
+import { evalPipe, exportMesh, renderPng } from "marmor-3d";
 
 const obs = await evalPipe(`flange = box(4, 2, 0.4) | cut(cyl(0.5, 1))`, { strict: true });
 const glb = await exportMesh(`flange = box(4, 2, 0.4) | cut(cyl(0.5, 1))`, "glb");
@@ -128,24 +145,24 @@ const png = await renderPng(`flange = box(4, 2, 0.4) | cut(cyl(0.5, 1))`, 512);
 
 ---
 
-## Where Forma Runs (Edge, Cloud, Agent VMs & Air-Gapped Sandboxes)
+## Where Marmor Runs (Edge, Cloud, Agent VMs & Air-Gapped Sandboxes)
 
-Because `wasm/forma.wasm` is a **~4.2 MB zero-import WebAssembly module** (zero WASI, zero top-level `node:*` imports) and the static builds are single LTO binaries (**~8.7 MB** `forma` measured on Windows `static-release`, Linux `musl` builds not re-measured; no GPU, ~6–14 MB RAM), Forma runs almost anywhere:
+Because `wasm/marmor.wasm` is a **~5.5 MB zero-import WebAssembly module** (zero WASI, zero top-level `node:*` imports) and the static builds are single LTO binaries (**~8.7 MB** `marmor` measured on Windows `static-release`, Linux `musl` builds not re-measured; no GPU, ~6–14 MB RAM), Marmor runs almost anywhere:
 
 | Environment | Providers / Runtimes | How to Run |
 |---|---|---|
-| **Edge & Browsers** | Cloudflare Workers, Vercel Edge, Netlify Edge, Deno Deploy, Supabase Edge Functions, Fastly Compute, Chrome/Safari/Firefox | Zero-boilerplate on Cloudflare Workers (`workerd` auto-imports `forma.wasm`); `forma-3d/edge` + `forma-3d/forma.wasm` (or `fetch()`) everywhere else |
-| **Serverless & Containers** | AWS Lambda (`x86_64` & Graviton `aarch64`), ECS/Fargate, App Runner, Cloudflare Containers, Google Cloud Run, Fly.io, Azure, Railway, Render | `npm install forma-3d` on Node runtimes, static `musl` binary, or the ~17 MB `FROM scratch` [`Dockerfile`](Dockerfile) (`forma-server`) |
-| **Agent VMs & Notebooks** | `boat.dev`, Modal, E2B, Daytona, Google Colab, Kaggle, Codespaces, Gitpod | `npx -y forma-3d`, `cargo build --release`, or static Linux binary |
-| **No-Network Sandboxes** | ChatGPT VM (Code Interpreter / Custom GPTs), air-gapped AWS Lambda & containers | Upload `forma-sandbox-linux-x86_64.zip` from GitHub Releases (static `forma` + zero-dep [`sandbox/forma.py`](sandbox/forma.py) + `SKILL.md`) |
+| **Edge & Browsers** | Cloudflare Workers, Vercel Edge, Netlify Edge, Deno Deploy, Supabase Edge Functions, Fastly Compute, Chrome/Safari/Firefox | Zero-boilerplate on Cloudflare Workers (`workerd` auto-imports `marmor.wasm`); `marmor-3d/edge` + `marmor-3d/marmor.wasm` (or `fetch()`) everywhere else |
+| **Serverless & Containers** | AWS Lambda (`x86_64` & Graviton `aarch64`), ECS/Fargate, App Runner, Cloudflare Containers, Google Cloud Run, Fly.io, Azure, Railway, Render | `npm install marmor-3d` on Node runtimes, static `musl` binary, or the ~17 MB `FROM scratch` [`Dockerfile`](Dockerfile) (`marmor-server`) |
+| **Agent VMs & Notebooks** | `boat.dev`, Modal, E2B, Daytona, Google Colab, Kaggle, Codespaces, Gitpod | `npx -y marmor-3d`, `cargo build --release`, or static Linux binary |
+| **No-Network Sandboxes** | ChatGPT VM (Code Interpreter / Custom GPTs), air-gapped AWS Lambda & containers | Upload `marmor-sandbox-linux-x86_64.zip` from GitHub Releases (static `marmor` + zero-dep [`sandbox/marmor.py`](sandbox/marmor.py) + `SKILL.md`) |
 
 ### Cloudflare Workers / Edge / Browsers
 
-`forma-3d` has zero top-level `node:*` imports. On Cloudflare Workers, the `workerd` export condition automatically selects [`lib/workerd.mjs`](lib/workerd.mjs) (which statically imports `../wasm/forma.wasm` for Wrangler's built-in `CompiledWasm` rule and auto-recovers the cached WASM instance if an isolate ever traps):
+`marmor-3d` has zero top-level `node:*` imports. On Cloudflare Workers, the `workerd` export condition automatically selects [`lib/workerd.mjs`](lib/workerd.mjs) (which statically imports `../wasm/marmor.wasm` for Wrangler's built-in `CompiledWasm` rule and auto-recovers the cached WASM instance if an isolate ever traps):
 
 ```js
 // Cloudflare Worker (zero boilerplate, no nodejs_compat required)
-import { exportMesh } from "forma-3d";
+import { exportMesh } from "marmor-3d";
 
 export default {
   async fetch(req) {
@@ -157,26 +174,26 @@ export default {
 
 ```js
 // Vercel Edge / Netlify Edge / Fastly (import ends in .wasm to match bundler rules)
-import formaWasm from "forma-3d/forma.wasm";
-import { exportMesh } from "forma-3d";
-const glb = await exportMesh("a = box(1, 1, 1)", "glb", { wasm: formaWasm });
+import marmorWasm from "marmor-3d/marmor.wasm";
+import { exportMesh } from "marmor-3d";
+const glb = await exportMesh("a = box(1, 1, 1)", "glb", { wasm: marmorWasm });
 
 // Browser / Web Worker
-import { loadForma } from "forma-3d/edge";
-const engine = await loadForma(fetch("/forma.wasm"));
+import { loadMarmor } from "marmor-3d/edge";
+const engine = await loadMarmor(fetch("/marmor.wasm"));
 ```
 
 ### No-Network Sandboxes (ChatGPT VM & AWS Lambda Python)
 
-GitHub Releases include static `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` binaries (`forma` CLI and `forma-server`) plus a single-file offline kit (`forma-sandbox-linux-x86_64.zip` containing `forma`, [`sandbox/forma.py`](sandbox/forma.py), and `SKILL.md`). `sandbox/forma.py` automatically copies the binary to `/tmp/forma` with `chmod +x` when mounted on a `noexec` volume (such as `/mnt/data` in ChatGPT's VM):
+GitHub Releases include static `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` binaries (`marmor` CLI and `marmor-server`) plus a single-file offline kit (`marmor-sandbox-linux-x86_64.zip` containing `marmor`, [`sandbox/marmor.py`](sandbox/marmor.py), and `SKILL.md`). `sandbox/marmor.py` automatically copies the binary to `/tmp/marmor` with `chmod +x` when mounted on a `noexec` volume (such as `/mnt/data` in ChatGPT's VM):
 
 ```python
 import sys, zipfile
-zipfile.ZipFile("/mnt/data/forma-sandbox-linux-x86_64.zip").extractall("/tmp/forma_kit")
-sys.path.insert(0, "/tmp/forma_kit")
-import forma
+zipfile.ZipFile("/mnt/data/marmor-sandbox-linux-x86_64.zip").extractall("/tmp/marmor_kit")
+sys.path.insert(0, "/tmp/marmor_kit")
+import marmor
 
-print(forma.eval_pipe(
+print(marmor.eval_pipe(
     "flange = box(4, 2, 0.4) | cut(cyl(0.5, 1))",
     out="/mnt/data/flange.glb",
     render="/mnt/data/flange.png",
@@ -193,27 +210,25 @@ Start from the [**Documentation Hub (`docs/README.md`)**](docs/README.md) or jum
 |---|---|
 | Build your first watertight 3D part step by step | [Tutorial: Build your first watertight 3D part](docs/tutorials/first-part.md) |
 | Connect Claude Code, Cursor, Codex, ChatGPT VM, or local LLMs | [How to connect AI agents (MCP, CLI, GBNF & Sandboxes)](docs/how-to/connect-ai-agents.md) |
-| Embed `forma-3d` in Node.js, Cloudflare Workers, Edge, or browsers | [How to embed forma-3d in JS, Edge, and Browsers](docs/how-to/embed-wasm-js.md) |
-| Deploy `forma-server`, Docker, AWS Lambda, or offline sandboxes | [How to deploy Forma (HTTP, Docker, Cloud & Sandboxes)](docs/how-to/deploy-http-server.md) |
+| Embed `marmor-3d` in Node.js, Cloudflare Workers, Edge, or browsers | [How to embed marmor-3d in JS, Edge, and Browsers](docs/how-to/embed-wasm-js.md) |
+| Deploy `marmor-server`, Docker, AWS Lambda, or offline sandboxes | [How to deploy Marmor (HTTP, Docker, Cloud & Sandboxes)](docs/how-to/deploy-http-server.md) |
 | Author in `mm`/`in` or heal & decimate existing meshes | [How to work with units and process existing meshes](docs/how-to/units-and-mesh-processing.md) |
-| CLI flags, exit codes, and native vs WASM parity | [Reference: CLI (`forma` and `forma-3d`)](docs/reference/cli.md) |
-| `Forma-Pipe`, `Forma-DSL`, units, and format matrix | [Reference: Language, units, and formats](docs/reference/language-and-formats.md) |
+| CLI flags, exit codes, and native vs WASM parity | [Reference: CLI (`marmor` and `marmor-3d`)](docs/reference/cli.md) |
+| `Marmor-Pipe`, `Marmor-DSL`, units, and format matrix | [Reference: Language, units, and formats](docs/reference/language-and-formats.md) |
 | MCP schemas, JS/TS/Edge API, and HTTP endpoints & limits | [Reference: MCP, JS/TS/Edge, and HTTP APIs](docs/reference/apis.md) |
-| Design rationale, 6-crate workspace, and transactional kernel | [Why Forma exists](docs/explanation/why-forma.md) · [Architecture](docs/explanation/architecture.md) |
+| Design rationale, 6-crate workspace, and transactional kernel | [Why Marmor exists](docs/explanation/why-marmor.md) · [Architecture](docs/explanation/architecture.md) |
 
 ---
 
 ## Benchmarks
 
-All models were evaluated head-to-head on stock headless **Blender 5.3.0 (`bpy`)** vs **Forma (`Forma-Pipe`)** across 6 cross-category exact-dimension tasks (`flange_plate`, `pipe_tee`, `beveled_enclosure`, `hex_nut`, `subdiv_mug`, `pedestal_bowl`), verified independently with `trimesh` + `scipy` (Chamfer distance, Hausdorff-99, Generalized Winding Number Volumetric IoU, watertight/0-non-manifold checks, and 16-layer planar sliceability).
+All models were evaluated head-to-head on stock headless **Blender 5.3.0 (`bpy`)** vs **Marmor (`Marmor-Pipe`)** across 6 cross-category exact-dimension tasks (`flange_plate`, `pipe_tee`, `beveled_enclosure`, `hex_nut`, `subdiv_mug`, `pedestal_bowl`), verified independently with `trimesh` + `scipy` (Chamfer distance, Hausdorff-99, Generalized Winding Number Volumetric IoU, watertight/0-non-manifold checks, and 16-layer planar sliceability).
 
-<p align="center">
-  <img src="assets/readme_benchmarks.png" alt="12-Model Benchmark Results: Forma vs Stock Blender 5.3" width="100%" />
-</p>
+> **Where these numbers come from:** the benchmark runs in this section were made by the upstream project on Forma 0.4 (the version Marmor is derived from) and have not been repeated since the Blender-parity work, which enlarged the binary and the tool listing. Size and token figures elsewhere in this README are current; treat the speed, token and pass-rate comparisons below as upstream's results.
 
 ### 1. Cross-Lab Results — 12 Models Across 9 Labs (`low` reasoning)
 
-| Model | `bpy` Pass (P@1 / P@3) | **Forma Pass (P@1 / P@3)** | `bpy` Tokens (API / Comp) | **Forma Tokens (API / Comp)** | `bpy` Mean IoU | **Forma Mean IoU** | Comp Token Reduction |
+| Model | `bpy` Pass (P@1 / P@3) | **Marmor Pass (P@1 / P@3)** | `bpy` Tokens (API / Comp) | **Marmor Tokens (API / Comp)** | `bpy` Mean IoU | **Marmor Mean IoU** | Comp Token Reduction |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | `anthropic/claude-opus-5.5` | 4/6 · 6/6 | **6/6 · 6/6** | 15,139 / 9,333 | **6,140 / 731** | 0.973 | **0.980** | **12.77×** |
 | `anthropic/claude-haiku-5.5` | 4/6 · 5/6 | **3/6 · 6/6**\* | 36,296 / 25,815 | **18,159 / 8,474** | 0.807 | **0.978** | **3.05×** |
@@ -230,11 +245,11 @@ All models were evaluated head-to-head on stock headless **Blender 5.3.0 (`bpy`)
 | **Aggregate (67 paired trials)** | **55.2% · 79.1%** | **67.2% · 95.5%** | **395,846 / 294,661** | **171,788 / 84,551** | **0.768** | **0.944** | **3.49×** |
 
 *\*On subsequent v0.2+ ring-preserving bevel fixes, `claude-haiku-5.5` improved to **6/6 (100%) Pass@1** (10,920 API tokens) and all 4 re-tested models hit **24/24 (100%) Pass@2** (`0.980` Mean IoU).*  
-*†Completed 1 paired task (`flange_plate`: 1-shot Forma vs 3-turn `bpy`) before upstream provider returned HTTP 400.*
+*†Completed 1 paired task (`flange_plate`: 1-shot Marmor vs 3-turn `bpy`) before upstream provider returned HTTP 400.*
 
 ### 2. Reasoning-Effort Scaling (`claude-haiku-5.5`, `gpt-6.2-sol`, `gemini-4-hydrogen`, `qwen4-max`)
 
-| Reasoning Level | Paired Tasks | `bpy` Pass@3 | **Forma Pass@3** | `bpy` API / Cost | **Forma API / Cost** | `bpy` IoU | **Forma IoU** | Cost Reduction |
+| Reasoning Level | Paired Tasks | `bpy` Pass@3 | **Marmor Pass@3** | `bpy` API / Cost | **Marmor API / Cost** | `bpy` IoU | **Marmor IoU** | Cost Reduction |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | **`none`** | 12 | 83.3% | **91.7%** | 53,812 / \$0.100 | **22,453 / \$0.012** | 0.792 | **0.925** | **8.57×** |
 | **`low`** | 24 | 83.3% | **100.0%** | 117,688 / \$0.402 | **54,603 / \$0.132** | 0.811 | **0.976** | **3.05×** |
@@ -243,7 +258,7 @@ All models were evaluated head-to-head on stock headless **Blender 5.3.0 (`bpy`)
 
 ### 3. Full 12-Task Suite Summary (4 Model Families, 144 Trials)
 
-| Metric | Stock Blender 5.3 (`bpy`) | **Forma (`Forma-Pipe`)** | Gain |
+| Metric | Stock Blender 5.3 (`bpy`) | **Marmor (`Marmor-Pipe`)** | Gain |
 |---|---:|---:|---:|
 | **Pass@1 / Pass@3** | 68.8% / 85.4% | **81.2% / 97.9%** | **+12.5 pp** |
 | **Median Code Tokens (`o200k`)** | 644 | **115** | **5.60× shorter** |
@@ -265,7 +280,7 @@ Verified across **100 diverse 3D models & assemblies** spanning `um`/`mm`/`cm`/`
 | **Single-Part `inspect(part=...)` (median)** | 637 tok | **110 tok** | **-82.4%** |
 | **8-Model CSG Kernel Suite (`perf_bench`, 5-run median)** | 24.11 ms | **15.25 ms** | **1.58× faster** (`subdiv_mug` **2.45×**) |
 | **512×512 4-View Studio Render (`render_512px`)** | 4.67 ms | **2.81 ms** | **1.66× faster** (`-39.8%`) |
-| **Layer A `forma lint` (28-model Track D suite)** | — | **0% FPR · 100% Recall** | **0 extra tokens** on clean `--critique` |
+| **Layer A `marmor lint` (28-model Track D suite)** | — | **0% FPR · 100% Recall** | **0 extra tokens** on clean `--critique` |
 
 Full logs and methodology: [`docs/EXTENDED_BENCHMARK_REPORT.md`](docs/EXTENDED_BENCHMARK_REPORT.md) · [`docs/VERIFICATION_REPORT.md`](docs/VERIFICATION_REPORT.md) · [`bench/results/stress_matrix_100.json`](bench/results/stress_matrix_100.json).
 
@@ -277,7 +292,7 @@ Contributions are welcome! Start here:
 
 - **Contributor Guide:** [`CONTRIBUTING.md`](CONTRIBUTING.md) — build/test commands, crate layout, non-negotiable binary/token/manifold budgets, and design-review process.
 - **Public Roadmap:** [`ROADMAP.md`](ROADMAP.md) — what works today, planned core improvements, opt-in zero-bloat addons, and companion-app boundaries.
-- **Blueprints & RFCs:** [`contribute/`](contribute/README.md) — detailed specs for [`forma-print`](contribute/forma-print.md) (3D printing DFM & multi-color `.3mf`), [`forma-ue`](contribute/forma-ue.md) (UE5 / OpenUSD), [`craftsmanship`](contribute/craftsmanship.md), and [`retopo`](contribute/retopo.md).
+- **Blueprints & RFCs:** [`contribute/`](contribute/README.md) — detailed specs for [`marmor-print`](contribute/marmor-print.md) (3D printing DFM & multi-color `.3mf`), [`marmor-ue`](contribute/marmor-ue.md) (UE5 / OpenUSD), [`craftsmanship`](contribute/craftsmanship.md), and [`retopo`](contribute/retopo.md).
 
 ---
 

@@ -1,0 +1,33 @@
+Marmor
+======
+
+Marmor is a modified version of Forma, a pure-Rust headless 3D modelling
+engine for AI agents written by wrong-nebula and contributors.
+
+  Original project:  Forma, https://github.com/wrong-nebula/sculta
+                     (the upstream project has since been renamed Sculta)
+  Derived from:      Forma 0.4.5, upstream commit 5cecae8 (2026-12-05)
+  Licence:           GNU General Public License, version 3 or later
+                     (see LICENSE); Marmor is distributed under the same
+                     licence.
+
+The upstream commit history is kept in this repository, so every upstream
+author's work remains attributed in the git log. Copyright in the original
+code remains with its authors.
+
+Changes made in Marmor
+----------------------
+
+Modified by AndreaDev3D, 2026-12-05 to 2026-12-16:
+
+- Blender modelling parity work: open-surface parts, a selection
+  language, sub-element transforms, data layers, a bevel and fillet port,
+  boolean fixes, modifiers, deformers, curves and text, UV tools, remesh
+  and sculpting. The full list, with every changed default, is in
+  docs/reference/blender-parity.md.
+- 2026-12-16: the project, its crates, commands, npm package, grammar
+  file and script extension were renamed from Forma to Marmor.
+
+Parts of the bevel, remesh, sculpt, UV and modifier code are ports of
+algorithms from Blender (https://www.blender.org), which is licensed
+under the GNU General Public License, version 2 or later.

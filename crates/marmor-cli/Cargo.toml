@@ -1,0 +1,18 @@
+[package]
+name = "marmor-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "marmor"
+path = "src/main.rs"
+
+[dependencies]
+marmor-core = { path = "../marmor-core" }
+marmor-lang = { path = "../marmor-lang" }
+serde_json = "1.0"
+
+[lints]
+workspace = true

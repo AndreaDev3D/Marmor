@@ -3,16 +3,22 @@
 version = 4
 
 [[package]]
-name = "forma-cli"
+name = "itoa"
+version = "1.0.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
+
+[[package]]
+name = "marmor-cli"
 version = "0.4.5"
 dependencies = [
- "forma-core",
- "forma-lang",
+ "marmor-core",
+ "marmor-lang",
  "serde_json",
 ]
 
 [[package]]
-name = "forma-core"
+name = "marmor-core"
 version = "0.4.5"
 dependencies = [
  "serde",
@@ -23,55 +29,49 @@ dependencies = [
 ]
 
 [[package]]
-name = "forma-lang"
+name = "marmor-lang"
 version = "0.4.5"
 dependencies = [
- "forma-core",
+ "marmor-core",
 ]
 
 [[package]]
-name = "forma-mcp"
+name = "marmor-mcp"
 version = "0.4.5"
 dependencies = [
- "forma-core",
- "forma-lang",
+ "marmor-core",
+ "marmor-lang",
  "serde_json",
 ]
 
 [[package]]
-name = "forma-print"
+name = "marmor-print"
 version = "0.4.2"
 dependencies = [
- "forma-core",
- "forma-lang",
+ "marmor-core",
+ "marmor-lang",
  "serde",
  "serde_json",
  "thiserror",
 ]
 
 [[package]]
-name = "forma-server"
+name = "marmor-server"
 version = "0.4.5"
 dependencies = [
- "forma-core",
- "forma-lang",
+ "marmor-core",
+ "marmor-lang",
  "serde_json",
 ]
 
 [[package]]
-name = "forma-wasm"
+name = "marmor-wasm"
 version = "0.4.5"
 dependencies = [
- "forma-core",
- "forma-lang",
+ "marmor-core",
+ "marmor-lang",
  "serde_json",
 ]
-
-[[package]]
-name = "itoa"
-version = "1.0.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "memchr"

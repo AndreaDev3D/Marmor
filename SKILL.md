@@ -1,47 +1,47 @@
 ---
-name: forma
-description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Forma (a ~8.7 MB native / ~4.2 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
+name: marmor
+description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Marmor (a ~8.7 MB native / ~5.5 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
 ---
 
-# Forma — Headless 3D Modeling Skill
+# Marmor — Headless 3D Modeling Skill
 
-Forma is a lightweight pure-Rust headless 3D modeling engine (~8.7 MB native / ~4.2 MB WASM) built for AI agents. It evaluates a compact declarative pipe language (`Forma-Pipe`) into strict, watertight polyhedral solid geometry in ~5–17 ms with zero GPU required.
+Marmor is a lightweight pure-Rust headless 3D modeling engine (~8.7 MB native / ~5.5 MB WASM) built for AI agents. It evaluates a compact declarative pipe language (`Marmor-Pipe`) into strict, watertight polyhedral solid geometry in ~5–17 ms with zero GPU required.
 
 ## 1. Choose Your Interface
 
 ### Option A — MCP Server (preferred for iterative modeling)
-Connect `forma-mcp` (native binary) or `npx -y -p forma-3d forma-3d-mcp` (zero-install WASM via npm):
+Connect `marmor-mcp` (native binary) or `npx -y -p marmor-3d marmor-3d-mcp` (zero-install WASM via npm):
 ```json
 {
   "mcpServers": {
-    "forma": {
+    "marmor": {
       "command": "npx",
-      "args": ["-y", "-p", "forma-3d", "forma-3d-mcp"]
+      "args": ["-y", "-p", "marmor-3d", "marmor-3d-mcp"]
     }
   }
 }
 ```
 Exposed tools (4 tools, ~1,700 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
-- `eval` — Run transactional `Forma-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
+- `eval` — Run transactional `Marmor-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
 - `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "bevel"|"deform"|"curves"|"uv"|"remesh"|"scene"|"surface"|"fit"|"edit"|"modifiers"|"topo"|"procedural"|"sculpt"|"attributes"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
 - `export` — Export to `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (~2.8 ms studio render), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`.
 
 ### Option B — CLI (single-shot Unix pipes)
-Use either the compiled native binary (`forma`) or the cross-platform npm CLI (`npx -y forma-3d`):
+Use either the compiled native binary (`marmor`) or the cross-platform npm CLI (`npx -y marmor-3d`):
 ```bash
-forma spec                                       # Print ~1,150-token core language reference
-forma spec --topic deform                        # Load advanced topic: bevel | deform | curves | uv | remesh | scene | surface | fit | edit | modifiers | topo | procedural | sculpt | attributes
-forma spec --gbnf                                # Print GBNF grammar for constrained decoding
-forma lint --json script.forma                   # Deterministic Layer A lint + contact graph
+marmor spec                                       # Print ~1,150-token core language reference
+marmor spec --topic deform                        # Load advanced topic: bevel | deform | curves | uv | remesh | scene | surface | fit | edit | modifiers | topo | procedural | sculpt | attributes
+marmor spec --gbnf                                # Print GBNF grammar for constrained decoding
+marmor lint --json script.marmor                   # Deterministic Layer A lint + contact graph
 
 # Multi-part export/render: ALWAYS pass --scene to include ALL named parts!
 # (Omitting --scene exports ONLY the last-modified part.)
-forma eval --strict --critique --scene \
+marmor eval --strict --critique --scene \
   --out scene.glb \                              # .glb, .blend, .obj, .3mf, .stl, or .step
   --render preview.png \                         # --view quad|front|back|right|left|top|iso
   --draw blueprint.svg <<'EOF'
-...Forma-Pipe script...
+...Marmor-Pipe script...
 EOF
 ```
 
@@ -49,17 +49,17 @@ EOF
 
 ## 2. Token-Efficient Modeling Workflow
 
-Minimize round-trips and output tokens by treating `Forma-Pipe` as a parametric script rather than stepping one primitive per turn:
+Minimize round-trips and output tokens by treating `Marmor-Pipe` as a parametric script rather than stepping one primitive per turn:
 
 1. **Batch the whole part or assembly into 1–2 `eval` calls.** Define shared parameters as scalars (which persist across MCP `eval` calls), reuse geometry with `def name(p1, p2=default) = expr` macros and `[expr for i in range(n)]` comprehensions, and prefix temporary cutters/helpers with `_` (`_tmp = ...`) so they stay local and never pollute `scene.parts` or `scene: true` exports.
-2. **Set coordinates (Z-up) and unit upfront.** Numbers default to meters; for mm/in parts, start with `units("mm")` (or `forma eval --unit mm`) so `.3mf`/`.step` open at the right size (`.glb` scales to metres; `.stl`/`.obj` keep model units). Primitives center at `(0, 0, 0)` unless placed with `at=(x,y,z)` or `z0=Z` (`z0=` overrides Z if both are given).
+2. **Set coordinates (Z-up) and unit upfront.** Numbers default to meters; for mm/in parts, start with `units("mm")` (or `marmor eval --unit mm`) so `.3mf`/`.step` open at the right size (`.glb` scales to metres; `.stl`/`.obj` keep model units). Primitives center at `(0, 0, 0)` unless placed with `at=(x,y,z)` or `z0=Z` (`z0=` overrides Z if both are given).
 3. **Skip routine checkpoints.** `eval` with `strict: true` (default) already auto-rolls back on any error or watertightness failure (`WT!=ok`, `NM>0`). Only call `tx(action="checkpoint", tag="...")` before genuinely risky or exploratory edits you may want to discard even if they succeed.
-4. **Verify from the returned diff, then preview once.** Check `WT=ok NM=0`, `bbox`/`size`, `vol`, `genus`, and geometric queries (`clearance(a, b)`, `section(part, z)`) directly in the `eval` output. Preview the full assembly with `export({ path: "preview.png", scene: true })` (MCP) or `forma eval --scene --render preview.png ...` (CLI) — **never boolean-merge (`add`) separate scene parts just to export or preview them together**; `--scene` / `scene: true` exports all named parts with their materials intact.
+4. **Verify from the returned diff, then preview once.** Check `WT=ok NM=0`, `bbox`/`size`, `vol`, `genus`, and geometric queries (`clearance(a, b)`, `section(part, z)`) directly in the `eval` output. Preview the full assembly with `export({ path: "preview.png", scene: true })` (MCP) or `marmor eval --scene --render preview.png ...` (CLI) — **never boolean-merge (`add`) separate scene parts just to export or preview them together**; `--scene` / `scene: true` exports all named parts with their materials intact.
 5. **Clean up & export.** Remove unwanted parts with `del("name")`, then export with `--scene` (CLI) or `scene: true` (MCP) for multi-part assemblies (`.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`). Without `--scene` / `scene: true`, only the last-modified part exports.
 
 ---
 
-## 3. Forma-Pipe Language Reference
+## 3. Marmor-Pipe Language Reference
 
 - **Syntax:** `name = expr | op | op` (multi-line `|` supported).
 - **Parametric helpers:**
@@ -88,7 +88,7 @@ Minimize round-trips and output tokens by treating `Forma-Pipe` as a parametric 
 | `arc_tube(center=(x,y,z), rx=, rz=, start=-90, end=90, r=0.08)` | Curved handle / arc sweep |
 | `tube([(x,y,z), ...], r=0.08, cap="flat")` | Polyline pipe sweep; `cap="round"` = hemisphere end centred on the path end (adds `r`), a number = rounded-rim fillet radius (adds that much), `(start, end)` or `cap_start=`/`cap_end=` per end |
 | `text3d("TEXT", height=0.3, depth=0.08)` | Watertight 3D extruded vector text |
-| `load("path.glb\|obj\|stl")` | Import existing `.glb`, `.obj`, or `.stl` mesh (or uploaded asset key in `forma-server`) |
+| `load("path.glb\|obj\|stl")` | Import existing `.glb`, `.obj`, or `.stl` mesh (or uploaded asset key in `marmor-server`) |
 
 ### Operations & Selectors
 - **Booleans:** `add(b, at=)`, `cut(b, at=)`, `intersect(b)` — `at=[...]` runs fast batch CSG.
@@ -106,12 +106,12 @@ Minimize round-trips and output tokens by treating `Forma-Pipe` as a parametric 
   - `shrinkwrap(part, mode="nearest"|"project"|"nearest_vertex"|"target_project"|"drape", snap=, dir=, offset=0, subdivs=0, falloff=0)` — Blender's Shrinkwrap; fit a floater (boss, badge, bezel) onto `part`'s surface. `subdivs=3` lets a flat base follow a curve; `falloff=d` fades the wrap over height `d` above the part's bottom and lets everything higher ride rigidly, so a boss base hugs while its top stays flat; `mode="drape"` bends a plate onto the surface keeping its thickness. Example: `boss = cyl(0.3, 0.2, z0=1.1) | shrinkwrap(ball, dir="-z", subdivs=3, falloff=0.05)`. Faces between snapped vertices are chords, so on a faceted target the base dips slightly (lint `PART_INTERSECTION`): add a small `offset`, raise the target's `segs`, or `add()` the floater in.
 - **Materials, State & Spatial Queries:**
   - `mat("name", color=(r,g,b[,a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r,g,b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)` | `color(r,g,b[,a], alpha=)`
-    - Colors are display **sRGB** (`0..1`) and automatically converted to linear RGB in glTF `.glb` export (matching Forma's PNG preview).
+    - Colors are display **sRGB** (`0..1`) and automatically converted to linear RGB in glTF `.glb` export (matching Marmor's PNG preview).
     - Use `alpha=0.25` (or `opacity=0.25` / 4-tuple `color=(1,1,1,0.25)`) for translucent steam/smoke/tinted glass (`alphaMode: "BLEND"` in `.glb`), `transmission=0.85, ior=1.33` for refractive water/glass (`KHR_materials_transmission`), and `emissive=(1.0, 0.78, 0.45), emissive_strength=2.0` for glowing lamps/shoji/screens.
   - `del("name")` — remove a named part from the scene.
   - `section(part, z)` — returns 2D cross-section loop count & area at plane `Z`.
   - `clearance(a, b)` — returns exact minimum 3D distance between parts `a` and `b`.
-- **Advanced Topics (load via `forma spec --topic <name>` or MCP `inspect({ topic })`):**
+- **Advanced Topics (load via `marmor spec --topic <name>` or MCP `inspect({ topic })`):**
   - `deform`: `solidify(t=0.01)` (Blender Simple; `solidify(t, mitre=true)` = mitred shell), `deform("bend"|"twist"|"taper"|"curve"|"lattice", ...)`, `shrinkwrap`/`conform`/`weld` details
   - `curves`: `bezier([...])`, `nurbs([...])`, `nurbs_surface([[...],...], degree=, segs=, weights=, closed=)` (NURBS patch grid; thicken with `sheet(grid, t=)`), `sweep(profile2d, path3d, scale_end=, twist=)`
   - `uv`: `smooth()` (Shade Smooth; parts start auto smoothed at 30) / `smooth(angle=30)`, `flat()`, `unwrap()`, `decimate(ratio=)`
@@ -124,7 +124,7 @@ Minimize round-trips and output tokens by treating `Forma-Pipe` as a parametric 
 ## 4. Verified Recipes
 
 ### Meshing Spur Gears (Single-Call Parametric Assembly)
-```forma
+```marmor
 units("mm")
 m = 2.0
 z1 = 12
@@ -143,10 +143,10 @@ wheel = gear(z2, module=m, h=h, bore=4, z0=0)
   | move(cd, 0, 0)
   | mat("brass", color=(0.82, 0.66, 0.28), metallic=0.88, roughness=0.28)
 ```
-Then render/export both gears together in one call — MCP: `export({ paths: ["gears.png", "gears.glb"], scene: true })`, or CLI: `forma eval --scene --out gears.glb --render gears.png gears.forma`. `_hole` stays local and does not appear in the exported scene.
+Then render/export both gears together in one call — MCP: `export({ paths: ["gears.png", "gears.glb"], scene: true })`, or CLI: `marmor eval --scene --out gears.glb --render gears.png gears.marmor`. `_hole` stays local and does not appear in the exported scene.
 
 ### Brushed-Steel 5-Hole Mounting Flange
-```forma
+```marmor
 flange = box(4, 2, 0.4)
   | mat("brushed_steel", color=(0.55, 0.68, 0.85), metallic=0.9, roughness=0.25)
   | cut(cyl(0.5, 1.0))
@@ -155,7 +155,7 @@ section(flange, 0.0)
 ```
 
 ### Beveled Hollow Enclosure
-```forma
+```marmor
 enclosure = box(3.0, 2.0, 1.0, z0=0)
   | bevel(vertical, 0.2, segs=3)
   | shell(0.15, open_top=true)
@@ -163,7 +163,7 @@ enclosure = box(3.0, 2.0, 1.0, z0=0)
 ```
 
 ### Helical Threaded Hex Bolt
-```forma
+```marmor
 _head = cyl(0.7, 0.4, segs=6, z0=0)
 _shank = thread(0.32, 0.42, 0.16, 6) | align_z0(0.38)
 bolt = _head | add(_shank)
@@ -171,7 +171,7 @@ bolt = _head | add(_shank)
 ```
 
 ### Ceramic Mug (Shell + Arc Handle)
-```forma
+```marmor
 _body = cyl(0.5, 1.0, segs=32, z0=0) | shell(0.08, open_top=true)
 _handle = arc_tube(center=(0.48, 0, 0.5), rx=0.26, rz=0.28, start=-85, end=85, r=0.065)
 mug = _body | add(_handle)
@@ -179,15 +179,15 @@ mug = _body | add(_handle)
 ```
 
 ### Fit a Model to a Reference Drawing (Measured Camera + Reference Fit)
-When matching a turnaround sheet or blueprint, register each drawn view in a calibration JSON (`forma spec --topic fit`) and let Forma measure the silhouette instead of eyeballing renders:
+When matching a turnaround sheet or blueprint, register each drawn view in a calibration JSON (`marmor spec --topic fit`) and let Marmor measure the silhouette instead of eyeballing renders:
 ```json
 {"image": "sheet.jpg", "tol_px": 2,
  "views": [{"name": "side", "crop": [720,120,1280,390], "view": "back", "origin_px": [1035,380], "px_per_unit": 4.66,
             "outline": [[-40,0],[40,0],[40,25],[-40,25]]}]}
 ```
 ```bash
-forma fit --ref ref.json model.forma --out fit.png --tol 2 --json   # exit 4 = outside tolerance
-forma render model.forma --out side.png --view back --origin-px 315,260 --scale 4.66 --size 560x270 --mode mask --transparent
+marmor fit --ref ref.json model.marmor --out fit.png --tol 2 --json   # exit 4 = outside tolerance
+marmor render model.marmor --out side.png --view back --origin-px 315,260 --scale 4.66 --size 560x270 --mode mask --transparent
 ```
 MCP: `inspect(fit="ref.json", tol=2, out="fit.png")`; measured PNGs via `eval`/`export` `camera={view, center|origin_px, scale, size, mode, background}`. Each view reports IoU, Hausdorff/mean contour distance (px and model units), PASS/FAIL against the ±tol band and ranked worst runs with model coordinates; the overlay shows red = model outside, blue = model inside, green = band. Mark inconsistent views `"informational": true`.
 

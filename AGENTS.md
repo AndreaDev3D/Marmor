@@ -1,25 +1,25 @@
-# Using Forma with AI Agents
+# Using Marmor with AI Agents
 
-Forma is a ~8.7 MB native (~4.2 MB WASM) pure-Rust headless 3D polyhedral modeling engine built so any LLM or coding agent can create, inspect, and export watertight 3D models in milliseconds with minimal token overhead.
+Marmor is a ~8.7 MB native (~5.5 MB WASM) pure-Rust headless 3D polyhedral modeling engine built so any LLM or coding agent can create, inspect, and export watertight 3D models in milliseconds with minimal token overhead.
 
 ---
 
-## 1. Connect via MCP (`forma-mcp`) — Recommended
+## 1. Connect via MCP (`marmor-mcp`) — Recommended
 
-`forma-mcp` is a stateful stdio JSON-RPC 2.0 server with **4 tools** totaling **~1,700 `o200k` tokens** (including the compact `Forma-Pipe` syntax spec and advertised topic ops), with full Native ↔ WASM (`forma-3d-mcp`) parity, automatic zero-token-when-clean lint on `eval`, and optional `--log <path>` / `FORMA_MCP_LOG` JSONL session journaling.
+`marmor-mcp` is a stateful stdio JSON-RPC 2.0 server with **4 tools** totaling **~1,700 `o200k` tokens** (including the compact `Marmor-Pipe` syntax spec and advertised topic ops), with full Native ↔ WASM (`marmor-3d-mcp`) parity, automatic zero-token-when-clean lint on `eval`, and optional `--log <path>` / `MARMOR_MCP_LOG` JSONL session journaling.
 
 Build the binary once:
 ```bash
 cargo build --release
 ```
 
-Add to your MCP client config (Claude Code, Cursor, Codex, Antigravity, etc.) — either zero-install via npm (`forma-3d`) or pointing directly at the compiled native binary:
+Add to your MCP client config (Claude Code, Cursor, Codex, Antigravity, etc.) — either zero-install via npm (`marmor-3d`) or pointing directly at the compiled native binary:
 ```json
 {
   "mcpServers": {
-    "forma": {
+    "marmor": {
       "command": "npx",
-      "args": ["-y", "-p", "forma-3d", "forma-3d-mcp"]
+      "args": ["-y", "-p", "marmor-3d", "marmor-3d-mcp"]
     }
   }
 }
@@ -30,25 +30,25 @@ Add to your MCP client config (Claude Code, Cursor, Codex, Antigravity, etc.) �
 ### Exposed Tools
 | Tool | Purpose |
 |---|---|
-| `eval` | Execute transactional `Forma-Pipe` code (`strict: true` auto-rolls back any non-manifold result); scalar variables persist across `eval` calls; delta-first `observe()` collapses unchanged healthy parts on >2-part incremental edits and emits `sync:` only when prior renders/exports go stale. Pass `out: ["preview.png", "part.glb", ...]` (with optional `scene`, `size`, `view`) to build, render, and export in **1 turn**. |
+| `eval` | Execute transactional `Marmor-Pipe` code (`strict: true` auto-rolls back any non-manifold result); scalar variables persist across `eval` calls; delta-first `observe()` collapses unchanged healthy parts on >2-part incremental edits and emits `sync:` only when prior renders/exports go stale. Pass `out: ["preview.png", "part.glb", ...]` (with optional `scene`, `size`, `view`) to build, render, and export in **1 turn**. |
 | `inspect` | Inspect scene invariants without mutating state, drill into one part with compiled CAD facts (`part: "name"` — invariants, sync status, planes, cylindrical bores/bosses, symmetry, `min`/`p01`/`med` wall thickness), run deterministic Layer A craftsmanship lint + pairwise assembly contact graph (`lint: true`), or load a progressive spec (`topic`: `bevel`, `deform`, `curves`, `uv`, `remesh`, `scene`, `surface`, `fit`, `edit`, `modifiers`, `topo`, `procedural`, `sculpt`, `attributes`). |
 | `tx` | O(1) copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset` (rolls back both geometry and scalar variables). |
 | `export` | Export to `.glb` (glTF 2.0 Y-up, PBR, UVs: Blender's primitive UV map by default, or from the UV ops), faceted `.step` (planar faces), `.3mf`, `.stl`, `.obj`, `.svg` blueprint, `.blend` (via Blender bridge), or render a zero-GPU studio `.png` preview (`~20–75 KB` in ~2.8 ms). Supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad\|front\|back\|right\|left\|top\|iso"`. |
 
 ---
 
-## 2. Use via Shell / Unix CLI (`forma`)
+## 2. Use via Shell / Unix CLI (`marmor`)
 
-If your agent already has a shell tool, you don't even need MCP—pipe scripts directly into `forma`:
+If your agent already has a shell tool, you don't even need MCP—pipe scripts directly into `marmor`:
 
 ```bash
 # 1. Read the compact zero-shot language spec (~1,150 o200k tokens) and optional topics
-forma spec
-forma spec --topic deform   # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes
+marmor spec
+marmor spec --topic deform   # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes
 
 # 2. Build, verify watertightness + zero-overhead critique, export CAD/mesh, and render a 4-view preview in ~15 ms
 #    (Add --scene for multi-part scripts so ALL named parts export/render together!)
-forma eval --strict --critique --scene --out part.glb --render preview.png --draw blueprint.svg <<'EOF'
+marmor eval --strict --critique --scene --out part.glb --render preview.png --draw blueprint.svg <<'EOF'
 flange = box(4, 2, 0.4)
   | mat("steel", color=(0.55, 0.68, 0.85), metallic=0.9, roughness=0.25)
   | cut(cyl(0.5, 1))
@@ -57,7 +57,7 @@ section(flange, 0.0)
 EOF
 
 # 3. Standalone deterministic geometric lint + pairwise assembly contact graph
-forma lint --json script.forma
+marmor lint --json script.marmor
 ```
 
 Example compact diagnostic returned to the agent (~85 tokens):
@@ -80,11 +80,11 @@ query: section(part, z=0.000): loops=6 area=6.4393 perim=21.4096 xy=[-2.000,-1.0
 
 ### Matching a Reference Drawing (Measured Camera + Reference Fit)
 
-To check a model against an orthographic reference sheet (blueprint, turnaround) without Blender, write a calibration JSON that registers each drawn view (image, crop, origin pixel, px per unit, `view` or `right`/`up` axes, and a traced `outline` / `outline_px` or a binary `mask`; mark unreliable views `"informational": true`). Full schema: `forma spec --topic fit`.
+To check a model against an orthographic reference sheet (blueprint, turnaround) without Blender, write a calibration JSON that registers each drawn view (image, crop, origin pixel, px per unit, `view` or `right`/`up` axes, and a traced `outline` / `outline_px` or a binary `mask`; mark unreliable views `"informational": true`). Full schema: `marmor spec --topic fit`.
 
 ```bash
-forma fit --ref ref.json model.forma --out fit.png --tol 2 --json   # exit 0 pass, 4 outside tolerance
-forma render model.forma --out side.png --view back --origin-px 315,260 --scale 4.66 --size 560x270 --mode mask --transparent
+marmor fit --ref ref.json model.marmor --out fit.png --tol 2 --json   # exit 0 pass, 4 outside tolerance
+marmor render model.marmor --out side.png --view back --origin-px 315,260 --scale 4.66 --size 560x270 --mode mask --transparent
 ```
 
 MCP: `inspect({ fit: "ref.json", tol: 2, out: "fit.png" })` returns the per-view report plus the overlay inline; `eval`/`export` accept `camera: {view, center|origin_px, scale, size, mode: "mask", background: "transparent"}` for pixel-registered PNGs. Per view you get IoU, Hausdorff and mean contour distance (px and model units), % within band, PASS/FAIL against the ±tol profile band, and ranked worst-deviation runs with model coordinates. Overlay colours: red = model outside the reference, blue = model inside, green = tolerance band.
@@ -96,8 +96,8 @@ MCP: `inspect({ fit: "ref.json", tol: 2, out: "fit.png" })` returns the per-view
 For local or self-hosted inference engines (`llama.cpp`, `vLLM`, `XGrammar`), export the formal GBNF grammar directly from the CLI or repo:
 
 ```bash
-forma spec --gbnf > forma_pipe.gbnf
-# or use grammar/forma_pipe.gbnf directly
+marmor spec --gbnf > marmor_pipe.gbnf
+# or use grammar/marmor_pipe.gbnf directly
 ```
 
 ---
@@ -106,7 +106,7 @@ forma spec --gbnf > forma_pipe.gbnf
 
 - **Cutting through-holes cleanly:** Make cutting cylinders slightly taller than the target plate (e.g., `cyl(0.5, 1.0)` for a `0.4` thick plate) to avoid grazing coplanar caps.
 - **Plates, doublers and skin patches on a curved hull:** imprint the outline with a tag, `separate("h", by="selection", faces="tag:pl", keep=true, prefix="plate")`, then `plate | thicken(t, offset=1)`; the plate sits flush on the hull's own facets. Do not grow a skin of the hull and cut the hull out of it (z-fights and slivers). Recipe with bevel and bolts: [`docs/reference/language-and-formats.md`](docs/reference/language-and-formats.md#knife-and-imprint).
-- **Multi-hole patterns:** Pass `at=[(x1,y1,z1), ...]` or a list comprehension `at=[(r*cos(2*pi*i/n), r*sin(2*pi*i/n), 0) for i in range(n)]` in a single `| cut(...)` or `| add(...)` call—Forma automatically batches pairwise-disjoint booleans in one pass.
+- **Multi-hole patterns:** Pass `at=[(x1,y1,z1), ...]` or a list comprehension `at=[(r*cos(2*pi*i/n), r*sin(2*pi*i/n), 0) for i in range(n)]` in a single `| cut(...)` or `| add(...)` call—Marmor automatically batches pairwise-disjoint booleans in one pass.
 - **Meshing spur gears:** `gear(z, module=m, h=h, bore=...)` places tooth 0 on `+X`; position a mating gear at center distance `m * (z1 + z2) / 2` and rotate it around Z by `180 / z2` degrees when `z2` is even (`0` degrees when `z2` is odd).
 - **Sharp revolved/mechanical subsurf:** Use `subsurf(1, crease=true)` if you want smooth curvature without shrinking sharp rims (edges whose faces meet at 55° or more stay sharp; `crease=30` sets the angle).
 - **Multi-part scenes & translucency:** Always pass `--scene` (CLI) or `scene: true` (MCP) when exporting/rendering scripts with multiple named parts — never boolean-merge separate objects just to export them together (`--scene` supports `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`). For steam, glass, water, or lamps, use `mat(..., color=(r,g,b[,a]), alpha=, transmission=, ior=, emissive=(r,g,b), emissive_strength=, double_sided=)` (colors are display sRGB and automatically converted to linear RGB in `.glb`).

@@ -1,9 +1,12 @@
 {
-  "name": "forma-3d",
+  "name": "marmor-3d",
   "version": "0.4.5",
-  "description": "Lightweight pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, ~4.2 MB WASM library, and MCP server.",
+  "description": "Lightweight pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, ~5.5 MB WASM library, and MCP server.",
   "license": "GPL-3.0-or-later",
-  "author": "wrong-nebula",
+  "author": "AndreaDev3D",
+  "contributors": [
+    "wrong-nebula (original author of Forma, the project Marmor is derived from)"
+  ],
   "type": "module",
   "main": "./lib/index.mjs",
   "types": "./lib/index.d.ts",
@@ -25,36 +28,37 @@
       "types": "./lib/index.d.ts",
       "import": "./lib/workerd.mjs"
     },
-    "./forma.wasm": {
+    "./marmor.wasm": {
       "types": "./lib/wasm.d.ts",
-      "default": "./wasm/forma.wasm"
+      "default": "./wasm/marmor.wasm"
     },
     "./wasm": {
       "types": "./lib/wasm.d.ts",
-      "default": "./wasm/forma.wasm"
+      "default": "./wasm/marmor.wasm"
     },
-    "./wasm/forma.wasm": "./wasm/forma.wasm"
+    "./wasm/marmor.wasm": "./wasm/marmor.wasm"
   },
   "bin": {
-    "forma": "bin/forma.mjs",
-    "forma-3d": "bin/forma.mjs",
-    "forma-mcp": "bin/forma-mcp.mjs",
-    "forma-3d-mcp": "bin/forma-mcp.mjs"
+    "marmor": "bin/marmor.mjs",
+    "marmor-3d": "bin/marmor.mjs",
+    "marmor-mcp": "bin/marmor-mcp.mjs",
+    "marmor-3d-mcp": "bin/marmor-mcp.mjs"
   },
   "files": [
     "bin/",
     "lib/",
     "docs/",
-    "wasm/forma.wasm",
-    "grammar/forma_pipe.gbnf",
+    "wasm/marmor.wasm",
+    "grammar/marmor_pipe.gbnf",
     "SKILL.md",
     "AGENTS.md",
     "llms.txt",
     "README.md",
+    "NOTICE",
     "LICENSE"
   ],
   "scripts": {
-    "build:wasm": "RUSTFLAGS=\"--remap-path-prefix=$HOME=/home\" cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p forma-wasm && mkdir -p wasm && cp target/wasm32-unknown-unknown/wasm-release/forma_wasm.wasm wasm/forma.wasm && (command -v wasm-opt >/dev/null 2>&1 && wasm-opt -Oz --enable-bulk-memory --enable-sign-ext --enable-mutable-globals --enable-nontrapping-float-to-int wasm/forma.wasm -o wasm/forma.wasm || true)",
+    "build:wasm": "RUSTFLAGS=\"--remap-path-prefix=$HOME=/home\" cargo build --locked --profile wasm-release --target wasm32-unknown-unknown -p marmor-wasm && mkdir -p wasm && cp target/wasm32-unknown-unknown/wasm-release/marmor_wasm.wasm wasm/marmor.wasm && (command -v wasm-opt >/dev/null 2>&1 && wasm-opt -Oz --enable-bulk-memory --enable-sign-ext --enable-mutable-globals --enable-nontrapping-float-to-int wasm/marmor.wasm -o wasm/marmor.wasm || true)",
     "test": "node tests/npm_smoke.mjs"
   },
   "keywords": [
@@ -72,15 +76,15 @@
     "stl",
     "wasm",
     "rust",
-    "forma"
+    "marmor"
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/wrong-nebula/forma.git"
+    "url": "git+https://github.com/AndreaDev3D/Marmor.git"
   },
-  "homepage": "https://github.com/wrong-nebula/forma#readme",
+  "homepage": "https://github.com/AndreaDev3D/Marmor#readme",
   "bugs": {
-    "url": "https://github.com/wrong-nebula/forma/issues"
+    "url": "https://github.com/AndreaDev3D/Marmor/issues"
   },
   "engines": {
     "node": ">=18.0.0"

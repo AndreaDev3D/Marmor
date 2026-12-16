@@ -1,19 +1,19 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/forma-core",
-    "crates/forma-lang",
-    "crates/forma-cli",
-    "crates/forma-mcp",
-    "crates/forma-server",
-    "crates/forma-wasm",
-    "crates/forma-print",
+    "crates/marmor-core",
+    "crates/marmor-lang",
+    "crates/marmor-cli",
+    "crates/marmor-mcp",
+    "crates/marmor-server",
+    "crates/marmor-wasm",
+    "crates/marmor-print",
 ]
 default-members = [
-    "crates/forma-core",
-    "crates/forma-lang",
-    "crates/forma-cli",
-    "crates/forma-mcp",
+    "crates/marmor-core",
+    "crates/marmor-lang",
+    "crates/marmor-cli",
+    "crates/marmor-mcp",
 ]
 
 [workspace.package]

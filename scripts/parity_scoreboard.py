@@ -4,7 +4,7 @@
     python scripts/parity_scoreboard.py --check  exit 1 if the scoreboard is out of date
 
 A row counts when its third cell is Full, Partial or Missing; N/A rows are skipped. Only the numbered
-sections are counted, and section 10 (features Forma has and Blender lacks) is left out.
+sections are counted, and section 10 (features Marmor has and Blender lacks) is left out.
 """
 import re
 import sys

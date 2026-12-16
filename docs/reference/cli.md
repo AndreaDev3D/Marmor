@@ -1,28 +1,28 @@
-# CLI reference (forma and forma-3d)
+# CLI reference (marmor and marmor-3d)
 
-Forma ships two command-line executables backed by the same `forma-lang` and `forma-core` crates (`v0.4.5`):
+Marmor ships two command-line executables backed by the same `marmor-lang` and `marmor-core` crates (`v0.4.5`):
 
-- `forma`: native Rust binary compiled from `crates/forma-cli/src/main.rs`.
-- `forma-3d` (alias `forma` inside the npm package): Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/forma.mjs`.
+- `marmor`: native Rust binary compiled from `crates/marmor-cli/src/main.rs`.
+- `marmor-3d` (alias `marmor` inside the npm package): Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/marmor.mjs`.
 
 ## Subcommands
 
-| Subcommand | Native `forma` | WASM `forma-3d` | Description |
+| Subcommand | Native `marmor` | WASM `marmor-3d` | Description |
 | --- | --- | --- | --- |
 | `eval` | Yes | Yes | Evaluate a script from a file path or stdin (`-` or omitted), print observation, and optionally export mesh, PNG, or SVG. |
 | `lint` | Yes | Yes | Evaluate a script and run deterministic Layer A craftsmanship lint + pairwise assembly contact graph. |
 | `render` | Yes | Yes | Evaluate a script and render a software PNG preview (`--out preview.png` required; pass `--scene` for all parts). |
 | `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
-| `spec` | Yes | Yes | Print the compiled `Forma-Pipe` or `Forma-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
-| `mcp` | Separate binary (`forma-mcp`) | Yes (`forma-3d mcp` / `forma-3d-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
-| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`forma 0.4.5`). |
+| `spec` | Yes | Yes | Print the compiled `Marmor-Pipe` or `Marmor-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
+| `mcp` | Separate binary (`marmor-mcp`) | Yes (`marmor-3d mcp` / `marmor-3d-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
+| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`marmor 0.4.5`). |
 | `help` / `--help` / `-h` | Yes | Yes | Print usage summary. |
 
 ## `eval` options
 
-| Flag | Default | Native `forma` | WASM `forma-3d` | Behavior |
+| Flag | Default | Native `marmor` | WASM `marmor-3d` | Behavior |
 | --- | --- | --- | --- | --- |
-| `--dialect`, `-d <pipe\|compact>` | `pipe` | Yes | Yes | Select `Forma-Pipe` (`pipe`) or `Forma-DSL` (`compact`). |
+| `--dialect`, `-d <pipe\|compact>` | `pipe` | Yes | Yes | Select `Marmor-Pipe` (`pipe`) or `Marmor-DSL` (`compact`). |
 | `--unit`, `-u <m\|cm\|mm\|um\|in\|ft>` | `m` | Yes | Yes | Set initial scene model unit before evaluating script. |
 | `--strict` | Enabled | Yes | Yes | Enforce watertightness, zero non-manifold edges, finite vertices, and non-degenerate volume. |
 | `--no-strict` | Disabled | Yes | Yes | Disable strict invariant rejection and exit code `3`. |
@@ -40,17 +40,17 @@ Forma ships two command-line executables backed by the same `forma-lang` and `fo
 
 ### `render`
 
-- Native: `forma render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
-- WASM: `forma-3d render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
+- Native: `marmor render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
+- WASM: `marmor-3d render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
 
 ### `draw`
 
-- Native: `forma draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
-- WASM: `forma-3d draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
+- Native: `marmor draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
+- WASM: `marmor-3d draw [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] --out blueprint.svg [file|-]`
 
 ### `spec`
 
-- Both CLIs: `spec [--dialect pipe|compact] [--topic <bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes>] [--gbnf]` (also accepts topic as a positional argument, e.g. `forma spec deform`).
+- Both CLIs: `spec [--dialect pipe|compact] [--topic <bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes>] [--gbnf]` (also accepts topic as a positional argument, e.g. `marmor spec deform`).
 
 ## Exit codes
 
@@ -65,17 +65,17 @@ Forma ships two command-line executables backed by the same `forma-lang` and `fo
 
 | Variable | Surface | Default | Effect |
 | --- | --- | --- | --- |
-| `BLENDER_BIN` | Native `forma`/`forma-mcp` and Node `forma-3d`/`forma-3d-mcp` | `blender` on `PATH` (or macOS `/Applications/Blender.app/Contents/MacOS/Blender`) | Path to local Blender binary invoked when exporting `.blend`. |
-| `FORMA_BIN` | `sandbox/forma.py` | Auto-discovered | Explicit path to static `forma` binary in air-gapped Python sandboxes. |
+| `BLENDER_BIN` | Native `marmor`/`marmor-mcp` and Node `marmor-3d`/`marmor-3d-mcp` | `blender` on `PATH` (or macOS `/Applications/Blender.app/Contents/MacOS/Blender`) | Path to local Blender binary invoked when exporting `.blend`. |
+| `MARMOR_BIN` | `sandbox/marmor.py` | Auto-discovered | Explicit path to static `marmor` binary in air-gapped Python sandboxes. |
 
 ## Native vs WASM parity matrix
 
-| Capability | Native `forma` | WASM `forma-3d` | Notes |
+| Capability | Native `marmor` | WASM `marmor-3d` | Notes |
 | --- | --- | --- | --- |
-| `Forma-Pipe` and `Forma-DSL` evaluation | Yes | Yes | Identical `forma-lang` and `forma-core` code. |
+| `Marmor-Pipe` and `Marmor-DSL` evaluation | Yes | Yes | Identical `marmor-lang` and `marmor-core` code. |
 | In-script `units("mm")` declaration | Yes | Yes | Portable across every runtime surface. |
 | CLI `--unit` / `-u` flag | Yes | Yes | Sets initial unit before evaluating the script. |
 | CLI `--view` single-angle PNG flag | Yes | Yes | Both CLIs support `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. |
 | `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.png`, `.svg` | Yes | Yes | Identical exporters and software rasterizer. |
 | `.blend` stock-Blender bridge export | Yes | Yes (Node CLI/MCP) | Uses local Blender (`BLENDER_BIN` or `blender` on `PATH`). |
-| Built-in `mcp` subcommand | Separate binary (`forma-mcp`) | Yes (`forma-3d mcp`) | Native builds separate `forma` and `forma-mcp` binaries. |
+| Built-in `mcp` subcommand | Separate binary (`marmor-mcp`) | Yes (`marmor-3d mcp`) | Native builds separate `marmor` and `marmor-mcp` binaries. |

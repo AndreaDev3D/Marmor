@@ -1,0 +1,12 @@
+[package]
+name = "marmor-lang"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+marmor-core = { path = "../marmor-core" }
+
+[lints]
+workspace = true

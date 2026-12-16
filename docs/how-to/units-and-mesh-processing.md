@@ -4,7 +4,7 @@ Use this guide to author dimensionally accurate parts in millimeters or imperial
 
 ## Declare model units inside your script (portable across all surfaces)
 
-Forma geometry is unitless internally (`1.0` equals one model unit, defaulting to meters). Add `units("mm")` (or `m`, `cm`, `um`, `in`, `ft`) at the top of your `Forma-Pipe` script so the exact same script behaves identically across the native CLI, `forma-3d` WASM CLI, MCP server, JS/TS/Edge API, and `forma-server`:
+Marmor geometry is unitless internally (`1.0` equals one model unit, defaulting to meters). Add `units("mm")` (or `m`, `cm`, `um`, `in`, `ft`) at the top of your `Marmor-Pipe` script so the exact same script behaves identically across the native CLI, `marmor-3d` WASM CLI, MCP server, JS/TS/Edge API, and `marmor-server`:
 
 ```text
 units("mm")
@@ -13,11 +13,11 @@ enclosure = box(100, 60, 25, z0=0)
   | shell(2.4, open_top=true)
 ```
 
-You can also set the starting unit from outside the script via `--unit` on both CLIs (`forma` and `forma-3d`), `{ unit: "mm" }` in the JS/TS API, or `"unit": "mm"` in `forma-server` (`POST /v1/eval`):
+You can also set the starting unit from outside the script via `--unit` on both CLIs (`marmor` and `marmor-3d`), `{ unit: "mm" }` in the JS/TS API, or `"unit": "mm"` in `marmor-server` (`POST /v1/eval`):
 
 ```bash
-forma eval --unit mm --out enclosure.3mf enclosure.forma
-npx forma-3d eval --unit mm --out enclosure.3mf enclosure.forma
+marmor eval --unit mm --out enclosure.3mf enclosure.marmor
+npx marmor-3d eval --unit mm --out enclosure.3mf enclosure.marmor
 ```
 
 ## Verify how each exporter handles your declared unit
@@ -43,7 +43,7 @@ part = load("scan.obj")
 Evaluate and export with the CLI:
 
 ```bash
-forma eval --strict --out clean.glb --render preview.png cleanup.forma
+marmor eval --strict --out clean.glb --render preview.png cleanup.marmor
 ```
 
 ### Operator checklist for dirty or high-poly meshes
@@ -55,9 +55,9 @@ forma eval --strict --out clean.glb --render preview.png cleanup.forma
 
 ## Normalize assets over HTTP without writing a script
 
-If you run `forma-server`, use `POST /v1/process` to perform Y-up to Z-up conversion (`"yup": true`), uniform or per-axis scaling (`"scale": 0.001` or `"scale": [sx, sy, sz]`), resting on `z = 0` (`"center_z0": true`), and QEM decimation (`"decimate"` and/or `"target_faces"`) in a single request. See [How to deploy Forma](deploy-http-server.md).
+If you run `marmor-server`, use `POST /v1/process` to perform Y-up to Z-up conversion (`"yup": true`), uniform or per-axis scaling (`"scale": 0.001` or `"scale": [sx, sy, sz]`), resting on `z = 0` (`"center_z0": true`), and QEM decimation (`"decimate"` and/or `"target_faces"`) in a single request. See [How to deploy Marmor](deploy-http-server.md).
 
 ## Related references
 
 - [Reference: Language, units, and formats](../reference/language-and-formats.md)
-- [Reference: CLI (forma and forma-3d)](../reference/cli.md)
+- [Reference: CLI (marmor and marmor-3d)](../reference/cli.md)

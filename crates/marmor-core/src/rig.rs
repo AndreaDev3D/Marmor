@@ -1,0 +1,174 @@
+//! Part rigging: pivots (local origins), parent/child links and joints.
+//!
+//! Geometry is always stored in world coordinates. A rig only changes how a part is *exported*:
+//! glTF scene export writes each pivoted part's vertices relative to its pivot and puts the pivot
+//! in the node transform, and nests children under their parent node with parent-local
+//! transforms. So a wheel spins about its axle and a knuckle steers about its kingpin when the
+//! file is opened in Blender, three.js or a game engine. Joint type, axis and limits are written
+//! to the node's `extras.marmor_joint` (Blender shows them as custom properties).
+
+use crate::math::Vec3;
+use crate::mesh::PolyMesh;
+
+/// How a child part moves relative to its parent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JointKind {
+    /// Rigidly attached (bolted, welded); only the hierarchy is exported.
+    Fixed,
+    /// Rotates about `axis` through the part's pivot (wheel, hinge, kingpin, arm bushing).
+    Revolute,
+    /// Slides along `axis` (shock shaft, drawer, piston).
+    Prismatic,
+}
+
+impl JointKind {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_lowercase().as_str() {
+            "fixed" | "weld" | "rigid" => Ok(Self::Fixed),
+            "revolute" | "hinge" | "rotate" | "spin" => Ok(Self::Revolute),
+            "prismatic" | "slide" | "slider" | "linear" => Ok(Self::Prismatic),
+            other => Err(format!("unknown joint type '{other}' (valid: fixed, revolute, prismatic)")),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fixed => "fixed",
+            Self::Revolute => "revolute",
+            Self::Prismatic => "prismatic",
+        }
+    }
+}
+
+/// Joint between a part and its parent, in model (Z-up) coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Joint {
+    pub kind: JointKind,
+    /// Unit axis; ignored for `Fixed`.
+    pub axis: Vec3,
+    /// Motion range: degrees for revolute, model units for prismatic. `None` = unlimited.
+    pub limits: Option<(f64, f64)>,
+}
+
+/// Rig data attached to one named part.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PartRig {
+    /// Local origin in world coordinates (`None` = world origin, the historical behaviour).
+    pub pivot: Option<Vec3>,
+    pub parent: Option<String>,
+    pub joint: Option<Joint>,
+}
+
+impl PartRig {
+    pub fn is_empty(&self) -> bool {
+        self.pivot.is_none() && self.parent.is_none() && self.joint.is_none()
+    }
+
+    /// Compact one-line description for observations, e.g.
+    /// `pivot=(1.0,0.5,0.0) parent=hub joint=revolute axis=(0,1,0) limits=[-30,30]`.
+    pub fn summary(&self) -> String {
+        let mut s = Vec::new();
+        if let Some(p) = self.pivot {
+            s.push(format!("pivot=({:.3},{:.3},{:.3})", p.x, p.y, p.z));
+        }
+        if let Some(parent) = &self.parent {
+            s.push(format!("parent={parent}"));
+        }
+        if let Some(j) = &self.joint {
+            let mut t = format!("joint={}", j.kind.as_str());
+            if j.kind != JointKind::Fixed {
+                t.push_str(&format!(" axis=({:.3},{:.3},{:.3})", j.axis.x, j.axis.y, j.axis.z));
+            }
+            if let Some((lo, hi)) = j.limits {
+                t.push_str(&format!(" limits=[{lo},{hi}]"));
+            }
+            s.push(t);
+        }
+        s.join(" ")
+    }
+}
+
+/// A pivot given as a point or as a named spot on the part's bounding box.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PivotSpec {
+    Point(Vec3),
+    /// Bounding-box centre.
+    Center,
+    /// Centre of the bounding box's bottom face (min z).
+    Bottom,
+    /// Centre of the bounding box's top face (max z).
+    Top,
+    /// World origin (clears the pivot).
+    Origin,
+    /// Area-weighted centre of the surface (Blender: Origin to Center of Mass (Surface)).
+    CenterOfMass,
+    /// Centre of the enclosed volume (Blender: Origin to Center of Mass (Volume)); falls back to
+    /// the surface centre for an open surface or a flat part.
+    CenterOfVolume,
+}
+
+/// Area-weighted centroid of the faces (fan triangles of each face).
+pub fn surface_centroid(mesh: &PolyMesh) -> Option<Vec3> {
+    let mut sum = Vec3::ZERO;
+    let mut area = 0.0;
+    for fi in 0..mesh.faces.len() {
+        for [a, b, c] in mesh.triangulate_face(fi) {
+            let (p, q, r) = (mesh.verts[a], mesh.verts[b], mesh.verts[c]);
+            let w = 0.5 * (q - p).cross(r - p).len();
+            sum += (p + q + r) * (w / 3.0);
+            area += w;
+        }
+    }
+    (area > 1e-300).then(|| sum / area)
+}
+
+/// Centroid of the enclosed volume (signed tetrahedra to the origin); `None` for an open or
+/// flat part.
+pub fn volume_centroid(mesh: &PolyMesh) -> Option<Vec3> {
+    if mesh.surface {
+        return None;
+    }
+    let mut sum = Vec3::ZERO;
+    let mut vol = 0.0;
+    for fi in 0..mesh.faces.len() {
+        for [a, b, c] in mesh.triangulate_face(fi) {
+            let (p, q, r) = (mesh.verts[a], mesh.verts[b], mesh.verts[c]);
+            let v = p.dot(q.cross(r)) / 6.0;
+            sum += (p + q + r) * (v / 4.0);
+            vol += v;
+        }
+    }
+    let scale = mesh.aabb().size().len();
+    (vol.abs() > 1e-12 * scale * scale * scale).then(|| sum / vol)
+}
+
+impl PivotSpec {
+    pub fn parse_name(s: &str) -> Result<Self, String> {
+        match s.trim().to_lowercase().as_str() {
+            "center" | "centre" | "bbox" | "bounds" => Ok(Self::Center),
+            "center_of_mass" | "centre_of_mass" | "com" => Ok(Self::CenterOfMass),
+            "center_of_volume" | "centre_of_volume" | "volume" => Ok(Self::CenterOfVolume),
+            "bottom" | "base" | "min_z" => Ok(Self::Bottom),
+            "top" | "max_z" => Ok(Self::Top),
+            "origin" | "world" | "none" => Ok(Self::Origin),
+            other => Err(format!(
+                "unknown pivot '{other}' (valid: (x,y,z), \"center\"/\"bounds\", \"bottom\", \"top\", \"origin\", \"center_of_mass\", \"center_of_volume\")"
+            )),
+        }
+    }
+
+    /// Resolve against the part's geometry; `None` means "no pivot" (world origin).
+    pub fn resolve(&self, mesh: &PolyMesh) -> Option<Vec3> {
+        let bb = mesh.aabb();
+        let c = (bb.min + bb.max) * 0.5;
+        match *self {
+            Self::Point(p) => Some(p),
+            Self::Center => Some(c),
+            Self::Bottom => Some(Vec3::new(c.x, c.y, bb.min.z)),
+            Self::Top => Some(Vec3::new(c.x, c.y, bb.max.z)),
+            Self::Origin => None,
+            Self::CenterOfMass => Some(surface_centroid(mesh).unwrap_or(c)),
+            Self::CenterOfVolume => Some(volume_centroid(mesh).or_else(|| surface_centroid(mesh)).unwrap_or(c)),
+        }
+    }
+}
