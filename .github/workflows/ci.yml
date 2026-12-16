@@ -24,7 +24,7 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       - name: Run Rust workspace test suite
         run: >
-          cargo test --locked --release
+          cargo test --locked --release --no-fail-fast
           -p marmor-core -p marmor-lang -p marmor-cli -p marmor-mcp -p marmor-server
           -- --skip test_10000_fuzzed_modeling_operations_zero_crashes_zero_nans
 
