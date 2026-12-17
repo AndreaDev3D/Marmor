@@ -506,7 +506,44 @@ pub fn solidify_ex(mesh: &PolyMesh, o: &SolidifyOpts, op_id: u32) -> Result<(Pol
         crate::boolean::check_self_intersections_with_witness(&out, crate::boolean::SELF_INTERSECTION_BUDGET)
     {
         let at = w.map(|p| format!(" near ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)).unwrap_or_default();
-        return Err(format!("solidify: the shells pass through each other{at}; use a smaller thickness or clamp="));
+        let hint = short_edge_hint(mesh, w, t);
+        return Err(format!("solidify: the shells pass through each other{at}; use a smaller thickness or clamp={hint}"));
     }
     Ok((out, ex))
+}
+
+/// When the part has a boundary edge much shorter than the thickness near where the shells
+/// cross (within three thicknesses of `near`), the reason and the fix: its two ends move apart by
+/// more than its length, so the offset rim turns over. An edge like that usually comes from an
+/// outline passing a hair from a vertex or an edge (`imprint`). Empty otherwise.
+pub(crate) fn short_edge_hint(mesh: &PolyMesh, near: Option<Vec3>, thickness: f64) -> String {
+    let t = thickness.abs();
+    let mut count: HashMap<(usize, usize), u32> = HashMap::new();
+    for f in &mesh.faces {
+        let n = f.verts.len();
+        for i in 0..n {
+            let (a, b) = (f.verts[i], f.verts[(i + 1) % n]);
+            *count.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+        }
+    }
+    let mut best: Option<(f64, Vec3)> = None;
+    let mut keys: Vec<(usize, usize)> = count.iter().filter(|(_, &c)| c == 1).map(|(&k, _)| k).collect();
+    keys.sort_unstable();
+    for (a, b) in keys {
+        let (pa, pb) = (mesh.verts[a], mesh.verts[b]);
+        let len = (pb - pa).len();
+        let mid = (pa + pb) * 0.5;
+        if len >= 0.05 * t || near.is_some_and(|p| (p - mid).len() > 3.0 * t) {
+            continue;
+        }
+        if best.is_none_or(|(bl, _)| len < bl) {
+            best = Some((len, mid));
+        }
+    }
+    let Some((len, m)) = best else { return String::new() };
+    let nice = crate::knife::round_up_nice(2.0 * len);
+    format!(
+        ". The part has a boundary edge only {len:.3} long at ({:.3}, {:.3}, {:.3}), far shorter than the thickness, and its offset turns over: remove it with dissolve_degenerate({nice}) first, or, if an imprint made it, imprint(..., snap={nice})",
+        m.x, m.y, m.z
+    )
 }

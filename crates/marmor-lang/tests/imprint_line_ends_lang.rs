@@ -82,9 +82,23 @@ s = f | shell(14)
 }
 
 /// Six fold lines seen from the back of a hull, three of them ending on its corners and two
-/// meeting at shared points: all are scored in one call. (Two lines end on the edge between the
-/// back wall and the roof, which is also seen from the back: the end is carried 1e-5 of the part
-/// past the edge, onto the roof, and leaves edges of 0.01 to 0.03 mm there; not pinned here.)
+/// meeting at shared points: all are scored in one call. Two lines end on the edge between the
+/// back wall and the roof, which is also seen from the back: they stop on that edge (they used to
+/// be carried 1e-5 of the part past it, onto the roof, leaving edges of 0.009 to 0.03 mm).
+///
+/// The count, worked out by hand. Seen from the back (u = -x, v = z) the wall W is the trapezoid
+/// B(-736,95) B'(736,95) A'(580,835) A(-580,835) and the roof R1 above it runs from A A' up to
+/// E(-236,1119) E'(236,1119). The lines: L1 A-P-B, L2 C-P-D, L3 A'-P'-B', L4 C'-P'-D, L5 E-C,
+/// L6 E'-C', with P(-340,470), P'(340,470), C(-95,835), C'(95,835), D(0,95); new points P, P', C,
+/// C', D (+5). W splits into 7 faces (A-P-B, A-C-P, P-D-B, the middle C-P-D-P'-C', and the three
+/// mirrored), R1 into 3 (A-C-E, C-C'-E'-E, C'-A'-E'): 22 -> 30 faces. Walking each line, its left
+/// side gets `_l`, its right side `_r`; the faces with both are A-C-P and P-D-B (L1 left, L2
+/// right), their mirrors (L4 left, L3 right), the middle wall face (L2 left, L4 right) and the
+/// middle roof face (L5 left, L6 right). Their edges, each counted once: 3 + 3 + 3 (the middle
+/// wall face adds D-P', P'-C', C'-C) + 2 + 2 (the mirrors add their wall-top and bottom pieces and
+/// L3) + 3 (the middle roof face adds C'-E', E'-E, E-C) = 16 scored edges. The other faces
+/// touching the lines carry one tag, and an edge between two faces of the same single tag does
+/// not count. (Main gave 17 and the first fix 14: L4 was lost, see the test below.)
 #[test]
 fn fold_lines_ending_on_corners_cut_in_one_call() {
     let mut s = strict();
@@ -97,9 +111,33 @@ fn fold_lines_ending_on_corners_cut_in_one_call() {
     assert_solid("canvas_form", m);
     let tagged = |t: &str| m.faces.iter().filter(|f| f.has_tag(t)).count();
     assert!(tagged("fold_b_l") > 0 && tagged("fold_b_r") > 0);
-    assert!(obs.text.contains("17 scored edge(s)"), "{}", obs.text);
+    assert!(obs.text.contains("faces 22->30 (+5 verts), 16 scored edge(s);"), "{}", obs.text);
+    assert!(shortest_edge(m) > 100.0, "shortest edge {:e}", shortest_edge(m));
 }
 
+const BACK_HULL: &str = "convex_hull([(736,735,95), (580,600,835), (236,331,1119), (62,82,1205), (736,-735,95), (580,-600,835), (236,-331,1119), (62,-82,1205), (400,-870.389222,760), (200,-907.646707,943), (-736,735,95), (-580,600,835), (-236,331,1119), (-62,82,1205), (-736,-735,95), (-580,-600,835), (-236,-331,1119), (-62,-82,1205), (-400,-870.389222,760), (-200,-907.646707,943)], planar=true)";
+
+/// A line from inside a face to a point an earlier line left on an edge, running 4 degrees off a
+/// diagonal of the face: the tie-breaking shift put its end on the diagonal 2e-7 of it from that
+/// point, the line and its end link then enclosed nothing, and the cut came back as the face it
+/// was, with no error (+0 points). The end is the point: the face splits in two.
+#[test]
+fn a_line_to_a_seam_point_along_a_diagonal_is_cut() {
+    let mut s = strict();
+    let src = format!(
+        r#"a = {BACK_HULL} | imprint([(-340,470), (0,95)], closed=false, dir="back", tag="a")
+b = a | imprint([(340,470), (0,95)], closed=false, dir="back", tag="b")
+c = a | connect([(0,735,95), (-340,666.587838,470)], tag="c")
+"#
+    );
+    let obs = eval_script(&mut s, Dialect::Pipe, &src).expect("script runs");
+    assert!(obs.ok, "{}", obs.text);
+    assert!(obs.text.contains("imprint: faces 23->24 (+1 verts), 1 scored edge(s) + 1 end link(s)"), "{}", obs.text);
+    assert!(obs.text.contains("connect: faces 23->24 (+1 verts), 1 scored edge(s) + 1 end link(s)"), "{}", obs.text);
+    for name in ["b", "c"] {
+        assert_solid(name, part(&s, name));
+    }
+}
 /// A closed outline inside one flat face, next to four roof lines that end on corners and seam
 /// points, is one face.
 #[test]

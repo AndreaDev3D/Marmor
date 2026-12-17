@@ -152,11 +152,22 @@ pub(super) fn imprint_open(
     if matches!(src, Val::Mesh(_)) {
         return Err(format!("{ctx}: closed=false applies to lines [(x,y),...], not to a part"));
     }
-    let lines = super::outline_list_arg(src, ctx)?;
+    let mut lines = super::outline_list_arg(src, ctx)?;
     let dir = view_dir(kw.get("dir").or_else(|| pos.get(1)), ctx)?;
     let through = kw.get("through").map(|v| v.as_bool(ctx)).transpose()?.unwrap_or(false);
+    let snap = kw.get("snap").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0);
+    let corners = marmor_core::knife::snap_outline_corners(mesh, &mut lines, dir, snap, false).map_err(|e| format!("{ctx}: {e}"))?;
+    if corners.moved > 0 {
+        p.scene.push_note(format!(
+            "imprint: snap={snap} moved {} point(s) onto the part's vertices or edges (largest move {:.4})",
+            corners.moved, corners.largest_move
+        ));
+    }
     let opts = marmor_core::score::ScoreOptions { dir, tag: tag.to_string(), through };
     let (out, st) = marmor_core::score::score_lines(mesh, &lines, &opts, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+    if let Some(n) = corners.note(&out) {
+        p.scene.push_note(n);
+    }
     p.scene.push_note(st.summary("imprint", tag));
     Ok(out)
 }

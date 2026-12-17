@@ -55,7 +55,7 @@ pub struct ScoreOptions {
 }
 
 /// Clean an open polyline: finite, no repeated points, at least 2 points, not crossing itself.
-fn clean_line(pts: &[(f64, f64)], idx: usize) -> Result<Vec<(f64, f64)>, String> {
+pub(crate) fn clean_line(pts: &[(f64, f64)], idx: usize) -> Result<Vec<(f64, f64)>, String> {
     let name = if idx == 0 { "line".to_string() } else { format!("line {}", idx + 1) };
     if pts.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
         return Err(format!("{name} has non-finite points"));
@@ -184,7 +184,7 @@ pub fn score_lines(mesh: &PolyMesh, lines: &[Vec<(f64, f64)>], opts: &ScoreOptio
         lines.iter().enumerate().map(|(i, l)| clean_line(l, i)).collect::<Result<_, _>>().map_err(|e| format!("imprint: {e}"))?;
     let mut out = mesh.clone();
     let mut links = 0;
-    for line in &cleaned {
+    for (li, line) in cleaned.iter().enumerate() {
         let scale = scale_of(&out);
         let bvh = TriBvh::build(&out);
         let bb = out.aabb();
@@ -199,19 +199,9 @@ pub fn score_lines(mesh: &PolyMesh, lines: &[Vec<(f64, f64)>], opts: &ScoreOptio
             hi = hi.max(c.dot(d));
         }
         let margin = 0.25 * (hi - lo) + 1e-3 * scale;
-        let mut pts: Vec<Vec3> = line.iter().map(|&(x, y)| right * x + up * y).collect();
-        // A line ending exactly on an edge of the part would leave a sliver there: carry the end a
-        // hair past the edge (a vertex is fine: the end is joined onto it).
-        let n = pts.len();
-        for (end, prev) in [(0, 1), (n - 1, n - 2)] {
-            let p = pts[end];
-            if let Some(h) = bvh.raycast_min_t(p + d * (hi - p.dot(d) + margin), -d, 0.0, None) {
-                if near_edge_not_vertex(&out, h.face_idx, h.point, 1e-7 * scale) {
-                    let t = (pts[end] - pts[prev]).normalized();
-                    pts[end] += t * (1e-5 * scale);
-                }
-            }
-        }
+        // A line ending exactly on a vertex or an edge of the part stops there (the exact cut puts
+        // the end on it).
+        let pts: Vec<Vec3> = line.iter().map(|&(x, y)| right * x + up * y).collect();
         let base = |p: Vec3| p - d * p.dot(d);
         let pts: Vec<Vec3> = pts.into_iter().map(base).collect();
         let nrm = vec![d; pts.len()];
@@ -229,6 +219,16 @@ pub fn score_lines(mesh: &PolyMesh, lines: &[Vec<(f64, f64)>], opts: &ScoreOptio
             bvh.raycast_min_t(p + d * (1e-9 * scale), d, 1e-9 * scale, Some(face)).is_none()
         };
         let (m, l) = cut_scored(&out, &rib, "imprint", &keep, &opts.tag, op_id)?;
+        // Whatever went wrong inside the cut, a line must come out as edges of the part (new
+        // ones, or the existing edges it runs along): never drop one without a word.
+        if !has_edge_along(&m, line, right, up, 1e-7 * scale) {
+            let name = if cleaned.len() == 1 { "the line".to_string() } else { format!("line {}", li + 1) };
+            let (a, b) = (line[0], line[line.len() - 1]);
+            return Err(format!(
+                "imprint: {name} (from ({:.4}, {:.4}) to ({:.4}, {:.4})) could not be cut: the result has no edge along it. This is an engine fault; moving its ends slightly works around it",
+                a.0, a.1, b.0, b.1
+            ));
+        }
         out = m;
         links += l;
     }
@@ -236,27 +236,27 @@ pub fn score_lines(mesh: &PolyMesh, lines: &[Vec<(f64, f64)>], opts: &ScoreOptio
     Ok((out, st))
 }
 
-/// Is `p` (on face `fi`) within `tol` of one of the face's edges but not of its corners?
-fn near_edge_not_vertex(m: &PolyMesh, fi: usize, p: Vec3, tol: f64) -> bool {
-    let f = &m.faces[fi];
-    let n = f.verts.len();
-    let mut near_edge = false;
-    for i in 0..n {
-        let (a, b) = (m.verts[f.verts[i]], m.verts[f.verts[(i + 1) % n]]);
-        if (p - a).len() <= tol {
-            return false;
-        }
-        let ab = b - a;
-        let l2 = ab.len_sq();
-        if l2 <= 0.0 {
-            continue;
-        }
-        let t = ((p - a).dot(ab) / l2).clamp(0.0, 1.0);
-        if (a + ab * t - p).len() <= tol {
-            near_edge = true;
-        }
-    }
-    near_edge
+/// Whether some edge of `mesh`, seen along the view (`right`, `up`), lies on the 2D polyline
+/// `line`: its ends and its midpoint within `tol` of the line (so an edge may run across a
+/// straight-through corner of the line, but not cut a bend), and not a point.
+fn has_edge_along(mesh: &PolyMesh, line: &[(f64, f64)], right: Vec3, up: Vec3, tol: f64) -> bool {
+    let flat = |v: Vec3| (v.dot(right), v.dot(up));
+    let near_seg = |p: (f64, f64), a: (f64, f64), b: (f64, f64)| -> bool {
+        let (ex, ey) = (b.0 - a.0, b.1 - a.1);
+        let l2 = ex * ex + ey * ey;
+        let s = if l2 > 0.0 { (((p.0 - a.0) * ex + (p.1 - a.1) * ey) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        let (qx, qy) = (a.0 + ex * s - p.0, a.1 + ey * s - p.1);
+        qx * qx + qy * qy <= tol * tol
+    };
+    mesh.faces.iter().any(|f| {
+        let n = f.verts.len();
+        (0..n).any(|k| {
+            let (p, q) = (flat(mesh.verts[f.verts[k]]), flat(mesh.verts[f.verts[(k + 1) % n]]));
+            let mid = (0.5 * (p.0 + q.0), 0.5 * (p.1 + q.1));
+            let on = |x: (f64, f64)| line.windows(2).any(|w| near_seg(x, w[0], w[1]));
+            ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)) > tol * tol && on(p) && on(q) && on(mid)
+        })
+    })
 }
 
 /// Surface normal at a point on the surface: the mean of the normals of every triangle within
@@ -346,16 +346,7 @@ pub fn connect_path(mesh: &PolyMesh, points: &[Vec3], tag: &str, op_id: u32) -> 
         depth[i + 1] = depth[i + 1].max(dmax);
     }
     let half: Vec<f64> = depth.iter().map(|&d| 3.0 * d + 0.01 * scale).collect();
-    let n = pts.len();
-    // A path ending on an edge (not a vertex) runs a hair past it.
-    for (end, prev) in [(0, 1), (n - 1, n - 2)] {
-        if let Some(h) = bvh.closest_point(pts[end]) {
-            if near_edge_not_vertex(mesh, h.face_idx, h.point, 1e-7 * scale) {
-                let t = (pts[end] - pts[prev]).normalized();
-                pts[end] += t * (1e-5 * scale);
-            }
-        }
-    }
+    // A path ending on a vertex or an edge stops there (the exact cut puts the end on it).
     let rib = ribbon(&pts, &nrm, &half, &half);
     // Cut only faces turned the same way as the path's surface near them (not the far side of a
     // thin wall the ribbon reaches).
@@ -373,6 +364,27 @@ pub fn connect_path(mesh: &PolyMesh, points: &[Vec3], tag: &str, op_id: u32) -> 
         tn.dot(best.1) > 1e-6 * best.1.len()
     };
     let (out, links) = cut_scored(mesh, &rib, "connect", &keep, tag, op_id)?;
+    // As for imprint: the path must come out as edges of the part, never be dropped silently.
+    let tol = 1e-7 * scale;
+    let on_rib = |p: Vec3| {
+        rib.faces.iter().any(|f| {
+            let [a, b, c] = [0, 1, 2].map(|k| rib.verts[f.verts[k]]);
+            (crate::bvh::closest_pt_on_tri(p, a, b, c) - p).len() <= tol
+        })
+    };
+    let along = out.faces.iter().any(|f| {
+        let n = f.verts.len();
+        (0..n).any(|k| {
+            let (p, q) = (out.verts[f.verts[k]], out.verts[f.verts[(k + 1) % n]]);
+            (p - q).len() > tol && on_rib(p) && on_rib(q)
+        })
+    });
+    if !along {
+        return Err(
+            "connect: the path could not be cut: the result has no edge along it. This is an engine fault; moving its ends slightly works around it"
+                .into(),
+        );
+    }
     let st = stats(mesh, &out, tag, links);
     Ok((out, st))
 }
@@ -494,4 +506,27 @@ fn check_chords(mesh: &PolyMesh, fi: usize, chords: &[(usize, usize)]) -> Result
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The guard that refuses a line the cut lost: a box seen from the top has edges along its
+    /// top rim, none across the middle of the top face.
+    #[test]
+    fn has_edge_along_sees_only_edges_on_the_line() {
+        let m = crate::primitives::make_box(2.0, 2.0, 2.0, 0);
+        let (right, up) = (Vec3::X, Vec3::Y);
+        assert!(has_edge_along(&m, &[(-1.0, 1.0), (1.0, 1.0)], right, up, 1e-9));
+        assert!(has_edge_along(&m, &[(-1.0, -1.0), (-1.0, 0.0), (-1.0, 1.0)], right, up, 1e-9));
+        assert!(!has_edge_along(&m, &[(-1.0, 0.0), (1.0, 0.0)], right, up, 1e-9));
+        assert!(!has_edge_along(&m, &[(0.0, -1.0), (0.0, 1.0)], right, up, 1e-9));
+        // A bend at a corner of the box: the rim edges lie along both of its legs.
+        assert!(has_edge_along(&m, &[(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)], right, up, 1e-9));
+        // A line along only part of a rim edge: the edge runs past its end.
+        assert!(!has_edge_along(&m, &[(-1.0, 0.0), (-1.0, 1.0)], right, up, 1e-9));
+        // A line from corner to corner across the face: its ends are on edges, none lies on it.
+        assert!(!has_edge_along(&m, &[(-1.0, -1.0), (1.0, 1.0)], right, up, 1e-9));
+    }
 }

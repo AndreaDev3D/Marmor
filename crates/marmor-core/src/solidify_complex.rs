@@ -1948,7 +1948,8 @@ pub fn solidify_complex(mesh: &PolyMesh, o: &SolidifyOpts, c: &ComplexOpts, op_i
     }
     if let (crate::boolean::OverlapCheck::Overlap, w) = crate::boolean::check_self_intersections_with_witness(&out, crate::boolean::SELF_INTERSECTION_BUDGET) {
         let at = w.map(|p| format!(" near ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)).unwrap_or_default();
-        return Err(format!("solidify: the shells pass through each other{at}; use a smaller thickness or clamp="));
+        let hint = crate::solidify_simple::short_edge_hint(mesh, w, o.thickness);
+        return Err(format!("solidify: the shells pass through each other{at}; use a smaller thickness or clamp={hint}"));
     }
     Ok((out, ex))
 }

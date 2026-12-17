@@ -154,8 +154,9 @@ fn subdivide_open(
 /// steps) put the end inside the triangle. Renaming it there lets the chain run rim to rim; joining
 /// it by a connector instead would need an edge of zero length. Of rim points equally near, the one
 /// the end is already joined to wins (the segment between them then has no length and goes), then
-/// the lowest id.
-fn snap_slit_ends(segs_a: &mut HashMap<u32, Vec<Seg>>, idx: &[[u32; 3]], pts_a: &EdgePoints, gpos: &[Vec3]) {
+/// the lowest id. A slit end on an edge of its triangle, away from the rim points, goes onto that
+/// edge as a new rim point (of both triangles along the edge): the line ends on the edge there.
+fn snap_slit_ends(segs_a: &mut HashMap<u32, Vec<Seg>>, idx: &[[u32; 3]], pts_a: &mut EdgePoints, gpos: &mut [Vec3]) {
     let mut tris: Vec<u32> = segs_a.keys().copied().collect();
     tris.sort_unstable();
     let mut ren: HashMap<u32, u32> = HashMap::new();
@@ -190,10 +191,74 @@ fn snap_slit_ends(segs_a: &mut HashMap<u32, Vec<Seg>>, idx: &[[u32; 3]], pts_a: 
             if let Some((d, _, c)) = best {
                 if d <= SNAP * size {
                     ren.insert(e, c);
+                    continue;
+                }
+            }
+            // Onto the nearest edge of the triangle, if it is that close.
+            let mut on: Option<(f64, u32, u32, f64)> = None;
+            for k in 0..3 {
+                let (lo, hi) = (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3]));
+                let (a, b) = (gpos[lo as usize], gpos[hi as usize]);
+                let ab = b - a;
+                let s = ((pe - a).dot(ab) / ab.len_sq().max(1e-300)).clamp(0.0, 1.0);
+                let d = (a + ab * s - pe).len();
+                if d <= SNAP * size && s > 0.0 && s < 1.0 && on.is_none_or(|o| d < o.0) {
+                    on = Some((d, lo, hi, s));
+                }
+            }
+            if let Some((_, lo, hi, s)) = on {
+                gpos[e as usize] = gpos[lo as usize].lerp(gpos[hi as usize], s);
+                let l = pts_a.on_edge.entry(ekey(lo, hi)).or_default();
+                l.push((s, e));
+                l.sort_unstable_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+            }
+        }
+    }
+    rename_points(segs_a, &ren);
+    // A chain that ends on an edge right next to one of its vertices ends on that vertex: the
+    // tool's shift moved the end a few grid steps, and a line meeting the edge at a small angle
+    // carries that much further along it (a line ending on a vertex, nearly along a diagonal of
+    // the face: 2e-7 of the diagonal). Left there, the chain stops on the diagonal, not on the
+    // vertex, the line and its link enclose nothing, and the cut comes back as the face it was.
+    let mut nb: HashMap<u32, SmallVec<[u32; 2]>> = HashMap::new();
+    for segs in segs_a.values() {
+        for &(p, q, _) in segs {
+            for (u, v) in [(p, q), (q, p)] {
+                let l = nb.entry(u).or_default();
+                if !l.contains(&v) {
+                    l.push(v);
                 }
             }
         }
     }
+    let mut ren: HashMap<u32, u32> = HashMap::new();
+    let mut keys: Vec<u64> = pts_a.on_edge.keys().copied().collect();
+    keys.sort_unstable();
+    for key in keys {
+        let (lo, hi) = ((key >> 32) as u32, (key & 0xffff_ffff) as u32);
+        let list = pts_a.on_edge.get_mut(&key).expect("key");
+        list.retain(|&(t, id)| {
+            let v = if t <= SNAP {
+                lo
+            } else if t >= 1.0 - SNAP {
+                hi
+            } else {
+                return true;
+            };
+            let others = nb.get(&id).map_or(0, |l| l.iter().filter(|&&w| w != v).count());
+            if others > 1 {
+                return true;
+            }
+            ren.insert(id, v);
+            false
+        });
+    }
+    pts_a.on_edge.retain(|_, l| !l.is_empty());
+    rename_points(segs_a, &ren);
+}
+
+/// Rename the chain points in `ren`; segments that collapse go.
+fn rename_points(segs_a: &mut HashMap<u32, Vec<Seg>>, ren: &HashMap<u32, u32>) {
     if ren.is_empty() {
         return;
     }
@@ -352,7 +417,7 @@ pub(crate) fn exact_score(
     if segs_a.is_empty() {
         return Err(fail("nothing to cut: the line misses the part"));
     }
-    snap_slit_ends(&mut segs_a, &sa.idx, &pts_a, &gpos);
+    snap_slit_ends(&mut segs_a, &sa.idx, &mut pts_a, &mut gpos);
     let tri_split: Vec<bool> = sa
         .idx
         .iter()

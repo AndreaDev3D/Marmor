@@ -338,6 +338,220 @@ pub fn imprint_outlines(
     Ok((out, stats))
 }
 
+/// What [`snap_outline_corners`] did: corners moved onto the part's vertices or edges, and the
+/// corners left very close to one, which [`CornerReport::note`] checks against the cut's result.
+#[derive(Debug, Clone, Default)]
+pub struct CornerReport {
+    pub moved: usize,
+    pub largest_move: f64,
+    /// Corners near a vertex or an edge, not moved: `(distance seen from the view, "vertex",
+    /// "edge" or "face diagonal", 3D point on it)`.
+    pub near: Vec<(f64, &'static str, Vec3)>,
+    /// "outline" or "line".
+    pub what: &'static str,
+}
+
+impl CornerReport {
+    /// A note for the corners in `near` that left an edge about that short in `result` (the
+    /// imprinted part): one line for the closest corner and a count of the others. The cut can
+    /// still avoid the short edge (it puts a point very near a corner of the part on it, and a
+    /// diagonal of a flat face goes away), so only an edge really there is reported.
+    pub fn note(&self, result: &PolyMesh) -> Option<String> {
+        if self.near.is_empty() {
+            return None;
+        }
+        // Per corner, the shortest edge of the result lying within 4x the distance of the point.
+        let mut left: Vec<Option<f64>> = vec![None; self.near.len()];
+        for f in &result.faces {
+            let n = f.verts.len();
+            for k in 0..n {
+                let (a, b) = (result.verts[f.verts[k]], result.verts[f.verts[(k + 1) % n]]);
+                let len = (b - a).len();
+                for (i, &(dist, _, w)) in self.near.iter().enumerate() {
+                    let r = 4.0 * dist;
+                    if len <= r && (a - w).len() <= r && (b - w).len() <= r && left[i].is_none_or(|l| len < l) {
+                        left[i] = Some(len);
+                    }
+                }
+            }
+        }
+        let real: Vec<(f64, &'static str, Vec3, f64)> =
+            self.near.iter().zip(&left).filter_map(|(&(d, k, w), l)| l.map(|l| (d, k, w, l))).collect();
+        let &(dist, kind, w, len) = real.iter().min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let more = if real.len() > 1 { format!(" ({} more corner(s) like it)", real.len() - 1) } else { String::new() };
+        Some(format!(
+            "imprint: an {} corner passes {dist:.3} from a mesh {kind} near ({:.3}, {:.3}, {:.3}) and leaves an edge {len:.3} long; snap={} would put it on the {kind}{more}",
+            self.what,
+            w.x,
+            w.y,
+            w.z,
+            round_up_nice(2.0 * dist)
+        ))
+    }
+}
+
+/// The smallest 1, 2 or 5 times a power of ten at least `x`, written plainly (0.0358 -> "0.05",
+/// 0.062 -> "0.1").
+pub(crate) fn round_up_nice(x: f64) -> String {
+    if !(x > 0.0 && x.is_finite()) {
+        return "0".into();
+    }
+    // The power of ten at or below x, found with plain arithmetic (no libm call).
+    let mut e = 0i32;
+    while 10f64.powi(e) > x {
+        e -= 1;
+    }
+    while 10f64.powi(e + 1) <= x {
+        e += 1;
+    }
+    let mut m = [1.0, 2.0, 5.0, 10.0].into_iter().find(|&m| m * 10f64.powi(e) >= x).unwrap_or(10.0);
+    if m >= 10.0 {
+        m = 1.0;
+        e += 1;
+    }
+    format!("{:.*}", (-e).max(0) as usize, m * 10f64.powi(e))
+}
+
+/// The vertex or edge of the part nearest an outline corner, seen from the view (in the outline's
+/// plane), among the faces around the point under the corner: `(distance, 2D point on it, kind,
+/// 3D point)`, kind being "vertex", "edge" or "face diagonal" (an edge of the face's triangles,
+/// which the cut works on). Vertices within `reach` win over edges. `None` when the corner is off the
+/// part or nothing is within `reach`.
+fn near_part(
+    mesh: &PolyMesh,
+    bvh: &crate::bvh::TriBvh,
+    vert_faces: &[Vec<usize>],
+    frame: (Vec3, Vec3, Vec3),
+    far: f64,
+    c: (f64, f64),
+    reach: f64,
+) -> Option<(f64, (f64, f64), &'static str, Vec3)> {
+    let (right, up, d) = frame;
+    let p = right * c.0 + up * c.1;
+    let hit = bvh.raycast_min_t(p + d * (far - p.dot(d)), -d, 0.0, None)?;
+    let mut faces: Vec<usize> = mesh.faces[hit.face_idx].verts.iter().flat_map(|&v| vert_faces[v].iter().copied()).collect();
+    faces.sort_unstable();
+    faces.dedup();
+    let flat = |v: Vec3| (v.dot(right), v.dot(up));
+    let mut vbest: Option<(f64, usize)> = None;
+    let mut ebest: Option<(f64, (f64, f64), Vec3, &'static str)> = None;
+    // The cut works on the triangles of `triangulate_face`, so a diagonal of a polygon face is
+    // an edge to it as much as the face's own sides.
+    for &fi in &faces {
+        for t in mesh.triangulate_face(fi) {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                let (pa, pb) = (flat(mesh.verts[a]), flat(mesh.verts[b]));
+                let da = ((pa.0 - c.0).powi(2) + (pa.1 - c.1).powi(2)).sqrt();
+                if da <= reach && vbest.is_none_or(|(bd, bv)| da < bd || (da == bd && a < bv)) {
+                    vbest = Some((da, a));
+                }
+                let (ex, ey) = (pb.0 - pa.0, pb.1 - pa.1);
+                let l2 = ex * ex + ey * ey;
+                if l2 <= 0.0 {
+                    continue;
+                }
+                let s = (((c.0 - pa.0) * ex + (c.1 - pa.1) * ey) / l2).clamp(0.0, 1.0);
+                let q = (pa.0 + ex * s, pa.1 + ey * s);
+                let de = ((q.0 - c.0).powi(2) + (q.1 - c.1).powi(2)).sqrt();
+                if de <= reach && ebest.is_none_or(|(bd, _, _, _)| de < bd) {
+                    let fv = &mesh.faces[fi].verts;
+                    let side = fv.iter().enumerate().any(|(i, &v)| {
+                        let w = fv[(i + 1) % fv.len()];
+                        (v, w) == (a, b) || (v, w) == (b, a)
+                    });
+                    ebest = Some((de, q, mesh.verts[a].lerp(mesh.verts[b], s), if side { "edge" } else { "face diagonal" }));
+                }
+            }
+        }
+    }
+    if let Some((dv, v)) = vbest {
+        return Some((dv, flat(mesh.verts[v]), "vertex", mesh.verts[v]));
+    }
+    ebest.map(|(de, q, w, kind)| (de, q, kind, w))
+}
+
+/// Corners of `outlines` (2D, in the plane of [`projection_frame`]`(dir)`) near the part: with
+/// `snap > 0`, a corner within `snap` of a vertex of the part (seen from `dir`) moves onto it,
+/// otherwise one within `snap` of an edge moves onto the edge. Refused when two corners of one
+/// outline would land on the same point or the outline would cross itself. Without `snap`, a
+/// corner closer than 1e-4 of the part to a vertex or an edge, but not on it, goes in
+/// [`CornerReport::near`]: the cut may leave an edge about that short there. `closed` says whether the outlines are
+/// closed (`imprint`) or open lines (`imprint(closed=false)`).
+pub fn snap_outline_corners(
+    mesh: &PolyMesh,
+    outlines: &mut [Vec<(f64, f64)>],
+    dir: Vec3,
+    snap: f64,
+    closed: bool,
+) -> Result<CornerReport, String> {
+    if !(snap >= 0.0 && snap.is_finite()) {
+        return Err("imprint: snap must be a distance >= 0".into());
+    }
+    let what = if closed { "outline" } else { "line" };
+    let mut rep = CornerReport { what, ..Default::default() };
+    if mesh.faces.is_empty() {
+        return Ok(rep);
+    }
+    let frame = projection_frame(dir).map_err(|e| format!("imprint: {e}"))?;
+    let scale = scale_of(mesh);
+    let bvh = crate::bvh::TriBvh::build(mesh);
+    let mut vert_faces: Vec<Vec<usize>> = vec![Vec::new(); mesh.verts.len()];
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        for &v in &f.verts {
+            vert_faces[v].push(fi);
+        }
+    }
+    let bb = mesh.aabb();
+    let far = (bb.max - bb.min).len() + bb.min.len().max(bb.max.len()) + 1.0;
+    let trap = 1e-4 * scale;
+    let on = 1e-9 * scale;
+    let mut traps: Vec<(f64, &'static str, Vec3)> = Vec::new();
+    let n_out = outlines.len();
+    for (oi, o) in outlines.iter_mut().enumerate() {
+        let mut moved_here: Vec<usize> = Vec::new();
+        for (k, corner) in o.iter_mut().enumerate() {
+            let reach = if snap > 0.0 { snap } else { trap };
+            let np = near_part(mesh, &bvh, &vert_faces, frame, far, *corner, reach);
+            let Some((dist, at, kind, world)) = np else { continue };
+            if dist <= on {
+                continue;
+            }
+            if snap > 0.0 {
+                *corner = at;
+                moved_here.push(k);
+                rep.moved += 1;
+                rep.largest_move = rep.largest_move.max(dist);
+            } else {
+                traps.push((dist, kind, world));
+            }
+        }
+        if moved_here.is_empty() {
+            continue;
+        }
+        let name = if n_out == 1 { what.to_string() } else { format!("{what} {}", oi + 1) };
+        let span = o.iter().fold(0.0f64, |m, p| m.max(p.0.abs()).max(p.1.abs())).max(1e-300);
+        for &k in &moved_here {
+            for j in 0..o.len() {
+                if j != k && (o[j].0 - o[k].0).abs() <= 1e-12 * span && (o[j].1 - o[k].1).abs() <= 1e-12 * span {
+                    let (a, b) = (k.min(j) + 1, k.max(j) + 1);
+                    return Err(format!(
+                        "imprint: snap={snap} puts corners {a} and {b} of {name} on the same point ({:.4}, {:.4}); use a smaller snap",
+                        o[k].0, o[k].1
+                    ));
+                }
+            }
+        }
+        let check = if closed { clean_outline(o, oi) } else { crate::score::clean_line(o, oi) };
+        if let Err(e) = check {
+            let corners: Vec<String> = moved_here.iter().map(|k| (k + 1).to_string()).collect();
+            return Err(format!("imprint: snap={snap} moved corner(s) {} of {name}, and then {e}; use a smaller snap", corners.join(", ")));
+        }
+    }
+    rep.near = traps;
+    Ok(rep)
+}
+
 /// Intersect (Knife): imprint the intersection curve of `tool` onto `mesh`; faces of `mesh`
 /// inside `tool` get `tag`. Nothing is removed and `tool` is not changed.
 pub fn imprint_solid(mesh: &PolyMesh, tool: &PolyMesh, tag: &str, op_id: u32) -> Result<(PolyMesh, KnifeStats), String> {
@@ -412,6 +626,26 @@ pub fn knife_plane(
     let offset = offset / l;
     let arr = plane_arrangement(mesh, n, offset);
     let out = assemble(mesh, &arr, &[below, above], op_id, 0.0).map_err(|e| format!("knife: {e}"))?;
+    // A plane with part of the part on each side must leave edges in it: never return the part
+    // uncut without a word.
+    let tol = 1e-9 * scale_of(mesh);
+    let side = |v: Vec3| {
+        let d = n.dot(v) - offset;
+        if d > tol { 1 } else if d < -tol { -1 } else { 0 }
+    };
+    let crosses = mesh.verts.iter().any(|&v| side(v) > 0) && mesh.verts.iter().any(|&v| side(v) < 0);
+    if crosses {
+        let cut = out.faces.iter().any(|f| {
+            let k = f.verts.len();
+            (0..k).any(|i| {
+                let (p, q) = (out.verts[f.verts[i]], out.verts[f.verts[(i + 1) % k]]);
+                (p - q).len() > tol && side(p) == 0 && side(q) == 0
+            })
+        });
+        if !cut {
+            return Err("knife: the plane crosses the part but the result has no edge in it. This is an engine fault; moving the plane slightly works around it".into());
+        }
+    }
     let stats = stats_for(mesh, &out, above.unwrap_or(""));
     Ok((out, stats))
 }

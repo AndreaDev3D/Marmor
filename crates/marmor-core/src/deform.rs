@@ -138,6 +138,68 @@ pub fn solidify_mesh(
     solidify_mesh_scaled(mesh, thickness, offset, open_top, None, op_id)
 }
 
+/// Why the plain vertex offset of `shell` / `solidify_mesh` fails: the faces it turns over at
+/// `thickness` (how many, their size, where), the largest thickness at which none turns over,
+/// and the call that builds the wall anyway (clamped, so thinner there).
+fn turned_over_report(mesh: &PolyMesh, faces: &[usize], v_disp: &[Vec3], thickness: f64, outer_fac: f64, inner_fac: f64) -> String {
+    let turned = |s: f64| -> Vec<usize> {
+        faces
+            .iter()
+            .copied()
+            .filter(|&fi| {
+                let n0 = mesh.face_normal(fi);
+                if n0.len_sq() <= 1e-12 {
+                    return false;
+                }
+                let f = &mesh.faces[fi].verts;
+                [outer_fac, inner_fac].into_iter().any(|fac| {
+                    let mut n = Vec3::ZERO;
+                    for k in 0..f.len() {
+                        let a = mesh.verts[f[k]] + v_disp[f[k]] * (fac * s);
+                        let b = mesh.verts[f[(k + 1) % f.len()]] + v_disp[f[(k + 1) % f.len()]] * (fac * s);
+                        n += a.cross(b);
+                    }
+                    n.len_sq() > 1e-24 && n.normalized().dot(n0) <= 1e-4
+                })
+            })
+            .collect()
+    };
+    let bad = turned(1.0);
+    if bad.is_empty() {
+        return String::new();
+    }
+    let (mut lo_a, mut hi_a, mut c) = (f64::INFINITY, 0.0f64, Vec3::ZERO);
+    for &fi in &bad {
+        let a = mesh.face_area(fi);
+        lo_a = lo_a.min(a);
+        hi_a = hi_a.max(a);
+        let f = &mesh.faces[fi].verts;
+        c += f.iter().map(|&v| mesh.verts[v]).fold(Vec3::ZERO, |s, p| s + p) * (1.0 / f.len() as f64);
+    }
+    c = c * (1.0 / bad.len() as f64);
+    // Largest fraction of the thickness at which no face turns over (bisection).
+    let (mut ok, mut no) = (0.0f64, 1.0f64);
+    for _ in 0..30 {
+        let mid = 0.5 * (ok + no);
+        if turned(mid).is_empty() {
+            ok = mid;
+        } else {
+            no = mid;
+        }
+    }
+    let works = if ok > 0.0 { format!("; the plain offset works up to {:.3}", ok * thickness.abs()) } else { String::new() };
+    format!(
+        ". {} face(s) of area {:.3} to {:.3} turn over near ({:.3}, {:.3}, {:.3}){works}; solidify({}, offset=-1, even=true, clamp=1) builds it, with the wall thinner there",
+        bad.len(),
+        lo_a,
+        hi_a,
+        c.x,
+        c.y,
+        c.z,
+        thickness.abs()
+    )
+}
+
 /// [`solidify_mesh`] with a per-vertex thickness factor (Blender's Solidify vertex group:
 /// `factor + (1 - factor) * weight`, computed by the caller); `None` = 1 everywhere.
 pub fn solidify_mesh_scaled(
@@ -272,8 +334,9 @@ pub fn solidify_mesh_scaled(
             let out_n = out.face_normal(ofi);
             let in_n = out.face_normal(ifi);
             if out_n.dot(orig_n) <= 1e-4 {
+                let why = turned_over_report(mesh, &keep_faces, &v_disp, thickness, outer_fac, inner_fac);
                 return Err(format!(
-                    "solidify thickness ({thickness}) inverts outer offset faces / self-intersects; reduce thickness"
+                    "solidify thickness ({thickness}) inverts outer offset faces / self-intersects; reduce thickness{why}"
                 ));
             }
             if in_n.len_sq() < 1e-12 {
@@ -298,8 +361,9 @@ pub fn solidify_mesh_scaled(
                         return Ok(trimmed);
                     }
                 }
+                let why = turned_over_report(mesh, &keep_faces, &v_disp, thickness, outer_fac, inner_fac);
                 return Err(format!(
-                    "solidify thickness ({thickness}) inverts offset faces / self-intersects; reduce thickness"
+                    "solidify thickness ({thickness}) inverts offset faces / self-intersects; reduce thickness{why}"
                 ));
             }
         }

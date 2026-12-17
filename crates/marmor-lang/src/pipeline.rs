@@ -969,7 +969,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "snap" => &["faces", "edges", "verts", "to", "target", "mode", "dir", "offset", "falloff", "falloff_type", "connected", "projected"],
         "to_sphere" => &["faces", "edges", "verts", "factor", "pivot", "falloff", "falloff_type", "connected", "projected"],
         "transform" => &["faces", "edges", "verts", "move", "rot", "scale", "pivot", "falloff", "falloff_type", "connected", "projected", "along", "axes", "mirror"],
-        "imprint" => &["outline", "outlines", "part", "tool", "dir", "tag", "through", "closed"],
+        "imprint" => &["outline", "outlines", "part", "tool", "dir", "tag", "through", "closed", "snap"],
         "knife" => &["normal", "offset", "above", "below"],
         "limited_dissolve" | "split_nonplanar" => &["angle"],
         "dissolve" => &["faces", "edges", "verts"],
@@ -3780,20 +3780,33 @@ impl<'a> Parser<'a> {
                     return topo_ops::imprint_open(self, &mesh, src, &pos, &kw, &tag, &ctx, op_id);
                 }
                 let (out, stats) = if let Val::Mesh(tool) = src {
-                    if kw.contains_key("dir") || kw.contains_key("through") || pos.len() > 1 {
-                        return Err(format!("{ctx}: dir= and through= apply to outlines, not to a part"));
+                    if kw.contains_key("dir") || kw.contains_key("through") || kw.contains_key("snap") || pos.len() > 1 {
+                        return Err(format!("{ctx}: dir=, through= and snap= apply to outlines, not to a part"));
                     }
                     marmor_core::knife::imprint_solid(&mesh, tool, NEW_PANEL, op_id).map_err(|e| format!("{ctx}: {e}"))?
                 } else {
-                    let outlines = outline_list_arg(src, &ctx)?;
+                    let mut outlines = outline_list_arg(src, &ctx)?;
                     let dir = match kw.get("dir").or_else(|| pos.get(1)) {
                         Some(Val::Str(s)) => marmor_core::knife::parse_dir_name(s).map_err(|e| format!("{ctx}: {e}"))?,
                         Some(v) => v.as_vec3(&ctx)?,
                         None => Vec3::Z,
                     };
                     let through = kw.get("through").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
+                    let snap = kw.get("snap").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0);
+                    let corners = marmor_core::knife::snap_outline_corners(&mesh, &mut outlines, dir, snap, true)
+                        .map_err(|e| format!("{ctx}: {e}"))?;
+                    if corners.moved > 0 {
+                        self.scene.push_note(format!(
+                            "imprint: snap={snap} moved {} corner(s) onto the part's vertices or edges (largest move {:.4})",
+                            corners.moved, corners.largest_move
+                        ));
+                    }
                     let opts = marmor_core::knife::ImprintOptions { dir, tag: NEW_PANEL.to_string(), through };
-                    marmor_core::knife::imprint_outlines(&mesh, &outlines, &opts, op_id).map_err(|e| format!("{ctx}: {e}"))?
+                    let out = marmor_core::knife::imprint_outlines(&mesh, &outlines, &opts, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+                    if let Some(n) = corners.note(&out.0) {
+                        self.scene.push_note(n);
+                    }
+                    out
                 };
                 // The call's faces get `tag=`; an untagged call's get `panel` (every untagged
                 // panel) and `panel<n>` (this call's, numbered in call order).
