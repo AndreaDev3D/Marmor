@@ -3,6 +3,7 @@
 //! - Non-linear deformers: `deform_simple` (bend, twist, taper), `deform_curve`, `deform_lattice`
 //!   with automatic edge pre-subdivision so coarse primitives deform smoothly!
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use smallvec::{smallvec, SmallVec};
@@ -26,11 +27,11 @@ pub fn has_inner_vertices(mesh: &PolyMesh, axis: char) -> bool {
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     for (i, p) in mesh.verts.iter().enumerate() {
         if used[i] {
-            lo = lo.min(c(*p));
-            hi = hi.max(c(*p));
+            lo = lo.fmin(c(*p));
+            hi = hi.fmax(c(*p));
         }
     }
-    let tol = 1e-9 * (hi - lo).abs().max(1e-12);
+    let tol = 1e-9 * (hi - lo).abs().fmax(1e-12);
     mesh.verts.iter().enumerate().any(|(i, p)| used[i] && c(*p) > lo + tol && c(*p) < hi - tol)
 }
 
@@ -62,7 +63,7 @@ pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u3
         'y' | 'Y' => sz.y,
         _ => sz.z,
     };
-    let target_len = (axis_len / (steps as f64)).max(1e-4);
+    let target_len = (axis_len / (steps as f64)).fmax(1e-4);
 
     // Triangulate first so midpoint splits never create T-junctions across shared edges
     let mut cur = PolyMesh::new();
@@ -85,7 +86,7 @@ pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u3
         for f in &cur.faces {
             if f.verts.len() != 3 { continue; }
             for &(a, b) in &[(f.verts[0], f.verts[1]), (f.verts[1], f.verts[2]), (f.verts[2], f.verts[0])] {
-                max_e = max_e.max((cur.verts[a] - cur.verts[b]).len());
+                max_e = max_e.fmax((cur.verts[a] - cur.verts[b]).len());
             }
         }
         if max_e <= target_len * 1.15 || cur.faces.len() * 4 > 40_000 {
@@ -171,8 +172,8 @@ fn turned_over_report(mesh: &PolyMesh, faces: &[usize], v_disp: &[Vec3], thickne
     let (mut lo_a, mut hi_a, mut c) = (f64::INFINITY, 0.0f64, Vec3::ZERO);
     for &fi in &bad {
         let a = mesh.face_area(fi);
-        lo_a = lo_a.min(a);
-        hi_a = hi_a.max(a);
+        lo_a = lo_a.fmin(a);
+        hi_a = hi_a.fmax(a);
         let f = &mesh.faces[fi].verts;
         c += f.iter().map(|&v| mesh.verts[v]).fold(Vec3::ZERO, |s, p| s + p) * (1.0 / f.len() as f64);
     }
@@ -218,7 +219,7 @@ pub fn solidify_mesh_scaled(
     }
 
     let bb = mesh.aabb();
-    let z_tol = (1e-4 * bb.size().z).max(1e-9);
+    let z_tol = (1e-4 * bb.size().z).fmax(1e-9);
     let mut keep_faces: Vec<usize> = Vec::with_capacity(mesh.faces.len());
     let mut skipped_top = 0usize;
     for (fi, f) in mesh.faces.iter().enumerate() {
@@ -257,7 +258,7 @@ pub fn solidify_mesh_scaled(
             let next = mesh.verts[f.verts[(ci + 1) % k]];
             let e1 = (prev - p).normalized();
             let e2 = (next - p).normalized();
-            let ang = e1.dot(e2).clamp(-1.0, 1.0).acos().max(1e-4);
+            let ang = e1.dot(e2).clamp(-1.0, 1.0).facos().fmax(1e-4);
             v_norm[vi] += fnrm * ang;
             v_face_normals[vi].push(fnrm);
         }
@@ -274,10 +275,10 @@ pub fn solidify_mesh_scaled(
         for &fnrm in &v_face_normals[vi] {
             let d = n.dot(fnrm);
             if d > 0.1 {
-                min_dot = min_dot.min(d);
+                min_dot = min_dot.fmin(d);
             }
         }
-        let miter = (1.0 / min_dot.max(0.45)).clamp(1.0, 2.2);
+        let miter = (1.0 / min_dot.fmax(0.45)).clamp(1.0, 2.2);
         let s = scale.and_then(|s| s.get(vi).copied()).unwrap_or(1.0);
         v_disp[vi] = n * (thickness * miter * s);
     }
@@ -457,7 +458,7 @@ fn clip_and_cap_wall_z(
     if !bb.is_valid() {
         return None;
     }
-    let eps = (1e-6 * bb.size().len()).max(1e-10);
+    let eps = (1e-6 * bb.size().len()).fmax(1e-10);
     let dir = if keep_above { -Vec3::Z } else { Vec3::Z };
     let sd: Vec<f64> = wall
         .verts
@@ -588,7 +589,7 @@ fn clip_and_cap_wall_z(
         *slot = slot.and_then(|old_vi| vert_map[old_vi]);
     }
 
-    let plane_tol = (2.0 * eps).max(1e-9);
+    let plane_tol = (2.0 * eps).fmax(1e-9);
     let mut directed: std::collections::BTreeMap<(usize, usize), usize> = std::collections::BTreeMap::new();
     for f in &out.faces {
         let n = f.verts.len();
@@ -643,12 +644,12 @@ fn clip_and_cap_wall_z(
             } else {
                 let p_prev = proj2d(prev);
                 let p_cur = proj2d(cur);
-                let in_ang = (p_prev.1 - p_cur.1).atan2(p_prev.0 - p_cur.0);
+                let in_ang = (p_prev.1 - p_cur.1).fatan2(p_prev.0 - p_cur.0);
                 let mut best_i = 0usize;
                 let mut best_ang = f64::INFINITY;
                 for (ci, &nv) in cands.iter().enumerate() {
                     let pn = proj2d(nv);
-                    let ang = (pn.1 - p_cur.1).atan2(pn.0 - p_cur.0);
+                    let ang = (pn.1 - p_cur.1).fatan2(pn.0 - p_cur.0);
                     let mut diff = ang - in_ang;
                     while diff <= 0.0 {
                         diff += std::f64::consts::TAU;
@@ -738,7 +739,7 @@ fn solidify_trimmed_z_caps(
     op_id: u32,
 ) -> Option<PolyMesh> {
     let bb = mesh.aabb();
-    let z_tol = (1e-4 * bb.size().z).max(1e-9);
+    let z_tol = (1e-4 * bb.size().z).fmax(1e-9);
     let inward = thickness * (-inner_fac);
     if inward <= 1e-12 || inward >= bb.size().z - 2.0 * z_tol {
         return None;
@@ -792,7 +793,7 @@ fn solidify_trimmed_z_caps(
             let next = mesh.verts[f.verts[(ci + 1) % k]];
             let e1 = (prev - p).normalized();
             let e2 = (next - p).normalized();
-            let ang = e1.dot(e2).clamp(-1.0, 1.0).acos().max(1e-4);
+            let ang = e1.dot(e2).clamp(-1.0, 1.0).facos().fmax(1e-4);
             v_norm[vi] += fnrm * ang;
             v_face_normals[vi].push(fnrm);
         }
@@ -807,10 +808,10 @@ fn solidify_trimmed_z_caps(
         for &fnrm in &v_face_normals[vi] {
             let d = n.dot(fnrm);
             if d > 0.1 {
-                min_dot = min_dot.min(d);
+                min_dot = min_dot.fmin(d);
             }
         }
-        let miter = (1.0 / min_dot.max(0.45)).clamp(1.0, 2.2);
+        let miter = (1.0 / min_dot.fmax(0.45)).clamp(1.0, 2.2);
         v_disp_side[vi] = n * (thickness * miter);
     }
 
@@ -1021,8 +1022,8 @@ pub fn deform_curve(
         let sa = ax.len();
         if sa > 1e-9 {
             let k = ax / sa;
-            let ang = sa.atan2(tangents[i - 1].dot(tangents[i]).clamp(-1.0, 1.0));
-            let (s, cs) = ang.sin_cos();
+            let ang = sa.fatan2(tangents[i - 1].dot(tangents[i]).clamp(-1.0, 1.0));
+            let (s, cs) = ang.fsin_cos();
             cur_n = (cur_n * cs + k.cross(cur_n) * s + k * (k.dot(cur_n) * (1.0 - cs))).normalized();
             cur_b = tangents[i].cross(cur_n).normalized();
         }
@@ -1031,9 +1032,9 @@ pub fn deform_curve(
     }
 
     let (min_t, span_t) = match axis {
-        'x' | 'X' => (bb.min.x, sz.x.max(1e-6)),
-        'y' | 'Y' => (bb.min.y, sz.y.max(1e-6)),
-        _ => (bb.min.z, sz.z.max(1e-6)),
+        'x' | 'X' => (bb.min.x, sz.x.fmax(1e-6)),
+        'y' | 'Y' => (bb.min.y, sz.y.fmax(1e-6)),
+        _ => (bb.min.z, sz.z.fmax(1e-6)),
     };
 
     for v in &mut out.verts {
@@ -1044,7 +1045,7 @@ pub fn deform_curve(
         };
         let target_s = u.clamp(0.0, 1.0) * total_len;
         let idx = cum.partition_point(|&s| s < target_s).saturating_sub(1).min(n - 2);
-        let seg_l = (cum[idx + 1] - cum[idx]).max(1e-9);
+        let seg_l = (cum[idx + 1] - cum[idx]).fmax(1e-9);
         let frac = ((target_s - cum[idx]) / seg_l).clamp(0.0, 1.0);
         let p = path[idx] * (1.0 - frac) + path[idx + 1] * frac;
         let nn = (normals[idx] * (1.0 - frac) + normals[idx + 1] * frac).normalized();
@@ -1073,9 +1074,9 @@ pub fn deform_lattice(mesh: &PolyMesh, corners: &[Vec3; 8], op_id: u32) -> Resul
     let mut out = base.clone();
     let bb = out.aabb();
     let sz = bb.size();
-    let sx = sz.x.max(1e-6);
-    let sy = sz.y.max(1e-6);
-    let sz_l = sz.z.max(1e-6);
+    let sx = sz.x.fmax(1e-6);
+    let sy = sz.y.fmax(1e-6);
+    let sz_l = sz.z.fmax(1e-6);
 
     for v in &mut out.verts {
         let u = ((v.x - bb.min.x) / sx).clamp(0.0, 1.0);

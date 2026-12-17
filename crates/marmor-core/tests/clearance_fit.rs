@@ -1,3 +1,4 @@
+use marmor_core::fmath::Fmath;
 use marmor_core::{math::Vec3, primitives::make_box, spatial::clearance, PolyMesh};
 
 fn bar(x: f64, y: f64, z: f64, at: Vec3) -> PolyMesh {
@@ -63,9 +64,9 @@ fn translated_boxes_agree_with_analytical_distance() {
             for z in [-0.16_f64, -0.02, 0.01, 0.09] {
                 let b = bar(0.09, 0.83, 0.05, Vec3::new(x, y, z));
                 let distance = Vec3::new(
-                    (x.abs() - 0.495).max(0.0),
-                    (y.abs() - 0.45).max(0.0),
-                    (z.abs() - 0.08).max(0.0),
+                    (x.abs() - 0.495).fmax(0.0),
+                    (y.abs() - 0.45).fmax(0.0),
+                    (z.abs() - 0.08).fmax(0.0),
                 )
                 .len();
                 let result = clearance(&a, &b);

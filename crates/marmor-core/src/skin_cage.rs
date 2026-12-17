@@ -12,6 +12,7 @@
 //! frames that end up inside the hull are attached to the nearest hull face, branch smoothing moves
 //! the hull vertices towards their neighbours, and finally neighbouring frames are bridged by quads.
 
+use crate::fmath::Fmath;
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -51,15 +52,15 @@ type EdgeFaces = (Vec<(usize, usize)>, HashMap<(usize, usize), Vec<usize>>);
 
 fn angle_normalized(a: Vec3, b: Vec3) -> f64 {
     if a.dot(b) >= 0.0 {
-        2.0 * ((a - b).len() / 2.0).min(1.0).asin()
+        2.0 * ((a - b).len() / 2.0).fmin(1.0).fasin()
     } else {
-        std::f64::consts::PI - 2.0 * ((-a - b).len() / 2.0).min(1.0).asin()
+        std::f64::consts::PI - 2.0 * ((-a - b).len() / 2.0).fmin(1.0).fasin()
     }
 }
 
 /// Blender's `rotate_normalized_v3_v3v3fl`: `p` rotated by `angle` about the unit `axis`.
 fn rotate(p: Vec3, axis: Vec3, angle: f64) -> Vec3 {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = angle.fsin_cos();
     p * c + axis.cross(p) * s + axis * (axis.dot(p) * (1.0 - c))
 }
 
@@ -541,7 +542,7 @@ pub fn skin_cage(o: &SkinCageOpts, op_id: u32) -> Result<(PolyMesh, SkinCageRepo
         } else {
             let avg = half(o.radii[a]) + half(o.radii[b]);
             let l = (o.points[a] - o.points[b]).len();
-            let mut s = ((l / avg).min(128.0)) as usize;
+            let mut s = ((l / avg).fmin(128.0)) as usize;
             if s < 2 && ba && bb {
                 s = 2;
             }
@@ -552,7 +553,7 @@ pub fn skin_cage(o: &SkinCageOpts, op_id: u32) -> Result<(PolyMesh, SkinCageRepo
         let mut u = a;
         for j in 0..subd {
             let r = (j + 1) as f64 / (subd + 1) as f64;
-            let t = r.powf(radrat);
+            let t = r.fpowf(radrat);
             pos.push(o.points[a].lerp(o.points[b], t));
             rad.push((o.radii[a].0 + (o.radii[b].0 - o.radii[a].0) * t, o.radii[a].1 + (o.radii[b].1 - o.radii[a].1) * t));
             root.push(false);
@@ -683,7 +684,7 @@ pub fn skin_cage(o: &SkinCageOpts, op_id: u32) -> Result<(PolyMesh, SkinCageRepo
                 }
                 for k in (i + 1)..hf.len() {
                     let side_b = frame_len(&nodes[hf[k].0].frames[hf[k].1]);
-                    let thresh = side_a.min(side_b) / 2.0;
+                    let thresh = side_a.fmin(side_b) / 2.0;
                     for l in 0..4 {
                         let mk = nodes[hf[k].0].frames[hf[k].1].merge[l];
                         if mk.frame.is_some() || mk.is_target {
@@ -961,7 +962,7 @@ fn hole_target_face(bm: &Bm, fr: &Frame) -> Option<usize> {
         let mut hit = f64::MAX;
         for k in 1..f.len().saturating_sub(1) {
             if let Some(t) = isect_ray_tri(c, n, bm.co[f[0]], bm.co[f[k]], bm.co[f[k + 1]]) {
-                hit = hit.min(t);
+                hit = hit.fmin(t);
             }
         }
         if hit < best_i {

@@ -1,6 +1,7 @@
 //! Generate modifiers, part 2: screw (G8), poke / tris_to_quads / beautify (G11), decimate
 //! un-subdivide (G3), edge split (G4), skin (G9).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::facetools as ft;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -34,7 +35,7 @@ fn screw_closed_profile_makes_a_torus_and_a_coil() {
     let inv = solid_ok(&ring);
     assert_eq!(inv.genus, 1);
     // A 64-gon annulus between radii 1.75 and 2.25, 0.5 high.
-    let expected = 32.0 * (2.0 * PI / 64.0).sin() * 0.5 * (2.25f64.powi(2) - 1.75f64.powi(2));
+    let expected = 32.0 * (2.0 * PI / 64.0).fsin() * 0.5 * (2.25f64.powi(2) - 1.75f64.powi(2));
     assert!(close(inv.volume, expected, 1e-9), "{} vs {expected}", inv.volume);
 
     // Three turns rising 1.0 per turn: an open-ended coil with two caps.
@@ -63,7 +64,7 @@ fn screw_open_profile_is_a_surface_unless_it_meets_the_axis() {
     // A half turn about X of a profile that starts and ends on the axis: open (a half shell).
     let arc: Vec<Vec3> = (0..=8).map(|i| {
         let a = PI * i as f64 / 8.0;
-        Vec3::new(-a.cos(), 0.0, a.sin())
+        Vec3::new(-a.fcos(), 0.0, a.fsin())
     }).collect();
     let half = screw(&arc, &ScrewOpts { axis: Vec3::X, angle_deg: 180.0, steps: 16, ..Default::default() }, 1).unwrap();
     assert!(half.surface);

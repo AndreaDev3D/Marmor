@@ -23,6 +23,7 @@
 //! pentagon or a triangle of the coarse layout, and so one or two irregular vertices after the
 //! split.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::quad_remesh::{Reference, TriRemesher};
 
@@ -137,7 +138,7 @@ fn principal_directions(v: &[Vec3], n: &[Vec3], nb: &[Vec<usize>]) -> Vec<Option
                 }
                 let k = 2.0 * d.dot(nn) / l2;
                 let (x, y) = (d.dot(e1), d.dot(e2));
-                let h = (x * x + y * y).max(1e-30);
+                let h = (x * x + y * y).fmax(1e-30);
                 let row = [x * x / h, 2.0 * x * y / h, y * y / h];
                 for a in 0..3 {
                     for b in 0..3 {
@@ -162,13 +163,13 @@ fn principal_directions(v: &[Vec3], n: &[Vec3], nb: &[Vec<usize>]) -> Vec<Option
             let tr = 0.5 * (a + c);
             let disc = (0.25 * (a - c) * (a - c) + b * b).sqrt();
             let (k1, k2) = (tr + disc, tr - disc);
-            let aniso = (k1 - k2).abs() / (k1.abs() + k2.abs()).max(1e-12);
+            let aniso = (k1 - k2).abs() / (k1.abs() + k2.abs()).fmax(1e-12);
             if aniso < MIN_ANISOTROPY {
                 return None;
             }
-            let theta = 0.5 * (2.0 * b).atan2(a - c);
-            let d = e1 * theta.cos() + e2 * theta.sin();
-            Some((d, aniso.min(1.0)))
+            let theta = 0.5 * (2.0 * b).fatan2(a - c);
+            let d = e1 * theta.fcos() + e2 * theta.fsin();
+            Some((d, aniso.fmin(1.0)))
         })
         .collect()
 }
@@ -198,7 +199,7 @@ impl Level {
         for i in 0..nv {
             for &(j, _) in &self.adj[i] {
                 if i < j {
-                    let ratio = (self.area[i] / self.area[j].max(1e-300)).max(self.area[j] / self.area[i].max(1e-300));
+                    let ratio = (self.area[i] / self.area[j].fmax(1e-300)).fmax(self.area[j] / self.area[i].fmax(1e-300));
                     cand.push((self.n[i].dot(self.n[j]) / ratio, i, j));
                 }
             }
@@ -207,7 +208,7 @@ impl Level {
         let mut up = vec![usize::MAX; nv];
         let mut c = Level { v: Vec::new(), n: Vec::new(), area: Vec::new(), adj: Vec::new(), pin: Vec::new(), corner: Vec::new(), curv: Vec::new(), up: Vec::new() };
         let add = |c: &mut Level, members: &[usize], me: &Level| {
-            let a: f64 = members.iter().map(|&m| me.area[m]).sum::<f64>().max(1e-300);
+            let a: f64 = members.iter().map(|&m| me.area[m]).sum::<f64>().fmax(1e-300);
             let v = members.iter().fold(Vec3::ZERO, |acc, &m| acc + me.v[m] * me.area[m]) / a;
             let n = members.iter().fold(Vec3::ZERO, |acc, &m| acc + me.n[m] * me.area[m]).normalized();
             let corner = members.iter().any(|&m| me.corner[m]);
@@ -366,7 +367,7 @@ impl Fields {
         // cube face its normal points at), turned by `twist` about a fixed skew axis.
         let frame = {
             let k = Vec3::new(1.0, 2.0, 3.0).normalized();
-            let rot = |v: Vec3| v * twist.cos() + k.cross(v) * twist.sin() + k * (k.dot(v) * (1.0 - twist.cos()));
+            let rot = |v: Vec3| v * twist.fcos() + k.cross(v) * twist.fsin() + k * (k.dot(v) * (1.0 - twist.fcos()));
             [rot(Vec3::X), rot(Vec3::Y), rot(Vec3::Z)]
         };
         let top = levels.last().expect("one level");

@@ -5,6 +5,7 @@
 //! `call` runs before the built-in function table, `dispatch` before the built-in op table; each
 //! returns `None` for names that are not ours, so existing scripts take the original code paths.
 
+use marmor_core::fmath::Fmath;
 use super::{check_allowed_kwargs, check_positional_count, edit_axis_arg, whole_count, Parser, Val};
 use marmor_core::loop_tools as lt;
 use marmor_core::selection::VertSelector;
@@ -969,7 +970,7 @@ fn wire_call(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>,
             let mut m = PolyMesh::new();
             for k in 0..segs {
                 let a = std::f64::consts::TAU * k as f64 / segs as f64;
-                m.add_vert(Vec3::new(-r * a.sin(), r * a.cos(), 0.0));
+                m.add_vert(Vec3::new(-r * a.fsin(), r * a.fcos(), 0.0));
             }
             if let Some(v) = kw.get("rot").or_else(|| kw.get("rotate")) {
                 let rv = v.as_vec3(ctx)?;
@@ -980,7 +981,7 @@ fn wire_call(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>,
             }
             if let Some(v) = kw.get("z0") {
                 let z0 = v.as_num(ctx)?;
-                let lo = m.verts.iter().map(|q| q.z).fold(f64::INFINITY, f64::min);
+                let lo = m.verts.iter().map(|q| q.z).fold(f64::INFINITY, f64::fmin);
                 m.translate(Vec3::new(0.0, 0.0, z0 - lo));
             }
             let mut pts = m.verts.clone();
@@ -1173,7 +1174,7 @@ fn create_ops(p: &mut Parser, mesh: &PolyMesh, op: &str, pos: &[Val], kw: &HashM
             } else {
                 let a = point2(arg(pos, kw, 0, &["min"]).ok_or(format!("{ctx}: missing min corner (x, y)"))?, ctx)?;
                 let b = point2(arg(pos, kw, 1, &["max"]).ok_or(format!("{ctx}: missing max corner (x, y)"))?, ctx)?;
-                let (x0, x1, y0, y1) = (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.1.max(b.1));
+                let (x0, x1, y0, y1) = (a.0.fmin(b.0), a.0.fmax(b.0), a.1.fmin(b.1), a.1.fmax(b.1));
                 (vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1)], pos.get(2))
             };
             let (dir, mode, depth) = trim_args(kw, mode_pos)?;

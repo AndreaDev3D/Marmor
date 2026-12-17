@@ -1,6 +1,7 @@
 //! `multires`, `multires_level`, `apply_base`, `rebuild_subdiv`, `unsubdivide`,
 //! `multires_apply` (parity backlog G14).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -35,7 +36,7 @@ fn sculpted_detail_survives_a_level_round_trip() {
     assert_eq!(low.faces.len(), 24);
     assert_eq!(back.faces.len(), 384);
     // Same vertices as the sculpted top level, to rounding.
-    let worst = a.verts.iter().zip(&back.verts).map(|(p, q)| (*p - *q).len()).fold(0.0, f64::max);
+    let worst = a.verts.iter().zip(&back.verts).map(|(p, q)| (*p - *q).len()).fold(0.0, f64::fmax);
     assert!(worst < 1e-9, "{worst}");
     assert!(back.signed_volume() > plain.signed_volume() + 0.01);
     // An undisplaced stack shows Blender's limit surface, like subsurf(limit_surface=true).
@@ -87,9 +88,9 @@ fn simple_levels_match_blender() {
     assert!((h.signed_volume() - 6.8).abs() < 1e-9);
     for r in [(2.446875, 0.761719), (0.556945, 0.744358), (2.213368, 1.458333), (0.647656, 1.332899)] {
         let r = marmor_core::math::Vec3::new(r.0, r.1, 1.0);
-        let d = h.verts.iter().map(|p| (*p - r).len()).fold(f64::MAX, f64::min);
+        let d = h.verts.iter().map(|p| (*p - r).len()).fold(f64::MAX, f64::fmin);
         assert!(d < 1e-5, "Blender vertex {r:?} off by {d}");
-        let dl = lin.verts.iter().map(|p| (*p - r).len()).fold(f64::MAX, f64::min);
+        let dl = lin.verts.iter().map(|p| (*p - r).len()).fold(f64::MAX, f64::fmin);
         assert!(dl > 0.05, "{dl}");
     }
     // Showing level 1 of a 3-level stack gives the level-3 values at the level-1 vertices.

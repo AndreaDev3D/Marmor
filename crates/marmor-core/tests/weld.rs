@@ -1,4 +1,5 @@
 //! SDF weld (smooth union): a floater blended into its base with a soft fillet.
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{boolean_op, has_self_intersections, BoolOp};
 use marmor_core::bvh::TriBvh;
 use marmor_core::invariants::MeshInvariants;
@@ -26,7 +27,7 @@ fn boss(r: f64, h: f64, z0: f64) -> PolyMesh {
 }
 
 fn radius(p: Vec3) -> f64 {
-    p.x.hypot(p.y)
+    p.x.fhypot(p.y)
 }
 
 /// Vertices of `out` that left the exact union's surface (they moved onto the blend).
@@ -53,15 +54,15 @@ fn boss_welded_into_a_plate() {
 
     // It reaches about r up the boss and r out along the plate, and no further.
     let blend = blend_verts(&out, &union);
-    let top = blend.iter().map(|p| p.z).fold(f64::MIN, f64::max);
+    let top = blend.iter().map(|p| p.z).fold(f64::MIN, f64::fmax);
     assert!(top > 0.1 + 0.8 * r && top < 0.1 + r + 1e-9, "blend top z={top}");
-    let reach = blend.iter().map(|p| radius(*p)).fold(f64::MIN, f64::max);
+    let reach = blend.iter().map(|p| radius(*p)).fold(f64::MIN, f64::fmax);
     assert!(reach > 0.3 + 0.8 * r && reach < 0.3 + r + 1e-9, "blend reach r={reach}");
     // The corner itself moved out diagonally (fillet bulge ~0.35 r for a 90 deg seam).
     let bulge = blend
         .iter()
-        .map(|p| ((radius(*p) - 0.3).max(0.0)).min((p.z - 0.1).max(0.0)))
-        .fold(0.0, f64::max);
+        .map(|p| ((radius(*p) - 0.3).fmax(0.0)).fmin((p.z - 0.1).fmax(0.0)))
+        .fold(0.0, f64::fmax);
     assert!(bulge > 0.2 * r, "corner bulge {bulge}");
 
     // Geometry away from the seam is exact: same bounding box, flat boss top, sharp plate edges.
@@ -87,9 +88,9 @@ fn boss_welded_into_a_sphere() {
     assert!(out.signed_volume() > union.signed_volume());
     let blend = blend_verts(&out, &union);
     let seam = (1.0f64 - 0.09).sqrt();
-    let top = blend.iter().map(|p| p.z).fold(f64::MIN, f64::max);
+    let top = blend.iter().map(|p| p.z).fold(f64::MIN, f64::fmax);
     assert!(top > seam + 0.6 * r && top < seam + r + 0.01, "blend top z={top} (seam {seam})");
-    let reach = blend.iter().map(|p| radius(*p)).fold(f64::MIN, f64::max);
+    let reach = blend.iter().map(|p| radius(*p)).fold(f64::MIN, f64::fmax);
     assert!(reach > 0.3 + 0.6 * r && reach < 0.3 + 1.2 * r, "blend reach r={reach}");
     assert!((out.aabb().max.z - 1.25).abs() < 1e-12, "boss top untouched");
 }

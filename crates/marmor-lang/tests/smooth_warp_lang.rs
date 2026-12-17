@@ -1,6 +1,7 @@
 //! `laplacian_smooth`, `corrective_smooth`, `smooth_verts(sel=)`, `inflate`, `relax`, `sharpen`
 //! (D5, S1) and `warp`, `wave` (D7, D8) in scripts.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -46,7 +47,7 @@ fn smoothing_ops() {
     // The corrected part keeps the deformation's overall shape (same vertices, small moves).
     let (b, f) = (s.get_part("bent").unwrap(), s.get_part("fixed").unwrap());
     assert_eq!(b.verts.len(), f.verts.len());
-    let moved = b.verts.iter().zip(&f.verts).map(|(p, q)| (*p - *q).len()).fold(0.0, f64::max);
+    let moved = b.verts.iter().zip(&f.verts).map(|(p, q)| (*p - *q).len()).fold(0.0, f64::fmax);
     assert!(moved > 1e-6 && moved < 0.2, "{moved}");
     assert!((f.signed_volume() / b.signed_volume() - 1.0).abs() < 0.05);
 }
@@ -69,7 +70,7 @@ fn filters_and_warp_and_wave() {
     assert!((p("lid").aabb().min.z + 1.0).abs() < 1e-12 && p("lid").aabb().max.z > 1.05);
     assert!((p("pulled").aabb().max.z - 1.5).abs() < 1e-12, "{:?}", p("pulled").aabb());
     // Blender's crest: height * (1 - exp(-(narrowness * width)^2)), narrowness 1.5, width 1.
-    let k = 1.0 - (-2.25f64).exp();
+    let k = 1.0 - (-2.25f64).fexp();
     let sea = p("sea");
     assert!(sea.surface && (sea.aabb().max.z - 0.3 * k).abs() < 1e-6);
     let crest = sea.verts.iter().find(|v| (v.x - 2.0).abs() < 1e-9 && v.y.abs() < 1e-9).unwrap();
@@ -77,7 +78,7 @@ fn filters_and_warp_and_wave() {
     let ripple = p("ripple");
     let at_start = ripple.verts.iter().find(|v| (v.x - 1.0).abs() < 1e-9 && (v.y - 2.0).abs() < 1e-9).unwrap();
     // Default width 1.5: the crest is 0.2 * (1 - exp(-(1.5 * 1.5)^2)).
-    assert!((at_start.z - 0.2 * (1.0 - (-5.0625f64).exp())).abs() < 1e-6);
+    assert!((at_start.z - 0.2 * (1.0 - (-5.0625f64).fexp())).abs() < 1e-6);
 }
 
 #[test]
@@ -158,7 +159,7 @@ fn vertex_warp_like_blender() {
         let got = &s.get_part("p").expect("part").verts;
         assert_eq!(got.len(), want.len(), "{src}");
         for &(x, y, z) in want {
-            let d = got.iter().map(|g| ((g.x - x).powi(2) + (g.y - y).powi(2) + (g.z - z).powi(2)).sqrt()).fold(f64::INFINITY, f64::min);
+            let d = got.iter().map(|g| ((g.x - x).powi(2) + (g.y - y).powi(2) + (g.z - z).powi(2)).sqrt()).fold(f64::INFINITY, f64::fmin);
             assert!(d < 2e-6, "{src}: Blender's ({x}, {y}, {z}) is {d} from the nearest vertex");
         }
     }

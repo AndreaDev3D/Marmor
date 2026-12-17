@@ -1,5 +1,6 @@
 //! `mesh_tools::smooth_verts`: Blender's Smooth modifier (edge-midpoint relaxation).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::mesh::PolyMesh;
@@ -36,7 +37,7 @@ fn a_subdivided_box_rounds_and_stays_a_solid() {
     let (v0, v1) = (b.signed_volume(), m.signed_volume());
     assert!(v1 < v0 && v1 > 0.7 * v0, "{v0} -> {v1}");
     // The corners pull in most: the corner vertex is now well inside its old place.
-    let far = m.verts.iter().map(|v| v.len()).fold(0.0f64, f64::max);
+    let far = m.verts.iter().map(|v| v.len()).fold(0.0f64, f64::fmax);
     assert!(far < (1.0f64 + 0.25 + 0.09).sqrt() - 0.05, "{far}");
     // Bent quads stay quads, as in Blender (they used to become triangles).
     assert_eq!(m.faces.len(), b.faces.len());
@@ -48,7 +49,7 @@ fn a_subdivided_box_rounds_and_stays_a_solid() {
     let m = smooth_verts(&s, 0.5, 5).unwrap();
     assert_solid(&m);
     let d: Vec<f64> = m.verts.iter().map(|v| v.len()).collect();
-    let (lo, hi) = d.iter().fold((f64::MAX, 0.0f64), |(l, h), x| (l.min(*x), h.max(*x)));
+    let (lo, hi) = d.iter().fold((f64::MAX, 0.0f64), |(l, h), x| (l.fmin(*x), h.fmax(*x)));
     assert!(hi < 0.96 && lo > 0.93 && hi - lo < 0.02, "{lo} {hi}");
 }
 

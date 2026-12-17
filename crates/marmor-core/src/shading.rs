@@ -18,6 +18,7 @@
 //!
 //! An imprinted part therefore shades like the part before the imprint.
 
+use crate::fmath::Fmath;
 use crate::marks::{self, UnionFind};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -98,7 +99,7 @@ pub fn corner_normals(mesh: &PolyMesh, angle_deg: Option<f64>, sharp: &HashSet<(
             continue;
         }
         let p0 = mesh.verts[mesh.faces[big].verts[0]];
-        let size = face_size(mesh, big).max(face_size(mesh, small));
+        let size = face_size(mesh, big).fmax(face_size(mesh, small));
         let flat = mesh.faces[small].verts.iter().all(|&v| (mesh.verts[v] - p0).dot(unit[big]).abs() <= COPLANAR_REL * size);
         if flat {
             uf.union(f, g);
@@ -279,8 +280,8 @@ pub fn corner_normals(mesh: &PolyMesh, angle_deg: Option<f64>, sharp: &HashSet<(
                 ok = false;
                 break;
             }
-            let ang = (pa.0 * pb.1 - pa.1 * pb.0).atan2(pa.0 * pb.0 + pa.1 * pb.1);
-            let th = (ang * 0.5).tan();
+            let ang = (pa.0 * pb.1 - pa.1 * pb.0).fatan2(pa.0 * pb.0 + pa.1 * pb.1);
+            let th = (ang * 0.5).ftan();
             acc += normal[ka] * (th / ra) + normal[kb] * (th / rb);
             wsum += th / ra + th / rb;
         }
@@ -302,8 +303,8 @@ pub fn corner_normals(mesh: &PolyMesh, angle_deg: Option<f64>, sharp: &HashSet<(
         for ci in 0..mesh.faces[fi].verts.len() {
             let wt = match w {
                 Weighting::Angle => edge_angle(interior_angle(mesh, fi, ci, unit[fi])),
-                Weighting::Area => area[fi].max(1e-12),
-                Weighting::AreaAngle => area[fi].max(1e-12) * edge_angle(interior_angle(mesh, fi, ci, unit[fi])),
+                Weighting::Area => area[fi].fmax(1e-12),
+                Weighting::AreaAngle => area[fi].fmax(1e-12) * edge_angle(interior_angle(mesh, fi, ci, unit[fi])),
             };
             fallback[fan[off[fi] + ci]] += unit[fi] * wt;
         }
@@ -332,7 +333,7 @@ pub fn corner_normals(mesh: &PolyMesh, angle_deg: Option<f64>, sharp: &HashSet<(
 fn face_size(mesh: &PolyMesh, fi: usize) -> f64 {
     let f = &mesh.faces[fi];
     let k = f.verts.len();
-    (0..k).map(|i| (mesh.verts[f.verts[(i + 1) % k]] - mesh.verts[f.verts[i]]).len()).fold(0.0, f64::max)
+    (0..k).map(|i| (mesh.verts[f.verts[(i + 1) % k]] - mesh.verts[f.verts[i]]).len()).fold(0.0, f64::fmax)
 }
 
 fn any_perp(n: Vec3) -> Vec3 {
@@ -368,14 +369,14 @@ fn shading_tris(mesh: &PolyMesh, fi: usize) -> Vec<[usize; 3]> {
         for i in 1..k - 1 {
             let (a, b, d) = (mesh.verts[f[c]], mesh.verts[f[(c + i) % k]], mesh.verts[f[(c + i + 1) % k]]);
             let cr = (b - a).cross(d - a);
-            let longest = (b - a).len_sq().max((d - b).len_sq()).max((a - d).len_sq());
+            let longest = (b - a).len_sq().fmax((d - b).len_sq()).fmax((a - d).len_sq());
             if cr.dot(n) <= 0.0 || longest <= 0.0 {
                 q = -1.0;
                 break;
             }
             // Twice the area over the longest side squared, and how well the triangle faces
             // the way the face does.
-            q = q.min(cr.len() / longest * cr.normalized().dot(n));
+            q = q.fmin(cr.len() / longest * cr.normalized().dot(n));
         }
         if q > 0.0 && best.is_none_or(|b| q > b.0) {
             best = Some((q, c));
@@ -400,7 +401,7 @@ fn interior_angle(mesh: &PolyMesh, fi: usize, ci: usize, n: Vec3) -> f64 {
     // The angle between the two edges in space (Blender's corner weight; on a bent face it is not
     // the angle seen along the normal), reflex when the corner turns against the normal.
     let c = b.cross(a);
-    let ang = c.len().atan2(b.dot(a));
+    let ang = c.len().fatan2(b.dot(a));
     if c.dot(n) < 0.0 { 2.0 * PI - ang } else { ang }
 }
 /// Blender's corner weight for an opening angle: the angle between the two edges, at most pi (a

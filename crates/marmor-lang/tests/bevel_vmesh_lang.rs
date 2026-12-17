@@ -2,6 +2,7 @@
 //! its miters (outer sharp / patch / arc, inner sharp / arc, spread), corner by corner against
 //! Blender's own output on the same parts.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::math::Vec3;
 use marmor_core::Scene;
@@ -24,8 +25,8 @@ fn corner(src: &str, c: (f64, f64, f64), r: f64, bl: &[(f64, f64, f64)]) {
     let c = Vec3::new(c.0, c.1, c.2);
     let got: Vec<Vec3> = m.verts.iter().copied().filter(|p| (*p - c).len() < r).collect();
     let bl: Vec<Vec3> = bl.iter().map(|&(x, y, z)| Vec3::new(x, y, z)).collect();
-    let one = |x: &[Vec3], y: &[Vec3]| x.iter().map(|p| y.iter().map(|q| (*p - *q).len()).fold(f64::INFINITY, f64::min)).fold(0.0, f64::max);
-    let d = one(&got, &bl).max(one(&bl, &got));
+    let one = |x: &[Vec3], y: &[Vec3]| x.iter().map(|p| y.iter().map(|q| (*p - *q).len()).fold(f64::INFINITY, f64::fmin)).fold(0.0, f64::fmax);
+    let d = one(&got, &bl).fmax(one(&bl, &got));
     assert!(got.len() == bl.len() && d < 2e-6, "{src}: {} vs {} vertices, {d:.2e} off Blender", got.len(), bl.len());
 }
 

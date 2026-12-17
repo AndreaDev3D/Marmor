@@ -3,6 +3,7 @@
 //! Stretch blend, Pack Islands pins / merge overlap / UDIM source, unwrap importance weights,
 //! Smart UV Project packing options and the UV layout export options.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -48,7 +49,7 @@ fn bounds(m: &PolyMesh) -> [f64; 4] {
     let mut b = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
     for f in &m.faces {
         for p in &f.uvs {
-            b = [b[0].min(p[0] as f64), b[1].min(p[1] as f64), b[2].max(p[0] as f64), b[3].max(p[1] as f64)];
+            b = [b[0].fmin(p[0] as f64), b[1].fmin(p[1] as f64), b[2].fmax(p[0] as f64), b[3].fmax(p[1] as f64)];
         }
     }
     b

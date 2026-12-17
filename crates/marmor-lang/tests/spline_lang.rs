@@ -1,6 +1,7 @@
 //! `spline()` in Marmor-Pipe (parity backlog C1): knots with handles, cyclic splines, several
 //! splines per curve consumed by `tube`, `sweep` and `extrude2d`.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -63,7 +64,7 @@ ring = tube(loop, r=0.1, segs=16)
     let i = solid(&s, "ring");
     assert_eq!(i.genus, 1, "a closed loop makes a ring");
     // Torus volume 2 pi^2 R r^2, reduced by the 16-gon cross-section (area factor sin(2pi/16)*16/(2pi)).
-    let poly = 16.0 * (2.0 * std::f64::consts::PI / 16.0).sin() / (2.0 * std::f64::consts::PI);
+    let poly = 16.0 * (2.0 * std::f64::consts::PI / 16.0).fsin() / (2.0 * std::f64::consts::PI);
     let expected = 2.0 * std::f64::consts::PI.powi(2) * 2.0 * 0.01 * poly;
     assert!((i.volume - expected).abs() / expected < 0.01, "vol={} expected {expected}", i.volume);
 }

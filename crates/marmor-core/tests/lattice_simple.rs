@@ -1,5 +1,6 @@
 //! Lattices of any resolution (D4) and Simple Deform limits, origin and locks (D6).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::deform::deform_simple;
 use marmor_core::deformers::{self as df, Influence, Lattice, LatticeInterp, SimpleMode, SimpleOpts};
 use marmor_core::invariants::MeshInvariants;
@@ -169,7 +170,7 @@ fn blender_simple_deform_taper_and_stretch() {
     let b = subdivide(&marmor_core::primitives::make_box(0.4, 0.4, 4.0, 1), 3, BUDGET, 1).unwrap();
     let t = df::deform_simple_ext(&b, SimpleMode::Taper, 'z', 0.0, 0.5, &SimpleOpts::default(), 2).unwrap();
     for (z, half) in [(-2.0, 0.15), (0.0, 0.2), (2.0, 0.25)] {
-        let w = t.verts.iter().filter(|v| (v.z - z).abs() < 1e-9).map(|v| v.x.abs()).fold(0.0, f64::max);
+        let w = t.verts.iter().filter(|v| (v.z - z).abs() < 1e-9).map(|v| v.x.abs()).fold(0.0, f64::fmax);
         assert!((w - half).abs() < 1e-12, "z={z}: {w}");
     }
     assert!((t.signed_volume() - 0.653333).abs() < 1e-5);

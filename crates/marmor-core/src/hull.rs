@@ -6,6 +6,7 @@
 //! quads where they make a good one (the hull of a box is six quads, a torus's flat cap stays
 //! triangles); `planar` joins each flat region into one convex polygon instead.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::SmallVec;
@@ -46,7 +47,7 @@ fn hull_core(points: &[Vec3]) -> Result<HullCore, String> {
         lo = lo.min(p);
         hi = hi.max(p);
     }
-    let scale = (hi - lo).len().max(lo.len()).max(hi.len()).max(1e-300);
+    let scale = (hi - lo).len().fmax(lo.len()).fmax(hi.len()).fmax(1e-300);
     let eps = 1e-10 * scale;
     // Work relative to the box centre for precision.
     let c = (lo + hi) * 0.5;

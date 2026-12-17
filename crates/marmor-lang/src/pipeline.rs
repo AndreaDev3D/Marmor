@@ -7,6 +7,7 @@
 //!   call  := ID '(' [arg (',' arg)*] ')'
 //!   arg   := [ID '='] expr
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::BoolOp;
 use marmor_core::math::{Aabb, Vec3};
 use marmor_core::selector::{EdgeSelector, FaceSelector};
@@ -1893,16 +1894,16 @@ impl<'a> Parser<'a> {
         // Math helpers & spatial inspection queries
         match name {
             "sqrt" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.sqrt(), "sqrt")?)),
-            "sin" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.sin(), "sin")?)),
-            "cos" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.cos(), "cos")?)),
-            "tan" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.tan(), "tan")?)),
-            "asin" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.asin(), "asin")?)),
-            "acos" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.acos(), "acos")?)),
-            "atan" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.atan(), "atan")?)),
+            "sin" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.fsin(), "sin")?)),
+            "cos" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.fcos(), "cos")?)),
+            "tan" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.ftan(), "tan")?)),
+            "asin" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.fasin(), "asin")?)),
+            "acos" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.facos(), "acos")?)),
+            "atan" => return Ok(Val::Num(check_finite(get_num(0, "x", None)?.fatan(), "atan")?)),
             "atan2" => {
                 let y = get_num(0, "y", None)?;
                 let x = get_num(1, "x", None)?;
-                return Ok(Val::Num(check_finite(y.atan2(x), "atan2")?));
+                return Ok(Val::Num(check_finite(y.fatan2(x), "atan2")?));
             }
             "abs" => return Ok(Val::Num(get_num(0, "x", None)?.abs())),
             "deg" => return Ok(Val::Num(get_num(0, "x", None)?.to_degrees())),
@@ -2351,7 +2352,7 @@ impl<'a> Parser<'a> {
                 let r0 = get_num_any(0, &["r0", "r_bot", "r_bottom"], Some(1.0))?;
                 let r1 = get_num_any(1, &["r1", "r_top"], Some(0.0))?;
                 let h = get_num_any(2, &["h", "height"], Some(2.0))?;
-                if !h.is_finite() || h <= 1e-9 || !r0.is_finite() || !r1.is_finite() || r0 < 0.0 || r1 < 0.0 || r0.max(r1) <= 1e-9 {
+                if !h.is_finite() || h <= 1e-9 || !r0.is_finite() || !r1.is_finite() || r0 < 0.0 || r1 < 0.0 || r0.fmax(r1) <= 1e-9 {
                     return Err(format!("{ctx}: cone requires positive height and at least one positive radius (r0={r0}, r1={r1}, h={h})"));
                 }
                 let segs = whole_count(get_num_any(3, &["segs", "segments"], Some(32.0))?, &ctx)?;
@@ -3445,7 +3446,7 @@ impl<'a> Parser<'a> {
                     metallic: metallic.clamp(0.0, 1.0),
                     roughness: roughness.clamp(0.0, 1.0),
                     emissive,
-                    emissive_strength: emissive_strength.max(0.0),
+                    emissive_strength: emissive_strength.fmax(0.0),
                     transmission: transmission.clamp(0.0, 1.0),
                     ior: ior.clamp(1.0, 3.0),
                     double_sided,
@@ -3521,7 +3522,7 @@ impl<'a> Parser<'a> {
             "decimate" | "lod" => {
                 // Blender's Decimate: ratio 1 (no change).
                 let ratio = kw.get("ratio").or_else(|| pos.first()).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(1.0);
-                let target_faces = kw.get("faces").or_else(|| kw.get("target_faces")).map(|v| v.as_num(&ctx)).transpose()?.map(|x| x.max(4.0) as usize);
+                let target_faces = kw.get("faces").or_else(|| kw.get("target_faces")).map(|v| v.as_num(&ctx)).transpose()?.map(|x| x.fmax(4.0) as usize);
                 let vw = attr_ops::vgroup_weights_kw(&mesh, &kw, &ctx)?;
                 let factor = kw.get("vgroup_factor").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(1.0);
                 // Blender's Symmetry: `symmetry="x"|"y"|"z"` (or `use_symmetry=true, symmetry_axis=`).
@@ -3640,7 +3641,7 @@ impl<'a> Parser<'a> {
                 // Blender's Voxel Size (0.1) by default, unless the part is thinner than two
                 // voxels (it would vanish); "auto" (or 0) = a size from the part (diagonal / 28).
                 let sz = mesh.aabb().size();
-                let smallest = sz.x.min(sz.y).min(sz.z);
+                let smallest = sz.x.fmin(sz.y).fmin(sz.z);
                 let (vs, how) = match kw.get("voxel_size").or_else(|| kw.get("size")).or_else(|| pos.first()) {
                     Some(Val::Str(s)) if s == "auto" => (0.0, " (automatic)".to_string()),
                     Some(v) => {

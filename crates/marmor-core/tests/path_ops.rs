@@ -1,5 +1,6 @@
 //! Curve primitives and path operations (parity backlog C3).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::path::{
     arc_path, circle_path, fillet_path, is_closed, join_paths, offset_path, path_length, rect_path, resample,
@@ -23,12 +24,12 @@ fn area_xy(p: &[Vec3]) -> f64 {
 fn primitives_have_the_analytic_lengths() {
     let c = circle_path(2.0, 48).expect("circle");
     assert!(is_closed(&c) && c.len() == 49);
-    assert!(close(path_length(&c), 2.0 * 48.0 * 2.0 * (PI / 48.0).sin(), 1e-12));
-    assert!(close(area_xy(&c), 0.5 * 48.0 * 4.0 * (2.0 * PI / 48.0).sin(), 1e-12), "CCW");
+    assert!(close(path_length(&c), 2.0 * 48.0 * 2.0 * (PI / 48.0).fsin(), 1e-12));
+    assert!(close(area_xy(&c), 0.5 * 48.0 * 4.0 * (2.0 * PI / 48.0).fsin(), 1e-12), "CCW");
 
     let a = arc_path(1.0, 0.0, 90.0, 16).expect("arc");
     assert!((a[0] - v(1.0, 0.0, 0.0)).len() < 1e-12 && (a[16] - v(0.0, 1.0, 0.0)).len() < 1e-12);
-    assert!(close(path_length(&a), 16.0 * 2.0 * (PI / 64.0).sin(), 1e-12));
+    assert!(close(path_length(&a), 16.0 * 2.0 * (PI / 64.0).fsin(), 1e-12));
 
     let s = spiral_path(1.0, 3.0, 2.0, 0.0, 32).expect("spiral");
     assert_eq!(s.len(), 65);
@@ -46,12 +47,12 @@ fn primitives_have_the_analytic_lengths() {
     assert!(close(st[0].y, 2.0, 1e-12), "first tip on +Y");
 
     let r = rect_path(4.0, 2.0, 0.5, 8).expect("rect");
-    let corners = 4.0 * 8.0 * 2.0 * 0.5 * (PI / 32.0).sin();
+    let corners = 4.0 * 8.0 * 2.0 * 0.5 * (PI / 32.0).fsin();
     assert!(close(path_length(&r), 2.0 * (3.0 + 1.0) + corners, 1e-9), "rect length {}", path_length(&r));
     let sharp = rect_path(4.0, 2.0, 0.0, 8).expect("rect");
     assert!(sharp.len() == 5 && close(area_xy(&sharp), 8.0, 1e-12));
     let pill = rect_path(4.0, 2.0, 1.0, 8).expect("pill");
-    assert!(close(area_xy(&pill), 2.0 * 2.0 + 0.5 * 32.0 * (2.0 * PI / 32.0).sin(), 1e-9), "full-round sides");
+    assert!(close(area_xy(&pill), 2.0 * 2.0 + 0.5 * 32.0 * (2.0 * PI / 32.0).fsin(), 1e-9), "full-round sides");
 }
 
 #[test]
@@ -112,7 +113,7 @@ fn fillet_rounds_corners_with_true_arcs() {
     for p in arc {
         assert!(close((*p - centre).len(), 0.5, 1e-12), "arc point {p:?}");
     }
-    let expected = 2.0 * 1.5 + 16.0 * 2.0 * 0.5 * (PI / 64.0).sin();
+    let expected = 2.0 * 1.5 + 16.0 * 2.0 * 0.5 * (PI / 64.0).fsin();
     assert!(close(path_length(&f), expected, 1e-12), "length {}", path_length(&f));
 
     // A radius too large for the segments is reduced to what fits, and reported.
@@ -144,7 +145,7 @@ fn offset_moves_loops_outward_and_refuses_folds() {
     let c = circle_path(1.0, 64).expect("circle");
     let big = offset_path(&c, 0.5).expect("offset circle");
     // Edges move out by d, so the circumradius grows by d / cos(pi / n).
-    assert!(close(path_length(&big) / path_length(&c), 1.0 + 0.5 / (PI / 64.0).cos(), 1e-9));
+    assert!(close(path_length(&big) / path_length(&c), 1.0 + 0.5 / (PI / 64.0).fcos(), 1e-9));
 }
 
 #[test]

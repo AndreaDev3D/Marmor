@@ -5,6 +5,7 @@
 //! Every result is deterministic for a given seed: the generator is [`Rng`] (integer state) and
 //! points are produced in a fixed order.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::sampling::{MeshSampler, Rng};
@@ -378,12 +379,12 @@ pub fn sorted_edges(mesh: &PolyMesh) -> Vec<((usize, usize), Vec<usize>)> {
 /// matrix given by rows.
 pub fn euler_xyz_deg(r: &[[f64; 3]; 3]) -> Vec3 {
     let sy = (-r[2][0]).clamp(-1.0, 1.0);
-    let ry = sy.asin();
+    let ry = sy.fasin();
     let (rx, rz) = if sy.abs() < 1.0 - 1e-9 {
-        (r[2][1].atan2(r[2][2]), r[1][0].atan2(r[0][0]))
+        (r[2][1].fatan2(r[2][2]), r[1][0].fatan2(r[0][0]))
     } else {
         // Gimbal lock: put all of the roll into x.
-        ((-r[1][2]).atan2(r[1][1]), 0.0)
+        ((-r[1][2]).fatan2(r[1][1]), 0.0)
     };
     Vec3::new(rx.to_degrees(), ry.to_degrees(), rz.to_degrees())
 }

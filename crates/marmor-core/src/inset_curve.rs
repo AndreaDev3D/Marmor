@@ -13,6 +13,7 @@
 //! The kernel runs on the region alone, closed with a temporary skin below it (a copy pushed
 //! inwards plus side walls), so the tool never touches the rest of the part.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::SmallVec;
@@ -399,7 +400,7 @@ fn inset_on(
             let p = mesh.verts[fv[i]];
             let a = (mesh.verts[fv[(i + 1) % k]] - p).normalized();
             let b = (mesh.verts[fv[(i + k - 1) % k]] - p).normalized();
-            *vn.entry(fv[i]).or_insert(Vec3::new(0.0, 0.0, 0.0)) += n * a.dot(b).clamp(-1.0, 1.0).acos();
+            *vn.entry(fv[i]).or_insert(Vec3::new(0.0, 0.0, 0.0)) += n * a.dot(b).clamp(-1.0, 1.0).facos();
         }
     }
     for v in vn.values_mut() {
@@ -498,7 +499,7 @@ fn inset_on(
                                 break;
                             }
                             let mut ds = (s_at[j] - s_at[i]).abs();
-                            ds = ds.min(total - ds);
+                            ds = ds.fmin(total - ds);
                             if ds >= h {
                                 break;
                             }
@@ -564,11 +565,11 @@ fn inset_on(
                 }
                 let total = arc[la][n];
                 let d = (arc[la][qa] - arc[la][qb]).abs();
-                far = d.min(total - d) > (4.0 * amount).max(0.1 * total);
+                far = d.fmin(total - d) > (4.0 * amount).fmax(0.1 * total);
             }
             let d2 = seg_seg_dist2(p0, p1, q0, q1);
             if far {
-                closest2 = closest2.min(d2);
+                closest2 = closest2.fmin(d2);
             }
             if d2 < min_gap2 {
                 return Err(format!("region: the inset border of {amount} meets itself (the region is too narrow)"));
@@ -997,7 +998,7 @@ fn clean_chain_with(
             // more than its own length (at most 3% of the width; 5% onto one of the curve's own
             // points, `anchors`, which stays where it is).
             let reach = if anchors.contains(&onto) { 0.2 * eps } else { 0.12 * eps };
-            let tol = if relax { tol.max((r - q).len().min(reach)) } else { tol };
+            let tol = if relax { tol.fmax((r - q).len().fmin(reach)) } else { tol };
             if (r - (p + e * t)).len() > tol {
                 return false;
             }
@@ -1010,7 +1011,7 @@ fn clean_chain_with(
                 return false;
             }
             let p0 = out.verts[v];
-            if fs.iter().all(|&f| out.faces[f].verts.iter().all(|&w| (out.verts[w] - p0).dot(n).abs() <= 1e-9 * eps.max(1e-12) * 1e3)) {
+            if fs.iter().all(|&f| out.faces[f].verts.iter().all(|&w| (out.verts[w] - p0).dot(n).abs() <= 1e-9 * eps.fmax(1e-12) * 1e3)) {
                 return true;
             }
             // On a crease: the faces that take `onto` in place of `v` tilt by its height over them.
@@ -1313,7 +1314,7 @@ fn fold_keeps_faces(m: &PolyMesh, faces: &[usize], gone: usize, keep: usize) -> 
         f2.verts = (0..k).collect();
         tmp.faces.push(f2);
         let after = tmp.face_normal(0);
-        let area_ok = tmp.face_area(0) > 1e-6 * m.face_area(fi).max(1e-300);
+        let area_ok = tmp.face_area(0) > 1e-6 * m.face_area(fi).fmax(1e-300);
         after.len_sq() > 0.5 && before.dot(after) > 0.9 && area_ok
     })
 }
@@ -1364,10 +1365,10 @@ fn fold_ok(m: &PolyMesh, keep: usize) -> bool {
     let (mut lo, mut hi) = (Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY), Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY));
     for &v in &ring {
         let p = m.verts[v];
-        lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
-        hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        lo = Vec3::new(lo.x.fmin(p.x), lo.y.fmin(p.y), lo.z.fmin(p.z));
+        hi = Vec3::new(hi.x.fmax(p.x), hi.y.fmax(p.y), hi.z.fmax(p.z));
     }
-    let pad = 1e-9 * (hi - lo).len().max(1e-12);
+    let pad = 1e-9 * (hi - lo).len().fmax(1e-12);
     let mut sub = PolyMesh::new();
     sub.verts = m.verts.clone();
     for f in &m.faces {
@@ -1375,8 +1376,8 @@ fn fold_ok(m: &PolyMesh, keep: usize) -> bool {
             let (mut a, mut b) = (Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY), Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY));
             for &v in &f.verts {
                 let p = m.verts[v];
-                a = Vec3::new(a.x.min(p.x), a.y.min(p.y), a.z.min(p.z));
-                b = Vec3::new(b.x.max(p.x), b.y.max(p.y), b.z.max(p.z));
+                a = Vec3::new(a.x.fmin(p.x), a.y.fmin(p.y), a.z.fmin(p.z));
+                b = Vec3::new(b.x.fmax(p.x), b.y.fmax(p.y), b.z.fmax(p.z));
             }
             a.x <= hi.x + pad && b.x >= lo.x - pad && a.y <= hi.y + pad && b.y >= lo.y - pad && a.z <= hi.z + pad && b.z >= lo.z - pad
         };

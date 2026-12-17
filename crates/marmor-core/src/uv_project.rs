@@ -10,6 +10,7 @@
 //!
 //! All of them only write face UVs.
 
+use crate::fmath::Fmath;
 use crate::marks::UnionFind;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
@@ -273,7 +274,7 @@ fn map_to_tube(p: [f64; 3]) -> (f64, f64, bool) {
     if x * x + y * y < 1e-12 {
         (0.5, v, false)
     } else {
-        (snap_coordinate(x.atan2(-y) / (2.0 * PI)), v, true)
+        (snap_coordinate(x.fatan2(-y) / (2.0 * PI)), v, true)
     }
 }
 
@@ -282,11 +283,11 @@ fn map_to_sphere(p: [f64; 3]) -> (f64, f64, bool) {
     let [x, y, z] = p;
     const EPS: f64 = 0.25 / 65536.0;
     let len_xy = (x * x + y * y).sqrt();
-    let v = snap_coordinate(len_xy.atan2(-z) / PI);
+    let v = snap_coordinate(len_xy.fatan2(-z) / PI);
     if len_xy <= z.abs() * EPS {
         (0.5, v, false)
     } else {
-        (snap_coordinate(x.atan2(-y) / (2.0 * PI)), v, true)
+        (snap_coordinate(x.fatan2(-y) / (2.0 * PI)), v, true)
     }
 }
 
@@ -305,9 +306,9 @@ fn uv_map_mirror(uvs: &mut [[f64; 2]], regular: &[bool], fan: bool) {
         if p[0] >= 1.0 {
             p[0] -= 1.0;
         }
-        right = right.max(p[0]);
+        right = right.fmax(p[0]);
     }
-    let left = uvs.iter().map(|p| p[0]).filter(|&u| right <= u + 0.5 + EPS).fold(1.0e30, f64::min);
+    let left = uvs.iter().map(|p| p[0]).filter(|&u| right <= u + 0.5 + EPS).fold(1.0e30, f64::fmin);
     for p in uvs.iter_mut() {
         if p[0] + 0.5 < right - EPS && 2.0 * p[0] + 1.0 < left + right - EPS {
             p[0] += 1.0;
@@ -320,8 +321,8 @@ fn uv_map_mirror(uvs: &mut [[f64; 2]], regular: &[bool], fan: bool) {
     let mut poles = 0;
     for i in 0..n {
         if regular[i] {
-            lo = lo.min(uvs[i][0]);
-            hi = hi.max(uvs[i][0]);
+            lo = lo.fmin(uvs[i][0]);
+            hi = hi.fmax(uvs[i][0]);
         } else {
             poles += 1;
         }
@@ -441,7 +442,7 @@ fn polar_project(mesh: &PolyMesh, faces: &[usize], o: &ProjectOptions, c: Vec3) 
                     let (mut u, vv, reg) = map(fv[i]);
                     regular.push(reg);
                     u += (branch - 0.5 - u).ceil();
-                    max_u = max_u.max(u);
+                    max_u = max_u.fmax(u);
                     out[k][i] = [u, vv];
                     let e = edge_key(fv[i], fv[(i + 1) % fv.len()]);
                     if seams.contains(&e) {
@@ -458,7 +459,7 @@ fn polar_project(mesh: &PolyMesh, faces: &[usize], o: &ProjectOptions, c: Vec3) 
                 uv_map_mirror(&mut out[k], &regular, fan);
             }
         }
-        island_offset = max_u.max(island_offset).ceil();
+        island_offset = max_u.fmax(island_offset).ceil();
     }
     out
 }
@@ -478,10 +479,10 @@ fn finish(mesh: &mut PolyMesh, faces: &[usize], mut uvs: Vec<Vec<[f64; 2]>>, asp
     if scale_to_bounds {
         let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
         for p in uvs.iter().flatten() {
-            x0 = x0.min(p[0]);
-            y0 = y0.min(p[1]);
-            x1 = x1.max(p[0]);
-            y1 = y1.max(p[1]);
+            x0 = x0.fmin(p[0]);
+            y0 = y0.fmin(p[1]);
+            x1 = x1.fmax(p[0]);
+            y1 = y1.fmax(p[1]);
         }
         // A flat extent maps to 0, as in Blender.
         let dx = if x1 - x0 > 0.0 { 1.0 / (x1 - x0) } else { 0.0 };
@@ -513,7 +514,7 @@ fn camera_uv(cam: &Camera, bounds: Option<(f64, f64)>, p: Vec3) -> [f64; 2] {
     let (mut u, mut v) = match (cam.ortho_scale, cam.fov_deg) {
         (Some(s), _) => (x / s, y / s),
         (None, fov) => {
-            let size = (fov.unwrap_or(39.597_752_709_049_88).to_radians() / 2.0).tan();
+            let size = (fov.unwrap_or(39.597_752_709_049_88).to_radians() / 2.0).ftan();
             ((-x * ((1.0 / size) / z)) / 2.0, (-y * ((1.0 / size) / z)) / 2.0)
         }
     };
@@ -555,7 +556,7 @@ pub fn project(mesh: &mut PolyMesh, o: &ProjectOptions) -> Result<usize, String>
             // the selection's bounding box (1 when it is flat to a point).
             let size = o.scale.unwrap_or_else(|| {
                 let d = bbox_size(mesh, &faces);
-                let m = d.x.max(d.y).max(d.z);
+                let m = d.x.fmax(d.y).fmax(d.z);
                 if m > 0.0 { m } else { 1.0 }
             });
             for &f in &faces {
@@ -596,10 +597,10 @@ pub fn project(mesh: &mut PolyMesh, o: &ProjectOptions) -> Result<usize, String>
                 for &f in &faces {
                     for &v in &mesh.faces[f].verts {
                         let l = fr.local(mesh.verts[v] - c);
-                        ext = ext.max(l.x.abs()).max(l.y.abs());
+                        ext = ext.fmax(l.x.abs()).fmax(l.y.abs());
                     }
                 }
-                let size = o.scale.unwrap_or((2.0 * ext).max(1e-12));
+                let size = o.scale.unwrap_or((2.0 * ext).fmax(1e-12));
                 for &f in &faces {
                     out.push(
                         mesh.faces[f]
@@ -684,7 +685,7 @@ struct ProjFrame {
 
 fn camera_kind(k: CameraKind) -> Result<ProjKind, String> {
     Ok(match k {
-        CameraKind::Persp { fov_deg } if fov_deg.is_finite() && fov_deg > 0.0 && fov_deg < 180.0 => ProjKind::Persp { tan_half: (fov_deg.to_radians() * 0.5).tan() },
+        CameraKind::Persp { fov_deg } if fov_deg.is_finite() && fov_deg > 0.0 && fov_deg < 180.0 => ProjKind::Persp { tan_half: (fov_deg.to_radians() * 0.5).ftan() },
         CameraKind::Persp { .. } => return Err("a camera's fov must be between 0 and 180 degrees".into()),
         CameraKind::Ortho { scale } | CameraKind::Pano { scale } if !(scale.is_finite() && scale > 0.0) => return Err("a camera's ortho scale must be > 0".into()),
         CameraKind::Ortho { scale } => ProjKind::Ortho { scale },
@@ -704,7 +705,7 @@ fn projector_uv(fr: &ProjFrame, d: Vec3, aspect: (f64, f64), scale: (f64, f64)) 
         ProjKind::Pano { scale: camsize } => {
             // `BKE_uvproject_camera_info` + `_scale` + `BKE_uvproject_from_camera` (not do_persp).
             let (xasp, yasp) = if ax > ay { (1.0, ax / ay) } else { (ay / ax, 1.0) };
-            let angle = x.atan2(-z) / std::f64::consts::TAU;
+            let angle = x.fatan2(-z) / std::f64::consts::TAU;
             [angle * xasp * scale.0 + 0.5 - sx * xasp, y / camsize * yasp * scale.1 + 0.5 - sy * yasp]
         }
         ProjKind::Persp { .. } | ProjKind::Ortho { .. } => {
@@ -777,11 +778,11 @@ pub fn project_modifier(mesh: &mut PolyMesh, o: &ProjectorOptions) -> Result<Vec
                 for &f in &faces {
                     for &v in &mesh.faces[f].verts {
                         let d = mesh.verts[v] - fr.origin;
-                        e = e.max(d.dot(fr.right).abs()).max(d.dot(fr.up).abs());
+                        e = e.fmax(d.dot(fr.right).abs()).fmax(d.dot(fr.up).abs());
                     }
                 }
             }
-            (2.0 * e).max(1e-12)
+            (2.0 * e).fmax(1e-12)
         }
     };
     let frames: Vec<ProjFrame> = frames
@@ -849,7 +850,7 @@ impl Xform {
     }
     fn inverse_matrix(&self) -> [[f64; 4]; 3] {
         let m = self.matrix();
-        let s2 = (self.scale * self.scale).max(1e-300);
+        let s2 = (self.scale * self.scale).fmax(1e-300);
         // Inverse of (s R | t) = (R^T / s | -R^T t / s).
         let mut inv = [[0.0; 4]; 3];
         for r in 0..3 {
@@ -918,7 +919,7 @@ pub fn uv_warp(mesh: &mut PolyMesh, o: &WarpOptions) -> Result<usize, String> {
         }
         None => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
     };
-    let (s, c) = o.rotate_deg.to_radians().sin_cos();
+    let (s, c) = o.rotate_deg.to_radians().fsin_cos();
     let (cu, cv) = o.center;
     let mut n = 0;
     for &f in &faces {
@@ -1101,12 +1102,12 @@ pub fn follow_active_quads(mesh: &mut PolyMesh, seed: usize, mode: FollowMode, f
         // Fit the whole layout into [0, 1], keeping its proportions.
         let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
         for p in uv.values().flatten() {
-            x0 = x0.min(p[0]);
-            y0 = y0.min(p[1]);
-            x1 = x1.max(p[0]);
-            y1 = y1.max(p[1]);
+            x0 = x0.fmin(p[0]);
+            y0 = y0.fmin(p[1]);
+            x1 = x1.fmax(p[0]);
+            y1 = y1.fmax(p[1]);
         }
-        let s = (x1 - x0).max(y1 - y0).max(1e-300);
+        let s = (x1 - x0).fmax(y1 - y0).fmax(1e-300);
         for f in uv.values_mut() {
             for p in f.iter_mut() {
                 *p = [(p[0] - x0) / s, (p[1] - y0) / s];
@@ -1166,7 +1167,7 @@ pub fn smart_project(mesh: &mut PolyMesh, o: &SmartOptions) -> Result<(usize, us
     let faces = face_list(mesh, &o.faces)?;
     // Blender's smart_project_exec, in f32 as Blender computes it.
     let limit = o.angle_deg.to_radians() as f32;
-    let (limit_cos, limit_half_cos) = (limit.cos(), (limit / 2.0).cos());
+    let (limit_cos, limit_half_cos) = (limit.fcos(), (limit / 2.0).fcos());
     let area_weight = o.area_weight as f32;
     let corners = |f: usize| -> Vec<[f32; 3]> { mesh.faces[f].verts.iter().map(|&v| mesh.verts[v]).map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect() };
     let normal: HashMap<usize, [f32; 3]> = faces.iter().map(|&f| (f, crate::uv_lightmap::bm_face_normal(&corners(f)))).collect();
@@ -1231,7 +1232,7 @@ pub fn smart_project(mesh: &mut PolyMesh, o: &SmartOptions) -> Result<(usize, us
                 }
                 let mut t = -1.0f32;
                 for d in &dirs {
-                    t = t.max(dot(*d, normal[&thick[i].1]));
+                    t = t.fmax(dot(*d, normal[&thick[i].1]));
                 }
                 if t < best {
                     best = t;

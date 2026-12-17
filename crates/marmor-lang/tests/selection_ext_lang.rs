@@ -1,6 +1,7 @@
 //! Extended selectors in Marmor-Pipe: selector functions with script values, `+` on selector
 //! strings, `tag(sel, "name")`, boolean cut tags, and macros that shadow selector names.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
@@ -80,7 +81,7 @@ w = box(2, 2, 2) | intersect(sphere(1.3))
     // Every bore face lies on the cylinder r = 0.5.
     for &fi in &bore {
         let c = q.face_centroid(fi);
-        assert!(c.x.hypot(c.y) < 0.5 + 1e-6 && c.x.hypot(c.y) > 0.45, "{c:?}");
+        assert!(c.x.fhypot(c.y) < 0.5 + 1e-6 && c.x.fhypot(c.y) > 0.45, "{c:?}");
     }
     assert!(obs.text.contains("bool:cut("), "{}", obs.text);
     assert!(obs.text.contains("bool:intersect("), "{}", obs.text);

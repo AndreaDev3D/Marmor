@@ -12,6 +12,7 @@
 //!   `margin * 0.1 * sum(sqrt(w * h))` over the island bounds, `"add"` is in the islands' current
 //!   UV units, `"fraction"` is in the final `[0, 1]` units (a search on the scale).
 
+use crate::fmath::Fmath;
 use crate::uv_lightmap::{box_fit_2d, box_pack_2d, convex_hull_2d};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,10 +214,10 @@ impl Rect {
     }
     /// `BLI_rctf_do_minmax_v`.
     fn do_minmax(&mut self, p: V2) {
-        self.xmin = self.xmin.min(p[0]);
-        self.xmax = self.xmax.max(p[0]);
-        self.ymin = self.ymin.min(p[1]);
-        self.ymax = self.ymax.max(p[1]);
+        self.xmin = self.xmin.fmin(p[0]);
+        self.xmax = self.xmax.fmax(p[0]);
+        self.ymin = self.ymin.fmin(p[1]);
+        self.ymax = self.ymax.fmax(p[1]);
     }
     fn size_x(&self) -> f32 {
         self.xmax - self.xmin
@@ -262,7 +263,7 @@ struct Params {
 
 /// `get_aspect_scaled_extent`.
 fn aspect_extent(r: &Rect, p: &Params) -> f32 {
-    (r.size_x() / p.target_aspect_y).max(r.size_y())
+    (r.size_x() / p.target_aspect_y).fmax(r.size_y())
 }
 
 /// `get_aspect_scaled_area`.
@@ -636,7 +637,7 @@ pub(crate) fn polyfill_beautify_f32(co: &[V2], tris: &mut [[usize; 3]]) {
                 continue;
             }
             let (c, area) = cost(&he, x);
-            if c < -1e-6 * area.max(1.0) {
+            if c < -1e-6 * area.fmax(1.0) {
                 match table[base] {
                     None => table[base] = Some(heap.insert(c, x)),
                     Some(node) => heap.update(node, c, x),
@@ -722,13 +723,13 @@ impl Island {
     }
     /// `build_transformation` (aspect 1): clockwise by `angle`, times `scale`.
     fn transform(scale: f32, angle: f64) -> M2 {
-        let (c, s) = (angle.cos(), angle.sin());
+        let (c, s) = (angle.fcos(), angle.fsin());
         let sc = f64::from(scale);
         [[(c * sc) as f32, (-s * sc) as f32], [(s * sc) as f32, (c * sc) as f32]]
     }
     /// `build_inverse_transformation` (aspect 1).
     fn inverse_transform(scale: f32, angle: f64) -> M2 {
-        let (c, s) = (angle.cos(), angle.sin());
+        let (c, s) = (angle.fcos(), angle.fsin());
         let sc = f64::from(scale);
         [[(c / sc) as f32, (s / sc) as f32], [(-s / sc) as f32, (c / sc) as f32]]
     }
@@ -741,7 +742,7 @@ impl Island {
         let mut coords = self.tri.clone();
         let mut angle = -box_fit_2d(&coords);
         // angle_to_mat2(matrix, -angle)
-        let (c, s) = ((-angle).cos(), (-angle).sin());
+        let (c, s) = ((-angle).fcos(), (-angle).fsin());
         let m: M2 = [[c, s], [-s, c]];
         let mut b = Rect::minmax_init();
         for q in coords.iter_mut() {
@@ -877,12 +878,12 @@ fn alpaca_turbo(exclude_index: usize, exclude: &Rect, aabbs: &[Aabb], aspect: f3
         phis[a.index] = Phi { t: [u0 + du * 0.5, v0 + dv * 0.5], rot: 0.0 };
         if zigzag {
             v0 += dv;
-            next_u1 = next_u1.max(u0 + du);
-            next_v1 = next_v1.max(v0);
+            next_u1 = next_u1.fmax(u0 + du);
+            next_v1 = next_v1.fmax(v0);
         } else {
             u0 += du;
-            next_v1 = next_v1.max(v0 + dv);
-            next_u1 = next_u1.max(u0);
+            next_v1 = next_v1.fmax(v0 + dv);
+            next_u1 = next_u1.fmax(u0);
         }
     }
     Rect::new(0.0, next_u1, 0.0, next_v1)
@@ -918,8 +919,8 @@ fn alpaca_rotate(exclude_index: usize, exclude: &Rect, aabbs: &[Aabb], aspect: f
     let quarter = deg2radf(90.0);
     for a in aabbs.iter().skip(exclude_index) {
         let uvdiag_x = a.diag[0];
-        let min_dsm = uvdiag_x.min(a.diag[1]);
-        let max_dsm = uvdiag_x.max(a.diag[1]);
+        let min_dsm = uvdiag_x.fmin(a.diag[1]);
+        let max_dsm = uvdiag_x.fmax(a.diag[1]);
         if min_dsm < hole_diag[0] && max_dsm < hole_diag[1] {
             phis[a.index] = if hole_rotate == (min_dsm == a.diag[0]) {
                 Phi { t: [hole[0] + a.diag[1] * 0.5, hole[1] + a.diag[0] * 0.5], rot: quarter }
@@ -951,12 +952,12 @@ fn alpaca_rotate(exclude_index: usize, exclude: &Rect, aabbs: &[Aabb], aspect: f
         };
         if zigzag {
             v0 += min_dsm;
-            next_u1 = next_u1.max(u0 + max_dsm);
-            next_v1 = next_v1.max(v0);
+            next_u1 = next_u1.fmax(u0 + max_dsm);
+            next_v1 = next_v1.fmax(v0);
         } else {
             u0 += min_dsm;
-            next_v1 = next_v1.max(v0 + max_dsm);
-            next_u1 = next_u1.max(u0);
+            next_v1 = next_v1.fmax(v0 + max_dsm);
+            next_u1 = next_u1.fmax(u0);
         }
     }
     Rect::new(0.0, next_u1, 0.0, next_v1)
@@ -998,7 +999,7 @@ fn pack_gobel(aabbs: &[Aabb], scale: f32, m: usize, phis: &mut [Phi]) {
             phi.t[1] -= scale;
         } else if i > m * (m + 1) + 1 {
             phi.rot = deg2radf(45.0);
-            phi.t[0] = (((i - m * (m + 1)) as f32 - 1.5) * phi.rot.cos() + 1.0) * scale;
+            phi.t[0] = (((i - m * (m + 1)) as f32 - 1.5) * phi.rot.fcos() + 1.0) * scale;
             phi.t[1] = phi.t[0];
         }
     }
@@ -1057,7 +1058,7 @@ fn optimal_pack(aabbs: &[Aabb], p: &Params, phis: &mut [Phi], r_extent: &mut Rec
     if p.shape == PackShape::Aabb || p.target_aspect_y != 1.0 || p.rotate_method != Rot::Any {
         return;
     }
-    let large_uv = aabbs.iter().fold(0.0f32, |m, a| m.max(a.diag[0]).max(a.diag[1]));
+    let large_uv = aabbs.iter().fold(0.0f32, |m, a| m.fmax(a.diag[0]).fmax(a.diag[1]));
     let mut count = aabbs.len();
     optimal_table(11, 3.8770999999999999907629, &OPT_11, count, large_uv, aabbs, p, phis, r_extent);
     optimal_table(18, 4.8228756555322949139963, &OPT_18, count, large_uv, aabbs, p, phis, r_extent);
@@ -1131,10 +1132,10 @@ impl Occupancy {
     }
     /// `trace_triangle`: write the triangle's distances, or query: `>= 0` occupied, `-1` free.
     fn trace_triangle(&mut self, uv0: V2, uv1: V2, uv2: V2, margin: f32, write: bool) -> f32 {
-        let x0 = uv0[0].min(uv1[0]).min(uv2[0]);
-        let y0 = uv0[1].min(uv1[1]).min(uv2[1]);
-        let x1 = uv0[0].max(uv1[0]).max(uv2[0]);
-        let y1 = uv0[1].max(uv1[1]).max(uv2[1]);
+        let x0 = uv0[0].fmin(uv1[0]).fmin(uv2[0]);
+        let y0 = uv0[1].fmin(uv1[1]).fmin(uv2[1]);
+        let x1 = uv0[0].fmax(uv1[0]).fmax(uv2[0]);
+        let y1 = uv0[1].fmax(uv1[1]).fmax(uv2[1]);
         let spread = if write { margin * 2.0 } else { 0.0 };
         let r = self.scale_recip;
         let radix = BITMAP_RADIX as i32;
@@ -1145,14 +1146,14 @@ impl Occupancy {
         let s0 = [uv0[0] * r, uv0[1] * r];
         let s1 = [uv1[0] * r, uv1[1] * r];
         let s2 = [uv2[0] * r, uv2[1] * r];
-        let epsilon = BL_0_7071.max(2.0 * margin * r);
+        let epsilon = BL_0_7071.fmax(2.0 * margin * r);
         if !write {
             let (wx, wy) = (self.witness[0], self.witness[1]);
             if ix0 as f32 <= wx && wx < ix1 as f32 && iy0 as f32 <= wy && wy < iy1 as f32 {
                 let distance = signed_distance_fat_triangle(self.witness, s0, s1, s2);
                 let extent = epsilon - distance - self.witness_distance;
                 if extent > -0.1 {
-                    return extent.max(0.0);
+                    return extent.fmax(0.0);
                 }
             }
         }
@@ -1166,7 +1167,7 @@ impl Occupancy {
                 let probe = [x as f32, y as f32];
                 let distance = signed_distance_fat_triangle(probe, s0, s1, s2);
                 if write {
-                    self.bitmap[idx] = distance.min(hot);
+                    self.bitmap[idx] = distance.fmin(hot);
                     continue;
                 }
                 let extent = epsilon - distance - hot;
@@ -1210,13 +1211,13 @@ fn signed_distance_fat_triangle(probe: V2, uv0: V2, uv1: V2, uv2: V2) -> f32 {
     let d01 = dist_signed_sq_to_edge(probe, uv0, uv1);
     let d12 = dist_signed_sq_to_edge(probe, uv1, uv2);
     let d20 = dist_signed_sq_to_edge(probe, uv2, uv0);
-    let mut r = d01.max(d12).max(d20);
+    let mut r = d01.fmax(d12).fmax(d20);
     if r < 0.0 {
         return -(-r).sqrt();
     }
-    r = r.min(len_sq2(sub2(probe, uv0)));
-    r = r.min(len_sq2(sub2(probe, uv1)));
-    r = r.min(len_sq2(sub2(probe, uv2)));
+    r = r.fmin(len_sq2(sub2(probe, uv0)));
+    r = r.fmin(len_sq2(sub2(probe, uv1)));
+    r = r.fmin(len_sq2(sub2(probe, uv2)));
     r.sqrt()
 }
 
@@ -1272,7 +1273,7 @@ struct SquareFinder<'a> {
 
 impl SquareFinder<'_> {
     fn update(&mut self, angle: f64) -> f32 {
-        let dir = [angle.cos() as f32, angle.sin() as f32];
+        let dir = [angle.fcos() as f32, angle.fsin() as f32];
         let mut b = Rect::minmax_init();
         for &i in &self.indices {
             let p = self.points[i];
@@ -1356,7 +1357,7 @@ fn pack_xatlas(idx: &[Aabb], islands: &[Island], scale: f32, margin: f32, p: &Pa
     let mut traced = 0usize;
     let mut i = 0usize;
     let mut placed_can_rotate = true;
-    let scan_limit = BITMAP_RADIX as f32 * p.target_aspect_y.min(1.0 / p.target_aspect_y).sqrt();
+    let scan_limit = BITMAP_RADIX as f32 * p.target_aspect_y.fmin(1.0 / p.target_aspect_y).sqrt();
     while i < idx.len() {
         while traced < i {
             let k = idx[traced].index;
@@ -1408,8 +1409,8 @@ fn pack_xatlas(idx: &[Aabb], islands: &[Island], scale: f32, margin: f32, p: &Pa
             continue;
         }
         let top_right = add2(isl.diagonal_support(s, phi.rot, margin), phi.t);
-        extent.xmax = top_right[0].max(extent.xmax);
-        extent.ymax = top_right[1].max(extent.ymax);
+        extent.xmax = top_right[0].fmax(extent.xmax);
+        extent.ymax = top_right[1].fmax(extent.ymax);
         if !is_larger(r_extent, &extent, p) && i >= square_milestone {
             return 0;
         }
@@ -1565,7 +1566,7 @@ fn pack_margin_fraction(islands: &mut [Island], margin_fraction: f32, rescale_ma
                 scale = (scale * (scale_low * scale_high).sqrt()).sqrt();
             }
         }
-        scale = scale.max(min_scale_roundoff);
+        scale = scale.fmax(min_scale_roundoff);
         let target = if low == 1 { 2 } else { 1 };
         let margin = if rescale_margin { margin_fraction * scale } else { margin_fraction };
         let buf = if target == 1 { &mut phis_a } else { &mut phis_b };
@@ -1714,5 +1715,5 @@ pub fn pack(items: &mut [PackItem], opts: &PackOptions) -> Result<PackReport, St
     }
     let scale = f64::from(scale);
     let utilization = total_area * scale * scale / opts.aspect;
-    Ok(PackReport { islands: items.len(), scale, utilization: utilization.min(1.0) })
+    Ok(PackReport { islands: items.len(), scale, utilization: utilization.fmin(1.0) })
 }

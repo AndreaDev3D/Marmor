@@ -1,4 +1,5 @@
 //! Tube end caps: flat (default), round (hemisphere) and rounded-rim fillet ends.
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -15,7 +16,7 @@ fn straight(caps: (TubeCap, TubeCap), segs: usize) -> PolyMesh {
 }
 
 fn x_range(m: &PolyMesh) -> (f64, f64) {
-    m.verts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.x), hi.max(p.x)))
+    m.verts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.fmin(p.x), hi.fmax(p.x)))
 }
 
 fn assert_watertight(m: &PolyMesh) {
@@ -72,7 +73,7 @@ fn caps_follow_a_bent_path_and_reject_bad_radii() {
     let pts = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 2.0)];
     let m = make_tube_capped(&pts, 0.2, 12, false, (TubeCap::Round, TubeCap::Round), 1).expect("bent capsule");
     assert_watertight(&m);
-    let top = m.verts.iter().fold(f64::MIN, |a, p| a.max(p.z));
+    let top = m.verts.iter().fold(f64::MIN, |a, p| a.fmax(p.z));
     assert!((top - 2.2).abs() < 1e-9, "end dome points along the last segment: top={top}");
     // Closed loops have no ends: caps are ignored.
     let ring = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 0.0)];

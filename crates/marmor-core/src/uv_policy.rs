@@ -7,6 +7,7 @@
 //! Given 16 fast, invariant geometric features extracted from a `PolyMesh`, the model predicts
 //! expected UV packing quality for 12 diverse `UvPolicy` arms and selects `argmax`.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{EdgeAdjacency, PolyMesh};
 
@@ -264,7 +265,7 @@ pub fn extract_uv_features(mesh: &PolyMesh, angle_deg: f64, _margin: f32) -> [f3
     let mut face_a = Vec::with_capacity(nf);
     let mut total_area = 0.0f64;
     for fi in 0..nf {
-        let a = mesh.face_area(fi).max(0.0);
+        let a = mesh.face_area(fi).fmax(0.0);
         total_area += a;
         face_n.push(mesh.face_normal(fi));
         face_c.push(mesh.face_centroid(fi));
@@ -290,7 +291,7 @@ pub fn extract_uv_features_cached(
         return [0.0; UV_FEATURE_DIM];
     }
 
-    let cos_thresh = angle_deg.clamp(5.0, 179.0).to_radians().cos();
+    let cos_thresh = angle_deg.clamp(5.0, 179.0).to_radians().fcos();
 
     // Bounding box & per-face stats
     let mut bb_min = Vec3::splat(f64::INFINITY);
@@ -302,7 +303,7 @@ pub fn extract_uv_features_cached(
     let ext_v = bb_max - bb_min;
     let mut ext = [ext_v.x.abs(), ext_v.y.abs(), ext_v.z.abs()];
     ext.sort_by(|a, b| a.total_cmp(b));
-    let ext_max = ext[2].max(1e-9);
+    let ext_max = ext[2].fmax(1e-9);
     let aspect_mid = (ext[1] / ext_max).clamp(0.0, 1.0);
     let aspect_min = (ext[0] / ext_max).clamp(0.0, 1.0);
 
@@ -333,7 +334,7 @@ pub fn extract_uv_features_cached(
             top_areas[2] = a;
         }
     }
-    let total_area_safe = total_area.max(1e-12);
+    let total_area_safe = total_area.fmax(1e-12);
     let centroid = area_weighted_centroid / total_area_safe;
 
     // Rotation-invariant compactness proxy (surface area / 4*pi*R_rms^2) and dominant-normal alignment
@@ -351,7 +352,7 @@ pub fn extract_uv_features_cached(
             }
         }
     }
-    let r_rms_sq = (r2_sum / total_area_safe).max(1e-12);
+    let r_rms_sq = (r2_sum / total_area_safe).fmax(1e-12);
     let compactness_excess = ((total_area_safe / (4.0 * std::f64::consts::PI * r_rms_sq)) * 0.25)
         .clamp(0.0, 1.0);
     let dom_aligned_frac = (dom_aligned_area / total_area_safe).clamp(0.0, 1.0);
@@ -387,7 +388,7 @@ pub fn extract_uv_features_cached(
                 n_sharp += 1;
             }
             // Concave / reflex edge check: centroid of fb lies in +na half-space
-            let elen = (mesh.verts[v] - mesh.verts[u]).len().max(1e-9);
+            let elen = (mesh.verts[v] - mesh.verts[u]).len().fmax(1e-9);
             if (face_c[fb] - face_c[fa]).dot(na) > 1e-4 * elen {
                 n_concave += 1;
             }
@@ -408,8 +409,8 @@ pub fn extract_uv_features_cached(
     let euler_chi = (nv as isize) - (ne as isize) + (nf as isize);
     let genus_est = ((2 - euler_chi).max(0) as f64) * 0.5;
 
-    let log_faces = ((nf as f64 + 1.0).ln() / 8.0).clamp(0.0, 1.0);
-    let log_verts = ((nv as f64 + 1.0).ln() / 8.0).clamp(0.0, 1.0);
+    let log_faces = ((nf as f64 + 1.0).fln() / 8.0).clamp(0.0, 1.0);
+    let log_verts = ((nv as f64 + 1.0).fln() / 8.0).clamp(0.0, 1.0);
     let mean_k_norm = (((total_k as f64) / (nf as f64) - 3.0) / 5.0).clamp(0.0, 1.0);
     let max_face_frac = (top_areas[0] / total_area_safe).clamp(0.0, 1.0);
     let top3_frac = ((top_areas[0] + top_areas[1] + top_areas[2]) / total_area_safe).clamp(0.0, 1.0);

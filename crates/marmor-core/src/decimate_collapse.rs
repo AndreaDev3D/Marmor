@@ -8,6 +8,7 @@
 //! Blender. With Triangulate off, triangles that came from one face and still share one of its
 //! diagonals are joined again ([`crate::decimate_qem`]).
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use std::collections::HashMap;
@@ -502,7 +503,7 @@ fn symmetry_map(bm: &BMesh, axis: usize, limit: f32) -> Vec<Option<usize>> {
         let (p, q) = (bm.verts[a].co, bm.verts[b].co);
         [0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), 0.5 * (p[2] + q[2])]
     };
-    let cell = (limit * 2.0).max(f32::MIN_POSITIVE);
+    let cell = (limit * 2.0).fmax(f32::MIN_POSITIVE);
     #[expect(clippy::cast_possible_truncation, reason = "grid cell index")]
     let key = |p: V3| [(p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64, (p[2] / cell).floor() as i64];
     let mut grid: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
@@ -605,10 +606,10 @@ impl Decim {
         if cost < TOPOLOGY_FALLBACK_EPS {
             let nd = dot(self.bm.verts[a].no, self.bm.verts[b].no).abs();
             match &self.w {
-                None => cost = nd / (-len_sq(sub(pa, pb))).min(-f32::EPSILON) - cost,
+                None => cost = nd / (-len_sq(sub(pa, pb))).fmin(-f32::EPSILON) - cost,
                 Some(w) => {
                     let ew = w[a] + w[b];
-                    cost = nd / (-len_sq(sub(pa, pb)).sqrt()).min(-f32::EPSILON) - cost;
+                    cost = nd / (-len_sq(sub(pa, pb)).sqrt()).fmin(-f32::EPSILON) - cost;
                     if ew != 0.0 {
                         cost *= 1.0 + ew * self.w_factor;
                     }

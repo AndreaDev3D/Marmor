@@ -1,5 +1,6 @@
 //! `transform`: move / rotate / scale a face, edge or vertex selection with proportional falloff.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::edit::{transform, ElemSel, Falloff, Orient, Pivot, Prop, TransformOpts};
 use marmor_core::invariants::MeshInvariants;
@@ -67,7 +68,7 @@ fn twisting_the_top_keeps_the_bent_sides_as_quads() {
     assert_eq!(out.faces.iter().filter(|f| f.has_tag("front")).count(), 1);
     // The top square turned 30 degrees about its centre.
     let c = (30f64).to_radians();
-    let expect = Vec3::new(c.cos() - c.sin(), c.sin() + c.cos(), 0.5);
+    let expect = Vec3::new(c.fcos() - c.fsin(), c.fsin() + c.fcos(), 0.5);
     assert!(out.verts.iter().any(|p| (*p - expect).len() < 1e-9), "{:?}", out.verts);
 }
 
@@ -86,7 +87,7 @@ fn pivot_point_and_center() {
     let (out, _) = transform(&c, &faces("top"), &opts).expect("tilt");
     assert_clean_solid(&out);
     let bb = out.aabb();
-    assert!(close(bb.max.z, 1.0 + (20f64).to_radians().sin()), "{bb:?}");
+    assert!(close(bb.max.z, 1.0 + (20f64).to_radians().fsin()), "{bb:?}");
 }
 
 #[test]
@@ -134,7 +135,7 @@ fn proportional_falloff_follows_the_curve() {
         assert!(stats.influenced > 0, "{ty:?}: {stats:?}");
         let picked: Vec<Vec3> = s.verts.iter().copied().filter(|p| p.z > 0.9).collect();
         for (i, p) in s.verts.iter().enumerate() {
-            let d = picked.iter().map(|q| (*q - *p).len()).fold(f64::INFINITY, f64::min);
+            let d = picked.iter().map(|q| (*q - *p).len()).fold(f64::INFINITY, f64::fmin);
             let w = if d < 1e-12 { 1.0 } else if d < r { ty.weight(1.0 - d / r) } else { 0.0 };
             let moved = out.verts[i] - *p;
             assert!((moved - Vec3::new(0.0, 0.0, lift * w)).len() < 1e-9, "{ty:?} v{i} d={d}: moved {moved:?}, want {}", lift * w);
@@ -161,7 +162,7 @@ fn falloff_rotation_scales_the_angle() {
     assert_clean_solid(&out);
     // Rotation about Z keeps every vertex at its height and radius.
     for (p, q) in s.verts.iter().zip(&out.verts) {
-        assert!(close(p.z, q.z) && close(p.x.hypot(p.y), q.x.hypot(q.y)));
+        assert!(close(p.z, q.z) && close(p.x.fhypot(p.y), q.x.fhypot(q.y)));
     }
 }
 
@@ -213,7 +214,7 @@ fn connected_falloff_measures_along_the_surface() {
     let u = make_extrude_2d(&[(0.0, 0.0), (3.0, 0.0), (3.0, 2.0), (2.0, 2.0), (2.0, 1.0), (1.0, 1.0), (1.0, 2.0), (0.0, 2.0)], 0.0, 1.0, 1)
         .expect("u");
     let tip = faces("normal:+y and x<1.5 and y>1.5");
-    let right_tip = |m: &PolyMesh| -> f64 { m.verts.iter().filter(|p| p.x > 1.9 && p.y > 1.9).map(|p| p.y).fold(f64::MIN, f64::max) };
+    let right_tip = |m: &PolyMesh| -> f64 { m.verts.iter().filter(|p| p.x > 1.9 && p.y > 1.9).map(|p| p.y).fold(f64::MIN, f64::fmax) };
     let mut opts = TransformOpts { translate: Vec3::new(0.0, 0.3, 0.0), prop: Prop::new(1.5, Falloff::Linear), ..Default::default() };
     let (straight, _) = transform(&u, &tip, &opts).expect("straight");
     assert_clean_solid(&straight);

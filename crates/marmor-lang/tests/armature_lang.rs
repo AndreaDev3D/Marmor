@@ -1,5 +1,6 @@
 //! `armature` / `pose` in Marmor-Pipe (parity backlog D11).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::attributes as at;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
@@ -56,7 +57,7 @@ fn armature_pose_and_bones_follow_moves() {
     assert!((mb[0].head - Vec3::new(1.0, 0.0, -2.0)).len() < 1e-9, "bones follow the move: {:?}", mb[0].head);
     assert!(at::point_weights(part(&s, "moved"), "upper").is_some(), "groups survive subdivision");
     let hb = at::bones(part(&s, "half"));
-    let c = 45f64.to_radians().cos();
+    let c = 45f64.to_radians().fcos();
     assert!((hb[1].tail - Vec3::new(0.0, -2.0 * c, 2.0 * c)).len() < 1e-9, "{:?}", hb[1].tail);
 
     // Armature mask: only the upper half (vertices weighing more on the upper bone) stays.

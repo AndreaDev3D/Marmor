@@ -2,6 +2,7 @@
 //! older groove, sharp mitred corners on curved parts, the clean-up after the cut, the shading
 //! kept outside the groove, and top-edge bevels with wall / floor tags.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::groove::{groove_paths, GrooveOptions, GrooveProfile, TAG_BEVEL, TAG_FLOOR, TAG_WALL};
 use marmor_core::invariants::MeshInvariants;
@@ -24,7 +25,7 @@ fn smooth_sphere() -> PolyMesh {
 fn ring(r: f64, n: usize) -> Vec<(f64, f64)> {
     (0..n).map(|i| {
         let a = std::f64::consts::TAU * i as f64 / n as f64;
-        (r * a.cos(), r * a.sin())
+        (r * a.fcos(), r * a.fsin())
     }).collect()
 }
 
@@ -115,7 +116,7 @@ fn clean_up_merges_fragments_and_keeps_shading() {
             old_at.entry([p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]).or_default().push(old[fi][ci]);
         }
     }
-    let cos1 = 1f64.to_radians().cos();
+    let cos1 = 1f64.to_radians().fcos();
     let mut checked = 0;
     for (fi, f) in g.faces.iter().enumerate() {
         if f.has_tag("groove") {

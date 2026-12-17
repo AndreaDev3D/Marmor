@@ -8,6 +8,7 @@
 
 #![allow(clippy::unreadable_literal, clippy::excessive_precision, reason = "Blender reference data")]
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::solidify_complex::{solidify_complex, ComplexOpts, ThicknessMode};
 use marmor_core::solidify_simple::{solidify, SolidifyOpts};
@@ -47,10 +48,10 @@ fn simple_opts(opt: &str) -> SolidifyOpts {
 
 /// Largest distance from a Marmor vertex to the nearest Blender vertex and back.
 fn set_dev(got: &[Vec3], want: &[Vec3]) -> f64 {
-    let near = |p: Vec3, set: &[Vec3]| set.iter().map(|q| (*q - p).len()).fold(f64::INFINITY, f64::min);
-    let a = got.iter().map(|p| near(*p, want)).fold(0.0, f64::max);
-    let b = want.iter().map(|p| near(*p, got)).fold(0.0, f64::max);
-    a.max(b)
+    let near = |p: Vec3, set: &[Vec3]| set.iter().map(|q| (*q - p).len()).fold(f64::INFINITY, f64::fmin);
+    let a = got.iter().map(|p| near(*p, want)).fold(0.0, f64::fmax);
+    let b = want.iter().map(|p| near(*p, got)).fold(0.0, f64::fmax);
+    a.fmax(b)
 }
 
 /// Position tolerance: Blender works in float; at the almost flat vertices the angle between two
@@ -132,7 +133,7 @@ fn complex_mode_moves_every_vertex_as_blender() {
         }
         let (m, _) = solidify_complex(&base(mesh), &o, &c, 2).unwrap_or_else(|e| panic!("{mesh}_{opt}: {e}"));
         assert_eq!((m.verts.len(), m.faces.len()), (want.len(), wf.len()), "{mesh}_{opt}: counts");
-        let dev = m.verts.iter().zip(want.iter()).map(|(a, b)| (*a - Vec3::new(b[0], b[1], b[2])).len()).fold(0.0, f64::max);
+        let dev = m.verts.iter().zip(want.iter()).map(|(a, b)| (*a - Vec3::new(b[0], b[1], b[2])).len()).fold(0.0, f64::fmax);
         report.push(format!("{mesh}_{opt}: dev {dev:.2e}"));
         assert!(dev < 1e-5, "{mesh}_{opt}: vertices {dev:.3e} from Blender's\n{}", report.join("\n"));
     }

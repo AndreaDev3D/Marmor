@@ -1,5 +1,6 @@
 //! `warp` (D7) and `wave` (D8).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::deformers::{self as df, Influence, WarpFalloff, WarpOpts, WaveMotion, WaveOpts};
 use marmor_core::edit::Falloff;
 use marmor_core::invariants::MeshInvariants;
@@ -78,7 +79,7 @@ fn wave_pulse_travels_with_time() {
         m.verts.iter().find(|p| (p.x - x).abs() < 1e-9 && (p.y - y).abs() < 1e-9).map(|p| p.z).unwrap()
     };
     // Blender's crest: height * (1 - exp(-(narrowness * width)^2)).
-    let crest = 0.5 * (1.0 - (-(1.5f64 * 1.0).powi(2)).exp());
+    let crest = 0.5 * (1.0 - (-(1.5f64 * 1.0).powi(2)).fexp());
     let w0 = df::wave(&g, &base, BUDGET, 2).unwrap();
     assert!(w0.surface);
     assert!((at(&w0, 0.0, 0.0) - crest).abs() < 1e-6, "crest at the start");

@@ -5,6 +5,7 @@
 //! surfaces; on a solid a new face from vertices would be an interior face (non-manifold) and is
 //! refused with the way out. Rip Edge splits any edge, so it works on solids too, as in Blender.
 
+use crate::fmath::Fmath;
 use crate::boolean::{boolean_op, BoolOp};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
@@ -309,10 +310,10 @@ pub fn trim_shape(mesh: &PolyMesh, outline: &[(f64, f64)], dir: Vec3, mode: Trim
             if i & 2 == 0 { bb.min.y } else { bb.max.y },
             if i & 4 == 0 { bb.min.z } else { bb.max.z },
         );
-        lo = lo.min(c.dot(d));
-        hi = hi.max(c.dot(d));
+        lo = lo.fmin(c.dot(d));
+        hi = hi.fmax(c.dot(d));
     }
-    let margin = 0.25 * (hi - lo).max(1e-9) + 1e-3 * (bb.max - bb.min).len();
+    let margin = 0.25 * (hi - lo).fmax(1e-9) + 1e-3 * (bb.max - bb.min).len();
     let (z0, z1) = match depth {
         Some(t) if !(t.is_finite() && t > 0.0) => return Err(format!("trim: depth must be > 0 (got {t})")),
         Some(t) if mode == TrimMode::Difference => (hi - t, hi + margin),

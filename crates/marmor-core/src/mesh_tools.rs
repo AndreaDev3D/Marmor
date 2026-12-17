@@ -2,6 +2,7 @@
 //! `triangulate` (Triangulate modifier / Triangulate Faces), `subdivide` (Subdivide), `cast` (Cast
 //! modifier / To Sphere), `smooth_verts` (Smooth modifier / Smooth Vertices).
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{Face, PolyMesh};
 use smallvec::SmallVec;
@@ -301,13 +302,13 @@ pub fn cast_ex(mesh: &PolyMesh, o: &CastOpts, op_id: u32) -> Result<PolyMesh, St
                     lo = lo.min(*p - c);
                     hi = hi.max(*p - c);
                 }
-                Vec3::new(lo.x.abs().max(hi.x.abs()), lo.y.abs().max(hi.y.abs()), lo.z.abs().max(hi.z.abs()))
+                Vec3::new(lo.x.abs().fmax(hi.x.abs()), lo.y.abs().fmax(hi.y.abs()), lo.z.abs().fmax(hi.z.abs()))
             } else {
                 // The bounding box about the centre, made symmetric (in the shape's frame).
                 let mut h = Vec3::ZERO;
                 for (p, _) in base.verts.iter().zip(&used).filter(|(_, u)| **u) {
                     let l = to_local(*p);
-                    h = Vec3::new(h.x.max(l.x.abs()), h.y.max(l.y.abs()), h.z.max(l.z.abs()));
+                    h = Vec3::new(h.x.fmax(l.x.abs()), h.y.fmax(l.y.abs()), h.z.fmax(l.z.abs()));
                 }
                 h
             };
@@ -326,7 +327,7 @@ pub fn cast_ex(mesh: &PolyMesh, o: &CastOpts, op_id: u32) -> Result<PolyMesh, St
                 let s = (0..3)
                     .filter(|&k| comp(d, k).abs() > 1e-15)
                     .map(|k| comp(half, k) / comp(d, k).abs())
-                    .fold(f64::INFINITY, f64::min);
+                    .fold(f64::INFINITY, f64::fmin);
                 *p = mask(d, d * s);
             }
         }

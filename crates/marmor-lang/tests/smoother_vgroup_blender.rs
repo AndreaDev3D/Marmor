@@ -7,6 +7,7 @@
 //! Laplacian modifier (lambda 0.5, 3 iterations), applied. The points are the four vertices that
 //! move most (the top corners); the cube is symmetric, so all four must be found.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
 
@@ -23,7 +24,7 @@ fn has_points(src: &str, corner: (f64, f64), tol: f64, vol: f64, vol_tol: f64) {
     let m = s.get_part("a").expect("part a");
     for (sx, sy) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
         let p = marmor_core::math::Vec3::new(sx * corner.0, sy * corner.0, corner.1);
-        let d = m.verts.iter().map(|v| (*v - p).len()).fold(f64::INFINITY, f64::min);
+        let d = m.verts.iter().map(|v| (*v - p).len()).fold(f64::INFINITY, f64::fmin);
         assert!(d <= tol, "{src}: Blender's vertex {p:?} is {d} from the nearest Marmor vertex (tol {tol})");
     }
     let v = marmor_core::invariants::MeshInvariants::compute(m).volume;

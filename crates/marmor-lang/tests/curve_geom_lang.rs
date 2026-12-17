@@ -1,6 +1,7 @@
 //! Curve geometry in Marmor-Pipe (parity backlog C2): radius per point, taper, tilt, fill modes,
 //! ribbons and closed sweeps.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -29,7 +30,7 @@ fn solid(s: &Scene, name: &str) -> MeshInvariants {
 
 /// Volume of a frustum of a regular n-gon prism (circumradius r0 -> r1 over height h).
 fn ngon_frustum(n: f64, r0: f64, r1: f64, h: f64) -> f64 {
-    let k = 0.5 * n * (2.0 * PI / n).sin();
+    let k = 0.5 * n * (2.0 * PI / n).fsin();
     h / 3.0 * k * (r0 * r0 + r0 * r1 + r1 * r1)
 }
 
@@ -65,7 +66,7 @@ twisted = sweep([(-0.5,-0.1),(0.5,-0.1),(0.5,0.1),(-0.5,0.1)], [(0,0,0),(0,0,4)]
 "#);
     let i = solid(&s, "rail");
     // Half of a 32-gon of circumradius 0.5, extruded 3 long, round side up.
-    let want = 0.5 * 0.5 * 32.0 * 0.25 * (2.0 * PI / 32.0).sin() * 3.0;
+    let want = 0.5 * 0.5 * 32.0 * 0.25 * (2.0 * PI / 32.0).fsin() * 3.0;
     assert!((i.volume - want).abs() < 1e-9, "rail {} vs {want}", i.volume);
     let bb = s.get_part("rail").expect("rail").aabb();
     assert!(bb.min.z.abs() < 1e-9 && (bb.max.z - 0.5).abs() < 1e-9, "rail bbox {bb:?}");
@@ -79,14 +80,14 @@ twisted = sweep([(-0.5,-0.1),(0.5,-0.1),(0.5,0.1),(-0.5,0.1)], [(0,0,0),(0,0,4)]
     let extent = |z: f64| {
         let ring: Vec<_> = m.verts.iter().filter(|p| (p.z - z).abs() < 1e-9).collect();
         assert_eq!(ring.len(), 4);
-        let x = ring.iter().map(|p| p.x.abs()).fold(0.0, f64::max);
-        let y = ring.iter().map(|p| p.y.abs()).fold(0.0, f64::max);
+        let x = ring.iter().map(|p| p.x.abs()).fold(0.0, f64::fmax);
+        let y = ring.iter().map(|p| p.y.abs()).fold(0.0, f64::fmax);
         (x, y)
     };
     let (x0, y0) = extent(0.0);
     let (x1, y1) = extent(4.0);
     assert!((x0 - y1).abs() < 1e-9 && (y0 - x1).abs() < 1e-9, "bottom {x0},{y0} top {x1},{y1}");
-    assert!((x0.max(y0) - 0.5).abs() < 1e-9 && (x0.min(y0) - 0.1).abs() < 1e-9, "bottom {x0},{y0}");
+    assert!((x0.fmax(y0) - 0.5).abs() < 1e-9 && (x0.fmin(y0) - 0.1).abs() < 1e-9, "bottom {x0},{y0}");
 }
 
 #[test]
@@ -107,8 +108,8 @@ loop = ribbon(circle_path(2, segs=64), w=0.5, twist=360)
     assert!(i.is_valid_surface(), "road {i:?}");
     // Mitred corners keep the width 1 perpendicular to every edge, so the rims are 64-gons of
     // circumradius 4 +- 0.5 / cos(pi / 64).
-    let k = 0.5 * 64.0 * (2.0 * PI / 64.0).sin();
-    let a = 0.5 / (PI / 64.0).cos();
+    let k = 0.5 * 64.0 * (2.0 * PI / 64.0).fsin();
+    let a = 0.5 / (PI / 64.0).fcos();
     let want = k * ((4.0 + a).powi(2) - (4.0 - a).powi(2));
     assert!((i.surface_area - want).abs() < 1e-9, "road area {} vs {want}", i.surface_area);
     assert_eq!(i.boundary_loops, 2);
@@ -127,7 +128,7 @@ ring = sweep([(-0.1,-0.1),(0.1,-0.1),(0.1,0.1),(-0.1,0.1)], circle_path(2, segs=
     let i = solid(&s, "ring");
     assert_eq!(i.genus, 1, "a closed sweep is a torus");
     // Pappus on the 48-gon centreline (mitred corners keep the section): area * perimeter.
-    let want = 0.04 * 96.0 * 2.0 * (PI / 48.0).sin();
+    let want = 0.04 * 96.0 * 2.0 * (PI / 48.0).fsin();
     assert!((i.volume - want).abs() < 1e-9, "ring {} vs {want}", i.volume);
 }
 

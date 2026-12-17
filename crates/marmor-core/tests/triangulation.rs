@@ -2,6 +2,7 @@
 //! orientation and the unsigned triangle areas sum to the polygon area (no triangle outside the
 //! outline, no overlap). Signed-volume checks cannot catch a wrong diagonal, so test the tiling.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
 
@@ -41,7 +42,7 @@ fn assert_tiles(name: &str, pts: &[(f64, f64)]) {
         assert!(a * sign > -1e-12, "{name}: triangle {i} is flipped (signed area {a})");
     }
     let got: f64 = areas.iter().map(|a| a.abs()).sum();
-    assert!((got - want).abs() < 1e-9 * want.max(1.0), "{name}: triangles cover {got}, polygon area is {want}");
+    assert!((got - want).abs() < 1e-9 * want.fmax(1.0), "{name}: triangles cover {got}, polygon area is {want}");
 }
 
 #[test]
@@ -92,7 +93,7 @@ fn rounded_concave_outlines() {
             .map(|i| {
                 let a = std::f64::consts::PI * i as f64 / spikes as f64;
                 let r = if i % 2 == 0 { 1.0 } else { 0.18 };
-                (r * a.cos(), r * a.sin())
+                (r * a.fcos(), r * a.fsin())
             })
             .collect();
         assert_tiles(&format!("star{spikes}"), &pts);
@@ -101,7 +102,7 @@ fn rounded_concave_outlines() {
     let mut c = vec![(0.0, 0.0), (3.0, 0.0), (3.0, 0.6)];
     for i in 0..=12 {
         let a = -std::f64::consts::FRAC_PI_2 - std::f64::consts::PI * i as f64 / 12.0;
-        c.push((1.2 + 0.9 * a.cos(), 1.5 + 0.9 * a.sin()));
+        c.push((1.2 + 0.9 * a.fcos(), 1.5 + 0.9 * a.fsin()));
     }
     c.extend([(3.0, 2.4), (3.0, 3.0), (0.0, 3.0)]);
     assert!(polygon_area(&c) > 0.0);
@@ -131,9 +132,9 @@ fn min_angle_deg(t: &[(f64, f64); 3]) -> f64 {
             let (u, v) = ((b.0 - a.0, b.1 - a.1), (c.0 - a.0, c.1 - a.1));
             let cr = (u.0 * v.1 - u.1 * v.0).abs();
             let dt = u.0 * v.0 + u.1 * v.1;
-            cr.atan2(dt).to_degrees()
+            cr.fatan2(dt).to_degrees()
         })
-        .fold(f64::MAX, f64::min)
+        .fold(f64::MAX, f64::fmin)
 }
 
 /// n-2 triangles, all with the polygon's orientation and a real area, tiling it exactly, and no
@@ -149,7 +150,7 @@ fn assert_quality(name: &str, pts: &[(f64, f64)], min_deg: f64) {
         let a = 0.5 * ((t[1].0 - t[0].0) * (t[2].1 - t[0].1) - (t[1].1 - t[0].1) * (t[2].0 - t[0].0));
         assert!(a > 1e-9 * want, "{name}: triangle {i} has area {a:e} (zero-area or flipped)");
         sum += a;
-        worst = worst.min(min_angle_deg(t));
+        worst = worst.fmin(min_angle_deg(t));
     }
     assert!((sum - want).abs() < 1e-9 * want, "{name}: triangles cover {sum}, polygon area is {want}");
     assert!(worst >= min_deg, "{name}: smallest triangle angle {worst:.3} deg < {min_deg} deg");
@@ -232,7 +233,7 @@ fn bridged_holes_and_reflex_chains() {
     let mut comb = vec![(0.0, 0.0), (5.0, 0.0), (5.0, 2.0)];
     for i in 0..=20 {
         let a = std::f64::consts::PI * i as f64 / 20.0;
-        comb.push((2.5 + 2.0 * a.cos(), 2.0 - 1.5 * a.sin()));
+        comb.push((2.5 + 2.0 * a.fcos(), 2.0 - 1.5 * a.fsin()));
     }
     comb.push((0.0, 2.0));
     assert_quality("reflex arc", &comb, 1.0);
@@ -250,7 +251,7 @@ fn non_planar_faces_follow_the_projection_rule() {
     let h: Vec<usize> = (0..6)
         .map(|i| {
             let a = std::f64::consts::TAU * i as f64 / 6.0;
-            m.add_vert(Vec3::new(a.cos(), a.sin(), 0.2 * (3.0 * a).cos()))
+            m.add_vert(Vec3::new(a.fcos(), a.fsin(), 0.2 * (3.0 * a).fcos()))
         })
         .collect();
     let fh = m.add_face(h, 0, None);

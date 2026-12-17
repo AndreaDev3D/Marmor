@@ -32,6 +32,7 @@
 //! no self-intersection). When the width does not fit, the call either fails or (with `clamp`)
 //! searches for the largest fitting width.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::selector::EdgeSelector;
@@ -342,7 +343,7 @@ impl Topo {
             if nrm.len_sq() < 0.5 || d1.len_sq() < 0.5 || d2.len_sq() < 0.5 {
                 return Err(Fail::Hard(format!("face {fi} is degenerate at vertex {v}")));
             }
-            let mut ang = d1.cross(d2).dot(nrm).atan2(d1.dot(d2));
+            let mut ang = d1.cross(d2).dot(nrm).fatan2(d1.dot(d2));
             if ang <= 1e-12 {
                 ang += TAU;
             }
@@ -437,7 +438,7 @@ fn chart_point(mesh: &PolyMesh, v: usize, fan: &[Corner], gap: &Gap, phi: f64, r
     let d = (mesh.verts[c.next] - p).normalized();
     let mut perp = c.n.cross(d);
     perp = (perp - d * perp.dot(d)).normalized();
-    p + (d * local.cos() + perp * local.sin()) * r
+    p + (d * local.fcos() + perp * local.fsin()) * r
 }
 
 /// The new edges of `mode="percent"` / `"absolute"`, which need not run parallel to the bevelled
@@ -678,7 +679,7 @@ fn least_squares(n: usize, rows: &[(Vec<(usize, f64)>, f64)]) -> Vec<f64> {
 /// offset line from one can meet the other (neither within 0.1 rad of straight nor reflex seen
 /// from the vertex normal `vno`).
 fn meet_angle(a: Vec3, b: Vec3, vno: Vec3) -> Option<f64> {
-    let ang = a.dot(b).clamp(-1.0, 1.0).acos();
+    let ang = a.dot(b).clamp(-1.0, 1.0).facos();
     if ang < 0.1 || a.cross(b).dot(vno) < 0.0 || (ang - PI).abs() < 0.1 {
         return None;
     }
@@ -705,7 +706,7 @@ fn meet_lines(a0: Vec3, da: Vec3, b0: Vec3, db: Vec3) -> Option<Vec3> {
 fn point_between(co: Vec3, p0: Vec3, d1: Vec3, d2: Vec3, n: Vec3) -> bool {
     let dc = (co - p0).normalized();
     let ang = |a: Vec3, b: Vec3| {
-        let x = a.dot(b).clamp(-1.0, 1.0).acos();
+        let x = a.dot(b).clamp(-1.0, 1.0).facos();
         if a.cross(b).dot(n) < 0.0 { TAU - x } else { x }
     };
     ang(d1, d2) - ang(d1, dc) > -2f64.to_radians()
@@ -723,7 +724,7 @@ impl OffLine {
     /// Distance from the vertex, along a ray at angle `a` from the edge (into the face side), to
     /// where it crosses the line; `None` when the ray runs along it or away from it.
     fn along(self, a: f64) -> Option<f64> {
-        let d = a.sin() - self.m * a.cos();
+        let d = a.fsin() - self.m * a.fcos();
         (d > 1e-9).then(|| self.c / d).filter(|t| *t > 0.0)
     }
 }
@@ -840,7 +841,7 @@ fn plan_vertex_sided(
                     let ts = if count == 2 {
                         (la.along(gap.rel[1]), lb.along(theta - gap.rel[1]))
                     } else {
-                        (Some(la.c / a1.sin()), Some(lb.c / a2.sin()))
+                        (Some(la.c / a1.fsin()), Some(lb.c / a2.fsin()))
                     };
                     if let (Some(t1), Some(t2)) = ts {
                         let t = 0.5 * (t1 + t2);
@@ -848,7 +849,7 @@ fn plan_vertex_sided(
                         let span = if count == 2 { (gap.rel[1], gap.rel[1]) } else { (0.0, theta) };
                         raw.push((span.0, span.1, Some(p0 + dm * t), 1));
                         rec.eon = true;
-                        rec.sr = a2.sin() / a1.sin();
+                        rec.sr = a2.fsin() / a1.fsin();
                         blender_done = true;
                     }
                 }
@@ -886,7 +887,7 @@ fn plan_vertex_sided(
                     n1 = into(u1, plane(dm1, d1 * -1.0, fan[c0].n), false);
                     n2 = into(u2, plane(d2, dm2 * -1.0, fan[c1].n), true);
                 }
-                let ang = (d1 * -1.0).dot(d2).clamp(-1.0, 1.0).acos();
+                let ang = (d1 * -1.0).dot(d2).clamp(-1.0, 1.0).facos();
                 let eps = 2f64.to_radians();
                 let q = if ang < eps {
                     let nv = if in_plane {
@@ -895,14 +896,14 @@ fn plan_vertex_sided(
                         gap.cs.iter().fold(Vec3::ZERO, |s, &c| s + fan[c].n).normalized()
                     };
                     let perp = ((d2 - d1).cross(nv)).normalized();
-                    Some(p0 + perp * (la.c.max(lb.c) / (0.5 * ang).cos()))
+                    Some(p0 + perp * (la.c.fmax(lb.c) / (0.5 * ang).fcos()))
                 } else if (ang - PI).abs() < eps {
                     let len = (mesh.verts[fan[b2].next] - p0).len();
-                    let d = la.c.max(lb.c);
+                    let d = la.c.fmax(lb.c);
                     Some(p0 + d2 * if d > len { len - 5e-5 } else { d })
                 } else {
                     let skip_n = eip.filter(|_| n_out > 0).map(|i| fan[gap.cs[i]].n);
-                    let small = 10f64.to_radians().cos();
+                    let small = 10f64.to_radians().fcos();
                     meet_lines(p0 + n1 * la.c, u1 + n1 * la.m, p0 + n2 * lb.c, u2 + n2 * lb.m).map(|mut q| {
                         if !in_plane {
                             for &c in &gap.cs {
@@ -930,7 +931,7 @@ fn plan_vertex_sided(
             if theta >= TAU - 1e-6 {
                 return Err(Fail::Hard(format!("vertex {v}: the faces between two bevelled edges wrap all the way round")));
             }
-            let (s, c) = theta.sin_cos();
+            let (s, c) = theta.fsin_cos();
             let den = s - (la.m + lb.m) * c - la.m * lb.m * s;
             let (px, py) = if den.abs() < 1e-7 {
                 (0.0, 0.5 * (o_a + o_b))
@@ -938,7 +939,7 @@ fn plan_vertex_sided(
                 let px = (o_b + o_a * (c + lb.m * s)) / den;
                 (px, o_a + la.m * px)
             };
-            let phi_p = py.atan2(px);
+            let phi_p = py.fatan2(px);
             if !(phi_p > ANG_EPS && phi_p < theta - ANG_EPS) {
                 return fit(format!("vertex {v}: the offset lines of two bevelled edges do not meet on the surface"));
             }
@@ -974,7 +975,7 @@ fn plan_vertex_sided(
             // Lines through points on those edges (`percent`, `absolute`) meet them there, as
             // Blender slides the end along them.
             let legs = side.is_some_and(|m| m.contains_key(&(edge_key(v, fan[b].next), fan[b].face)));
-            let meets = |ang: f64| count >= 3 && (ang.sin() > 0.25 || legs);
+            let meets = |ang: f64| count >= 3 && (ang.fsin() > 0.25 || legs);
             let lo = if meets(gap.rel[1]) { gap.rel[1] } else { FRAC_PI_2 };
             let hi = if meets(theta - gap.rel[count - 1]) { gap.rel[count - 1] } else { theta - FRAC_PI_2 };
             let mut pa_on_edge = false;
@@ -1063,7 +1064,7 @@ fn apply_miters(mesh: &PolyMesh, v: usize, fan: &[Corner], idx: &[usize], gaps: 
     let nb = idx.len();
     let p0 = mesh.verts[v];
     let dir = |j: usize| (mesh.verts[fan[j].next] - p0).normalized();
-    let par = 1.0 - 2f64.to_radians().cos();
+    let par = 1.0 - 2f64.to_radians().fcos();
     // (gap, pattern, outer, co)
     let mut todo: Vec<(usize, Miter, bool, Vec3)> = Vec::new();
     let mut emiter = false;
@@ -1210,7 +1211,7 @@ fn gap_corner_seqs(gap: &Gap) -> Vec<Vec<usize>> {
 /// approximated by exponent 40.)
 fn profile_exponent(profile: f64) -> f64 {
     let p = profile.clamp(1e-4, 0.966) as f32;
-    let r = -(2.0f32.ln()) / p.sqrt().ln();
+    let r = -(2.0f32.fln()) / p.sqrt().fln();
     let r = if (r - 2.0).abs() < 1e-4 {
         2.0
     } else if (r - 1.0).abs() < 1e-4 {
@@ -1228,14 +1229,14 @@ pub(crate) fn profile_coeffs(segs: usize, profile: f64, beta: f64) -> Vec<(f64, 
     let mut out = Vec::with_capacity(segs + 1);
     let round = (profile - 0.5).abs() < 1e-9;
     if round && beta < PI - 1e-4 && beta > 1e-4 {
-        let (sb, cb) = beta.sin_cos();
+        let (sb, cb) = beta.fsin_cos();
         let o = (1.0, sb / (1.0 + cb));
         let a = (1.0 - o.0, -o.1);
         let b = (cb - o.0, sb - o.1);
-        let total = (a.0 * b.1 - a.1 * b.0).atan2(a.0 * b.0 + a.1 * b.1);
+        let total = (a.0 * b.1 - a.1 * b.0).fatan2(a.0 * b.0 + a.1 * b.1);
         for i in 0..=segs {
             let th = total * i as f64 / segs as f64;
-            let (s, c) = th.sin_cos();
+            let (s, c) = th.fsin_cos();
             let px = o.0 + a.0 * c - a.1 * s;
             let py = o.1 + a.0 * s + a.1 * c;
             let y = py / sb;
@@ -1263,9 +1264,9 @@ pub(crate) fn profile_coeffs(segs: usize, profile: f64, beta: f64) -> Vec<(f64, 
 /// curve mirrored about the diagonal, which keeps the range numerically stable.
 fn superellipse_co(x: f64, r: f64, rbig: bool) -> f64 {
     if rbig {
-        (1.0 - x.powf(r)).powf(1.0 / r)
+        (1.0 - x.fpowf(r)).fpowf(1.0 / r)
     } else {
-        1.0 - (1.0 - (1.0 - x).powf(r)).powf(1.0 / r)
+        1.0 - (1.0 - (1.0 - x).fpowf(r)).fpowf(1.0 / r)
     }
 }
 
@@ -1274,8 +1275,8 @@ fn superellipse_co(x: f64, r: f64, rbig: bool) -> f64 {
 fn superellipse_chord_end(x0: f64, d: f64, r: f64, rbig: bool) -> f64 {
     let y0 = superellipse_co(x0, r, rbig);
     let err = |x: f64, y: f64| ((x - x0).powi(2) + (y - y0).powi(2)).sqrt() - d;
-    let mut xmin = (x0 + FRAC_1_SQRT_2 * d).min(1.0);
-    let mut xmax = (x0 + d).min(1.0);
+    let mut xmin = (x0 + FRAC_1_SQRT_2 * d).fmin(1.0);
+    let mut xmax = (x0 + d).fmin(1.0);
     let mut dmaxerr = err(xmax, superellipse_co(xmax, r, rbig));
     let mut dminerr = err(xmin, superellipse_co(xmin, r, rbig));
     let mut xnew = xmax - dmaxerr * (xmax - xmin) / (dmaxerr - dminerr);
@@ -1315,12 +1316,12 @@ fn even_superellipse_chords(n: usize, r: f64) -> Vec<(f64, f64)> {
     }
     if (r - 2.0).abs() < 1e-12 {
         let t = FRAC_PI_2 / seg as f64;
-        return (0..=seg).map(|i| ((i as f64 * t).sin(), (i as f64 * t).cos())).collect();
+        return (0..=seg).map(|i| ((i as f64 * t).fsin(), (i as f64 * t).fcos())).collect();
     }
     let imax = seg.div_ceil(2) - 1;
     let odd = seg % 2 == 1;
     let rbig = r > 1.0;
-    let mx = if rbig { 0.5f64.powf(1.0 / r) } else { 1.0 - 0.5f64.powf(1.0 / r) };
+    let mx = if rbig { 0.5f64.fpowf(1.0 / r) } else { 1.0 - 0.5f64.fpowf(1.0 / r) };
     let mut xv = vec![0.0; seg + 1];
     let mut yv = vec![0.0; seg + 1];
     for i in 0..=imax {
@@ -1333,8 +1334,8 @@ fn even_superellipse_chords(n: usize, r: f64) -> Vec<(f64, f64)> {
         for i in 0..imax {
             let d = ((xv[i + 1] - xv[i]).powi(2) + (yv[i + 1] - yv[i]).powi(2)).sqrt();
             sum += d;
-            dmax = dmax.max(d);
-            dmin = dmin.min(d);
+            dmax = dmax.fmax(d);
+            dmin = dmin.fmin(d);
         }
         let davg = if odd {
             sum += FRAC_1_SQRT_2 * (yv[imax] - xv[imax]);
@@ -1377,9 +1378,9 @@ pub(crate) fn profile_points(p1: Vec3, m: Vec3, p2: Vec3, t: Vec3, segs: usize, 
     let ap = a - t * a.dot(t);
     let bp = b - t * b.dot(t);
     let beta = if ap.len_sq() > 1e-24 && bp.len_sq() > 1e-24 {
-        ap.normalized().dot(bp.normalized()).clamp(-1.0, 1.0).acos()
+        ap.normalized().dot(bp.normalized()).clamp(-1.0, 1.0).facos()
     } else {
-        a.normalized().dot(b.normalized()).clamp(-1.0, 1.0).acos()
+        a.normalized().dot(b.normalized()).clamp(-1.0, 1.0).facos()
     };
     profile_coeffs(segs, profile, beta).into_iter().map(|(x, y)| m + a * x + b * y).collect()
 }
@@ -1459,7 +1460,7 @@ fn profile_starts(mesh: &PolyMesh, plans: &BTreeMap<usize, VertexPlan>, verts: &
         Some((verts[gb.entries[gb.pb].vid], verts[ga.entries[ga.pa].vid]))
     };
     // `next_edgehalf_bev` across v from edge (v, o).
-    let small = 1.0 - (10.0f32).to_radians().cos();
+    let small = 1.0 - (10.0f32).to_radians().fcos();
     let across = |v: usize, o: usize| -> Option<usize> {
         let plan = plans.get(&v)?;
         let k = plan.fan.len();
@@ -1575,7 +1576,7 @@ fn even_tri_offsets(mesh: &PolyMesh, plan: &VertexPlan, bidx: &[usize], verts: &
             dist.push((d - t * d.dot(t)).len());
         }
     }
-    dist.iter().all(|d| (d - dist[0]).abs() <= 1e-6 * dist[0].max(1.0))
+    dist.iter().all(|d| (d - dist[0]).abs() <= 1e-6 * dist[0].fmax(1.0))
 }
 
 /// Angle between the normals of the two faces of edge `a`-`b`, positive where it is convex
@@ -1583,7 +1584,7 @@ fn even_tri_offsets(mesh: &PolyMesh, plan: &VertexPlan, bidx: &[usize], verts: &
 fn signed_bend(mesh: &PolyMesh, topo: &Topo, a: usize, b: usize) -> Option<f64> {
     let (&(f0, _), &(f1, _)) = (topo.dir.get(&(a, b))?, topo.dir.get(&(b, a))?);
     let (n0, n1) = (topo.normals[f0], topo.normals[f1]);
-    let ang = n0.dot(n1).clamp(-1.0, 1.0).acos();
+    let ang = n0.dot(n1).clamp(-1.0, 1.0).facos();
     // Convex when the other face's far side lies behind this face.
     let far = mesh.faces[f1].verts.iter().map(|&q| (mesh.verts[q] - mesh.verts[a]).dot(n0)).fold(0.0, |s: f64, d| if d.abs() > s.abs() { d } else { s });
     Some(if far > 0.0 { -ang } else { ang })
@@ -1711,7 +1712,7 @@ fn ring_fill(verts: &mut Vec<Vec3>, sides: &[Vec<usize>]) -> Vec<Poly> {
 
 /// Blender's vertex normal: the face normals weighted by their corner angles.
 fn vertex_normal(fan: &[Corner]) -> Vec3 {
-    fan.iter().fold(Vec3::ZERO, |s, c| s + c.n * c.ang.min(TAU - c.ang)).normalized()
+    fan.iter().fold(Vec3::ZERO, |s, c| s + c.n * c.ang.fmin(TAU - c.ang)).normalized()
 }
 
 /// Blender's `pipe_test`: three or four bevelled edges, two of them (with one between) in line
@@ -1727,7 +1728,7 @@ fn is_pipe(mesh: &PolyMesh, plan: &VertexPlan, v: usize) -> bool {
     let dir = |j: usize| (mesh.verts[plan.fan[j].next] - pv).normalized();
     (0..nb).any(|i| {
         let (d1, d3) = (dir(bidx[i]) * -1.0, dir(bidx[(i + 2) % nb]));
-        d1.dot(d3).clamp(-1.0, 1.0).acos() < 2f64.to_radians() && plan.fan.iter().all(|c| d1.dot(c.n).abs() <= 1e-4)
+        d1.dot(d3).clamp(-1.0, 1.0).facos() < 2f64.to_radians() && plan.fan.iter().all(|c| d1.dot(c.n).abs() <= 1e-4)
     })
 }
 
@@ -1830,7 +1831,7 @@ fn fit_sphere(pts: &[Vec3]) -> Option<(Vec3, f64)> {
         return None;
     }
     let r = r2.sqrt();
-    let scale = pts.iter().map(|&p| (p - c0).len()).fold(0.0, f64::max);
+    let scale = pts.iter().map(|&p| (p - c0).len()).fold(0.0, f64::fmax);
     if r > scale * 50.0 {
         return None;
     }
@@ -1839,7 +1840,7 @@ fn fit_sphere(pts: &[Vec3]) -> Option<(Vec3, f64)> {
 }
 
 fn solve4(mut a: [[f64; 4]; 4], mut b: [f64; 4]) -> Option<[f64; 4]> {
-    let scale = a.iter().flatten().fold(0.0f64, |m, &x| m.max(x.abs())).max(1e-300);
+    let scale = a.iter().flatten().fold(0.0f64, |m, &x| m.fmax(x.abs())).fmax(1e-300);
     for col in 0..4 {
         let piv = (col..4).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
         if a[piv][col].abs() < scale * 1e-12 {
@@ -1896,7 +1897,7 @@ fn push_quad(out: &mut Vec<Poly>, verts: &[Vec3], q: [usize; 4]) {
         out.push(dedup);
         return;
     }
-    let size = (p[2] - p[0]).len_sq().max((p[3] - p[1]).len_sq());
+    let size = (p[2] - p[0]).len_sq().fmax((p[3] - p[1]).len_sq());
     // Diagonal k: triangles (k, k+1, k+2) and (k, k+2, k+3).
     let folds = |k: usize| {
         let (a, b, c, d) = (p[k], p[(k + 1) % 4], p[(k + 2) % 4], p[(k + 3) % 4]);
@@ -2044,7 +2045,7 @@ fn face_ok(verts: &[Vec3], poly: &[usize], n: Vec3) -> bool {
         return false;
     }
     let nw = newell(verts, poly);
-    let span = poly.iter().map(|&i| (verts[i] - verts[poly[0]]).len()).fold(0.0, f64::max);
+    let span = poly.iter().map(|&i| (verts[i] - verts[poly[0]]).len()).fold(0.0, f64::fmax);
     if nw.len() <= span * span * 1e-12 || nw.dot(n) <= 0.0 {
         return false;
     }
@@ -2090,7 +2091,7 @@ fn edge_infos(mesh: &PolyMesh, topo: &Topo, edges: &[(usize, usize)]) -> HashMap
         let t = (mesh.verts[v] - mesh.verts[u]).normalized();
         let ml = topo.normals[fl].cross(t);
         let mr = topo.normals[fr].cross(t * -1.0);
-        let beta = ml.normalized().dot(mr.normalized()).clamp(-1.0, 1.0).acos();
+        let beta = ml.normalized().dot(mr.normalized()).clamp(-1.0, 1.0).facos();
         let _ = fr;
         out.insert(edge_key(u, v), EdgeInfo { fl, beta });
     }
@@ -2114,10 +2115,10 @@ fn edge_offset(mode: WidthMode, w: f64, beta: f64, neighbour_len: f64) -> f64 {
         // (Absolute: the offset along the faces where the edges beside run square to the edge;
         // the rebuild lays each new edge through the points `w` along them, `leg_lines`.)
         WidthMode::Offset | WidthMode::Absolute => w,
-        WidthMode::Width => w / (2.0 * half.sin()).max(1e-9),
-        WidthMode::Depth => w / half.cos().max(1e-9),
+        WidthMode::Width => w / (2.0 * half.fsin()).fmax(1e-9),
+        WidthMode::Depth => w / half.fcos().fmax(1e-9),
         WidthMode::Percent => w * 0.01 * neighbour_len,
-        WidthMode::Radius => w / half.tan().max(1e-9),
+        WidthMode::Radius => w / half.ftan().fmax(1e-9),
     }
 }
 
@@ -2359,7 +2360,7 @@ fn build_edge_bevel(
                                         (Some(a), Some(_), Some(c)) => {
                                             let d1 = (pv - mesh.verts[plan.fan[a].next]).normalized();
                                             let d3 = (mesh.verts[plan.fan[c].next] - pv).normalized();
-                                            d1.dot(d3).clamp(-1.0, 1.0).acos() < 2f64.to_radians()
+                                            d1.dot(d3).clamp(-1.0, 1.0).facos() < 2f64.to_radians()
                                         }
                                         _ => false,
                                     }
@@ -2627,7 +2628,7 @@ fn closed_loops(bev: &HashSet<(usize, usize)>) -> Option<Vec<Vec<usize>>> {
 fn split_bent_new_faces(mesh: &mut PolyMesh, old: &HashSet<(u64, u64, u64)>) {
     // (The boolean's faces are flat to round-off; a merged point bends a face by far more.)
     let bb = mesh.aabb();
-    let tol = if bb.is_valid() { bb.size().len().max(1e-12) * 1e-10 } else { 1e-11 };
+    let tol = if bb.is_valid() { bb.size().len().fmax(1e-12) * 1e-10 } else { 1e-11 };
     let mut faces = Vec::with_capacity(mesh.faces.len());
     for fi in 0..mesh.faces.len() {
         let f = &mesh.faces[fi];
@@ -2707,7 +2708,7 @@ fn tube_bevel(
             } else {
                 convex_votes.1 += 1;
             }
-            let o = offs[&edge_key(v, next)].max(offs[&edge_key(v, prev)]);
+            let o = offs[&edge_key(v, next)].fmax(offs[&edge_key(v, prev)]);
             sections.push(vec![pl, pv, pr, nl, nr, Vec3::new(o, 0.0, 0.0), t]);
         }
         let convex = match convex_votes {
@@ -2769,7 +2770,7 @@ fn tube_bevel(
     {
         let old: HashSet<(u64, u64, u64)> = original.verts.iter().map(|&p| crate::bevel_curve::pkey(p)).collect();
         let new: Vec<bool> = out.verts.iter().map(|&p| !old.contains(&crate::bevel_curve::pkey(p))).collect();
-        let w = offs.values().copied().fold(f64::INFINITY, f64::min);
+        let w = offs.values().copied().fold(f64::INFINITY, f64::fmin);
         if w.is_finite() && w > 0.0 {
             let n = crate::bevel_curve::merge_hairs(&mut out, &new, &HashSet::new(), TUBE_HAIR * w);
             if n > 0 {
@@ -2981,7 +2982,7 @@ fn coincident(verts: &[Vec3], ids: impl Iterator<Item = usize>) -> Option<Vec<us
         lo = lo.min(verts[i]);
         hi = hi.max(verts[i]);
     }
-    let tol = 1e-9 * (hi - lo).len().max(1.0);
+    let tol = 1e-9 * (hi - lo).len().fmax(1.0);
     cand.sort_by(|&a, &b| verts[a].x.total_cmp(&verts[b].x).then(a.cmp(&b)));
     let mut rep: Vec<usize> = (0..verts.len()).collect();
     let mut kept: Vec<usize> = Vec::new();
@@ -3426,7 +3427,7 @@ impl BandInner {
             for i in 0..m {
                 let (p, v, q) = (f.verts[(i + m - 1) % m], f.verts[i], f.verts[(i + 1) % m]);
                 let (d1, d2) = ((out.verts[q] - out.verts[v]).normalized(), (out.verts[p] - out.verts[v]).normalized());
-                point[v] += n * d1.dot(d2).clamp(-1.0, 1.0).acos();
+                point[v] += n * d1.dot(d2).clamp(-1.0, 1.0).facos();
                 if k == 1 {
                     band[v] += n;
                 }
@@ -3701,7 +3702,7 @@ fn curve_inset_depth(
                 let t = if l2 > 0.0 { ((p - a).dot(e) / l2).clamp(0.0, 1.0) } else { 0.0 };
                 (p - (a + e * t)).len()
             })
-            .fold(f64::INFINITY, f64::min)
+            .fold(f64::INFINITY, f64::fmin)
     };
     let border_verts: HashSet<usize> = rim_faces
         .iter()
@@ -3736,7 +3737,7 @@ fn curve_inset_depth(
         let f = &m.faces[fi];
         let n = m.face_normal(fi);
         let p0 = m.verts[f.verts[0]];
-        let span = f.verts.iter().map(|&v| (m.verts[v] - p0).len()).fold(0.0, f64::max);
+        let span = f.verts.iter().map(|&v| (m.verts[v] - p0).len()).fold(0.0, f64::fmax);
         n.len_sq() > 0.5 && f.verts.iter().all(|&v| (m.verts[v] - p0).dot(n).abs() <= 1e-9 * span)
     };
     let rim_set: HashSet<usize> = rim_faces.iter().copied().collect();
@@ -3785,7 +3786,7 @@ fn delaunay_tris(m: &PolyMesh, fi: usize) -> Vec<[usize; 3]> {
     let v = &m.verts;
     let angle = |apex: usize, p: usize, q: usize| {
         let (a, b) = (v[p] - v[apex], v[q] - v[apex]);
-        a.cross(b).len().atan2(a.dot(b))
+        a.cross(b).len().fatan2(a.dot(b))
     };
     let area = |t: [usize; 3]| (v[t[1]] - v[t[0]]).cross(v[t[2]] - v[t[0]]).dot(n);
     for _ in 0..4 * tris.len() {
@@ -3884,7 +3885,7 @@ fn inside_face(mesh: &PolyMesh, f: usize, p: Vec3) -> bool {
         (d.dot(u), d.dot(w))
     }).collect();
     let n = pts.len();
-    let scale = pts.iter().map(|&(x, y)| x.abs() + y.abs()).fold(0.0, f64::max);
+    let scale = pts.iter().map(|&(x, y)| x.abs() + y.abs()).fold(0.0, f64::fmax);
     let (mut pos, mut neg) = (false, false);
     for i in 0..n {
         let (a, b) = (pts[i], pts[(i + 1) % n]);
@@ -3902,7 +3903,7 @@ fn inside_face(mesh: &PolyMesh, f: usize, p: Vec3) -> bool {
     let mut wind = 0.0;
     for i in 0..n {
         let (a, b) = (pts[i], pts[(i + 1) % n]);
-        wind += (a.0 * b.1 - a.1 * b.0).atan2(a.0 * b.0 + a.1 * b.1);
+        wind += (a.0 * b.1 - a.1 * b.0).fatan2(a.0 * b.0 + a.1 * b.1);
     }
     wind.abs() > PI
 }
@@ -3918,7 +3919,7 @@ fn interp_on_face(mesh: &PolyMesh, f: usize, p: Vec3, vals: &HashMap<usize, Vec3
         (d.dot(u), d.dot(w))
     }).collect();
     let r: Vec<f64> = s.iter().map(|&(x, y)| (x * x + y * y).sqrt()).collect();
-    let scale = r.iter().copied().fold(0.0, f64::max).max(1e-300);
+    let scale = r.iter().copied().fold(0.0, f64::fmax).fmax(1e-300);
     let val = |i: usize| vals.get(&fv[i]).copied();
     if let Some(i) = r.iter().position(|&ri| ri < 1e-12 * scale) {
         return val(i);
@@ -4007,10 +4008,10 @@ fn inset_planar_refill(
             .iter()
             .flat_map(|&f| mesh.faces[f].verts.iter())
             .map(|&v| (mesh.verts[v] - origin).len())
-            .fold(0.0, f64::max)
-            .max(1e-12);
+            .fold(0.0, f64::fmax)
+            .fmax(1e-12);
         let planar = comp.iter().all(|&f| topo.normals[f].dot(n) > 1.0 - 1e-9)
-            && comp.iter().flat_map(|&f| mesh.faces[f].verts.iter()).all(|&v| (mesh.verts[v] - origin).dot(n).abs() < 1e-9 * span.max(1.0));
+            && comp.iter().flat_map(|&f| mesh.faces[f].verts.iter()).all(|&v| (mesh.verts[v] - origin).dot(n).abs() < 1e-9 * span.fmax(1.0));
         if !planar {
             return Ok(None);
         }
@@ -4328,7 +4329,7 @@ fn build_inset(
     // Where the border crosses a crease right next to the corner point, the corner and the crease
     // cut lie a hair apart; the sliver between them folds as soon as the region is moved (the two
     // points take different normals), so merge them when the result stays clean.
-    let tol = 0.05 * offs.values().copied().fold(f64::INFINITY, f64::min);
+    let tol = 0.05 * offs.values().copied().fold(f64::INFINITY, f64::fmin);
     let merged = merge_close_new_verts(&out, mesh.verts.len(), mesh.faces.len(), tol).map(|mut m| {
         m.compact_unused_verts();
         m
@@ -4437,7 +4438,7 @@ fn edge_bend(mesh: &PolyMesh, topo: &Topo, a: usize, b: usize) -> Option<(f64, b
         return None;
     }
     let (n0, n1) = (topo.normals[f0], topo.normals[f1]);
-    let ang = n0.dot(n1).clamp(-1.0, 1.0).acos();
+    let ang = n0.dot(n1).clamp(-1.0, 1.0).facos();
     // `f0` runs a -> b: convex when n0 x n1 points along it.
     Some((ang, n0.cross(n1).dot(mesh.verts[b] - mesh.verts[a]) > 0.0))
 }
@@ -4499,7 +4500,7 @@ fn complete_seams(mesh: &PolyMesh, topo: &Topo, sel: &[(usize, usize)]) -> Vec<(
                 if cv != convex || ang < min_bend {
                     continue;
                 }
-                let turn = d.dot((mesh.verts[w] - mesh.verts[cur]).normalized()).clamp(-1.0, 1.0).acos();
+                let turn = d.dot((mesh.verts[w] - mesh.verts[cur]).normalized()).clamp(-1.0, 1.0).facos();
                 if turn > max_turn {
                     continue;
                 }
@@ -4577,7 +4578,7 @@ pub fn fillet_any(mesh: &PolyMesh, sel: &EdgeSelector, r: f64, segs: usize, op_i
             }
             joints += 1;
             let (d1, d2) = ((mesh.verts[v] - mesh.verts[n[0]]).normalized(), (mesh.verts[n[1]] - mesh.verts[v]).normalized());
-            let turn = d1.dot(d2).clamp(-1.0, 1.0).acos().to_degrees();
+            let turn = d1.dot(d2).clamp(-1.0, 1.0).facos().to_degrees();
             if turn > 1.0 && turn < 25.0 {
                 bent += 1;
             }
@@ -4617,7 +4618,7 @@ fn adds_crumbs(before: &PolyMesh, out: &PolyMesh) -> bool {
         let needle = |fi: usize| {
             let f = &m.faces[fi].verts;
             let k = f.len();
-            let longest = (0..k).map(|i| (m.verts[f[(i + 1) % k]] - m.verts[f[i]]).len_sq()).fold(0.0, f64::max);
+            let longest = (0..k).map(|i| (m.verts[f[(i + 1) % k]] - m.verts[f[i]]).len_sq()).fold(0.0, f64::fmax);
             m.face_area(fi) < 1e-6 * longest
         };
         let small = (0..m.faces.len()).filter(|&f| needle(f)).count();
@@ -4666,7 +4667,7 @@ thread_local! {
 /// `dot(n_a, n_b) < cos(angle + 0.000000175)`, so an edge exactly at the angle stays sharp (a
 /// 12-sided prism's sides at 30 degrees). The floor of 0.01 degrees keeps coplanar splits out.
 pub fn angle_limit_rad(angle_deg: f64) -> f64 {
-    angle_deg.max(0.01).to_radians() + 1.75e-7
+    angle_deg.fmax(0.01).to_radians() + 1.75e-7
 }
 
 /// `bevel_edge_list`; with `search` false a width that does not fit fails at once (no clamp
@@ -4730,7 +4731,7 @@ fn bevel_edges_searching(mesh: &PolyMesh, edges: &[(usize, usize)], opts: &Bevel
             unweighted += 1;
             continue;
         }
-        let bend = topo.normals[f0].dot(topo.normals[f1]).clamp(-1.0, 1.0).acos();
+        let bend = topo.normals[f0].dot(topo.normals[f1]).clamp(-1.0, 1.0).facos();
         if bend <= min_bend {
             flat += 1;
             flat_edges.push(edge_key(u, v));
@@ -4786,7 +4787,7 @@ fn bevel_edges_searching(mesh: &PolyMesh, edges: &[(usize, usize)], opts: &Bevel
         }
         // Blender's clamp (`vertex_collide_offset`) where the full width does not fit (always with
         // `clamp_blender`); narrower if Marmor's checks need it.
-        let mut sb = if opts.clamp { blender_vertex_limit(mesh, &vs, opts).min(1.0) } else { 1.0 };
+        let mut sb = if opts.clamp { blender_vertex_limit(mesh, &vs, opts).fmin(1.0) } else { 1.0 };
         let full = (sb < 1.0 && !opts.clamp_blender).then(|| build_vertex_bevel(mesh, &topo, &vs, opts.width, opts, op_id).ok()).flatten();
         let (s, out) = match full {
             Some(m) => {
@@ -4811,7 +4812,7 @@ fn bevel_edges_searching(mesh: &PolyMesh, edges: &[(usize, usize)], opts: &Bevel
     let sb = {
         let infos = edge_infos(mesh, &topo, &list);
         let offs = offsets_for(mesh, &topo, &bev, &infos, opts, 1.0).map_err(|e| format!("bevel: {e}"))?;
-        if opts.clamp && search { blender_limit(mesh, &bev, &offs, opts).min(1.0) } else { 1.0 }
+        if opts.clamp && search { blender_limit(mesh, &bev, &offs, opts).fmin(1.0) } else { 1.0 }
     };
     let sb_cell = std::cell::Cell::new(sb);
     let merged = merge_coplanar_side_faces(mesh, &bev, opts.loop_slide && !opts.vertices && opts.mode != WidthMode::Radius);
@@ -4819,7 +4820,7 @@ fn bevel_edges_searching(mesh: &PolyMesh, edges: &[(usize, usize)], opts: &Bevel
     // The curve bevel and the swept tube offset every edge by one amount: with per-edge width
     // factors that differ they are not used (and a failure says why).
     let mixed = opts.edge_scale.is_some() && {
-        let (lo, hi) = list.iter().map(|&e| edge_factor(opts, e)).fold((f64::INFINITY, 0.0f64), |(lo, hi), f| (lo.min(f), hi.max(f)));
+        let (lo, hi) = list.iter().map(|&e| edge_factor(opts, e)).fold((f64::INFINITY, 0.0f64), |(lo, hi), f| (lo.fmin(f), hi.fmax(f)));
         hi > lo * (1.0 + 1e-9)
     };
     let curve_live = std::cell::Cell::new(!mixed);
@@ -4847,7 +4848,7 @@ fn bevel_edges_searching(mesh: &PolyMesh, edges: &[(usize, usize)], opts: &Bevel
         // there and the round blends wider (softer) towards the tangent points. (The rebuild
         // lays each edge's own offset along the facets and zigzags across a tessellated part.)
         if seam_round {
-            let amount = offs.values().copied().fold(0.0f64, f64::max);
+            let amount = offs.values().copied().fold(0.0f64, f64::fmax);
             // (When it does not fit, the steps below may: the curve bevel at the edges' mean
             // offset, which is narrower.)
             if let Ok((m, _)) = crate::bevel_curve::curve_bevel_full(mesh, &bev, amount, opts.segments.max(1), opts.profile, op_id) {
@@ -4858,7 +4859,7 @@ fn bevel_edges_searching(mesh: &PolyMesh, edges: &[(usize, usize)], opts: &Bevel
             // Slivers mean the chain's edges are short against the width (the rebuild squeezes
             // a band between near neighbours): the curve bevel below does better there.
             // (Miters are built only here: the steps below would drop them.)
-            Ok(m) if !has_slivers(&m, op_id, offs.values().copied().fold(f64::INFINITY, f64::min) / opts.segments.max(1) as f64) || mitre_opts => return Ok(m),
+            Ok(m) if !has_slivers(&m, op_id, offs.values().copied().fold(f64::INFINITY, f64::fmin) / opts.segments.max(1) as f64) || mitre_opts => return Ok(m),
             Ok(m) => (String::new(), false, Some(m)),
             Err(Fail::Hard(e)) => (e, true, None),
             Err(Fail::Fit(e)) => (e, false, None),
@@ -5110,7 +5111,7 @@ fn band_strip_width(m: &PolyMesh, edges: &[(usize, usize)]) -> f64 {
                 let p = m.verts[w] - a;
                 (p - e * (p.dot(e) / l2)).len()
             });
-            best = best.min(far.fold(0.0, f64::max));
+            best = best.fmin(far.fold(0.0, f64::fmax));
         }
     }
     best
@@ -5122,7 +5123,7 @@ fn count_slivers(m: &PolyMesh) -> usize {
         .filter(|&fi| {
             let f = &m.faces[fi];
             let k = f.verts.len();
-            let longest = (0..k).map(|i| (m.verts[f.verts[(i + 1) % k]] - m.verts[f.verts[i]]).len_sq()).fold(0.0, f64::max);
+            let longest = (0..k).map(|i| (m.verts[f.verts[(i + 1) % k]] - m.verts[f.verts[i]]).len_sq()).fold(0.0, f64::fmax);
             longest > 400.0 * m.face_area(fi)
         })
         .count()
@@ -5178,7 +5179,7 @@ fn bevel_chains(mesh: &PolyMesh, chains: &[Vec<(usize, usize)>], opts: &BevelOpt
                 cur = o.mesh;
                 done += 1;
                 count += o.count;
-                used = used.max(o.width_used);
+                used = used.fmax(o.width_used);
             }
             Ok(o) => {
                 band_only &= beside_band;
@@ -5336,7 +5337,7 @@ fn has_slivers(out: &PolyMesh, op_id: u32, step: f64) -> bool {
             return false;
         }
         let k = f.verts.len();
-        let longest = (0..k).map(|i| (out.verts[f.verts[(i + 1) % k]] - out.verts[f.verts[i]]).len_sq()).fold(0.0, f64::max);
+        let longest = (0..k).map(|i| (out.verts[f.verts[(i + 1) % k]] - out.verts[f.verts[i]]).len_sq()).fold(0.0, f64::fmax);
         // Long against its area, and narrow against the profile's step (a long straight band of
         // many segments is long and thin too, as in Blender, and is not squeezed).
         let area = out.face_area(fi);
@@ -5359,8 +5360,8 @@ fn uniform_offset(mesh: &PolyMesh, bev: &HashSet<(usize, usize)>, offs: &HashMap
         let l = (mesh.verts[a] - mesh.verts[b]).len();
         sum += o * l;
         len += l;
-        lo = lo.min(o);
-        hi = hi.max(o);
+        lo = lo.fmin(o);
+        hi = hi.fmax(o);
     }
     (len > 0.0 && (any || hi <= 1.25 * lo)).then(|| sum / len)
 }
@@ -5413,10 +5414,10 @@ fn blender_limit(mesh: &PolyMesh, bev: &HashSet<(usize, usize)>, offs: &HashMap<
         let (u, v) = ((p(a) - p(b)).normalized(), (p(c) - p(b)).normalized());
         if single {
             // Blender's `angle_normalized_v3v3`, in single precision.
-            let t = if u.dot(v) >= 0.0 { 2.0 * ((u - v).len() / 2.0).min(1.0).asin() } else { std::f64::consts::PI - 2.0 * ((u + v).len() / 2.0).min(1.0).asin() };
+            let t = if u.dot(v) >= 0.0 { 2.0 * ((u - v).len() / 2.0).fmin(1.0).fasin() } else { std::f64::consts::PI - 2.0 * ((u + v).len() / 2.0).fmin(1.0).fasin() };
             f64::from(t as f32)
         } else {
-            u.dot(v).clamp(-1.0, 1.0).acos()
+            u.dot(v).clamp(-1.0, 1.0).facos()
         }
     };
     let safe_div = |a: f64, b: f64| if b != 0.0 { a / b } else { 0.0 };
@@ -5443,7 +5444,7 @@ fn blender_limit(mesh: &PolyMesh, bev: &HashSet<(usize, usize)>, offs: &HashMap<
                         let blen = (p(b) - p(c)).len();
                         if opts.width > blen / 2.0 { blen / 2.0 } else { blen }
                     };
-                    limit = limit.min(l / opts.width);
+                    limit = limit.fmin(l / opts.width);
                 }
                 continue;
             }
@@ -5453,36 +5454,36 @@ fn blender_limit(mesh: &PolyMesh, bev: &HashSet<(usize, usize)>, offs: &HashMap<
             }
             let (th1, th2) = (angle(a, b, c), angle(b, c, d));
             let blen = (p(b) - p(c)).len();
-            let proj = safe_div(ka + th1.cos() * kb, th1.sin()) + safe_div(kc + th2.cos() * kb, th2.sin());
+            let proj = safe_div(ka + th1.fcos() * kb, th1.fsin()) + safe_div(kc + th2.fcos() * kb, th2.fsin());
             if proj > 1e-6 && blen / proj * opts.width > 1e-6 {
-                limit = limit.min(blen / proj);
+                limit = limit.fmin(blen / proj);
             }
             // The slide cases: a side edge not bevelled; walk on along the face while its edges
             // run in line with this one.
             if kb > f64::from(f32::EPSILON) && (ka == 0.0 || kc == 0.0) {
                 if ka == 0.0 {
                     let (mut slide, mut ext, mut j) = (0.0, std::f64::consts::PI - th1, (i + n - 1) % n);
-                    slide += (p(fv[j]) - p(fv[(j + 1) % n])).len() * ext.sin();
+                    slide += (p(fv[j]) - p(fv[(j + 1) % n])).len() * ext.fsin();
                     let mut steps = 0;
                     while ext < 1e-4 && steps < n {
                         j = (j + n - 1) % n;
                         ext += std::f64::consts::PI - angle(fv[j], fv[(j + 1) % n], fv[(j + 2) % n]);
-                        slide += (p(fv[j]) - p(fv[(j + 1) % n])).len() * ext.sin();
+                        slide += (p(fv[j]) - p(fv[(j + 1) % n])).len() * ext.fsin();
                         steps += 1;
                     }
-                    limit = limit.min(slide / kb);
+                    limit = limit.fmin(slide / kb);
                 }
                 if kc == 0.0 {
                     let (mut slide, mut ext, mut j) = (0.0, std::f64::consts::PI - th2, (i + 1) % n);
-                    slide += (p(fv[j]) - p(fv[(j + 1) % n])).len() * ext.sin();
+                    slide += (p(fv[j]) - p(fv[(j + 1) % n])).len() * ext.fsin();
                     let mut steps = 0;
                     while ext < 1e-4 && steps < n {
                         j = (j + 1) % n;
                         ext += std::f64::consts::PI - angle(fv[(j + n - 1) % n], fv[j], fv[(j + 1) % n]);
-                        slide += (p(fv[j]) - p(fv[(j + 1) % n])).len() * ext.sin();
+                        slide += (p(fv[j]) - p(fv[(j + 1) % n])).len() * ext.fsin();
                         steps += 1;
                     }
-                    limit = limit.min(slide / kb);
+                    limit = limit.fmin(slide / kb);
                 }
             }
         }
@@ -5506,7 +5507,7 @@ fn blender_vertex_limit(mesh: &PolyMesh, vs: &[usize], opts: &BevelOptions) -> f
                 }
                 let kab = vertex_factor(opts, x) + if sel.contains(&y) { vertex_factor(opts, y) } else { 0.0 };
                 if kab > 0.0 {
-                    limit = limit.min((mesh.verts[x] - mesh.verts[y]).len() / kab / opts.width);
+                    limit = limit.fmin((mesh.verts[x] - mesh.verts[y]).len() / kab / opts.width);
                 }
             }
         }
@@ -5612,7 +5613,7 @@ fn collapse_band_vertices(
         .filter(|c| !bverts.contains(&c.other) && !forbidden.contains(&(c.other, c.v)))
         .filter_map(|c| {
             let len = (mesh.verts[c.other] - mesh.verts[c.v]).len();
-            let ratio = c.t / len.max(1e-300);
+            let ratio = c.t / len.fmax(1e-300);
             (ratio >= 0.97).then(|| (collapse_bends(mesh, topo, c.other, c.v), ratio, c.other, c.v))
         })
         .collect();
@@ -5752,8 +5753,8 @@ fn merge_coplanar_side_faces(mesh: &PolyMesh, bev: &HashSet<(usize, usize)>, sli
             let fv = out.faces[f].verts.clone();
             let gv = out.faces[g].verts.clone();
             let (n, m) = (fv.len(), gv.len());
-            let scale = fv.iter().chain(gv.iter()).map(|&x| (out.verts[x] - out.verts[a]).len()).fold(0.0, f64::max);
-            if gv.iter().any(|&x| (out.verts[x] - out.verts[a]).dot(nf).abs() > 1e-9 * scale.max(1e-300)) {
+            let scale = fv.iter().chain(gv.iter()).map(|&x| (out.verts[x] - out.verts[a]).len()).fold(0.0, f64::fmax);
+            if gv.iter().any(|&x| (out.verts[x] - out.verts[a]).dot(nf).abs() > 1e-9 * scale.fmax(1e-300)) {
                 continue;
             }
             // f: .. a(i) b(i+1) ..; g: .. b(j) a(j+1) ..  ->  b .. a (from f), then g after a up to before b.
@@ -5796,7 +5797,7 @@ fn slides_along(mesh: &PolyMesh, topo: &Topo, bev: &HashSet<(usize, usize)>, v: 
     let p = mesh.verts[v];
     let dir = |i: usize| (mesh.verts[fan[i % k].next] - p).normalized();
     let ok = |a: Vec3, b: Vec3| {
-        let t = a.dot(b).clamp(-1.0, 1.0).acos();
+        let t = a.dot(b).clamp(-1.0, 1.0).facos();
         t > 0.1 && t < PI - 0.1
     };
     ok(dir(j + k - 1), dir(j)) && ok(dir(j), dir(j + 1))
@@ -5844,7 +5845,7 @@ fn neighbour_len(mesh: &PolyMesh, topo: &Topo, bev: &HashSet<(usize, usize)>, a:
             for jj in [(j + 1) % k, (j + k - 1) % k] {
                 let n = fan[jj].next;
                 if !bev.contains(&edge_key(v, n)) {
-                    best = best.min((mesh.verts[n] - mesh.verts[v]).len());
+                    best = best.fmin((mesh.verts[n] - mesh.verts[v]).len());
                 }
             }
         }

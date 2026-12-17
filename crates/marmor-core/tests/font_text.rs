@@ -1,6 +1,7 @@
 //! Text from font files (parity backlog C5). Uses the repository's font, Roboto Regular 2.137
 //! (tests/fonts, Apache-2.0), so every system checks the same glyphs.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::font::{layout, make_text_font, read_font_bytes, Align, TextOptions};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -96,7 +97,7 @@ fn text_along_a_path_and_bevel() {
     let f = font();
     let arc: Vec<Vec3> = (0..=64).map(|i| {
         let a = std::f64::consts::PI * (1.0 - i as f64 / 64.0);
-        Vec3::new(3.0 * a.cos(), 3.0 * a.sin(), 0.0)
+        Vec3::new(3.0 * a.fcos(), 3.0 * a.fsin(), 0.0)
     }).collect();
     let o = TextOptions { align: Align::Left, ..opts(0.5, 0.1) };
     let m = make_text_font(&f, "ARCH", &o, Some(&arc), 1).expect("text");
@@ -104,7 +105,7 @@ fn text_along_a_path_and_bevel() {
     assert!(i.is_valid_solid(), "{i:?}");
     assert_eq!(i.components, 4);
     // The glyphs sit on the arc of radius 3: every vertex within a glyph height of it.
-    assert!(m.verts.iter().all(|p| (p.x.hypot(p.y) - 3.0).abs() < 0.5));
+    assert!(m.verts.iter().all(|p| (p.x.fhypot(p.y) - 3.0).abs() < 0.5));
     let flat = make_text_font(&f, "T", &opts(1.0, 0.2), None, 1).expect("text");
     let bev = make_text_font(&f, "T", &TextOptions { bevel: 0.02, bevel_segs: 2, ..opts(1.0, 0.2) }, None, 1).expect("bevel");
     let (a, b) = (MeshInvariants::compute(&flat), MeshInvariants::compute(&bev));

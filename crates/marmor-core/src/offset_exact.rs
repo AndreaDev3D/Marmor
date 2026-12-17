@@ -12,6 +12,7 @@
 //!   moved by `d` (exact; for a shrink that is also the round result, since eroding a convex solid
 //!   by a ball is the intersection of the moved half-spaces).
 
+use crate::fmath::Fmath;
 use crate::hull::convex_hull_points_ex;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -42,7 +43,7 @@ pub fn convex_planes(mesh: &PolyMesh) -> Option<Vec<(Vec3, f64)>> {
         return None;
     }
     let size = mesh.aabb().size().len();
-    let tol = 1e-9 * size.max(1e-300);
+    let tol = 1e-9 * size.fmax(1e-300);
     let mut planes: Vec<(Vec3, f64)> = Vec::new();
     for fi in 0..mesh.faces.len() {
         let f = &mesh.faces[fi];
@@ -122,7 +123,7 @@ fn halfspace_intersection(planes: &[(Vec3, f64)], inside: Vec3, op_id: u32) -> R
         let b = n.cross(t);
         let mut ring: Vec<(f64, usize)> = fs.iter().map(|&f| {
             let d = out.verts[f] - c;
-            (d.dot(b).atan2(d.dot(t)), f)
+            (d.dot(b).fatan2(d.dot(t)), f)
         }).collect();
         ring.sort_by(|x, y| x.0.total_cmp(&y.0));
         out.add_face(ring.into_iter().map(|(_, f)| f).collect::<Vec<_>>(), op_id, Some("offset"));
@@ -133,16 +134,16 @@ fn halfspace_intersection(planes: &[(Vec3, f64)], inside: Vec3, op_id: u32) -> R
 
 /// `t` of the way from unit `a` to unit `b` along the great circle.
 fn slerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
-    let th = a.cross(b).len().atan2(a.dot(b));
+    let th = a.cross(b).len().fatan2(a.dot(b));
     if th < 1e-12 {
         return a;
     }
-    (a * ((1.0 - t) * th).sin() + b * (t * th).sin()) / th.sin()
+    (a * ((1.0 - t) * th).fsin() + b * (t * th).fsin()) / th.fsin()
 }
 
 /// Steps of an arc of `angle` radians at most `step` apart.
 fn steps(angle: f64, step: f64) -> usize {
-    ((angle / step) - 1e-9).ceil().max(1.0) as usize
+    ((angle / step) - 1e-9).ceil().fmax(1.0) as usize
 }
 
 /// Unit directions of a vertex's normal cone, at most about `step` radians apart: the face
@@ -151,7 +152,7 @@ fn steps(angle: f64, step: f64) -> usize {
 /// wider than one step, a barycentric grid inside the spherical polygon (fanned into triangles).
 /// `ns` are the distinct normals of the faces around the vertex.
 fn cone_directions(ns: &[Vec3], step: f64) -> Vec<Vec3> {
-    let ang = |a: Vec3, b: Vec3| a.cross(b).len().atan2(a.dot(b));
+    let ang = |a: Vec3, b: Vec3| a.cross(b).len().fatan2(a.dot(b));
     let mut out = Vec::new();
     match ns.len() {
         0 => {}
@@ -165,7 +166,7 @@ fn cone_directions(ns: &[Vec3], step: f64) -> Vec<Vec3> {
             // Order the normals around the axis.
             let t0 = (ns[0] - axis * ns[0].dot(axis)).normalized();
             let b0 = axis.cross(t0);
-            let mut ord: Vec<(f64, Vec3)> = ns.iter().map(|n| (n.dot(b0).atan2(n.dot(t0)), *n)).collect();
+            let mut ord: Vec<(f64, Vec3)> = ns.iter().map(|n| (n.dot(b0).fatan2(n.dot(t0)), *n)).collect();
             ord.sort_by(|x, y| x.0.total_cmp(&y.0));
             let ord: Vec<Vec3> = ord.into_iter().map(|(_, n)| n).collect();
             // Boundary arcs (the edges' arcs).
@@ -179,10 +180,10 @@ fn cone_directions(ns: &[Vec3], step: f64) -> Vec<Vec3> {
             for i in 1..ord.len() - 1 {
                 let (a, b, c) = (ord[0], ord[i], ord[i + 1]);
                 let (ab, bc, ca) = (ang(a, b), ang(b, c), ang(c, a));
-                if ab.min(bc).min(ca) <= step {
+                if ab.fmin(bc).fmin(ca) <= step {
                     continue;
                 }
-                let m = steps(ab.max(bc).max(ca), step);
+                let m = steps(ab.fmax(bc).fmax(ca), step);
                 for x in 0..=m {
                     for y in 0..=(m - x) {
                         let z = m - x - y;

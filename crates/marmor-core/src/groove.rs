@@ -20,6 +20,7 @@
 //! coplanar, and untouched faces get their original polygon back, so the part outside the groove
 //! has the same faces and the same shading as before.
 
+use crate::fmath::Fmath;
 use crate::boolean::{boolean_op, has_self_intersections, BoolOp};
 use crate::face_restore::{restore_polygons, FaceSource};
 use crate::bvh::TriBvh;
@@ -138,7 +139,7 @@ fn profile_points(o: &GrooveOptions, lift: f64) -> Result<Vec<ProfPt>, String> {
         }
         GrooveProfile::Square => vec![(-h, lift), (-h, -o.depth), (h, -o.depth), (h, lift)],
         GrooveProfile::U => {
-            let rv = o.depth.min(h);
+            let rv = o.depth.fmin(h);
             let n = 8;
             // The walls run straight down to where the round bottom starts. When the groove is no
             // deeper than half its width that is at the surface itself, and a ring of cutter
@@ -146,12 +147,12 @@ fn profile_points(o: &GrooveOptions, lift: f64) -> Result<Vec<ProfPt>, String> {
             // zero-area slivers (they fold on a faceted hull). So the walls end a little below the
             // surface: the rims stay `width` apart and the corner moves off the arc by about
             // s^2 / width, far less than the arc's own chord error.
-            let s = 0.1 * rv * (std::f64::consts::PI / n as f64).sin();
-            let v0 = (-o.depth + rv).min(-s);
+            let s = 0.1 * rv * (std::f64::consts::PI / n as f64).fsin();
+            let v0 = (-o.depth + rv).fmin(-s);
             let mut v = vec![(-h, lift), (-h, v0)];
             for k in 1..n {
                 let a = std::f64::consts::PI * (1.0 + k as f64 / n as f64);
-                v.push((h * a.cos(), -o.depth + rv + rv * a.sin()));
+                v.push((h * a.fcos(), -o.depth + rv + rv * a.fsin()));
             }
             v.push((h, v0));
             v.push((h, lift));
@@ -213,7 +214,7 @@ fn bevel_left(p: &[ProfPt], e: f64, segs: usize, lift: f64) -> Result<Vec<ProfPt
     // carried on above the surface (half its drop below it), so it still meets the surface
     // exactly at the bevel's outer edge and the cut is the same.
     let (p1, q) = (out[2], out[1]);
-    let h = (0.5 * -p1.1).min(0.5 * lift);
+    let h = (0.5 * -p1.1).fmin(0.5 * lift);
     let x = q.0 + (q.0 - p1.0) * h / -p1.1;
     out[0].0 = x;
     out[1] = (x, h, true);
@@ -227,7 +228,7 @@ fn segment_tag(a: ProfPt, b: ProfPt) -> &'static str {
         return TAG_BEVEL;
     }
     let (du, dv) = (b.0 - a.0, b.1 - a.1);
-    if dv.abs() <= du.abs() * (30f64).to_radians().tan() && a.1 < 0.0 && b.1 < 0.0 {
+    if dv.abs() <= du.abs() * (30f64).to_radians().ftan() && a.1 < 0.0 && b.1 < 0.0 {
         TAG_FLOOR
     } else {
         TAG_WALL
@@ -304,7 +305,7 @@ fn sweep(path: &SurfacePath, prof: &[ProfPt], tag: &str) -> Result<PolyMesh, Str
 /// Half-width of the cutter (the widest profile point), used to keep path points clear of the
 /// inner side of a mitred corner.
 fn half_span(prof: &[ProfPt]) -> f64 {
-    prof.iter().map(|p| p.0.abs()).fold(0.0, f64::max)
+    prof.iter().map(|p| p.0.abs()).fold(0.0, f64::fmax)
 }
 
 /// Drop resampled points that lie too close to a sharp corner: inside a corner the mitred walls
@@ -324,11 +325,11 @@ fn clear_corners(path: &mut SurfacePath, corner: &mut Vec<bool>, half: f64) {
             let (ip, inx) = ((i + n - 1) % n, (i + 1) % n);
             let din = (path.pts[i] - path.pts[ip]).normalized();
             let dout = (path.pts[inx] - path.pts[i]).normalized();
-            let turn = din.dot(dout).clamp(-1.0, 1.0).acos();
+            let turn = din.dot(dout).clamp(-1.0, 1.0).facos();
             if turn < 1e-3 {
                 continue;
             }
-            let clear = half * (0.5 * turn).min(1.45).tan() * 1.2;
+            let clear = half * (0.5 * turn).fmin(1.45).ftan() * 1.2;
             for sgn in [-1isize, 1] {
                 let mut j = i;
                 loop {
@@ -493,7 +494,7 @@ fn snap_short_edges(m: &PolyMesh, orig: &PolyMesh, tol: f64) -> PolyMesh {
     out.compact_unused_verts();
     let inv = MeshInvariants::compute(&out);
     let dv = (out.signed_volume() - m.signed_volume()).abs();
-    if !inv.is_valid_solid() || dv > 1e-6 * m.signed_volume().abs().max(1e-12) || !matches!(crate::boolean::check_self_intersections_near(&out, &focus, crate::boolean::SELF_INTERSECTION_BUDGET).0, crate::boolean::OverlapCheck::Clear) {
+    if !inv.is_valid_solid() || dv > 1e-6 * m.signed_volume().abs().fmax(1e-12) || !matches!(crate::boolean::check_self_intersections_near(&out, &focus, crate::boolean::SELF_INTERSECTION_BUDGET).0, crate::boolean::OverlapCheck::Clear) {
         return m.clone();
     }
     out
@@ -502,7 +503,7 @@ fn snap_short_edges(m: &PolyMesh, orig: &PolyMesh, tol: f64) -> PolyMesh {
 /// The cutter rises above the surface by enough to clear the chords between path points and the
 /// bulge of a curved face across the width.
 fn cutter_lift(mesh: &PolyMesh, o: &GrooveOptions) -> f64 {
-    (0.25 * o.depth).max(0.05 * o.width) + 1e-4 * scale_of(mesh)
+    (0.25 * o.depth).fmax(0.05 * o.width) + 1e-4 * scale_of(mesh)
 }
 
 /// Merge the boolean's triangles back into polygons with the shared clean-up
@@ -581,7 +582,7 @@ fn keep_surface_shading(out: &mut PolyMesh, orig: &PolyMesh) {
             }
             let n = best.map(|(_, t, w)| {
                 let corner = |vi: usize| sv.iter().position(|&x| x == vi).map(|ci| old[sf][ci]).unwrap_or(nrm);
-                corner(t[0]) * w[0].max(0.0) + corner(t[1]) * w[1].max(0.0) + corner(t[2]) * w[2].max(0.0)
+                corner(t[0]) * w[0].fmax(0.0) + corner(t[1]) * w[1].fmax(0.0) + corner(t[2]) * w[2].fmax(0.0)
             });
             cs.push(n.filter(|n| n.len_sq() > 1e-18).map(|n| n.normalized()).unwrap_or(nrm));
         }
@@ -644,7 +645,7 @@ pub fn groove_paths(
     };
     let bvh = TriBvh::build(surf);
     let bb = mesh.aabb();
-    let top = [bb.min, bb.max].iter().flat_map(|a| [a.x, a.y, a.z]).fold(0.0f64, |m, x| m.max(x.abs())) * 4.0 + scale;
+    let top = [bb.min, bb.max].iter().flat_map(|a| [a.x, a.y, a.z]).fold(0.0f64, |m, x| m.fmax(x.abs())) * 4.0 + scale;
     // Front-facing hits only: through a gap left by an ignored groove the ray would otherwise
     // reach the inside of the far wall.
     let ray = |x: f64, y: f64| -> Option<(Vec3, Vec3)> {
@@ -708,8 +709,8 @@ pub fn groove_paths(
             if let Some(h) = ray(x, y) {
                 return Ok(h);
             }
-            let len = (b.0 - a.0).hypot(b.1 - a.1).max(1e-300);
-            let step = (0.25 * o.width).max(1e-4 * scale) / len;
+            let len = (b.0 - a.0).fhypot(b.1 - a.1).fmax(1e-300);
+            let step = (0.25 * o.width).fmax(1e-4 * scale) / len;
             let maxd = 0.25 * scale / len;
             let find = |sgn: f64| -> Option<(f64, Vec3, Vec3)> {
                 let mut s = step;
@@ -750,7 +751,7 @@ pub fn groove_paths(
         let mut nrm = Vec::new();
         let mut corner = Vec::new();
         let segs = if closed { pts2.len() } else { pts2.len() - 1 };
-        let tol = 0.02 * o.width.min(o.depth);
+        let tol = 0.02 * o.width.fmin(o.depth);
         for i in 0..segs {
             let (a, b) = (pts2[i], pts2[(i + 1) % pts2.len()]);
             let mut stack: Vec<(f64, f64)> = vec![(0.0, 1.0)];

@@ -11,6 +11,7 @@
 //! The grid size follows Blender: `depth` (octree depth) gives `2^depth` cells across the largest
 //! side of the bounding box divided by `scale`.
 
+use crate::fmath::Fmath;
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -46,7 +47,7 @@ pub fn cell_size(mesh: &PolyMesh, depth: u32, scale: f64) -> Result<f64, String>
         return Err(format!("remesh: scale must be in (0, 1] (got {scale})"));
     }
     let s = mesh.aabb().size();
-    let m = s.x.max(s.y).max(s.z);
+    let m = s.x.fmax(s.y).fmax(s.z);
     if !m.is_finite() || m <= 0.0 {
         return Err("remesh: the part has no extent".into());
     }
@@ -135,10 +136,10 @@ fn build_grid(mesh: &PolyMesh, h: f64) -> Result<Grid, String> {
                 if det.abs() < 1e-300 {
                     continue;
                 }
-                let lo_a = ((pa.iter().copied().fold(f64::INFINITY, f64::min) - oa) / h).floor().max(0.0) as usize;
-                let hi_a = (((pa.iter().copied().fold(f64::NEG_INFINITY, f64::max) - oa) / h).ceil() as usize).min(n[a] - 1);
-                let lo_b = ((pb.iter().copied().fold(f64::INFINITY, f64::min) - ob) / h).floor().max(0.0) as usize;
-                let hi_b = (((pb.iter().copied().fold(f64::NEG_INFINITY, f64::max) - ob) / h).ceil() as usize).min(n[b] - 1);
+                let lo_a = ((pa.iter().copied().fold(f64::INFINITY, f64::fmin) - oa) / h).floor().fmax(0.0) as usize;
+                let hi_a = (((pa.iter().copied().fold(f64::NEG_INFINITY, f64::fmax) - oa) / h).ceil() as usize).min(n[a] - 1);
+                let lo_b = ((pb.iter().copied().fold(f64::INFINITY, f64::fmin) - ob) / h).floor().fmax(0.0) as usize;
+                let hi_b = (((pb.iter().copied().fold(f64::NEG_INFINITY, f64::fmax) - ob) / h).ceil() as usize).min(n[b] - 1);
                 let wind = if det > 0.0 { 1 } else { -1 };
                 for ia_ in lo_a..=hi_a {
                     let qa = oa + ia_ as f64 * h;

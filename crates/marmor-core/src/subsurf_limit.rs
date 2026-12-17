@@ -12,6 +12,7 @@
 //! face (the corner of a plane) lands within ~0.2% of the face size of Blender's, which evaluates
 //! those irregular corners with an approximate patch.
 
+use crate::fmath::Fmath;
 use crate::attr_tools::{subsurf_continue, Sharpness};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
@@ -383,7 +384,7 @@ fn smooth_uvs(mesh: &PolyMesh, out: &mut PolyMesh, o: &SubsurfOpts, op_id: u32) 
 /// Marks every edge between two faces meeting at `deg` degrees or more (dihedral, from the face
 /// normals) as infinitely sharp.
 fn angle_creases(mesh: &PolyMesh, deg: f64, sharp: &mut HashMap<(usize, usize), f64>) {
-    let cos = deg.to_radians().cos();
+    let cos = deg.to_radians().fcos();
     let mut ef: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
@@ -403,7 +404,7 @@ fn angle_creases(mesh: &PolyMesh, deg: f64, sharp: &mut HashMap<(usize, usize), 
 /// remaining sharpness `state`).
 fn limit_positions(mesh: &PolyMesh, crease_deg: Option<f64>, state: Sharpness, max_extra: usize, op_id: u32) -> Result<Vec<Vec3>, String> {
     let n = mesh.verts.len();
-    let finite_max = state.0.values().chain(state.1.iter()).copied().filter(|s| s.is_finite() && *s > 0.0).fold(0.0f64, f64::max);
+    let finite_max = state.0.values().chain(state.1.iter()).copied().filter(|s| s.is_finite() && *s > 0.0).fold(0.0f64, f64::fmax);
     // Blender refines semi-sharp creases only to its Quality level (counted from the base mesh).
     let mut extra = (finite_max.ceil() as usize).min(max_extra);
     if mesh.faces.iter().any(|f| f.verts.len() != 4) {
@@ -433,7 +434,7 @@ fn limit_positions(mesh: &PolyMesh, crease_deg: Option<f64>, state: Sharpness, m
 /// Apply the limit masks to a mesh whose remaining sharpness is 0 or infinite.
 fn masks(m: &PolyMesh, crease_deg: Option<f64>, sharp: &HashMap<(usize, usize), f64>, vsharp: &[f64]) -> Vec<Vec3> {
     let nv = m.verts.len();
-    let cos = crease_deg.map(|d| d.to_radians().cos());
+    let cos = crease_deg.map(|d| d.to_radians().fcos());
     let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     for (fi, f) in m.faces.iter().enumerate() {
         let k = f.verts.len();

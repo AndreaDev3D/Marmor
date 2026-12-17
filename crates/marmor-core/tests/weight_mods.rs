@@ -1,5 +1,6 @@
 //! Mask, Vertex Weight Edit / Mix / Proximity and Data Transfer (parity backlog F3, G5).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::attributes as at;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
@@ -67,7 +68,7 @@ fn edit_mix_and_proximity() {
     wm::weight_mix(&mut x, "a", Some("b"), &MixOpts { mode: MixMode::Max, set: MixSet::All, ..Default::default() }).unwrap();
     let xa = at::point_weights(&x, "a").unwrap();
     for i in 0..a0.len() {
-        assert!((xa[i] - a0[i].max(1.0 - a0[i])).abs() < 1e-6);
+        assert!((xa[i] - a0[i].fmax(1.0 - a0[i])).abs() < 1e-6);
     }
     // Proximity to a point: 0 at distance <= 1, 1 at >= 3.
     let mut p = m.clone();
@@ -166,7 +167,7 @@ fn decimate_places_collapsed_vertices_as_blender() {
     let w: Vec<f64> = s.verts.iter().map(|p| if p.z > 0.0 { 1.0 } else { 0.0 }).collect();
     for ratio in [0.3, 0.1] {
         let out = marmor_core::ops::decimate_mesh_weighted(&s, ratio, None, None, 1).unwrap();
-        let r = out.verts.iter().map(|p| p.len()).fold(0.0f64, f64::max);
+        let r = out.verts.iter().map(|p| p.len()).fold(0.0f64, f64::fmax);
         eprintln!("ratio {ratio}: radius {r}");
         assert!(r <= if ratio > 0.2 { 1.011 } else { 1.035 }, "ratio {ratio}: a vertex at radius {r}");
         assert!(marmor_core::invariants::MeshInvariants::compute(&out).watertight);

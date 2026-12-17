@@ -11,6 +11,7 @@
 //!   and `extrude_edges` with `edges=`).
 //! - [`extrude_edge_chains`] — extrude open chains of boundary edges (part of a loop).
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::selector::EdgeSelector;
@@ -234,7 +235,7 @@ pub fn fill_beauty(mesh: &PolyMesh, which: Option<&[usize]>, op_id: u32) -> Resu
             if la < 1e-300 || lb < 1e-300 {
                 return 0.0;
             }
-            (1.0 - a.dot(b) / (la * lb)).max(0.0)
+            (1.0 - a.dot(b) / (la * lb)).fmax(0.0)
         };
         // W[i][j] = (worst bend, area), K[i][j] = apex, for the polygon q[i..=j].
         let mut w = vec![vec![(0.0f64, 0.0f64); n]; n];
@@ -256,12 +257,12 @@ pub fn fill_beauty(mesh: &PolyMesh, which: Option<&[usize]>, op_id: u32) -> Resu
                 for (m, w_m) in w.iter().enumerate().take(j).skip(i + 1) {
                     let t = tri_n(i, m, j);
                     let area = 0.5 * t.len();
-                    let mut worst = w[i][m].0.max(w_m[j].0);
-                    worst = worst.max(bend(t, edge_nb(i, m, &kk))).max(bend(t, edge_nb(m, j, &kk)));
+                    let mut worst = w[i][m].0.fmax(w_m[j].0);
+                    worst = worst.fmax(bend(t, edge_nb(i, m, &kk))).fmax(bend(t, edge_nb(m, j, &kk)));
                     if j - i == n - 1 {
                         // The closing edge (q[n-1] -> q[0]) borders the rim face too.
                         let nb = rim_n.get(&(n - 1, 0)).copied().unwrap_or(Vec3::ZERO);
-                        worst = worst.max(bend(t, nb));
+                        worst = worst.fmax(bend(t, nb));
                     }
                     let cand = (worst, w[i][m].1 + w_m[j].1 + area);
                     if cand.0 < best.0 - 1e-12 || ((cand.0 - best.0).abs() <= 1e-12 && cand.1 < best.1) {
@@ -342,7 +343,7 @@ pub fn extrude_edge_chains(mesh: &PolyMesh, edges: &EdgeSelector, how: EdgeExtru
                             let e1 = if closed { edge_out[i % seg_count] } else { edge_out[i.min(seg_count - 1)] };
                             let dir = (e0 + e1).normalized();
                             let dir = if dir.len_sq() < 1e-18 { e1 } else { dir };
-                            let cos = dir.dot(e1).max(dir.dot(e0)).max(0.35);
+                            let cos = dir.dot(e1).fmax(dir.dot(e0)).fmax(0.35);
                             dir * (d / cos)
                         }
                     };

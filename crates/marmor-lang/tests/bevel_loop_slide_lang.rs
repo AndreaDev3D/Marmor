@@ -10,6 +10,7 @@
 //! vertices, up to 0.029 off on these shapes). Reference vertices: Blender 5.1's Bevel modifier
 //! (offset 0.05 / 0.1, Limit Method Weight on the same edges).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -24,8 +25,8 @@ fn verts(src: &str, part: &str) -> Vec<Vec3> {
 
 /// Largest distance from a point of either set to the nearest point of the other.
 fn hausdorff(a: &[Vec3], b: &[Vec3]) -> f64 {
-    let one = |x: &[Vec3], y: &[Vec3]| x.iter().map(|p| y.iter().map(|q| (*p - *q).len()).fold(f64::INFINITY, f64::min)).fold(0.0, f64::max);
-    one(a, b).max(one(b, a))
+    let one = |x: &[Vec3], y: &[Vec3]| x.iter().map(|p| y.iter().map(|q| (*p - *q).len()).fold(f64::INFINITY, f64::fmin)).fold(0.0, f64::fmax);
+    one(a, b).fmax(one(b, a))
 }
 
 fn check(name: &str, src: &str, bl: &[(f64, f64, f64)]) {

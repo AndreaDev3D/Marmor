@@ -3,6 +3,7 @@
 //! `sphere(1, 12)` loaded into Blender from an OBJ (6 decimals) and on Blender's 6 x 6 grid;
 //! empties at `from` / `to`, the `to` empty rotated and scaled as `rot=` / `scale=`.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
 
@@ -1111,7 +1112,7 @@ fn warp_texture_vgroup_negative_strength_match_blender() {
         let got = verts(src);
         assert_eq!(got.len(), want.len(), "{name}: vertex count");
         for (i, (g, w)) in got.iter().zip(want).enumerate() {
-            let e = (0..3).map(|k| (g[k] - w[k]).abs()).fold(0.0, f64::max);
+            let e = (0..3).map(|k| (g[k] - w[k]).abs()).fold(0.0, f64::fmax);
             assert!(e <= 3e-6, "{name} v{i}: ({:.6}, {:.6}, {:.6}) vs Blender {w:?}", g[0], g[1], g[2]);
         }
     }

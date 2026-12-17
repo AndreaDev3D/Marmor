@@ -1,6 +1,7 @@
 //! Sculpt round 3: layer brushes (mask, draw_face_sets, paint, smear), displacement smear,
 //! auto-masking, dyntopo detail modes, grab / thumb with dyntopo and the fold refusals.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::attributes as at;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::shape_keys as sk;
@@ -195,7 +196,7 @@ fn grab_with_dyntopo_follows_a_long_pull_on_a_coarse_mesh() {
     // grab pulls them out by strength 0.4 * 0.5.
     let (a, b) = (part(&s, "a"), part(&s, "b"));
     assert_eq!(a.verts.len(), 8);
-    let max_x = b.verts.iter().map(|p| p.x).fold(f64::MIN, f64::max);
+    let max_x = b.verts.iter().map(|p| p.x).fold(f64::MIN, f64::fmax);
     assert!((max_x - 0.7).abs() < 0.01, "{max_x}");
     part(&s, "c");
 }

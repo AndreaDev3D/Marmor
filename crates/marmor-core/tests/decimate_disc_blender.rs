@@ -6,6 +6,7 @@
 
 #![allow(clippy::unreadable_literal, clippy::excessive_precision, reason = "Blender's measured values, as written")]
 
+use marmor_core::fmath::Fmath;
 use marmor_core::decimate_qem::decimate_with;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
@@ -43,7 +44,7 @@ fn jittered_prism_decimates_as_blender() {
     for (ratio, want) in [(0.96, BL_096), (0.5, BL_05)] {
         let r = decimate_with(&m, ratio, None, None, None, true, 1).expect("decimate");
         for w in want {
-            let d = r.verts.iter().map(|p| (p.x - w[0]).abs().max((p.y - w[1]).abs()).max((p.z - w[2]).abs())).fold(f64::MAX, f64::min);
+            let d = r.verts.iter().map(|p| (p.x - w[0]).abs().fmax((p.y - w[1]).abs()).fmax((p.z - w[2]).abs())).fold(f64::MAX, f64::fmin);
             assert!(d < 1e-6, "ratio {ratio}: Blender vertex {w:?} has no Marmor vertex (nearest {d:.2e})");
         }
     }

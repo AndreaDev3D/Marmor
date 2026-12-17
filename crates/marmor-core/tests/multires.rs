@@ -1,5 +1,6 @@
 //! Multiresolution stacks (parity backlog G14).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
 use marmor_core::multires::Multires;
@@ -15,7 +16,7 @@ fn solid(m: &PolyMesh) {
 
 fn max_diff(a: &PolyMesh, b: &PolyMesh) -> f64 {
     assert_eq!(a.verts.len(), b.verts.len());
-    a.verts.iter().zip(&b.verts).map(|(p, q)| (*p - *q).len()).fold(0.0, f64::max)
+    a.verts.iter().zip(&b.verts).map(|(p, q)| (*p - *q).len()).fold(0.0, f64::fmax)
 }
 
 #[test]
@@ -29,7 +30,7 @@ fn levels_match_catmull_clark_and_vertex_prefixes() {
     // the plain Catmull-Clark positions (cube level 2: Blender 2.4511, plain CC 2.796).
     let lim = subsurf_limit(&b, 3, None, 2).unwrap();
     let bvh = marmor_core::bvh::TriBvh::build(&lim);
-    let worst = top.verts.iter().map(|p| bvh.closest_point(*p).unwrap().dist).fold(0.0, f64::max);
+    let worst = top.verts.iter().map(|p| bvh.closest_point(*p).unwrap().dist).fold(0.0, f64::fmax);
     assert!(worst < 1e-9, "{worst}");
     assert!((top.signed_volume() - lim.signed_volume()).abs() < 1e-6);
     let l2 = st.mesh_at(2, 2).unwrap();
@@ -57,7 +58,7 @@ fn a_top_level_edit_survives_level_changes() {
     let mut top = st.mesh_at(3, 2).unwrap();
     // Sculpt: push the vertices near +x outward by a smooth bump.
     for p in top.verts.iter_mut() {
-        let w = (-((p.x - 0.85).powi(2) + p.y * p.y + p.z * p.z) * 10.0).exp();
+        let w = (-((p.x - 0.85).powi(2) + p.y * p.y + p.z * p.z) * 10.0).fexp();
         p.x += 0.2 * w;
     }
     let edited = top.clone();
@@ -68,7 +69,7 @@ fn a_top_level_edit_survives_level_changes() {
     let back = st2.mesh_at(3, 4).unwrap();
     assert!(max_diff(&back, &edited) < 1e-9, "the detail is kept exactly");
     // The lower level shows the bump too, at its own vertices.
-    let tip = low.verts.iter().map(|p| p.x).fold(f64::MIN, f64::max);
+    let tip = low.verts.iter().map(|p| p.x).fold(f64::MIN, f64::fmax);
     assert!(tip > 0.85 + 0.15, "level 1 tip at {tip}");
     solid(&back);
 }
@@ -97,7 +98,7 @@ fn a_low_level_edit_reaches_the_top_and_cage_edits_carry_details() {
     s0.sync(&cage).unwrap();
     let moved = s0.mesh_at(2, 5).unwrap();
     let shift: Vec<f64> = moved.verts.iter().zip(&top.verts).map(|(a, b)| (*a - *b - Vec3::new(3.0, 0.0, 0.0)).len()).collect();
-    assert!(shift.iter().all(|d| *d < 1e-9), "max {}", shift.iter().cloned().fold(0.0, f64::max));
+    assert!(shift.iter().all(|d| *d < 1e-9), "max {}", shift.iter().cloned().fold(0.0, f64::fmax));
 }
 
 #[test]
@@ -112,12 +113,12 @@ fn rebuild_recovers_the_cage_of_a_subdivided_mesh() {
     // and the closest distance of every vertex).
     assert!((top.signed_volume() - fine.signed_volume()).abs() < 1e-6);
     let bvh = marmor_core::bvh::TriBvh::build(&fine);
-    let worst = top.verts.iter().map(|p| bvh.closest_point(*p).unwrap().dist).fold(0.0, f64::max);
+    let worst = top.verts.iter().map(|p| bvh.closest_point(*p).unwrap().dist).fold(0.0, f64::fmax);
     assert!(worst < 1e-6, "{worst}");
     // The recovered cage is the original box; the plain-CC input differs from the limit surface
     // multires shows, so it is kept as a small displacement.
     for w in &b.verts {
-        let d = st.base.verts.iter().map(|c| (*c - *w).len()).fold(f64::MAX, f64::min);
+        let d = st.base.verts.iter().map(|c| (*c - *w).len()).fold(f64::MAX, f64::fmin);
         assert!(d < 1e-7, "corner {w:?} off by {d}");
     }
     assert!(st.max_displacement() > 1e-3 && st.max_displacement() < 0.1);
@@ -127,7 +128,7 @@ fn rebuild_recovers_the_cage_of_a_subdivided_mesh() {
     assert_eq!(st_l.levels, 3);
     assert!(st_l.max_displacement() < 1e-6, "{}", st_l.max_displacement());
     for w in &b.verts {
-        let d = st_l.base.verts.iter().map(|c| (*c - *w).len()).fold(f64::MAX, f64::min);
+        let d = st_l.base.verts.iter().map(|c| (*c - *w).len()).fold(f64::MAX, f64::fmin);
         assert!(d < 1e-7, "limit corner {w:?} off by {d}");
     }
     // A mesh that is not a subdivision is refused.

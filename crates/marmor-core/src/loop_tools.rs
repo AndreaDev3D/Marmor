@@ -15,6 +15,7 @@
 //! booleans give the operands' quads back) has no ring, and the tools say so and point to
 //! `knife` / `imprint` or `tris_to_quads`.
 
+use crate::fmath::Fmath;
 use crate::boolean::{check_self_intersections_with_witness, OverlapCheck, SELF_INTERSECTION_BUDGET};
 use crate::edit::Falloff;
 use crate::ring_interp::RingShape;
@@ -147,7 +148,7 @@ pub(crate) fn vertex_normals(mesh: &PolyMesh) -> Vec<Vec3> {
             let p = mesh.verts[fv[c]];
             let a = (mesh.verts[fv[(c + k - 1) % k]] - p).normalized();
             let b = (mesh.verts[fv[(c + 1) % k]] - p).normalized();
-            n[fv[c]] += fnrm * a.dot(b).clamp(-1.0, 1.0).acos();
+            n[fv[c]] += fnrm * a.dot(b).clamp(-1.0, 1.0).facos();
         }
     }
     n.into_iter().map(Vec3::normalized).collect()
@@ -166,7 +167,7 @@ fn face_is_planar(mesh: &PolyMesh, fi: usize, tol: f64) -> bool {
 /// returns how many were split.
 pub(crate) fn triangulate_bent(mesh: &mut PolyMesh) -> usize {
     let bb = mesh.aabb();
-    let tol = if bb.is_valid() { bb.size().len().max(1e-12) * 1e-8 } else { 1e-9 };
+    let tol = if bb.is_valid() { bb.size().len().fmax(1e-12) * 1e-8 } else { 1e-9 };
     let mut out: Vec<Face> = Vec::with_capacity(mesh.faces.len());
     let mut n = 0;
     for fi in 0..mesh.faces.len() {
@@ -1163,12 +1164,12 @@ pub fn vert_slide(mesh: &PolyMesh, verts: &VertSelector, factor: f64, dir: Vec3,
     if picks.is_empty() {
         return Err(format!("{TOOL}: no selected vertex has an edge pointing along dir"));
     }
-    let min_len = picks.iter().map(|&(v, w)| (mesh.verts[w] - mesh.verts[v]).len()).fold(f64::INFINITY, f64::min);
+    let min_len = picks.iter().map(|&(v, w)| (mesh.verts[w] - mesh.verts[v]).len()).fold(f64::INFINITY, f64::fmin);
     let mut out = mesh.clone();
     for &(v, w) in &picks {
         let (p, q) = (mesh.verts[v], mesh.verts[w]);
         let len = (q - p).len();
-        let t = if even { (f * min_len / len).min(0.999) } else { f };
+        let t = if even { (f * min_len / len).fmin(0.999) } else { f };
         out.verts[v] = p.lerp(q, t);
     }
     let tri = triangulate_bent(&mut out);

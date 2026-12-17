@@ -3,6 +3,7 @@
 //! Reference numbers from Blender 5.1 (bpy operators where they run headless, bmesh.ops
 //! otherwise); see each test.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
 use std::collections::BTreeMap;
@@ -35,7 +36,7 @@ fn area(m: &marmor_core::PolyMesh) -> f64 {
 fn rings(m: &marmor_core::PolyMesh) -> Vec<(f64, f64)> {
     let mut by: BTreeMap<i64, Vec<f64>> = BTreeMap::new();
     for p in &m.verts {
-        by.entry((p.z * 1e4).round() as i64).or_default().push(p.x.hypot(p.y));
+        by.entry((p.z * 1e4).round() as i64).or_default().push(p.x.fhypot(p.y));
     }
     by.into_iter().map(|(z, r)| (z as f64 * 1e-4, r.iter().sum::<f64>() / r.len() as f64)).collect()
 }
@@ -137,7 +138,7 @@ fn bridge_cuts_follow_blender_interpolation() {
 
 /// Rung pairs (bottom index, top index) by angle step.
 fn rung_pairs(m: &marmor_core::PolyMesh) -> Vec<(usize, usize)> {
-    let idx = |p: marmor_core::math::Vec3| ((p.y.atan2(p.x) / std::f64::consts::TAU * 8.0).round() as i64).rem_euclid(8) as usize;
+    let idx = |p: marmor_core::math::Vec3| ((p.y.fatan2(p.x) / std::f64::consts::TAU * 8.0).round() as i64).rem_euclid(8) as usize;
     let mut out = Vec::new();
     for f in &m.faces {
         let n = f.verts.len();
@@ -182,7 +183,7 @@ fn bridge_several_paths_open_closed_pairs_like_blender() {
     let e = err(&format!("{src}b = _a | bridge([_b, _c, _d], mode=\"closed\")"));
     assert!(e.contains("not a valid"), "{e}");
     // Closed round a ring of eight circles: a torus, F = 8 x 8.
-    let ring: Vec<String> = (1..8).map(|k| format!("circle(0.5, 8, fill=\"none\", rot=(90,0,{}), at=({:.12},{:.12},0))", 45 * k, 3.0 * (k as f64 * std::f64::consts::FRAC_PI_4).cos(), 3.0 * (k as f64 * std::f64::consts::FRAC_PI_4).sin())).collect();
+    let ring: Vec<String> = (1..8).map(|k| format!("circle(0.5, 8, fill=\"none\", rot=(90,0,{}), at=({:.12},{:.12},0))", 45 * k, 3.0 * (k as f64 * std::f64::consts::FRAC_PI_4).fcos(), 3.0 * (k as f64 * std::f64::consts::FRAC_PI_4).fsin())).collect();
     let b = part(&format!("_a = circle(0.5, 8, fill=\"none\", rot=(90,0,0), at=(3,0,0))\nb = _a | bridge([{}], mode=\"closed\")", ring.join(", ")), "b");
     assert!(!b.surface && b.faces.len() == 64 && b.signed_volume() > 0.0);
 }
@@ -313,7 +314,7 @@ fn shells_sharing_a_wall_or_overlapping_are_refused_by_name() {
 /// Rungs (index on the lower circle, index on the upper) of a bridge between circles of `n0`
 /// and `n1` vertices at z 0 and 1.
 fn rungs_of(m: &marmor_core::PolyMesh, n0: usize, n1: usize) -> Vec<(usize, usize)> {
-    let idx = |p: marmor_core::math::Vec3, n: usize| ((p.y.atan2(p.x) / std::f64::consts::TAU * n as f64).round() as i64).rem_euclid(n as i64) as usize;
+    let idx = |p: marmor_core::math::Vec3, n: usize| ((p.y.fatan2(p.x) / std::f64::consts::TAU * n as f64).round() as i64).rem_euclid(n as i64) as usize;
     let mut out = Vec::new();
     for f in &m.faces {
         let k = f.verts.len();
@@ -343,7 +344,7 @@ fn bridge_unequal_loops_like_blender() {
     let ring = |n: usize, z: f64| -> String {
         let p: Vec<String> = (0..=n).map(|i| {
             let t = std::f64::consts::TAU * (i % n) as f64 / n as f64;
-            format!("({:.15}, {:.15}, {z})", t.cos(), t.sin())
+            format!("({:.15}, {:.15}, {z})", t.fcos(), t.fsin())
         }).collect();
         format!("[{}]", p.join(", "))
     };

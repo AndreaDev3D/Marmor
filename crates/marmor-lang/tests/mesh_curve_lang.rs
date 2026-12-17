@@ -1,6 +1,7 @@
 //! Mesh to curve in Marmor-Pipe (parity backlog C7): `section_path`, `boundary_paths`,
 //! `edge_path`, and their paths fed back into `extrude2d`, `tube` and `loft`.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -27,7 +28,7 @@ fn solid(s: &Scene, name: &str) -> MeshInvariants {
 }
 
 fn ngon(n: f64, r: f64) -> f64 {
-    0.5 * n * r * r * (2.0 * PI / n).sin()
+    0.5 * n * r * r * (2.0 * PI / n).fsin()
 }
 
 #[test]
@@ -43,9 +44,9 @@ H = path_length(pick(section_path(_p, 1.5), 1))
     assert!((i.volume - want).abs() < 1e-9, "ring {} vs {want}", i.volume);
     assert_eq!(i.genus, 1);
     let l = s.get_scalar("L").expect("L");
-    assert!((l - 64.0 * 2.0 * (PI / 32.0).sin()).abs() < 1e-9, "outer length {l}");
+    assert!((l - 64.0 * 2.0 * (PI / 32.0).fsin()).abs() < 1e-9, "outer length {l}");
     let h = s.get_scalar("H").expect("H");
-    assert!((h - 64.0 * (PI / 32.0).sin()).abs() < 1e-9, "hole length {h}");
+    assert!((h - 64.0 * (PI / 32.0).fsin()).abs() < 1e-9, "hole length {h}");
 }
 
 #[test]

@@ -11,6 +11,7 @@
 //! `.1002`, ...: 1001 + u tile + 10 x v tile), `uvtile` one per tile named `.u1_v1`, `.u2_v1`, ...;
 //! each file draws the layout moved so that its tile is the unit square.
 
+use crate::fmath::Fmath;
 use crate::mesh::PolyMesh;
 
 /// Blender's Export Tiles: only the 0..1 tile, or one file per tile in the UDIM or UVTILE scheme.
@@ -207,8 +208,8 @@ fn layout_rgba_tile(parts: &[(&str, &PolyMesh)], o: &LayoutOptions, tile: (i64, 
     // Fills: scanline per face polygon (even-odd), alpha 0.25.
     for uvs in faces_with_uvs(parts) {
         let poly: Vec<[f64; 2]> = uvs.iter().map(|&u| to_px(u)).collect();
-        let y0 = poly.iter().map(|p| p[1]).fold(f64::INFINITY, f64::min).floor().max(0.0) as usize;
-        let y1 = (poly.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max).ceil() as usize).min(hh);
+        let y0 = poly.iter().map(|p| p[1]).fold(f64::INFINITY, f64::fmin).floor().fmax(0.0) as usize;
+        let y1 = (poly.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::fmax).ceil() as usize).min(hh);
         for y in y0..y1 {
             let yc = y as f64 + 0.5;
             let mut xs: Vec<f64> = Vec::new();
@@ -223,7 +224,7 @@ fn layout_rgba_tile(parts: &[(&str, &PolyMesh)], o: &LayoutOptions, tile: (i64, 
                 if pair.len() < 2 {
                     continue;
                 }
-                let xa = (pair[0] - 0.5).ceil().max(0.0) as usize;
+                let xa = (pair[0] - 0.5).ceil().fmax(0.0) as usize;
                 let xb = ((pair[1] - 0.5).floor() as isize).min(n as isize - 1);
                 if xb < 0 {
                     continue;
@@ -238,7 +239,7 @@ fn layout_rgba_tile(parts: &[(&str, &PolyMesh)], o: &LayoutOptions, tile: (i64, 
     for uvs in faces_with_uvs(parts) {
         for i in 0..uvs.len() {
             let (a, b) = (to_px(uvs[i]), to_px(uvs[(i + 1) % uvs.len()]));
-            let steps = ((b[0] - a[0]).abs().max((b[1] - a[1]).abs()).ceil() as usize).max(1);
+            let steps = ((b[0] - a[0]).abs().fmax((b[1] - a[1]).abs()).ceil() as usize).max(1);
             for k in 0..=steps {
                 let t = k as f64 / steps as f64;
                 let x = (a[0] + (b[0] - a[0]) * t).floor();

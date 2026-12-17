@@ -1,6 +1,7 @@
 //! Colour attributes and shape keys (parity backlog F3): storage, mixing, and the `.glb` export
 //! as `COLOR_0` and morph targets, read back from the written bytes.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::attributes::{self as at, AttrType, Domain, Role};
 use marmor_core::export::write_glb_bytes;
 use marmor_core::math::Vec3;
@@ -54,7 +55,7 @@ fn colours_are_exported_as_linear_color_0() {
     let (_, c) = accessor_f32(&json, &bin, col);
     let (_, p) = accessor_f32(&json, &bin, pos);
     let half = 0.5f32;
-    let lin = if half <= 0.04045 { half / 12.92 } else { ((half + 0.055) / 1.055).powf(2.4) };
+    let lin = if half <= 0.04045 { half / 12.92 } else { ((half + 0.055) / 1.055).fpowf(2.4) };
     for (ci, pi) in c.chunks(4).zip(p.chunks(3)) {
         if pi[2] > 0.0 {
             assert!((ci[0] - 1.0).abs() < 1e-6 && (ci[1] - lin).abs() < 1e-4 && ci[2].abs() < 1e-6, "{ci:?}");

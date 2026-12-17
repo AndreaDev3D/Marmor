@@ -4,6 +4,7 @@
 //! adds loop cuts). A part with no extent along the axis, or with enough distinct vertex levels
 //! along it already, is left as it is.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::SmallVec;
@@ -39,7 +40,7 @@ pub fn slice_for_deform(mesh: &PolyMesh, axis: usize, steps: usize, op_id: u32) 
     let steps = steps.clamp(1, 64);
     let bb = mesh.aabb();
     let (lo, hi) = (comp(bb.min, axis), comp(bb.max, axis));
-    let scale = bb.size().len().max(1e-300);
+    let scale = bb.size().len().fmax(1e-300);
     let tol = 1e-9 * scale;
     if (hi - lo).partial_cmp(&(1e-6 * scale)) != Some(std::cmp::Ordering::Greater) {
         return (mesh.clone(), 0);

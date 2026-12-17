@@ -1,5 +1,6 @@
 //! Quad remesh (parity backlog G7, Blender QuadriFlow counterpart).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::bvh::TriBvh;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::primitives::{make_box, make_cylinder, make_sphere};
@@ -21,9 +22,9 @@ fn hausdorff(a: &PolyMesh, b: &PolyMesh) -> f64 {
                 pts.push((x.verts[a] + x.verts[b] + x.verts[c]) / 3.0);
             }
         }
-        pts.iter().map(|p| bvh.closest_point(*p).map(|h| h.dist).unwrap_or(f64::INFINITY)).fold(0.0, f64::max)
+        pts.iter().map(|p| bvh.closest_point(*p).map(|h| h.dist).unwrap_or(f64::INFINITY)).fold(0.0, f64::fmax)
     };
-    one(a, b).max(one(b, a))
+    one(a, b).fmax(one(b, a))
 }
 
 fn check(name: &str, m: &PolyMesh, faces: usize) -> PolyMesh {

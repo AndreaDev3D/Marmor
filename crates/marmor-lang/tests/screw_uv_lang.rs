@@ -3,6 +3,7 @@
 //! Each Blender face is found in Marmor's result by its corner positions and every corner's UV is
 //! compared. Marmor's end caps (Blender leaves the ends open) are not in Blender's list.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -238,7 +239,7 @@ fn screw_uvs_match_blender() {
             for (p, uv) in w.iter() {
                 let k = f.verts.iter().position(|&v| near(v, p)).unwrap_or_default();
                 let u = f.uvs[k];
-                let e = (f64::from(u[0]) - uv[0]).abs().max((f64::from(u[1]) - uv[1]).abs());
+                let e = (f64::from(u[0]) - uv[0]).abs().fmax((f64::from(u[1]) - uv[1]).abs());
                 assert!(e < 1e-6, "{name}: face {i} corner at {p:?}: uv {u:?}, Blender {uv:?}");
             }
         }

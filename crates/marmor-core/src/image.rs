@@ -5,6 +5,7 @@
 //! arithmetic-coded JPEGs are rejected with a clear message. Everything decodes to 8-bit RGBA.
 
 /// An 8-bit RGBA raster, row-major, top row first.
+use crate::fmath::Fmath;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RgbaImage {
     pub width: usize,
@@ -618,7 +619,7 @@ fn idct_table() -> [[f32; 8]; 8] {
     for (x, row) in t.iter_mut().enumerate() {
         for (u, c) in row.iter_mut().enumerate() {
             let cu = if u == 0 { std::f32::consts::FRAC_1_SQRT_2 } else { 1.0 };
-            *c = 0.5 * cu * (((2 * x + 1) as f32 * u as f32 * std::f32::consts::PI) / 16.0).cos();
+            *c = 0.5 * cu * (((2 * x + 1) as f32 * u as f32 * std::f32::consts::PI) / 16.0).fcos();
         }
     }
     t

@@ -12,6 +12,7 @@
 //! Every step of the stroke deforms the stroke-start positions (smooth: the current ones), as
 //! Blender does; Blender works in single precision, Marmor in f64.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::sculpt_pose::{axis_angle, flip, flood, m_apply, nearest_vert, pivot_symmetry, Adj};
 use smallvec::SmallVec;
@@ -471,8 +472,8 @@ fn bbox(pos: &[Vec3]) -> (Vec3, Vec3) {
     let mut lo = Vec3::new(f64::MAX, f64::MAX, f64::MAX);
     let mut hi = Vec3::new(f64::MIN, f64::MIN, f64::MIN);
     for p in pos {
-        lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
-        hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        lo = Vec3::new(lo.x.fmin(p.x), lo.y.fmin(p.y), lo.z.fmin(p.z));
+        hi = Vec3::new(hi.x.fmax(p.x), hi.y.fmax(p.y), hi.z.fmax(p.z));
     }
     (lo, hi)
 }

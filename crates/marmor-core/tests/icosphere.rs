@@ -1,5 +1,6 @@
 //! `icosphere(r, subdivs=)`: Blender-numbered geodesic sphere.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -32,7 +33,7 @@ fn levels_are_the_icosahedrons_flat_grid_on_the_sphere() {
         let k = (1u32 << (n - 1)) as f64;
         assert!((i + j + l - k).abs() < 1e-12);
         let want = ((a * i + b * j + c * l) * (1.0 / k)).normalized();
-        let near = m.verts.iter().map(|v| (*v - want).len()).fold(f64::INFINITY, f64::min);
+        let near = m.verts.iter().map(|v| (*v - want).len()).fold(f64::INFINITY, f64::fmin);
         assert!(near < 1e-12, "subdivs={n}: grid point missing ({near:e})");
     }
 }

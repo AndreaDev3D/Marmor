@@ -1,6 +1,7 @@
 //! `symmetrize()` and `mirror(bisect=true)` cut a concave face the plane crosses into whole
 //! polygons, as Blender's bisect does (QA round 4: a plate with a hole was fanned into slivers).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -23,7 +24,7 @@ fn symmetrize_keeps_cut_faces_whole() {
         // Blender: 76 vertices; its boolean leaves each cap as two polygons (20 + 20), Marmor's as four
         // around the hole (four corner cuts, a symmetric layout: face_restore), so more faces here.
         assert_eq!((m.verts.len(), m.faces.len()), (76, faces), "{name}");
-        let smallest = (0..m.faces.len()).map(|f| m.face_area(f)).fold(f64::MAX, f64::min);
+        let smallest = (0..m.faces.len()).map(|f| m.face_area(f)).fold(f64::MAX, f64::fmin);
         assert!(smallest > 1e-3, "{name}: a sliver of area {smallest}");
         // The top cap: the halves of the boolean's four cap polygons (Blender, from two: 7, 7, 16, 16).
         let mut top: Vec<usize> = m.faces.iter().filter(|f| f.verts.iter().all(|&v| (m.verts[v].z - 0.25).abs() < 1e-9)).map(|f| f.verts.len()).collect();

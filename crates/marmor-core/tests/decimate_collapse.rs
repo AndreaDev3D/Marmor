@@ -6,6 +6,7 @@
 
 #![allow(clippy::unreadable_literal, clippy::excessive_precision, clippy::approx_constant, reason = "Blender's measured values, as written")]
 
+use marmor_core::fmath::Fmath;
 use marmor_core::decimate_collapse::CollapseOpts;
 use marmor_core::decimate_qem::decimate_blender;
 use marmor_core::math::Vec3;
@@ -148,7 +149,7 @@ fn collapse_matches_blender() {
         // Positions: every sampled Blender vertex has a Marmor vertex within 1e-5.
         let far = want.iter().filter(|w| !got.iter().any(|g| (0..3).all(|k| (g[k] - w[k]).abs() < 1e-5))).count();
         for w in want {
-            let d = got.iter().map(|g| (0..3).map(|k| (g[k] - w[k]).abs()).fold(0.0f64, f64::max)).fold(f64::MAX, f64::min);
+            let d = got.iter().map(|g| (0..3).map(|k| (g[k] - w[k]).abs()).fold(0.0f64, f64::fmax)).fold(f64::MAX, f64::fmin);
             if d >= 1e-5 {
                 eprintln!("  far {w:?}: nearest {d:.2e}");
             }
@@ -186,7 +187,7 @@ fn dump_own() {
             let o = CollapseOpts { ratio, target_faces: None, weights: None, symmetry: sym.then_some(0), triangulate: tri, edges: None };
             let r = decimate_blender(m, &o, 1).expect("decimate test");
             let q = r.faces.iter().filter(|f| f.verts.len() == 4).count();
-            let asym = r.verts.iter().map(|p| r.verts.iter().map(|w| (*w - Vec3::new(-p.x, p.y, p.z)).len()).fold(f64::MAX, f64::min)).fold(0.0, f64::max);
+            let asym = r.verts.iter().map(|p| r.verts.iter().map(|w| (*w - Vec3::new(-p.x, p.y, p.z)).len()).fold(f64::MAX, f64::fmin)).fold(0.0, f64::fmax);
             res.push(format!("[{ratio},{tri},{sym},{},{},{q},{asym}]", r.verts.len(), r.faces.len()));
         }
         js.push(format!("{{\"name\":\"{name}\",\"v\":[{}],\"f\":[{}],\"marmor\":[{}]}}", v.join(","), f.join(","), res.join(",")));

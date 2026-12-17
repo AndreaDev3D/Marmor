@@ -1,5 +1,6 @@
 //! `revolve(profile, segs=, angle=)` in Marmor-Pipe.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::primitives::make_revolve_angle;
 use marmor_core::scene::Scene;
@@ -35,7 +36,7 @@ f = revolve(prof, angle=360)
     let inv = MeshInvariants::compute(q);
     assert!(inv.watertight && inv.non_manifold_edges == 0 && inv.components == 1, "{inv:?}");
     // 8 chord steps of pi/16: 8 * sin(pi/16) * (integral of r dA = 1.5).
-    let want = 8.0 * (PI / 16.0).sin() * 1.5;
+    let want = 8.0 * (PI / 16.0).fsin() * 1.5;
     assert!((q.signed_volume() - want).abs() < 1e-9, "{}", q.signed_volume());
     let h = s.get_part("h").unwrap();
     assert!((h.aabb().min.z - 2.0).abs() < 1e-9);

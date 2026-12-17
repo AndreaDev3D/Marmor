@@ -9,6 +9,7 @@
     reason = "offline training data generator panics immediately on I/O or eval failure"
 )]
 
+use marmor_core::fmath::Fmath;
 use marmor_core::uv::{collect_split_oracle_groups, unwrap_lscm_with_policy};
 use marmor_core::uv_policy::{extract_uv_features, UV_NUM_ARMS, UV_POLICY_ARMS};
 use marmor_core::Scene;
@@ -66,7 +67,7 @@ fn gen_family_script(family_idx: usize, rng: &mut Rng) -> (&'static str, String)
             let sx = rng.f64(1.0, 4.0);
             let sy = rng.f64(1.0, 4.0);
             let sz = rng.f64(0.6, 3.0);
-            let w = rng.f64(0.05, 0.22) * sx.min(sy).min(sz);
+            let w = rng.f64(0.05, 0.22) * sx.fmin(sy).fmin(sz);
             let segs = rng.usize(1, 5);
             let sel = if rng.usize(0, 2) == 0 { "vertical" } else { "all" };
             (
@@ -91,10 +92,10 @@ fn gen_family_script(family_idx: usize, rng: &mut Rng) -> (&'static str, String)
                 )
             } else {
                 let n = rng.usize(3, 7);
-                let br = sy.min(sx) * 0.34;
+                let br = sy.fmin(sx) * 0.34;
                 format!(
                     "m = cyl({:.3}, {sz:.3}, segs={segs}) | cut(cyl({cr:.3}, {h:.3}, segs=20)) | cut(cyl({hr:.3}, {h:.3}, segs=16), at=[({br:.3}*cos(2*pi*i/{n}), {br:.3}*sin(2*pi*i/{n}), 0) for i in range({n})])",
-                    sy.min(sx) * 0.5
+                    sy.fmin(sx) * 0.5
                 )
             };
             ("flange_plate", code)
@@ -104,9 +105,9 @@ fn gen_family_script(family_idx: usize, rng: &mut Rng) -> (&'static str, String)
             let sx = rng.f64(1.2, 4.5);
             let sy = rng.f64(1.0, 3.5);
             let sz = rng.f64(0.6, 2.5);
-            let bw = rng.f64(0.06, 0.16) * sx.min(sy);
+            let bw = rng.f64(0.06, 0.16) * sx.fmin(sy);
             let segs = rng.usize(1, 5);
-            let th = rng.f64(0.06, 0.16) * sx.min(sy).min(sz);
+            let th = rng.f64(0.06, 0.16) * sx.fmin(sy).fmin(sz);
             (
                 "enclosure_shell",
                 format!(
@@ -123,7 +124,7 @@ fn gen_family_script(family_idx: usize, rng: &mut Rng) -> (&'static str, String)
             let code = match variant {
                 0 => format!("m = cyl({r:.3}, {h:.3}, segs={segs})"),
                 1 => {
-                    let bw = rng.f64(0.06, 0.20) * r.min(h);
+                    let bw = rng.f64(0.06, 0.20) * r.fmin(h);
                     let bsegs = rng.usize(1, 5);
                     format!("m = cyl({r:.3}, {h:.3}, segs={segs}) | bevel(top_rim, {bw:.3}, segs={bsegs})")
                 }
@@ -371,10 +372,10 @@ fn gen_family_script(family_idx: usize, rng: &mut Rng) -> (&'static str, String)
             let bx = rng.f64(2.0, 4.0);
             let by = rng.f64(1.6, 3.2);
             let bz = rng.f64(0.3, 0.7);
-            let br = bx.min(by) * rng.f64(0.24, 0.38);
+            let br = bx.fmin(by) * rng.f64(0.24, 0.38);
             let bh = rng.f64(0.6, 1.8);
             let ir = br * rng.f64(0.45, 0.68);
-            let bw = rng.f64(0.08, 0.20) * bz.min(by);
+            let bw = rng.f64(0.08, 0.20) * bz.fmin(by);
             (
                 "flanged_boss",
                 format!(
@@ -453,7 +454,7 @@ fn eval_sample(spec: &SampleSpec) -> Option<String> {
                     rewards[arm] = u
                         - 25.0 * (st.mean_stretch - 1.0)
                         - 0.04 * ms
-                        - 0.03 * ((st.charts as f64) - 24.0).max(0.0);
+                        - 0.03 * ((st.charts as f64) - 24.0).fmax(0.0);
                 }
             }
             Err(_) => {

@@ -22,6 +22,7 @@
 //!    edge or at a point, so the nudge only opened a neck) or crosses itself is refused, so no
 //!    accepted result keeps nudged positions. Then un-normalizing back to world coordinates.
 
+use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Face, LineageId, PolyMesh};
 use smallvec::SmallVec;
@@ -94,8 +95,8 @@ impl Tri {
     fn from_verts_rel(v0: Vec3, v1: Vec3, v2: Vec3, tag_idx: u32, lineage: LineageId, mat_id: u16) -> Option<Self> {
         let e1 = v1 - v0;
         let e2 = v2 - v0;
-        let max_c = e1.x.abs().max(e1.y.abs()).max(e1.z.abs())
-            .max(e2.x.abs()).max(e2.y.abs()).max(e2.z.abs());
+        let max_c = e1.x.abs().fmax(e1.y.abs()).fmax(e1.z.abs())
+            .fmax(e2.x.abs()).fmax(e2.y.abs()).fmax(e2.z.abs());
         if !max_c.is_finite() || max_c <= 0.0 {
             return None;
         }
@@ -366,8 +367,8 @@ fn ray_hits_aabb_preshifted(p_lo: Vec3, p_hi: Vec3, inv_d: Vec3, bb: &Aabb) -> b
     let ty1 = (bb.max.y - p_hi.y) * inv_d.y;
     let tz0 = (bb.min.z - p_lo.z) * inv_d.z;
     let tz1 = (bb.max.z - p_hi.z) * inv_d.z;
-    let tmin = tx0.max(ty0).max(tz0).max(0.0);
-    let tmax = tx1.min(ty1).min(tz1);
+    let tmin = tx0.fmax(ty0).fmax(tz0).fmax(0.0);
+    let tmax = tx1.fmin(ty1).fmin(tz1);
     tmax >= tmin
 }
 
@@ -384,9 +385,9 @@ fn ray_hits_aabb(p: Vec3, inv_d: Vec3, bb: &Aabb) -> bool {
     let ty1 = (bb.max.y - p.y) * inv_d.y;
     let tz0 = (bb.min.z - p.z) * inv_d.z;
     let tz1 = (bb.max.z - p.z) * inv_d.z;
-    let tmin = tx0.max(ty0).max(tz0);
-    let tmax = tx1.min(ty1).min(tz1);
-    tmax >= tmin.max(0.0) - 1e-9
+    let tmin = tx0.fmax(ty0).fmax(tz0);
+    let tmax = tx1.fmin(ty1).fmin(tz1);
+    tmax >= tmin.fmax(0.0) - 1e-9
 }
 
 /// Exact equivalent of `1e-4_f64.max(1e-5 * bb.size().len())` without calling `sqrt()`
@@ -411,8 +412,8 @@ fn ray_hits_aabb_padded(p: Vec3, inv_d: Vec3, bb: &Aabb, pad: f64) -> bool {
     let ty1 = (bb.max.y - p.y + pad) * inv_d.y;
     let tz0 = (bb.min.z - p.z - pad) * inv_d.z;
     let tz1 = (bb.max.z - p.z + pad) * inv_d.z;
-    let tmin = tx0.max(ty0).max(tz0).max(0.0);
-    let tmax = tx1.min(ty1).min(tz1);
+    let tmin = tx0.fmax(ty0).fmax(tz0).fmax(0.0);
+    let tmax = tx1.fmin(ty1).fmin(tz1);
     tmax >= tmin
 }
 
@@ -466,7 +467,7 @@ fn tri_half_solid_angle(t: &Tri, p: Vec3) -> f64 {
     let lc = c.len();
     let det = a.dot(b.cross(c));
     let denom = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
-    det.atan2(denom)
+    det.fatan2(denom)
 }
 
 fn winding_number(tris: &[Tri], p: Vec3) -> f64 {
@@ -489,8 +490,8 @@ fn tri_plane_interval(v: &[Vec3; 3], d: [f64; 3], dir: Vec3) -> Option<(f64, f64
         let di = d[i];
         if di.abs() <= PLANE_EPS {
             let t = dir.dot(v[i]);
-            lo = lo.min(t);
-            hi = hi.max(t);
+            lo = lo.fmin(t);
+            hi = hi.fmax(t);
             any = true;
         }
         let j = (i + 1) % 3;
@@ -499,8 +500,8 @@ fn tri_plane_interval(v: &[Vec3; 3], d: [f64; 3], dir: Vec3) -> Option<(f64, f64
             let s = (di / (di - dj)).clamp(0.0, 1.0);
             let p = v[i].lerp(v[j], s);
             let t = dir.dot(p);
-            lo = lo.min(t);
-            hi = hi.max(t);
+            lo = lo.fmin(t);
+            hi = hi.fmax(t);
             any = true;
         }
     }
@@ -589,8 +590,8 @@ fn split_poly_by_plane_guarded(
         let di = dists[i];
         if di.abs() <= PLANE_EPS {
             let t = line_dir.dot(poly[i]);
-            p_lo = p_lo.min(t);
-            p_hi = p_hi.max(t);
+            p_lo = p_lo.fmin(t);
+            p_hi = p_hi.fmax(t);
         }
         let j = (i + 1) % len;
         let dj = dists[j];
@@ -599,8 +600,8 @@ fn split_poly_by_plane_guarded(
             let p = poly[i].lerp(poly[j], s);
             crossings.push((i, p));
             let t = line_dir.dot(p);
-            p_lo = p_lo.min(t);
-            p_hi = p_hi.max(t);
+            p_lo = p_lo.fmin(t);
+            p_hi = p_hi.fmax(t);
         }
     }
     if p_hi < seg_lo - 1e-5 || p_lo > seg_hi + 1e-5 {
@@ -794,8 +795,8 @@ fn push_or_merge_cut(
                     line_dir = -line_dir;
                 }
                 if seg_hi >= c.seg_lo - 1e-4 && seg_lo <= c.seg_hi + 1e-4 {
-                    c.seg_lo = c.seg_lo.min(seg_lo);
-                    c.seg_hi = c.seg_hi.max(seg_hi);
+                    c.seg_lo = c.seg_lo.fmin(seg_lo);
+                    c.seg_hi = c.seg_hi.fmax(seg_hi);
                     c.aabb.min = c.aabb.min.min(aabb.min);
                     c.aabb.max = c.aabb.max.max(aabb.max);
                     return;
@@ -821,7 +822,7 @@ fn point_in_tri_3d(p: Vec3, t: &Tri) -> bool {
     // needle's sharp corner both long edges' lines stay that close for far longer than the needle.
     let q = p - t.normal * (t.normal.dot(p) - t.w);
     [(t.v[0], e0), (t.v[1], e1), (t.v[2], e2)].into_iter().any(|(a, e)| {
-        let s = (q - a).dot(e) / e.len_sq().max(1e-300);
+        let s = (q - a).dot(e) / e.len_sq().fmax(1e-300);
         (q - (a + e * s.clamp(0.0, 1.0))).len_sq() <= 1e-14
     })
 }
@@ -937,7 +938,7 @@ fn emit_poly_tris(poly: &PolyVerts, normal: Vec3, flip: bool, tag_idx: u32, line
     if pts.len() == 3 {
         let (a, b, c) = if flip { (pts[0], pts[2], pts[1]) } else { (pts[0], pts[1], pts[2]) };
         let area2 = (b - a).cross(c - a).len();
-        let max_e = (b - a).len().max((c - b).len()).max((a - c).len()).max(1e-12);
+        let max_e = (b - a).len().fmax((c - b).len()).fmax((a - c).len()).fmax(1e-12);
         if area2 / max_e > 1e-8 {
             out.push(OutTri { v: [a, b, c], tag_idx, lineage, mat_id });
         }
@@ -957,7 +958,7 @@ fn emit_poly_tris(poly: &PolyVerts, normal: Vec3, flip: bool, tag_idx: u32, line
                 continue;
             }
             let area2 = cross.len();
-            let max_e = (b - a).len().max((c - b).len()).max((a - c).len()).max(1e-12);
+            let max_e = (b - a).len().fmax((c - b).len()).fmax((a - c).len()).fmax(1e-12);
             let h = area2 / max_e;
             if h > best_h {
                 best_h = h;
@@ -975,7 +976,7 @@ fn emit_poly_tris(poly: &PolyVerts, normal: Vec3, flip: bool, tag_idx: u32, line
     }
     let (a, b, c) = if flip { (pts[0], pts[2], pts[1]) } else { (pts[0], pts[1], pts[2]) };
     let area2 = (b - a).cross(c - a).len();
-    let max_e = (b - a).len().max((c - b).len()).max((a - c).len()).max(1e-12);
+    let max_e = (b - a).len().fmax((c - b).len()).fmax((a - c).len()).fmax(1e-12);
     if area2 / max_e > 1e-8 {
         out.push(OutTri { v: [a, b, c], tag_idx, lineage, mat_id });
     }
@@ -1334,11 +1335,11 @@ fn snap_points_to_planes(m: &mut PolyMesh, vpl: &[SmallVec<[Plane; 4]>], keep: &
                 let n0 = (old[b] - old[a]).cross(old[c] - old[a]);
                 let (pa, pb, pc) = (m.verts[a], m.verts[b], m.verts[c]);
                 let n1 = (pb - pa).cross(pc - pa);
-                let longest = (pb - pa).len_sq().max((pc - pb).len_sq()).max((pa - pc).len_sq()).sqrt();
+                let longest = (pb - pa).len_sq().fmax((pc - pb).len_sq()).fmax((pa - pc).len_sq()).sqrt();
                 let flat = n1.len() <= 1e-12 * longest;
                 // A sliver no higher than the moves that turned it over (a crossing put back across
                 // the chord of two rim points beside it) is flipped away below instead.
-                let shift = f.verts.iter().filter(|&&v| moved_v[v]).map(|&v| (m.verts[v] - old[v]).len()).fold(0.0, f64::max);
+                let shift = f.verts.iter().filter(|&&v| moved_v[v]).map(|&v| (m.verts[v] - old[v]).len()).fold(0.0, f64::fmax);
                 let sliver = sliver_ok && longest > 0.0 && n1.len() / longest <= 2.0 * shift;
                 if n1.dot(n0) < 0.0 && !flat && sliver && start_faces.is_none() {
                     start_faces = Some(m.faces.clone());
@@ -1369,7 +1370,7 @@ fn snap_points_to_planes(m: &mut PolyMesh, vpl: &[SmallVec<[Plane; 4]>], keep: &
                 let n0 = (old[b] - old[a]).cross(old[c] - old[a]);
                 let (pa, pb, pc) = (m.verts[a], m.verts[b], m.verts[c]);
                 let n1 = (pb - pa).cross(pc - pa);
-                let longest = (pb - pa).len_sq().max((pc - pb).len_sq()).max((pa - pc).len_sq()).sqrt();
+                let longest = (pb - pa).len_sq().fmax((pc - pb).len_sq()).fmax((pa - pc).len_sq()).sqrt();
                 n1.dot(n0) < 0.0 && n1.len() > 1e-12 * longest
             }
         });
@@ -1387,7 +1388,7 @@ fn snap_points_to_planes(m: &mut PolyMesh, vpl: &[SmallVec<[Plane; 4]>], keep: &
     for (v, &mv) in moved_v.iter().enumerate() {
         if mv {
             moved += 1;
-            largest = largest.max((m.verts[v] - old[v]).len());
+            largest = largest.fmax((m.verts[v] - old[v]).len());
         }
     }
     (moved, largest, refused)
@@ -1401,7 +1402,7 @@ fn snap_points_to_planes(m: &mut PolyMesh, vpl: &[SmallVec<[Plane; 4]>], keep: &
 fn flip_flat_slivers(m: &mut PolyMesh, moved: &[bool], old: &[Vec3]) -> usize {
     let is_flat = |m: &PolyMesh, f: &[usize]| {
         let (pa, pb, pc) = (m.verts[f[0]], m.verts[f[1]], m.verts[f[2]]);
-        let longest = (pb - pa).len_sq().max((pc - pb).len_sq()).max((pa - pc).len_sq()).sqrt();
+        let longest = (pb - pa).len_sq().fmax((pc - pb).len_sq()).fmax((pa - pc).len_sq()).sqrt();
         let n1 = (pb - pa).cross(pc - pa);
         let n0 = (old[f[1]] - old[f[0]]).cross(old[f[2]] - old[f[0]]);
         longest > 0.0 && (n1.len() <= 1e-12 * longest || n1.dot(n0) < 0.0)
@@ -1433,7 +1434,7 @@ fn flip_flat_slivers(m: &mut PolyMesh, moved: &[bool], old: &[Vec3]) -> usize {
         // The corner between the other two: a -> b -> c with b inside a-c.
         let Some(k) = (0..3).find(|&k| {
             let (a, b, c) = (m.verts[f[(k + 2) % 3]], m.verts[f[k]], m.verts[f[(k + 1) % 3]]);
-            let t = (b - a).dot(c - a) / (c - a).len_sq().max(1e-300);
+            let t = (b - a).dot(c - a) / (c - a).len_sq().fmax(1e-300);
             t > 0.0 && t < 1.0
         }) else {
             continue;
@@ -1612,7 +1613,7 @@ fn seal_micro_tri_holes(mesh: &mut PolyMesh) -> bool {
         let e0 = (pb - pa).len();
         let e1 = (pc - pb).len();
         let e2 = (pa - pc).len();
-        let max_e = e0.max(e1).max(e2).max(1e-12);
+        let max_e = e0.fmax(e1).fmax(e2).fmax(1e-12);
         let h = (pb - pa).cross(pc - pa).len() / max_e;
         // Only seal genuine micro-sliver seam holes (height < 1e-4)
         if h < 1e-4 {
@@ -1771,9 +1772,9 @@ fn unfold_coplanar_slivers(mesh: &mut PolyMesh) {
                                 let lt1 = nt1.len();
                                 let lt2 = nt2.len();
                                 let min_a = if is_folded {
-                                    1e-12 * l1.max(l2)
+                                    1e-12 * l1.fmax(l2)
                                 } else {
-                                    (1e-10 * l1.max(l2)).max(l1.min(l2) * 10.0)
+                                    (1e-10 * l1.fmax(l2)).fmax(l1.fmin(l2) * 10.0)
                                 };
                                 if lt1 > min_a
                                     && lt2 > min_a
@@ -1864,7 +1865,7 @@ impl<'a> SrcPlanes<'a> {
         if !crate::face_restore::is_source_stamp(lineage) {
             return None;
         }
-        let dev = |t: &Tri| corners.iter().map(|p| (t.normal.dot(*p) - t.w).abs()).fold(0.0, f64::max);
+        let dev = |t: &Tri| corners.iter().map(|p| (t.normal.dot(*p) - t.w).abs()).fold(0.0, f64::fmax);
         let mut best: Option<(&Tri, f64)> = None;
         for side in self.sides {
             let lo = side.partition_point(|t| t.lineage < lineage);
@@ -2417,8 +2418,8 @@ impl PointBvh {
 /// through seam vertices, with an automatic full-edge fallback if a pinch sits on an interior edge.
 fn eliminate_t_junctions(mesh: &mut PolyMesh, seg_tol: f64) {
     let seg_tol_sq = seg_tol * seg_tol;
-    let end_tol_sq = (seg_tol * 0.25).max(1e-6).powi(2);
-    let pad = seg_tol.max(1e-4);
+    let end_tol_sq = (seg_tol * 0.25).fmax(1e-6).powi(2);
+    let pad = seg_tol.fmax(1e-4);
     let max_faces = (mesh.faces.len() * 4 + 2048).min(250_000);
     let mut prev_bverts: Vec<usize> = Vec::new();
     let mut face_is_new: Vec<bool> = vec![true; mesh.faces.len()];
@@ -2580,7 +2581,7 @@ fn eliminate_t_junctions(mesh: &mut PolyMesh, seg_tol: f64) {
                 let e_max = a.max(b) + Vec3::splat(pad);
                 // Endpoint exclusion as a fraction of the edge, capped to an absolute length so a
                 // very long edge (large part, small cutter) still accepts seam vertices near its ends.
-                let t_eps = (1e-5_f64).min(1e-5 / ab_len_sq.sqrt());
+                let t_eps = (1e-5_f64).fmin(1e-5 / ab_len_sq.sqrt());
                 let mut hits: SmallVec<[(f64, usize); 4]> = SmallVec::new();
                 for &bv in verts_slice {
                     if bv == tri[0] || bv == tri[1] || bv == tri[2] {
@@ -2858,7 +2859,7 @@ fn prune_folded_flaps(mesh: &mut PolyMesh) {
             let pb = mesh.verts[f.verts[1]];
             let pc = mesh.verts[f.verts[2]];
             let area2 = (pb - pa).cross(pc - pa).len();
-            let max_e = (pb - pa).len().max((pc - pb).len()).max((pa - pc).len()).max(1e-12);
+            let max_e = (pb - pa).len().fmax((pc - pb).len()).fmax((pa - pc).len()).fmax(1e-12);
             area2 / max_e < 2e-3
         };
 
@@ -3102,7 +3103,7 @@ pub fn diagnose_boolean_pair(a: &PolyMesh, b: &PolyMesh, op: BoolOp) -> Option<S
         return None;
     }
     let ext = bb_a.max.max(bb_b.max) - bb_a.min.min(bb_b.min);
-    let scale = ext.x.max(ext.y).max(ext.z).max(1e-9);
+    let scale = ext.x.fmax(ext.y).fmax(ext.z).fmax(1e-9);
     let tol = 1e-4 * scale;
     let delta = (0.02 * scale).clamp(1e-3, 1.0);
     let axes = ['x', 'y', 'z'];
@@ -3196,7 +3197,7 @@ pub fn diagnose_bad_edges(mesh: &PolyMesh) -> Option<String> {
     let centroid = sum * (1.0 / bad_count as f64);
     let span = bad_bb.size();
     let mesh_ext = mesh.aabb().size();
-    let scale = mesh_ext.x.max(mesh_ext.y).max(mesh_ext.z).max(1e-9);
+    let scale = mesh_ext.x.fmax(mesh_ext.y).fmax(mesh_ext.z).fmax(1e-9);
     let plane_tol = 1e-4 * scale;
     let delta = (0.02 * scale).clamp(1e-3, 1.0);
 
@@ -3279,7 +3280,7 @@ pub fn diagnose_pinched_vertices(mesh: &PolyMesh) -> Option<String> {
     let (lo, hi) = extent_ends(&pinched);
     let size = {
         let s = mesh.aabb().size();
-        s.x.max(s.y).max(s.z).max(1e-300)
+        s.x.fmax(s.y).fmax(s.z).fmax(1e-300)
     };
     let place = if (hi - lo).len() <= 1e-9 * size {
         format!("at a point near {}", fmt_point(lo))
@@ -3301,7 +3302,7 @@ fn surface_sample_decisive(container: &PolyMesh, probe: &PolyMesh, want_inside: 
         return None;
     }
     let sp = bb_p.size();
-    let p_max = sp.x.max(sp.y).max(sp.z);
+    let p_max = sp.x.fmax(sp.y).fmax(sp.z);
     if !p_max.is_finite() || p_max <= 0.0 {
         return None;
     }
@@ -3356,7 +3357,7 @@ fn surface_sample_decisive(container: &PolyMesh, probe: &PolyMesh, want_inside: 
         });
         if clear {
             let sc = bb_c.size();
-            return Some(sc.x.max(sc.y).max(sc.z) / p_min);
+            return Some(sc.x.fmax(sc.y).fmax(sc.z) / p_min);
         }
     }
     None
@@ -3389,7 +3390,7 @@ fn boolean_op_unchecked(
     let cmax = bb_a.max.max(bb_b.max);
     let center = (cmin + cmax) * 0.5;
     let ext = cmax - cmin;
-    let scale = ext.x.max(ext.y).max(ext.z).max(1e-9);
+    let scale = ext.x.fmax(ext.y).fmax(ext.z).fmax(1e-9);
     let rel_eps = 1e-5 * scale;
 
     if !bb_a.overlaps(&bb_b, rel_eps) {
@@ -3423,7 +3424,7 @@ fn boolean_op_unchecked(
     };
     let extreme_ratio = scale > BOOL_FEATURE_RATIO * feature;
     let scale = if extreme_ratio {
-        (feature * BOOL_FEATURE_RATIO).max(scale / BOOL_MAX_NORM_EXTENT)
+        (feature * BOOL_FEATURE_RATIO).fmax(scale / BOOL_MAX_NORM_EXTENT)
     } else {
         scale
     };
@@ -3516,7 +3517,7 @@ fn boolean_op_unchecked(
         let tool = b_ref.aabb();
         let eps = {
             let s = m.aabb().size();
-            1e-6 * s.x.max(s.y).max(s.z)
+            1e-6 * s.x.fmax(s.y).fmax(s.z)
         };
         let near: Vec<bool> = m
             .faces
@@ -3585,8 +3586,8 @@ fn boolean_op_unchecked(
             if !matches!(op, BoolOp::Union) {
                 let area: f64 = (0..cand.faces.len()).map(|fi| cand.face_area(fi)).sum();
                 let bs = bp.aabb().size();
-                let b_ext = bs.x.max(bs.y).max(bs.z);
-                let thickness = 2.0 * cand.signed_volume().abs() / area.max(1e-300);
+                let b_ext = bs.x.fmax(bs.y).fmax(bs.z);
+                let thickness = 2.0 * cand.signed_volume().abs() / area.fmax(1e-300);
                 if thickness < 5e-4 * b_ext + 1e-4 {
                     return Ok(PolyMesh::new());
                 }
@@ -3640,7 +3641,7 @@ fn fmt_point(p: Vec3) -> String {
 
 fn edge_contact_message(op: BoolOp, lo: Vec3, hi: Vec3) -> String {
     let span = (hi - lo).len();
-    let size = lo.len().max(hi.len()).max(1.0);
+    let size = lo.len().fmax(hi.len()).fmax(1.0);
     let place = if span <= 1e-6 * size {
         format!("at a point near {}", fmt_point((lo + hi) * 0.5))
     } else {
@@ -3683,7 +3684,7 @@ fn snap_back_to_operands(cand: &PolyMesh, a: &PolyMesh, b: &PolyMesh, bp: &PolyM
         return SnapBack::Crossing(fallback);
     }
     // How far the nudge moved the tool: a feature far below it is the nudge's own.
-    let disp = b.verts.iter().zip(&bp.verts).map(|(p, q)| (*p - *q).len()).fold(0.0f64, f64::max);
+    let disp = b.verts.iter().zip(&bp.verts).map(|(p, q)| (*p - *q).len()).fold(0.0f64, f64::fmax);
     if disp.is_nan() || disp <= 0.0 {
         return SnapBack::Done(Box::new(cand.clone()));
     }
@@ -3764,7 +3765,7 @@ fn snap_back_to_operands(cand: &PolyMesh, a: &PolyMesh, b: &PolyMesh, bp: &PolyM
     let height = |m: &PolyMesh, fi: usize| {
         let f = &m.faces[fi];
         let n = f.verts.len();
-        let longest = (0..n).map(|e| (m.verts[f.verts[(e + 1) % n]] - m.verts[f.verts[e]]).len()).fold(0.0f64, f64::max);
+        let longest = (0..n).map(|e| (m.verts[f.verts[(e + 1) % n]] - m.verts[f.verts[e]]).len()).fold(0.0f64, f64::fmax);
         if longest > 0.0 {
             2.0 * m.face_area(fi) / longest
         } else {
@@ -4041,8 +4042,8 @@ pub fn boolean_batch(
     // while preventing 8-20+ hole rows from shattering 2 giant plate triangles with 500+ planes).
     const MAX_BATCH_TOOLS: usize = 4;
     const MAX_BATCH_FACES: usize = 256;
-    let target_scale = a.aabb().size().len().max(1e-6);
-    let disj_eps = (1e-4_f64).min(1e-4 * target_scale);
+    let target_scale = a.aabb().size().len().fmax(1e-6);
+    let disj_eps = (1e-4_f64).fmin(1e-4 * target_scale);
     let bbs: Vec<Aabb> = tools.iter().map(|t| t.aabb()).collect();
     let mut used = vec![false; tools.len()];
     let mut groups: Vec<Vec<usize>> = Vec::new();
@@ -4067,7 +4068,7 @@ pub fn boolean_batch(
                 let mut next_bb = group_bb;
                 next_bb.include(bbs[j].min);
                 next_bb.include(bbs[j].max);
-                let next_min = min_tool_dim.min(bbs[j].size().len());
+                let next_min = min_tool_dim.fmin(bbs[j].size().len());
                 // Avoid merging tiny tools across a huge span that would defeat extreme_ratio normalization.
                 if next_min < 0.04 * next_bb.size().len() {
                     continue;
@@ -4250,8 +4251,8 @@ fn tri_plane_overlap_interval(tri: &[Vec3; 3], dists: [f64; 3], line_dir: Vec3, 
     for k in 0..3 {
         if dists[k].abs() <= eps {
             let t = tri[k].dot(line_dir);
-            tmin = tmin.min(t);
-            tmax = tmax.max(t);
+            tmin = tmin.fmin(t);
+            tmax = tmax.fmax(t);
             count += 1;
         }
         let kn = (k + 1) % 3;
@@ -4259,8 +4260,8 @@ fn tri_plane_overlap_interval(tri: &[Vec3; 3], dists: [f64; 3], line_dir: Vec3, 
             let frac = dists[k] / (dists[k] - dists[kn]);
             let p = tri[k] + (tri[kn] - tri[k]) * frac;
             let t = p.dot(line_dir);
-            tmin = tmin.min(t);
-            tmax = tmax.max(t);
+            tmin = tmin.fmin(t);
+            tmax = tmax.fmax(t);
             count += 1;
         }
     }
@@ -4272,7 +4273,7 @@ fn tri_plane_overlap_interval(tri: &[Vec3; 3], dists: [f64; 3], line_dir: Vec3, 
 }
 
 fn tris_overlap_3d(a: &Tri, b: &Tri, scale: f64) -> bool {
-    let s = scale.max(1e-9);
+    let s = scale.fmax(1e-9);
     let plane_eps = 1e-7 * s;
     let da = [
         b.normal.dot(a.v[0]) - b.w,
@@ -4321,7 +4322,7 @@ fn tris_overlap_3d(a: &Tri, b: &Tri, scale: f64) -> bool {
     let Some((tb0, tb1)) = tri_plane_overlap_interval(&b.v, db, d, exact_eps) else {
         return false;
     };
-    ta0.max(tb0) < ta1.min(tb1) - plane_eps
+    ta0.fmax(tb0) < ta1.fmin(tb1) - plane_eps
 }
 
 /// Fast per-component AABB + BVH inter-shell overlap check for multi-component meshes.
@@ -4428,7 +4429,7 @@ fn overlap_check_counted(mesh: &PolyMesh, spent: &mut u64) -> OverlapCheck {
             comp_vols.push(0.0);
             continue;
         }
-        let c_ext = comp_bb.size().x.max(comp_bb.size().y).max(comp_bb.size().z);
+        let c_ext = comp_bb.size().x.fmax(comp_bb.size().y).fmax(comp_bb.size().z);
         if !c_ext.is_finite() || c_ext <= 0.0 {
             comp_vols.push(0.0);
             continue;
@@ -4448,7 +4449,7 @@ fn overlap_check_counted(mesh: &PolyMesh, spent: &mut u64) -> OverlapCheck {
         }
         let area = 0.5 * area2;
         let compactness = if area > 0.0 && area.is_finite() && vol6.is_finite() {
-            (vol6 / 6.0) / area.powf(1.5)
+            (vol6 / 6.0) / area.fpowf(1.5)
         } else {
             0.0
         };
@@ -4569,12 +4570,12 @@ fn overlap_pass(
     spent: &mut u64,
 ) -> Option<OverlapCheck> {
     let nc = comp_faces.len();
-    let extent = global_bb.size().x.max(global_bb.size().y).max(global_bb.size().z);
+    let extent = global_bb.size().x.fmax(global_bb.size().y).fmax(global_bb.size().z);
     if !extent.is_finite() || extent <= 0.0 {
         return Some(OverlapCheck::Clear);
     }
     let center = (global_bb.min + global_bb.max) * 0.5;
-    let shift = if center.x.abs().max(center.y.abs()).max(center.z.abs()) > 2.0 * extent {
+    let shift = if center.x.abs().fmax(center.y.abs()).fmax(center.z.abs()) > 2.0 * extent {
         center
     } else {
         Vec3::ZERO
@@ -4661,7 +4662,7 @@ fn overlap_pass(
             'walk: while let Some(ni) = stack.pop() {
                 *spent += 1;
                 let node = &bvh.nodes[ni as usize];
-                let node_pad = 1e-4_f64.max(1e-5 * node.aabb.size().len());
+                let node_pad = 1e-4_f64.fmax(1e-5 * node.aabb.size().len());
                 if !ray_hits_aabb_padded(p, inv_dir, &node.aabb, node_pad) {
                     continue;
                 }
@@ -4674,7 +4675,7 @@ fn overlap_pass(
                         if cj == ci || comp_vols[cj] <= 1e-12 {
                             continue;
                         }
-                        let tri_pad = 1e-4_f64.max(1e-5 * t.aabb.size().len());
+                        let tri_pad = 1e-4_f64.fmax(1e-5 * t.aabb.size().len());
                         if !ray_hits_aabb_padded(p, inv_dir, &t.aabb, tri_pad) {
                             continue;
                         }
@@ -4793,12 +4794,12 @@ fn self_intersection_pass(mesh: &PolyMesh, focus: Option<&[bool]>, frame: Option
     if !bb.is_valid() {
         return (OverlapCheck::Clear, None);
     }
-    let extent = bb.size().x.max(bb.size().y).max(bb.size().z);
+    let extent = bb.size().x.fmax(bb.size().y).fmax(bb.size().z);
     if !extent.is_finite() || extent <= 0.0 {
         return (OverlapCheck::Clear, None);
     }
     let center = (bb.min + bb.max) * 0.5;
-    let shift = if center.x.abs().max(center.y.abs()).max(center.z.abs()) > 2.0 * extent {
+    let shift = if center.x.abs().fmax(center.y.abs()).fmax(center.z.abs()) > 2.0 * extent {
         center
     } else {
         Vec3::ZERO
@@ -4936,7 +4937,7 @@ mod tests {
         let (moved, largest, refused) = snap_points_to_planes(&mut m, &pl(&[z0, x0]), &none, SNAP_MAX_MOVE);
         assert_eq!((moved, refused), (1, 0));
         assert_eq!(m.verts[4], Vec3::new(0.0, off.y, 0.0));
-        assert!((largest - (off.x.hypot(off.z))).abs() < 1e-15);
+        assert!((largest - (off.x.fhypot(off.z))).abs() < 1e-15);
         // Three planes: onto their common point.
         let mut m = snap_fan(off);
         assert_eq!(snap_points_to_planes(&mut m, &pl(&[z0, x0, y0]), &none, SNAP_MAX_MOVE).0, 1);

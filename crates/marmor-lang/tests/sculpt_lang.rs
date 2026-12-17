@@ -1,5 +1,6 @@
 //! `sculpt(strokes, brush=, ...)` (parity backlog S2).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -25,7 +26,7 @@ fn part<'a>(s: &'a Scene, k: &str) -> &'a marmor_core::PolyMesh {
 }
 
 fn top(m: &marmor_core::PolyMesh) -> f64 {
-    m.verts.iter().map(|p| p.z).fold(f64::MIN, f64::max)
+    m.verts.iter().map(|p| p.z).fold(f64::MIN, f64::fmax)
 }
 
 /// `spacing=0`: a dab on every stroke point and no spacing attenuation, as Blender's scripted
@@ -39,7 +40,7 @@ fn spacing_zero_places_a_dab_per_point() {
     // One full dab: radius * strength^2.
     assert!((top(part(&s, "a")) - (0.5 + 0.4 * 0.64)).abs() < 1e-12);
     // Two dabs a radius from the middle leave it in place; the spaced stroke raises it.
-    let mid = |k: &str| part(&s, k).verts.iter().filter(|p| p.x.abs() < 1e-9 && p.y.abs() < 1e-9 && p.z > 0.0).map(|p| p.z).fold(f64::MIN, f64::max);
+    let mid = |k: &str| part(&s, k).verts.iter().filter(|p| p.x.abs() < 1e-9 && p.y.abs() < 1e-9 && p.z > 0.0).map(|p| p.z).fold(f64::MIN, f64::fmax);
     assert!((mid("b") - 0.5).abs() < 1e-12, "{}", mid("b"));
     assert!(mid("c") > 0.5 + 0.05, "{}", mid("c"));
 }
@@ -164,8 +165,8 @@ fn pose_brush_options_and_determinism() {
         assert!(moved > 0, "{k} moved nothing");
         // The far end of the cylinder moves less than the end under the stroke (the segment weights
         // are smoothed over the coarse 1-unit rows, so they reach it, as in Blender).
-        let far = m.verts.iter().zip(&base.verts).filter(|(_, b)| b.z < -1.5).map(|(a, b)| (*a - *b).len()).fold(0.0, f64::max);
-        let near = m.verts.iter().zip(&base.verts).filter(|(_, b)| b.z > 1.5).map(|(a, b)| (*a - *b).len()).fold(0.0, f64::max);
+        let far = m.verts.iter().zip(&base.verts).filter(|(_, b)| b.z < -1.5).map(|(a, b)| (*a - *b).len()).fold(0.0, f64::fmax);
+        let near = m.verts.iter().zip(&base.verts).filter(|(_, b)| b.z > 1.5).map(|(a, b)| (*a - *b).len()).fold(0.0, f64::fmax);
         assert!(k == "q" || far < 0.5 * near, "{k}: far end moved {far}, near end {near}"); // q: not anchored
     }
     // Rotate follows the drag (+x); translate (subtract on scale) moves by strength * drag.
@@ -212,7 +213,7 @@ fn boundary_brush_options_and_determinism() {
     }
     // Bend lifts the edge out of the plane; expand pushes it out along +X.
     let bb = part(&s, "b").aabb();
-    assert!(bb.max.z.max(-bb.min.z) > 0.05);
+    assert!(bb.max.z.fmax(-bb.min.z) > 0.05);
     assert!(part(&s, "e").aabb().max.x > base.aabb().max.x + 0.02);
     let s2 = run(src);
     for k in ["b", "e", "i", "g", "t", "s"] {

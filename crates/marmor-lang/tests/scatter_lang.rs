@@ -1,6 +1,7 @@
 //! `scatter`, `scatter_volume`, `points_of`, `inst(align=, rot_random=, scale_random=)`, the
 //! sampling functions and part measures (parity backlog N1, N2).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -122,7 +123,7 @@ fn dist_to_inside_per_vertex_expressions() {
     assert!(MeshInvariants::compute(blob).is_valid_solid());
     // The bottom pole (0.3 above the plate) bulges down by 0.2 * exp(-1.2).
     let bb = blob.aabb();
-    assert!((bb.min.z - (0.3 - 0.2 * (-1.2f64).exp())).abs() < 1e-6, "{bb:?}");
+    assert!((bb.min.z - (0.3 - 0.2 * (-1.2f64).fexp())).abs() < 1e-6, "{bb:?}");
 }
 
 #[test]

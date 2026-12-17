@@ -23,6 +23,7 @@
 //! (`None`) on what it does not handle: overlapping coplanar faces, branching seams, a result
 //! that is not a closed oriented manifold. The caller then carries on with its nudged retries.
 
+use crate::fmath::Fmath;
 use super::{
     coplanar_tris_overlap, count_bad_or_unoriented_edges, extract_tris, intern_tags, simplify_coplanar_mesh,
     unfold_coplanar_slivers, BoolOp, SrcPlanes, Tri, TriBvh,
@@ -349,7 +350,7 @@ fn ear_clip(poly: &[u32], p2: &[[f64; 2]], out: &mut Vec<[u32; 3]>) {
                 fall = i;
             }
             let e = |u: [f64; 2], w: [f64; 2]| (u[0] - w[0]).powi(2) + (u[1] - w[1]).powi(2);
-            let long2 = e(a, b).max(e(b, c)).max(e(c, a)).max(1e-300);
+            let long2 = e(a, b).fmax(e(b, c)).fmax(e(c, a)).fmax(1e-300);
             let tol = 1e-9 * long2;
             if cr <= tol {
                 continue;
@@ -962,7 +963,7 @@ fn classify(
             None => {
                 let (p, q) = (pos[r], neg[r]);
                 let d = if p + q > 1e-12 {
-                    if p.min(q) > 0.05 * p.max(q) {
+                    if p.fmin(q) > 0.05 * p.fmax(q) {
                         return give_up("patch with conflicting inside/outside votes");
                     }
                     p > q
@@ -1067,7 +1068,7 @@ fn exact_attempt(
     let hi = bb_a.max.max(bb_b.max);
     let center = (lo + hi) * 0.5;
     let ext = hi - lo;
-    let half = 0.5 * ext.x.max(ext.y).max(ext.z);
+    let half = 0.5 * ext.x.fmax(ext.y).fmax(ext.z);
     if !half.is_finite() || half <= 0.0 {
         return give_up("degenerate extent");
     }
@@ -1327,7 +1328,7 @@ pub(crate) fn exact_imprint(a: &PolyMesh, b: &PolyMesh, attempt: u32) -> Result<
     let hi = bb_a.max.max(bb_b.max);
     let center = (lo + hi) * 0.5;
     let ext = hi - lo;
-    let half = 0.5 * ext.x.max(ext.y).max(ext.z);
+    let half = 0.5 * ext.x.fmax(ext.y).fmax(ext.z);
     if !half.is_finite() || half <= 0.0 {
         return Err(fail("degenerate extent"));
     }
@@ -1366,7 +1367,7 @@ pub(crate) fn exact_imprint(a: &PolyMesh, b: &PolyMesh, attempt: u32) -> Result<
             let qb = [&sb.q[bi[0] as usize], &sb.q[bi[1] as usize], &sb.q[bi[2] as usize]];
             let tb = &sb.tris[ib as usize];
             if ta.normal.dot(tb.normal).abs() > 1.0 - 1e-10
-                && (tb.normal.dot(ta.v[0]) - tb.w).abs() < 1e-7 * half.max(1.0)
+                && (tb.normal.dot(ta.v[0]) - tb.w).abs() < 1e-7 * half.fmax(1.0)
                 && coplanar_tris_overlap(ta, tb)
             {
                 return Err(fail("coplanar: a face of the tool lies in the plane of a face of the part"));
@@ -1453,6 +1454,7 @@ mod tests {
     use super::*;
     use crate::primitives::{make_box, make_cylinder, make_sphere};
     use std::f64::consts::PI;
+    use crate::fmath::Fmath;
 
     fn run(a: &PolyMesh, b: &PolyMesh, op: BoolOp) -> PolyMesh {
         let m = exact_boolean(a, b, op, None, 1, &[], &[]).expect("exact boolean gave up");
@@ -1493,12 +1495,12 @@ mod tests {
         let mut secs = Vec::new();
         for i in 0..=8 {
             let z = -2.0 + 0.5 * f64::from(i);
-            let rx = 0.8 + 0.35 * (z * PI / 4.0).cos();
-            let ry = 0.6 + 0.25 * (z * PI / 4.0).cos();
+            let rx = 0.8 + 0.35 * (z * PI / 4.0).fcos();
+            let ry = 0.6 + 0.25 * (z * PI / 4.0).fcos();
             let ring: Vec<(f64, f64)> = (0..48)
                 .map(|k| {
                     let a = 2.0 * PI * f64::from(k) / 48.0;
-                    (rx * a.cos(), ry * a.sin())
+                    (rx * a.fcos(), ry * a.fsin())
                 })
                 .collect();
             secs.push((z, ring));
@@ -1517,7 +1519,7 @@ mod tests {
         for f in &m.faces {
             let p: Vec<Vec3> = f.verts.iter().map(|&v| m.verts[v]).collect();
             let (n, d) = planes.plane(f.lineage, [p[0], p[1], p[2]]).expect("every face has its source");
-            worst = p.iter().map(|q| (n.dot(*q) - d).abs()).fold(worst, f64::max);
+            worst = p.iter().map(|q| (n.dot(*q) - d).abs()).fold(worst, f64::fmax);
         }
         // What remains is the exact kernel's own: crossing points rounded to f64 and its 2e-9 weld
         // (2.4e-10 of the size here). The fast kernel's clean-up moved points across this loft's
@@ -1544,7 +1546,7 @@ mod tests {
         let mut b = make_cylinder(0.5, 3.0, 24, 0);
         b.translate(Vec3::new(0.31, 0.17, 0.0));
         let m = run(&a, &b, BoolOp::Difference);
-        let bore = 0.5 * 24.0 * 0.25 * (2.0 * PI / 24.0).sin();
+        let bore = 0.5 * 24.0 * 0.25 * (2.0 * PI / 24.0).fsin();
         assert!((m.signed_volume() - (16.0 - bore)).abs() < 1e-9, "plate with bore volume {}", m.signed_volume());
         assert_volume_identities(&a, &b);
     }

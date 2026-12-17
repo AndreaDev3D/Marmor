@@ -21,6 +21,7 @@
 //! All tools go through the regular watertight booleans, so results keep the kernel's manifold
 //! guarantees.
 
+use crate::fmath::Fmath;
 use crate::boolean::{boolean_batch, BoolOp};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -57,12 +58,12 @@ fn same_plane_pair(a: &Segment, n1: Vec3, n2: Vec3, cos_tol: f64) -> bool {
 /// Unit slerp between two unit vectors.
 fn slerp(a: Vec3, b: Vec3, k: f64) -> Vec3 {
     let c = a.dot(b).clamp(-1.0, 1.0);
-    let th = c.acos();
+    let th = c.facos();
     if th < 1e-9 {
         return a;
     }
-    let s = th.sin();
-    (a * (((1.0 - k) * th).sin() / s) + b * ((k * th).sin() / s)).normalized()
+    let s = th.fsin();
+    (a * (((1.0 - k) * th).fsin() / s) + b * ((k * th).fsin() / s)).normalized()
 }
 
 /// How one end of a prism is closed.
@@ -190,7 +191,7 @@ fn edge_info(mesh: &PolyMesh, fs: &[usize], u: usize, v: usize, min_bend: f64) -
     }
     let n1 = mesh.face_normal(fs[0]);
     let n2 = mesh.face_normal(fs[1]);
-    if n1.len_sq() < 0.5 || n2.len_sq() < 0.5 || n1.dot(n2).clamp(-1.0, 1.0).acos() < min_bend {
+    if n1.len_sq() < 0.5 || n2.len_sq() < 0.5 || n1.dot(n2).clamp(-1.0, 1.0).facos() < min_bend {
         return None;
     }
     // Exact test on an outward-wound mesh: with `e` the edge direction as face 0 traverses it,
@@ -213,7 +214,7 @@ fn collect_segments(
     tol: f64,
     min_bend: f64,
 ) -> (Vec<Segment>, usize) {
-    let cos_tol = (1.0f64.to_radians()).cos(); // normals within 1 deg are "the same plane"
+    let cos_tol = (1.0f64.to_radians()).fcos(); // normals within 1 deg are "the same plane"
     let adj = mesh.build_adjacency();
     let mut out: Vec<Segment> = Vec::new();
     let mut open = 0usize;
@@ -239,7 +240,7 @@ fn collect_segments(
             t = t * -1.0;
         }
         let sv = d.dot(t);
-        out.push(Segment { n1, n2, convex, t, origin: pu, s0: sv.min(0.0), s1: sv.max(0.0) });
+        out.push(Segment { n1, n2, convex, t, origin: pu, s0: sv.fmin(0.0), s1: sv.fmax(0.0) });
     }
     // Merge until stable (order independent).
     loop {
@@ -256,7 +257,7 @@ fn collect_segments(
                 }
                 let (bs0, bs1) = (off.dot(a.t) + b.s0, off.dot(a.t) + b.s1);
                 if bs0 <= a.s1 + tol * 10.0 && bs1 >= a.s0 - tol * 10.0 {
-                    let (ns0, ns1) = (a.s0.min(bs0), a.s1.max(bs1));
+                    let (ns0, ns1) = (a.s0.fmin(bs0), a.s1.fmax(bs1));
                     out[i].s0 = ns0;
                     out[i].s1 = ns1;
                     out.swap_remove(j);
@@ -282,7 +283,7 @@ fn build_tools(
     warnings: &mut Vec<String>,
     op_id: u32,
 ) -> Vec<PolyMesh> {
-    let delta = (r * 0.01).max(tol * 50.0);
+    let delta = (r * 0.01).fmax(tol * 50.0);
     let end_pos = |sg: &Segment, e: usize| sg.origin + sg.t * if e == 0 { sg.s0 } else { sg.s1 };
     // Unit direction leaving the vertex along the segment.
     let leave = |sg: &Segment, e: usize| if e == 0 { sg.t } else { sg.t * -1.0 };
@@ -439,7 +440,7 @@ pub fn fillet_edges(
     // restored once at the end.
     let keep_tris = crate::face_restore::KeepTriangles::new();
     let bb = mesh.aabb();
-    let ext = (bb.max - bb.min).len().max(1e-12);
+    let ext = (bb.max - bb.min).len().fmax(1e-12);
     let tol = ext * 1e-7;
     let min_bend = 5.0f64.to_radians();
     let mut warnings = Vec::new();

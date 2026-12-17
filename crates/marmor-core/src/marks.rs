@@ -23,6 +23,7 @@
 //! attribute carry interpolates them through the op, and they come back as marks, so nothing
 //! above is dropped unless no new element carries it.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use serde::{Deserialize, Serialize};
@@ -584,10 +585,10 @@ fn remap_segments(mesh: &PolyMesh, edges: &HashSet<(usize, usize)>, segs: &[(Vec
     }
     let bb = mesh.aabb();
     let diag = if bb.is_valid() { bb.size().len() } else { 1.0 };
-    let eps = (diag * 1e-6).max(1e-9);
+    let eps = (diag * 1e-6).fmax(1e-9);
     // Uniform grid over segment boxes.
     let avg_len = segs.iter().map(|(a, b)| (*b - *a).len()).sum::<f64>() / segs.len() as f64;
-    let cell = avg_len.max(diag / 64.0).max(1e-9);
+    let cell = avg_len.fmax(diag / 64.0).fmax(1e-9);
     let key = |p: Vec3| -> (i64, i64, i64) { ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64) };
     let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
     let mut big = Vec::new();

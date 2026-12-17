@@ -1,6 +1,7 @@
 //! Blender's Curve and Wave modifiers: vertex positions measured in Blender 5.1 on the same
 //! meshes (float precision), reproduced to 1e-5.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::deformers::{self as df, CurveAxis, CurveDeformOpts, WaveOpts};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -124,7 +125,7 @@ fn wave_matches_blender_profile_and_front() {
     let g = marmor_core::surface::make_grid(8.0, 8.0, 80, 80, 1).unwrap();
     let o = WaveOpts { time: 3.0, height: 0.2, width: 1.0, ..Default::default() };
     let out = df::wave(&g, &o, BUDGET, 2).unwrap();
-    let minfac = (-(1.5f64 * 1.5)).exp();
+    let minfac = (-(1.5f64 * 1.5)).fexp();
     for (p, q) in g.verts.iter().zip(&out.verts) {
         let r = (p.x * p.x + p.y * p.y).sqrt();
         if r > 1.75 + 1e-9 {
@@ -132,10 +133,10 @@ fn wave_matches_blender_profile_and_front() {
         }
         let s = r - 0.75;
         let s = (s - 1.0) % 2.0 + 1.0;
-        let want = if s > -1.0 && s < 1.0 { 0.2 * ((-(s * 1.5) * (s * 1.5)).exp() - minfac) } else { 0.0 };
+        let want = if s > -1.0 && s < 1.0 { 0.2 * ((-(s * 1.5) * (s * 1.5)).fexp() - minfac) } else { 0.0 };
         assert!((q.z - want).abs() < 1e-12, "r = {r}: {} vs {want}", q.z);
     }
-    let top = out.verts.iter().map(|p| p.z).fold(0.0, f64::max);
+    let top = out.verts.iter().map(|p| p.z).fold(0.0, f64::fmax);
     assert!((top - 0.2 * (1.0 - minfac)).abs() < 1e-3, "{top}");
     // After the lifetime the wave dies down over the damping time.
     let life = WaveOpts { time: 9.0, time_offset: 2.0, lifetime: 4.0, damping: 6.0, height: 0.3, ..Default::default() };

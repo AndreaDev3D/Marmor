@@ -15,6 +15,7 @@
 //! Only vertex positions change after step 1, so the union's watertight topology carries over;
 //! polygons whose corners leave their plane are triangulated. Faces in the blend are tagged `weld`.
 
+use crate::fmath::Fmath;
 use crate::boolean::{boolean_op, BoolOp};
 use crate::bvh::TriBvh;
 use crate::invariants::MeshInvariants;
@@ -103,7 +104,7 @@ fn barycentric_min(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> f64 {
     }
     let u = (c - b).cross(p - b).dot(n) / area2;
     let v = (a - c).cross(p - c).dot(n) / area2;
-    u.min(v).min(1.0 - u - v)
+    u.fmin(v).fmin(1.0 - u - v)
 }
 
 /// Polynomial smooth minimum of radius `k` and its exact gradient.
@@ -212,7 +213,7 @@ fn tri_normal(v: &[Vec3], t: [usize; 3]) -> Vec3 {
 
 fn angle_at(v: &[Vec3], apex: usize, p: usize, q: usize) -> f64 {
     let (a, b) = (v[p] - v[apex], v[q] - v[apex]);
-    a.cross(b).len().atan2(a.dot(b))
+    a.cross(b).len().fatan2(a.dot(b))
 }
 
 /// Delaunay edge flips between coplanar triangles with matching tags and material, on edges with
@@ -399,7 +400,7 @@ pub fn weld(a: &PolyMesh, b: &PolyMesh, r: f64, segs: usize, op_id: u32) -> Resu
             used[v] = true;
         }
     }
-    let tol = 1e-9 * r.max(eps);
+    let tol = 1e-9 * r.fmax(eps);
     let mut moved = vec![false; out.verts.len()];
     for i in 0..out.verts.len() {
         if !used[i] || !in_band(vals[i]) {

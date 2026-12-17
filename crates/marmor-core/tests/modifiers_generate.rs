@@ -1,5 +1,6 @@
 //! Generate modifiers: merge by distance (G12), mirror / symmetrize (G6), array options (G1).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
 use marmor_core::modifiers::{self as md, ArrayOpts, MergeMode, MirrorOpts, MirrorPlane};
@@ -251,7 +252,7 @@ fn array_along_a_path() {
     // A quarter circle of radius 5: every vertex stays within the bar's half-width of the arc.
     let arc: Vec<Vec3> = (0..=32).map(|i| {
         let a = std::f64::consts::FRAC_PI_2 * i as f64 / 32.0;
-        Vec3::new(5.0 * a.sin(), 5.0 - 5.0 * a.cos(), 0.0)
+        Vec3::new(5.0 * a.fsin(), 5.0 - 5.0 * a.fcos(), 0.0)
     }).collect();
     let o = ArrayOpts { step: Vec3::new(0.6, 0.0, 0.0), along: Some(arc), ..ArrayOpts::default() };
     let (out, _) = md::array(&b, &o, 1).unwrap();

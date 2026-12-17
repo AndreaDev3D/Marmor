@@ -6,6 +6,7 @@
 //! and are compared as (position, UV) pairs both ways, so a triangulated Blender cap matches
 //! Marmor's n-gon and a collapsed tip matches Marmor's triangles.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -110,14 +111,14 @@ fn revolve_takes_screw_uvs() {
             let tag = f.tags.first().map(String::as_str).unwrap_or("");
             for (&v, uv) in f.verts.iter().zip(&f.uvs) {
                 let p = m.verts[v];
-                let r = p.x.hypot(p.y);
+                let r = p.x.fhypot(p.y);
                 if tag == "end" {
                     assert!((uv[0] as f64 - r).abs() < 1e-5 && (uv[1] as f64 - p.z).abs() < 1e-5, "{src}: end corner {p:?} {uv:?}");
                     continue;
                 }
                 assert!((uv[1] as f64 - p.z).abs() < 1e-5, "{src}: V is the height at {p:?}: {uv:?}");
                 if r > 1e-9 {
-                    let a = p.y.atan2(p.x).rem_euclid(std::f64::consts::TAU) / std::f64::consts::TAU;
+                    let a = p.y.fatan2(p.x).rem_euclid(std::f64::consts::TAU) / std::f64::consts::TAU;
                     let u = uv[0] as f64;
                     assert!((u - a).abs() < 1e-5 || (a < 1e-9 && (u - 1.0).abs() < 1e-5), "{src}: U at {p:?} is {u}, angle fraction {a} (turn {turn})");
                 }

@@ -1,5 +1,6 @@
 //! UV and normals tools in Marmor-Pipe (parity backlog U1-U4, E9).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::marks::{self, EdgeMark};
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
@@ -231,7 +232,7 @@ fn lightmap_follow_quads_and_smart_project() {
     let g = part(&s, "g");
     for f in &g.faces {
         let us: Vec<f32> = f.uvs.iter().map(|q| q[0]).collect();
-        let w = us.iter().cloned().fold(f32::MIN, f32::max) - us.iter().cloned().fold(f32::MAX, f32::min);
+        let w = us.iter().cloned().fold(f32::MIN, f32::fmax) - us.iter().cloned().fold(f32::MAX, f32::fmin);
         assert!((w - 0.125).abs() < 1e-5, "even quads: {w}");
     }
     uvs_ok(part(&s, "b"));

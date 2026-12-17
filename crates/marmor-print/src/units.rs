@@ -1,5 +1,6 @@
 //! Deterministic meters-to-millimeters unit detection and scaling bridge.
 
+use marmor_core::fmath::Fmath;
 use crate::PrintError;
 use marmor_core::math::{Aabb, Vec3};
 use marmor_core::{PolyMesh, Scene};
@@ -61,7 +62,7 @@ pub fn resolve_unit_scale(
     }
     let valid_aabb = aabb.is_valid();
     let sz = aabb.size();
-    let max_dim = sz.x.max(sz.y).max(sz.z);
+    let max_dim = sz.x.fmax(sz.y).fmax(sz.z);
     let mut warnings = Vec::new();
 
     if let Some(scale) = explicit_scale {

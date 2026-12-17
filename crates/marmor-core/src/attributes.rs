@@ -47,6 +47,7 @@
 //! 3. Operations with an exact rule of their own (`subsurf`, `subdivide`) carry the layers
 //!    themselves and stamp the result; the carry then leaves it alone.
 
+use crate::fmath::Fmath;
 use crate::bvh::TriBvh;
 use crate::marks::topo_hash;
 use crate::math::{Aabb, Vec3};
@@ -684,7 +685,7 @@ pub fn face_weights(mesh: &PolyMesh, fi: usize, off: Vec3, p: Vec3) -> (f64, Sma
             proj = q;
         }
     }
-    let scale = pts.iter().fold(0.0f64, |m, q| m.max((*q - pts[0]).len_sq())).sqrt().max(1e-12);
+    let scale = pts.iter().fold(0.0f64, |m, q| m.fmax((*q - pts[0]).len_sq())).sqrt().fmax(1e-12);
     // The boundary point of the projected point (an interior point very close to the boundary
     // counts as on it).
     let mut at_proj = (f64::INFINITY, 0usize, 0.0f64);
@@ -697,7 +698,7 @@ pub fn face_weights(mesh: &PolyMesh, fi: usize, off: Vec3, p: Vec3) -> (f64, Sma
     let boundary_first = best_b.0 <= best_in + (scale * 1e-9).powi(2);
     if boundary_first || at_proj.0 <= (scale * 1e-7).powi(2) {
         let (_, i, t) = if boundary_first { best_b } else { at_proj };
-        let d = best_b.0.min(best_in);
+        let d = best_b.0.fmin(best_in);
         if t <= 1e-12 {
             w.push((i, 1.0));
         } else if t >= 1.0 - 1e-12 {
@@ -715,16 +716,16 @@ pub fn face_weights(mesh: &PolyMesh, fi: usize, off: Vec3, p: Vec3) -> (f64, Sma
     for i in 0..k {
         let a = pts[i] - proj;
         let b = pts[(i + 1) % k] - proj;
-        let ang = a.cross(b).len().atan2(a.dot(b));
+        let ang = a.cross(b).len().fatan2(a.dot(b));
         // Signed by the face orientation so concave polygons stay correct.
         let n = mesh.face_normal(fi);
         let s = if a.cross(b).dot(n) < 0.0 { -1.0 } else { 1.0 };
-        tans.push((s * ang * 0.5).tan());
+        tans.push((s * ang * 0.5).ftan());
     }
     let mut total = 0.0;
     for i in 0..k {
         let prev = tans[(i + k - 1) % k];
-        let v = (prev + tans[i]) / r[i].max(1e-300);
+        let v = (prev + tans[i]) / r[i].fmax(1e-300);
         raw.push(v);
         total += v;
     }
@@ -1211,7 +1212,7 @@ impl AttrCarry {
         for &p in &out.verts {
             bb.include(p);
         }
-        let diag = if bb.is_valid() { bb.size().len().max(1e-9) } else { 1.0 };
+        let diag = if bb.is_valid() { bb.size().len().fmax(1e-9) } else { 1.0 };
         let eps_on = (diag * 1e-7).powi(2);
         // Faces around each vertex and edge lengths.
         let mut vfaces: Vec<SmallVec<[(usize, usize); 6]>> = vec![SmallVec::new(); nv];
@@ -1222,8 +1223,8 @@ impl AttrCarry {
                 let (a, b) = (f.verts[ci], f.verts[(ci + 1) % k]);
                 vfaces[a].push((fi, ci));
                 let l = (out.verts[a] - out.verts[b]).len();
-                vlen[a] = vlen[a].max(l);
-                vlen[b] = vlen[b].max(l);
+                vlen[a] = vlen[a].fmax(l);
+                vlen[b] = vlen[b].fmax(l);
             }
         }
         if let Some(r) = self.index_kept(out, prov) {
@@ -1295,7 +1296,7 @@ impl AttrCarry {
             if matched {
                 continue;
             }
-            let far = (vlen[vi] * 1.0).max(diag * 1e-4);
+            let far = (vlen[vi] * 1.0).fmax(diag * 1e-4);
             if let Some((d, r)) = best {
                 if d <= far * far {
                     verts[vi] = r;
@@ -1400,7 +1401,7 @@ impl AttrCarry {
                         continue;
                     }
                     if let Some((d, r)) = best {
-                        let far = vlen[v].max(diag * 1e-4);
+                        let far = vlen[v].fmax(diag * 1e-4);
                         if d <= far * far {
                             corners[oi] = r;
                             continue;
@@ -1454,7 +1455,7 @@ impl AttrCarry {
             let q: SmallVec<[Vec3; 8]> = (0..k).map(|i| s.verts[sf.verts[map[i]]]).collect();
             // A face still on its source face did not move: a symmetric face (a square) also
             // matches reversed, which must not read as a reflection.
-            let scale = q.iter().fold(0.0f64, |m, x| m.max((*x - q[0]).len())).max(1e-12);
+            let scale = q.iter().fold(0.0f64, |m, x| m.fmax((*x - q[0]).len())).fmax(1e-12);
             if p.iter().all(|a| q.iter().any(|b| (*a - *b).len() <= scale * 1e-6)) {
                 for &v in &f.verts {
                     done[v] = true;
@@ -1519,7 +1520,7 @@ impl AttrCarry {
         let hf = &s.mesh.faces[home];
         let q: SmallVec<[Vec3; 8]> = hf.verts.iter().map(|&v| s.mesh.verts[v] + s.off).collect();
         if hf.verts.len() == k && k >= 3 {
-            let min_edge = (0..k).map(|i| (q[(i + 1) % k] - q[i]).len()).fold(f64::INFINITY, f64::min);
+            let min_edge = (0..k).map(|i| (q[(i + 1) % k] - q[i]).len()).fold(f64::INFINITY, f64::fmin);
             let map: SmallVec<[usize; 8]> = p
                 .iter()
                 .map(|a| (0..k).min_by(|&x, &y| (q[x] - *a).len_sq().total_cmp(&(q[y] - *a).len_sq())).unwrap_or(0))
@@ -1559,7 +1560,7 @@ impl AttrCarry {
                     }
                 }
                 let (d, w) = face_weights(&s.mesh, home, s.off, pt);
-                let far = vlen[v].max(diag * 1e-4);
+                let far = vlen[v].fmax(diag * 1e-4);
                 (d <= far * far).then_some(Res::Face { src: si, face: home, w })
             })
             .collect()
@@ -1579,7 +1580,7 @@ impl AttrCarry {
                 continue;
             }
             let q: SmallVec<[Vec3; 8]> = sf.verts.iter().map(|&v| s.mesh.verts[v]).collect();
-            let scale = q.iter().fold(0.0f64, |m, x| m.max((*x - q[0]).len())).max(1e-12);
+            let scale = q.iter().fold(0.0f64, |m, x| m.fmax((*x - q[0]).len())).fmax(1e-12);
             let tol = scale * 1e-5;
             let mut orders: SmallVec<[(bool, usize); 16]> = SmallVec::new();
             if self.mirror_like {

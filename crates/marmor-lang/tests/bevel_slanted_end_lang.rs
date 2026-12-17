@@ -8,6 +8,7 @@
 //! the two edges next to it, so the band's end lies in the end face. Marmor now does the same,
 //! and the result matches Blender 5.1 vertex for vertex.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
@@ -26,7 +27,7 @@ fn run(src: &str, name: &str) -> (PolyMesh, Vec<String>) {
 /// (normal, offset) with `normal . p = offset`.
 fn end_plane(a_deg: f64, cx: f64) -> (Vec3, f64) {
     let a = a_deg.to_radians();
-    let n = Vec3::new(a.cos(), a.sin(), 0.0);
+    let n = Vec3::new(a.fcos(), a.fsin(), 0.0);
     // The cutter's face towards the part is 1 from its centre, on the side of x = 0.
     let side = if cx < 0.0 { 1.0 } else { -1.0 };
     let n = n * side;
@@ -121,7 +122,7 @@ fn the_slanted_end_matches_blender() {
         let (m, _) = run(&src, "r");
         assert_eq!(m.verts.len(), blender.len(), "{src}: vertex count");
         let bl: Vec<Vec3> = blender.iter().map(|p| Vec3::new(p[0], p[1], p[2])).collect();
-        let nearest = |p: Vec3, set: &[Vec3]| set.iter().map(|q| (*q - p).len()).fold(f64::INFINITY, f64::min);
+        let nearest = |p: Vec3, set: &[Vec3]| set.iter().map(|q| (*q - p).len()).fold(f64::INFINITY, f64::fmin);
         for &p in &m.verts {
             assert!(nearest(p, &bl) < 2e-6, "{src}: Marmor vertex {p:?} is not Blender's");
         }

@@ -1,5 +1,6 @@
 //! Partial-turn `revolve` (Blender Spin / Screw without offset) closed with flat end faces.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::mesh::PolyMesh;
@@ -27,7 +28,7 @@ fn chordal_volume(profile: &[(f64, f64)], steps: usize, dtheta: f64) -> f64 {
         let (r1, z1) = profile[(k + 1) % n];
         i_r += (r0 * r0 + r0 * r1 + r1 * r1) / 6.0 * (z1 - z0);
     }
-    steps as f64 * dtheta.sin() * i_r.abs()
+    steps as f64 * dtheta.fsin() * i_r.abs()
 }
 
 #[test]

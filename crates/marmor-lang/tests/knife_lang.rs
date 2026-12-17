@@ -1,5 +1,6 @@
 //! `imprint(...)` (knife project / intersect knife) and `knife(...)` (plane knife) in Marmor-Pipe.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::mesh::PolyMesh;
@@ -126,7 +127,7 @@ k2 = knife(box(1,1,1), (1,1,0), 0.1)
     assert_solid("d", d);
     assert!((d.signed_volume() - 2.0).abs() < 1e-12);
     // The cylinder crosses the top and bottom faces (two 24-gon discs) and the box side x=1 (a strip).
-    let disc = 0.5 * 24.0 * 0.16 * (2.0 * std::f64::consts::PI / 24.0).sin();
+    let disc = 0.5 * 24.0 * 0.16 * (2.0 * std::f64::consts::PI / 24.0).fsin();
     let a = tag_area(d, "bore");
     assert!(a > 2.0 * disc * 0.6 && a < 2.0 * disc + 0.5, "bore area {a}");
     let k = part(&s, "k");

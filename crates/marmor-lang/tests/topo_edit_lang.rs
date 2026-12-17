@@ -2,6 +2,7 @@
 //! grid_fill, beauty fill, edge-selection fill/bridge/extrude_edges, delete
 //! verts/edges, collapse, delete_edge_loop, snap_to_symmetry and pivot modes.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
@@ -121,7 +122,7 @@ ee = grid(2, 2, 2, 2) | extrude_edges(0.5, edges="x>0.9 and boundary")
     assert!(gf.faces.iter().filter(|f| f.has_tag("fill")).all(|f| f.verts.len() == 4));
     // The grid lies in the old cap plane: the volume of the full cylinder
     // (a 24-gon prism) is kept.
-    let prism = 0.5 * 24.0 * (2.0 * std::f64::consts::PI / 24.0).sin() * 2.0;
+    let prism = 0.5 * 24.0 * (2.0 * std::f64::consts::PI / 24.0).fsin() * 2.0;
     assert!((gf.signed_volume() - prism).abs() < 1e-9, "{}", gf.signed_volume());
     // The beauty fill closes the cut sphere with triangles only.
     let fb = part(&s, "fb");

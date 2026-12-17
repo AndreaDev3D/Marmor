@@ -3,6 +3,7 @@
 //! Cast centre / rotation / axes / radius / size, Blender's exact Smooth Laplacian
 //! (`normalized=`), UV Project camera aspect and scale, UV Warp's matrix order.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -47,7 +48,7 @@ fn same_uvs(s: &Scene, part: &str, bl: &[[f64; 5]], tol: f64) {
             let p = m.verts[v];
             let b = bl.iter().find(|b| (p - Vec3::new(b[0], b[1], b[2])).len() < 1e-6).expect("corner position");
             let uv = f.uvs[k];
-            let d = (uv[0] as f64 - b[3]).abs().max((uv[1] as f64 - b[4]).abs());
+            let d = (uv[0] as f64 - b[3]).abs().fmax((uv[1] as f64 - b[4]).abs());
             assert!(d < tol, "{part} corner at {p:?}: {uv:?} vs Blender ({}, {})", b[3], b[4]);
             n += 1;
         }

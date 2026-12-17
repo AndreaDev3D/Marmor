@@ -1,6 +1,7 @@
 //! Pure-Rust Design for Manufacturing (DFM) audit covering 9 physical printability
 //! checks with per-face severity classification (`FaceSeverity`).
 
+use marmor_core::fmath::Fmath;
 use crate::bvh::TriBvh;
 use crate::profiles::{MaterialProfile, PrinterProfile, Tech};
 use marmor_core::math::{Aabb, Vec3};
@@ -220,11 +221,11 @@ pub fn audit_mesh(
     let layer_h = options
         .layer_height_mm
         .unwrap_or(printer.default_layer_height_mm)
-        .max(0.01);
+        .fmax(0.01);
     let nozzle_mm = options
         .nozzle_mm
         .unwrap_or(printer.default_nozzle_mm)
-        .max(0.01);
+        .fmax(0.01);
 
     let inv = MeshInvariants::compute(mesh);
     let adj = mesh.build_adjacency();
@@ -408,8 +409,8 @@ pub fn audit_mesh(
             count: affected.len().max(1),
             affected_faces: affected,
             location_mm: None,
-            measured_value: Some(sx.max(sy).max(sz)),
-            threshold_value: Some(bx.min(by).min(bz)),
+            measured_value: Some(sx.fmax(sy).fmax(sz)),
+            threshold_value: Some(bx.fmin(by).fmin(bz)),
         });
     }
 
@@ -419,7 +420,7 @@ pub fn audit_mesh(
         let pad = 1e-4;
         let ez_zmax = ez
             .z_max_mm
-            .unwrap_or((inv.bbox_max[2] + dz + 1.0).max(bz + 1.0))
+            .unwrap_or((inv.bbox_max[2] + dz + 1.0).fmax(bz + 1.0))
             - pad;
         let ez_box = Aabb {
             min: Vec3::new(ez.x_min_mm + pad, ez.y_min_mm + pad, ez.z_min_mm + pad),
@@ -605,7 +606,7 @@ pub fn audit_mesh(
     // -------------------------------------------------------------------------
     let max_bridge_mm = options
         .max_bridge_mm
-        .unwrap_or_else(|| printer.max_bridge_mm.min(material.max_bridge_mm));
+        .unwrap_or_else(|| printer.max_bridge_mm.fmin(material.max_bridge_mm));
 
     let mut is_ceiling_face = vec![false; n_faces];
     let mut is_bridge_face = vec![false; n_faces];
@@ -758,12 +759,12 @@ pub fn audit_mesh(
                         .iter()
                         .filter_map(|&vi| mesh.verts.get(vi))
                         .map(|p| min_dist_to_points_2d((p.x, p.y), &c_pts))
-                        .fold(0.0f64, f64::max);
+                        .fold(0.0f64, f64::fmax);
                     let chord_gap = match (c_pts.first(), c_pts.last()) {
-                        (Some(a), Some(b)) => (b.0 - a.0).hypot(b.1 - a.1),
+                        (Some(a), Some(b)) => (b.0 - a.0).fhypot(b.1 - a.1),
                         _ => 0.0,
                     };
-                    span_mm = (2.0 * max_d).max(chord_gap);
+                    span_mm = (2.0 * max_d).fmax(chord_gap);
                 }
             }
         } else {
@@ -812,7 +813,7 @@ pub fn audit_mesh(
                 chain_pts
                     .iter()
                     .map(|c| min_pt_to_polyline_2d(q, c))
-                    .fold(f64::INFINITY, f64::min)
+                    .fold(f64::INFINITY, f64::fmin)
             };
             for &(u, v) in &unsupported_edges {
                 if u >= mesh.verts.len() || v >= mesh.verts.len() {
@@ -820,7 +821,7 @@ pub fn audit_mesh(
                 }
                 let pa = (mesh.verts[u].x, mesh.verts[u].y);
                 let pb = (mesh.verts[v].x, mesh.verts[v].y);
-                let elen = (pb.0 - pa.0).hypot(pb.1 - pa.1);
+                let elen = (pb.0 - pa.0).fhypot(pb.1 - pa.1);
                 let segs = if elen > 2.0 {
                     (elen / 2.0).ceil().clamp(2.0, 16.0) as usize
                 } else {
@@ -847,7 +848,7 @@ pub fn audit_mesh(
                     }
                 }
             }
-            span_mm = max_chain_gap.max(2.0 * max_ceiling_dist);
+            span_mm = max_chain_gap.fmax(2.0 * max_ceiling_dist);
         }
 
         if is_unsupported {
@@ -924,13 +925,13 @@ pub fn audit_mesh(
     // -------------------------------------------------------------------------
     let limit_deg = options
         .overhang_deg
-        .unwrap_or_else(|| printer.default_overhang_deg.min(material.max_overhang_deg));
+        .unwrap_or_else(|| printer.default_overhang_deg.fmin(material.max_overhang_deg));
 
     if printer.tech == Tech::Sls || limit_deg >= 89.9 {
         checks.insert("overhangs".into(), DfmCheckStatus::Pass);
     } else {
-        let nz_warn = -limit_deg.to_radians().sin();
-        let nz_crit = -(limit_deg + 15.0).min(85.0).to_radians().sin();
+        let nz_warn = -limit_deg.to_radians().fsin();
+        let nz_crit = -(limit_deg + 15.0).fmin(85.0).to_radians().fsin();
 
         let mut oh_faces = Vec::new();
         let mut oh_area = 0.0f64;
@@ -961,11 +962,11 @@ pub fn audit_mesh(
         stats.overhang_face_count = oh_faces.len();
         stats.overhang_area_mm2 = finite_or_zero(oh_area);
 
-        let min_sig_area = (layer_h * nozzle_mm).min(1.0);
+        let min_sig_area = (layer_h * nozzle_mm).fmin(1.0);
         if oh_faces.is_empty() || (oh_area < 1.0 && oh_area < min_sig_area) {
             checks.insert("overhangs".into(), DfmCheckStatus::Pass);
         } else if oh_crit_area >= 4.0 {
-            let worst_deg = (-worst_nz).clamp(-1.0, 1.0).asin().to_degrees();
+            let worst_deg = (-worst_nz).clamp(-1.0, 1.0).fasin().to_degrees();
             checks.insert("overhangs".into(), DfmCheckStatus::Fail);
             issues.push(DfmIssue {
                 check: "overhangs".into(),
@@ -984,7 +985,7 @@ pub fn audit_mesh(
                 threshold_value: Some(limit_deg),
             });
         } else {
-            let worst_deg = (-worst_nz).clamp(-1.0, 1.0).asin().to_degrees();
+            let worst_deg = (-worst_nz).clamp(-1.0, 1.0).fasin().to_degrees();
             checks.insert("overhangs".into(), DfmCheckStatus::Warn);
             issues.push(DfmIssue {
                 check: "overhangs".into(),
@@ -1050,7 +1051,7 @@ pub fn audit_mesh(
             let z_p = p_verts
                 .iter()
                 .map(|&vi| mesh.verts[vi].z)
-                .fold(f64::INFINITY, f64::min);
+                .fold(f64::INFINITY, f64::fmin);
             if z_p <= z_min + bed_tol {
                 continue;
             }
@@ -1102,7 +1103,7 @@ pub fn audit_mesh(
             let dz_step = options
                 .slice_step_mm
                 .unwrap_or_else(|| (sz / 48.0).clamp(layer_h * 2.0, 2.5))
-                .max(0.05);
+                .fmax(0.05);
             z_sched.push(z_min + 0.25 * layer_h);
             let mut z_cur = z_min + dz_step;
             while z_cur < z_max - 1e-4 && z_sched.len() < 96 {
@@ -1134,7 +1135,7 @@ pub fn audit_mesh(
                 }
             }
 
-            let support_tol = (0.5 * nozzle_mm).max(0.15);
+            let support_tol = (0.5 * nozzle_mm).fmax(0.15);
             let mut prev_z = dedup_z.first().copied().unwrap_or(z_min);
             let mut prev_loops: Vec<SliceLoop> = if let Some(&z0) = dedup_z.first() {
                 extract_slice_loops(mesh, z0)
@@ -1151,7 +1152,7 @@ pub fn audit_mesh(
                     }
                     if !is_loop_supported_by_prev(lp, &cur_loops, &prev_loops, support_tol) {
                         let supported_at_layer = if zk - prev_z > layer_h + 1e-6 {
-                            let z_ref = (zk - layer_h).max(z_min + 0.25 * layer_h);
+                            let z_ref = (zk - layer_h).fmax(z_min + 0.25 * layer_h);
                             let ref_loops = refine_loops_cache
                                 .get_or_insert_with(|| extract_slice_loops(mesh, z_ref));
                             is_loop_supported_by_prev(lp, &cur_loops, ref_loops, support_tol)
@@ -1205,16 +1206,16 @@ pub fn audit_mesh(
     // -------------------------------------------------------------------------
     let min_wall = options
         .min_wall_mm
-        .unwrap_or_else(|| printer.min_wall_mm.max(material.min_wall_mm));
+        .unwrap_or_else(|| printer.min_wall_mm.fmax(material.min_wall_mm));
 
     if options.skip_wall_thickness {
         checks.insert("wall_thickness".into(), DfmCheckStatus::Skipped);
     } else {
         let bvh = TriBvh::build(mesh);
         let cone_angle = 12.0f64.to_radians();
-        let cos_a = cone_angle.cos();
-        let sin_a = cone_angle.sin();
-        let cos_20 = 20.0f64.to_radians().cos();
+        let cos_a = cone_angle.fcos();
+        let sin_a = cone_angle.fsin();
+        let cos_20 = 20.0f64.to_radians().fcos();
         let edge_margin = 1.05 * min_wall;
         let large_face_area_thresh = (4.0 * min_wall).powi(2);
         let mut extra_sample_budget = 4096usize;
@@ -1283,7 +1284,7 @@ pub fn audit_mesh(
                         (tri.a2.1 + tri.b2.1 + tri.c2.1) / 3.0,
                     );
                     let d_bnd = min_dist_to_patch_boundary_2d(c2, &patch.boundary_edges);
-                    let key_d = d_bnd.min(edge_margin);
+                    let key_d = d_bnd.fmin(edge_margin);
                     if key_d > best_d + 1e-9
                         || ((key_d - best_d).abs() <= 1e-9 && tri.area2 > best_area2)
                     {
@@ -1369,7 +1370,7 @@ pub fn audit_mesh(
                 }
                 let ex = be.b2.0 - be.a2.0;
                 let ey = be.b2.1 - be.a2.1;
-                let elen = ex.hypot(ey);
+                let elen = ex.fhypot(ey);
                 if elen < 1e-9 {
                     continue;
                 }
@@ -1671,16 +1672,16 @@ pub fn audit_mesh(
     };
 
     let purge_mass_g = swaps as f64 * purge_vol_per_swap * 1e-3 * material.density_g_cm3;
-    let shell_vol = (inv.surface_area * (options.wall_loops.max(1) as f64 * nozzle_mm)).min(inv.volume);
+    let shell_vol = (inv.surface_area * (options.wall_loops.max(1) as f64 * nozzle_mm)).fmin(inv.volume);
     let extruded_vol = if printer.tech == Tech::Fdm {
-        shell_vol + (inv.volume - shell_vol).max(0.0) * options.infill_ratio.clamp(0.05, 1.0)
+        shell_vol + (inv.volume - shell_vol).fmax(0.0) * options.infill_ratio.clamp(0.05, 1.0)
     } else {
         inv.volume
     };
     let part_mass_g = extruded_vol * 1e-3 * material.density_g_cm3;
     let print_time_min = match printer.tech {
         Tech::Fdm => {
-            extruded_vol / (material.max_volumetric_flow_mm3_s.max(1.0) * 0.65) / 60.0
+            extruded_vol / (material.max_volumetric_flow_mm3_s.fmax(1.0) * 0.65) / 60.0
                 + (num_layers as f64) * 1.2 / 60.0
         }
         Tech::Msla => (num_layers as f64) * 3.5 / 60.0,
@@ -1834,7 +1835,7 @@ pub fn audit_scene(
 
     let min_clearance = options
         .min_clearance_mm
-        .unwrap_or_else(|| printer.min_clearance_mm.max(material.min_clearance_mm));
+        .unwrap_or_else(|| printer.min_clearance_mm.fmax(material.min_clearance_mm));
 
     let mut min_dist_seen = f64::INFINITY;
     let mut clearance_status = DfmCheckStatus::Pass;
@@ -1846,9 +1847,9 @@ pub fn audit_scene(
             if !bb_a.is_valid() || !bb_b.is_valid() {
                 continue;
             }
-            let gx = (bb_a.min.x - bb_b.max.x).max(bb_b.min.x - bb_a.max.x).max(0.0);
-            let gy = (bb_a.min.y - bb_b.max.y).max(bb_b.min.y - bb_a.max.y).max(0.0);
-            let gz = (bb_a.min.z - bb_b.max.z).max(bb_b.min.z - bb_a.max.z).max(0.0);
+            let gx = (bb_a.min.x - bb_b.max.x).fmax(bb_b.min.x - bb_a.max.x).fmax(0.0);
+            let gy = (bb_a.min.y - bb_b.max.y).fmax(bb_b.min.y - bb_a.max.y).fmax(0.0);
+            let gz = (bb_a.min.z - bb_b.max.z).fmax(bb_b.min.z - bb_a.max.z).fmax(0.0);
             let aabb_dist = (gx * gx + gy * gy + gz * gz).sqrt();
             if aabb_dist > min_clearance + 1.0 && aabb_dist > min_dist_seen {
                 continue;
@@ -1926,7 +1927,7 @@ pub fn audit_scene(
         let layer_h = options
             .layer_height_mm
             .unwrap_or(printer.default_layer_height_mm)
-            .max(0.01);
+            .fmax(0.01);
         let max_aspect = if matches!(printer.kinematics, crate::profiles::Kinematics::Bedslinger) {
             3.0
         } else {
@@ -2115,7 +2116,7 @@ fn evaluate_part_bed_adhesion(
     let n_faces = mesh.faces.len();
     let z_min = inv.bbox_min[2];
     let sz = inv.size[2];
-    let bed_tol = (layer_h * 0.5).max(0.05);
+    let bed_tol = (layer_h * 0.5).fmax(0.05);
     let mut is_bed_face = vec![false; n_faces];
     let mut bed_area = 0.0f64;
     let mut bed_pts_2d: Vec<(f64, f64)> = Vec::new();
@@ -2145,7 +2146,7 @@ fn evaluate_part_bed_adhesion(
     let min_hull_width = if hull.len() >= 3 {
         min_hull_caliper_width(&hull)
     } else if hull.len() == 2 {
-        (hull[1].0 - hull[0].0).hypot(hull[1].1 - hull[0].1)
+        (hull[1].0 - hull[0].0).fhypot(hull[1].1 - hull[0].1)
     } else {
         0.0
     };
@@ -2178,13 +2179,13 @@ fn tri_overlaps_aabb(v0: Vec3, v1: Vec3, v2: Vec3, bb: &Aabb) -> bool {
     let p1 = v1 - c;
     let p2 = v2 - c;
 
-    if p0.x.min(p1.x).min(p2.x) > h.x || p0.x.max(p1.x).max(p2.x) < -h.x {
+    if p0.x.fmin(p1.x).fmin(p2.x) > h.x || p0.x.fmax(p1.x).fmax(p2.x) < -h.x {
         return false;
     }
-    if p0.y.min(p1.y).min(p2.y) > h.y || p0.y.max(p1.y).max(p2.y) < -h.y {
+    if p0.y.fmin(p1.y).fmin(p2.y) > h.y || p0.y.fmax(p1.y).fmax(p2.y) < -h.y {
         return false;
     }
-    if p0.z.min(p1.z).min(p2.z) > h.z || p0.z.max(p1.z).max(p2.z) < -h.z {
+    if p0.z.fmin(p1.z).fmin(p2.z) > h.z || p0.z.fmax(p1.z).fmax(p2.z) < -h.z {
         return false;
     }
 
@@ -2195,7 +2196,7 @@ fn tri_overlaps_aabb(v0: Vec3, v1: Vec3, v2: Vec3, bb: &Aabb) -> bool {
         let a1 = -p1.y * e.z + p1.z * e.y;
         let a2 = -p2.y * e.z + p2.z * e.y;
         let rx = h.y * e.z.abs() + h.z * e.y.abs();
-        if a0.min(a1).min(a2) > rx || a0.max(a1).max(a2) < -rx {
+        if a0.fmin(a1).fmin(a2) > rx || a0.fmax(a1).fmax(a2) < -rx {
             return false;
         }
 
@@ -2204,7 +2205,7 @@ fn tri_overlaps_aabb(v0: Vec3, v1: Vec3, v2: Vec3, bb: &Aabb) -> bool {
         let b1 = p1.x * e.z - p1.z * e.x;
         let b2 = p2.x * e.z - p2.z * e.x;
         let ry = h.x * e.z.abs() + h.z * e.x.abs();
-        if b0.min(b1).min(b2) > ry || b0.max(b1).max(b2) < -ry {
+        if b0.fmin(b1).fmin(b2) > ry || b0.fmax(b1).fmax(b2) < -ry {
             return false;
         }
 
@@ -2213,7 +2214,7 @@ fn tri_overlaps_aabb(v0: Vec3, v1: Vec3, v2: Vec3, bb: &Aabb) -> bool {
         let c1 = -p1.x * e.y + p1.y * e.x;
         let c2 = -p2.x * e.y + p2.y * e.x;
         let rz = h.x * e.y.abs() + h.y * e.x.abs();
-        if c0.min(c1).min(c2) > rz || c0.max(c1).max(c2) < -rz {
+        if c0.fmin(c1).fmin(c2) > rz || c0.fmax(c1).fmax(c2) < -rz {
             return false;
         }
     }
@@ -2266,7 +2267,7 @@ fn edge_is_downward_supported_by_face(
         return false;
     }
     let m = (mesh.verts[a] + mesh.verts[b]) * 0.5;
-    let step = (0.5 * layer_h / (-inward_adj.z)).min(2.0 * layer_h);
+    let step = (0.5 * layer_h / (-inward_adj.z)).fmin(2.0 * layer_h);
     let q = m + inward_adj * step;
     let tol = 0.05 * step + 1e-3;
     let tol_sq = tol * tol;
@@ -2393,7 +2394,7 @@ fn min_hull_caliper_width(hull: &[(f64, f64)]) -> f64 {
         let b = hull[(i + 1) % hull.len()];
         let ex = b.0 - a.0;
         let ey = b.1 - a.1;
-        let elen = ex.hypot(ey);
+        let elen = ex.fhypot(ey);
         if elen < 1e-12 {
             continue;
         }
@@ -2427,7 +2428,7 @@ fn point_in_convex_hull_2d(q: (f64, f64), hull: &[(f64, f64)], tol: f64) -> bool
         let b = hull[(i + 1) % hull.len()];
         let ex = b.0 - a.0;
         let ey = b.1 - a.1;
-        let elen = ex.hypot(ey);
+        let elen = ex.fhypot(ey);
         if elen < 1e-12 {
             continue;
         }
@@ -2589,10 +2590,10 @@ fn build_planar_patches(
                 let u = fv[i];
                 let v = fv[(i + 1) % fv.len()];
                 let q = proj2(mesh.verts[u]);
-                u_min = u_min.min(q.0);
-                u_max = u_max.max(q.0);
-                v_min = v_min.min(q.1);
-                v_max = v_max.max(q.1);
+                u_min = u_min.fmin(q.0);
+                u_max = u_max.fmax(q.0);
+                v_min = v_min.fmin(q.1);
+                v_max = v_max.fmax(q.1);
 
                 if is_clean_manifold_edge(adj, u, v) {
                     let nb = adj.edge_faces[&edge_key(u, v)]
@@ -2847,7 +2848,7 @@ fn local_patch_width_2d(
 ) -> f64 {
     let ex = nearest_be.b2.0 - nearest_be.a2.0;
     let ey = nearest_be.b2.1 - nearest_be.a2.1;
-    let elen = ex.hypot(ey);
+    let elen = ex.fhypot(ey);
     if elen < 1e-9 {
         return 0.0;
     }
@@ -2863,13 +2864,13 @@ fn local_patch_width_2d(
 
     for be in &patch.boundary_edges {
         if let Some(t) = ray_seg_2d(c2, inward, be.a2, be.b2) {
-            t_in = t_in.min(t);
+            t_in = t_in.fmin(t);
         }
         if let Some(t) = ray_seg_2d(c2, tang_pos, be.a2, be.b2) {
-            t_pos = t_pos.min(t);
+            t_pos = t_pos.fmin(t);
         }
         if let Some(t) = ray_seg_2d(c2, tang_neg, be.a2, be.b2) {
-            t_neg = t_neg.min(t);
+            t_neg = t_neg.fmin(t);
         }
     }
 
@@ -2883,13 +2884,13 @@ fn local_patch_width_2d(
     } else {
         f64::INFINITY
     };
-    w_normal.min(w_along)
+    w_normal.fmin(w_along)
 }
 
 fn patch_inward_span_2d(patch: &PlanarPatch, p2: (f64, f64), be: &PatchBoundaryEdge) -> f64 {
     let ex = be.b2.0 - be.a2.0;
     let ey = be.b2.1 - be.a2.1;
-    let elen = ex.hypot(ey);
+    let elen = ex.fhypot(ey);
     if elen < 1e-9 {
         return 0.0;
     }
@@ -2901,7 +2902,7 @@ fn patch_inward_span_2d(patch: &PlanarPatch, p2: (f64, f64), be: &PatchBoundaryE
             continue;
         }
         if let Some(t) = ray_seg_2d(p2, inward2, other.a2, other.b2) {
-            best = best.min(t);
+            best = best.fmin(t);
         }
     }
     if best.is_finite() {
@@ -2931,7 +2932,7 @@ fn hit_patch_inward_span(
         inward_3d.dot(hit_patch.u_axis),
         inward_3d.dot(hit_patch.v_axis),
     );
-    let d2_len = d2.0.hypot(d2.1);
+    let d2_len = d2.0.fhypot(d2.1);
     if d2_len < 1e-9 {
         return 0.0;
     }
@@ -2972,7 +2973,7 @@ fn hit_patch_inward_span(
             let a2 = (va.dot(hit_patch.u_axis), va.dot(hit_patch.v_axis));
             let b2 = (vb.dot(hit_patch.u_axis), vb.dot(hit_patch.v_axis));
             if let Some(t) = ray_seg_2d(p2, inward2, a2, b2) {
-                best = best.min(t);
+                best = best.fmin(t);
             }
         }
     }
@@ -3174,7 +3175,7 @@ fn is_blunt_razor_boundary_edge(
             }
         }
     }
-    edge_len < 2.0 * min_wall && is_acute_3_sided_needle(&nearby_normals, 10.0f64.to_radians().sin())
+    edge_len < 2.0 * min_wall && is_acute_3_sided_needle(&nearby_normals, 10.0f64.to_radians().fsin())
 }
 
 struct BoundaryVertexStub {
@@ -3214,7 +3215,7 @@ fn has_opposing_vert_or_ridge_face(
         return true;
     }
 
-    let sin_10 = 10.0f64.to_radians().sin();
+    let sin_10 = 10.0f64.to_radians().fsin();
     let mut apex_normals = vec![patch_normal];
     if let Some(inc) = vert_faces.get(v_idx) {
         for &f_opp in inc {
@@ -3317,7 +3318,7 @@ fn collect_patch_vertex_tip_samples(
     for be in &patch.boundary_edges {
         let ex = be.b2.0 - be.a2.0;
         let ey = be.b2.1 - be.a2.1;
-        let elen = ex.hypot(ey);
+        let elen = ex.fhypot(ey);
         if elen < 1e-9 {
             continue;
         }
@@ -3375,7 +3376,7 @@ fn collect_patch_vertex_tip_samples(
                 if dot > 0.5 || has_opposing_vert_face {
                     let bx = d_out.0 + d_in.0;
                     let by = d_out.1 + d_in.1;
-                    let blen = bx.hypot(by);
+                    let blen = bx.fhypot(by);
                     if blen > 1e-6 {
                         let bisector = (bx / blen, by / blen);
                         for probe_d in [0.15 * min_wall, 0.5 * min_wall] {
@@ -3417,7 +3418,7 @@ fn patch_extent_from_point(
         for be in &p.boundary_edges {
             let va = mesh.verts[be.u];
             let vb = mesh.verts[be.v];
-            max_d = max_d.max((va - apex).len()).max((vb - apex).len());
+            max_d = max_d.fmax((va - apex).len()).fmax((vb - apex).len());
             if max_d >= 2.0 * min_wall {
                 return max_d;
             }
@@ -3616,7 +3617,7 @@ fn is_nearly_collinear_2d(pts: &[(f64, f64)], tol: f64) -> bool {
 fn min_dist_to_points_2d(p: (f64, f64), pts: &[(f64, f64)]) -> f64 {
     let mut best = f64::INFINITY;
     for &q in pts {
-        let d = (p.0 - q.0).hypot(p.1 - q.1);
+        let d = (p.0 - q.0).fhypot(p.1 - q.1);
         if d < best {
             best = d;
         }
@@ -3633,7 +3634,7 @@ fn min_pt_to_polyline_2d(p: (f64, f64), poly: &[(f64, f64)]) -> f64 {
         return f64::INFINITY;
     }
     if poly.len() == 1 {
-        return (p.0 - poly[0].0).hypot(p.1 - poly[0].1);
+        return (p.0 - poly[0].0).fhypot(p.1 - poly[0].1);
     }
     let mut best = f64::INFINITY;
     for i in 0..(poly.len() - 1) {
@@ -3652,10 +3653,10 @@ fn chain_gap_2d(a: &[(f64, f64)], b: &[(f64, f64)]) -> f64 {
     // Symmetric minimum distance between polylines A and B
     let mut min_d = f64::INFINITY;
     for &p in a {
-        min_d = min_d.min(min_pt_to_polyline_2d(p, b));
+        min_d = min_d.fmin(min_pt_to_polyline_2d(p, b));
     }
     for &p in b {
-        min_d = min_d.min(min_pt_to_polyline_2d(p, a));
+        min_d = min_d.fmin(min_pt_to_polyline_2d(p, a));
     }
     min_d
 }
@@ -3665,12 +3666,12 @@ fn dist_pt_seg_2d(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
     let vy = b.1 - a.1;
     let l2 = vx * vx + vy * vy;
     if l2 < 1e-12 {
-        return (p.0 - a.0).hypot(p.1 - a.1);
+        return (p.0 - a.0).fhypot(p.1 - a.1);
     }
     let t = (((p.0 - a.0) * vx + (p.1 - a.1) * vy) / l2).clamp(0.0, 1.0);
     let qx = a.0 + t * vx;
     let qy = a.1 + t * vy;
-    (p.0 - qx).hypot(p.1 - qy)
+    (p.0 - qx).fhypot(p.1 - qy)
 }
 
 // -----------------------------------------------------------------------------
@@ -3723,7 +3724,7 @@ fn extract_slice_loops(mesh: &PolyMesh, z: f64) -> Vec<SliceLoop> {
                 }
             }
             if k == 2 {
-                let len = (pts[1].0 - pts[0].0).hypot(pts[1].1 - pts[0].1);
+                let len = (pts[1].0 - pts[0].0).fhypot(pts[1].1 - pts[0].1);
                 if len > 1e-8 {
                     let n = (v[1] - v[0]).cross(v[2] - v[0]);
                     let dx = pts[1].0 - pts[0].0;
@@ -3840,10 +3841,10 @@ fn extract_slice_loops(mesh: &PolyMesh, z: f64) -> Vec<SliceLoop> {
             let a = pts[i];
             let b = pts[(i + 1) % pts.len()];
             area2 += a.0 * b.1 - b.0 * a.1;
-            min_x = min_x.min(a.0);
-            min_y = min_y.min(a.1);
-            max_x = max_x.max(a.0);
-            max_y = max_y.max(a.1);
+            min_x = min_x.fmin(a.0);
+            min_y = min_y.fmin(a.1);
+            max_x = max_x.fmax(a.0);
+            max_y = max_y.fmax(a.1);
         }
         let area = 0.5 * area2;
         if area.abs() <= 1e-5 {
@@ -3928,17 +3929,17 @@ fn segs_intersect_2d(
     c: (f64, f64),
     d: (f64, f64),
 ) -> bool {
-    let ab_max_x = a.0.max(b.0);
-    let ab_min_x = a.0.min(b.0);
-    let cd_max_x = c.0.max(d.0);
-    let cd_min_x = c.0.min(d.0);
+    let ab_max_x = a.0.fmax(b.0);
+    let ab_min_x = a.0.fmin(b.0);
+    let cd_max_x = c.0.fmax(d.0);
+    let cd_min_x = c.0.fmin(d.0);
     if ab_max_x < cd_min_x - 1e-6 || cd_max_x < ab_min_x - 1e-6 {
         return false;
     }
-    let ab_max_y = a.1.max(b.1);
-    let ab_min_y = a.1.min(b.1);
-    let cd_max_y = c.1.max(d.1);
-    let cd_min_y = c.1.min(d.1);
+    let ab_max_y = a.1.fmax(b.1);
+    let ab_min_y = a.1.fmin(b.1);
+    let cd_max_y = c.1.fmax(d.1);
+    let cd_min_y = c.1.fmin(d.1);
     if ab_max_y < cd_min_y - 1e-6 || cd_max_y < ab_min_y - 1e-6 {
         return false;
     }
@@ -4123,7 +4124,7 @@ mod tests {
         // Inverted frustum flaring out by 70 deg from vertical: dr = h * tan(70 deg)
         let h = 20.0;
         let r_bot = 10.0;
-        let r_top = r_bot + h * 70.0f64.to_radians().tan();
+        let r_top = r_bot + h * 70.0f64.to_radians().ftan();
         let steep = make_cone(r_bot, r_top, h, 32, 1);
 
         let rep_a1 = audit_mesh(&steep, a1, pla, &DfmOptions::default());
@@ -4131,13 +4132,13 @@ mod tests {
         assert!(rep_a1.stats.overhang_area_mm2 > 100.0);
 
         // Gentle 35 deg flare passes A1 (45 deg limit)
-        let r_top_gentle = r_bot + h * 35.0f64.to_radians().tan();
+        let r_top_gentle = r_bot + h * 35.0f64.to_radians().ftan();
         let gentle = make_cone(r_bot, r_top_gentle, h, 32, 1);
         let rep_gentle = audit_mesh(&gentle, a1, pla, &DfmOptions::default());
         assert_eq!(rep_gentle.checks["overhangs"], DfmCheckStatus::Pass);
 
         // 48 deg flare fails A1 (45 deg) but passes MK4S with explicit 55 deg printer limit
-        let r_top_48 = r_bot + h * 48.0f64.to_radians().tan();
+        let r_top_48 = r_bot + h * 48.0f64.to_radians().ftan();
         let mid_cone = make_cone(r_bot, r_top_48, h, 32, 1);
         let opts_55 = DfmOptions {
             overhang_deg: Some(55.0),
@@ -4574,7 +4575,7 @@ mod tests {
             .iter()
             .filter(|i| i.check == "bridges")
             .filter_map(|i| i.measured_value)
-            .fold(0.0f64, f64::max);
+            .fold(0.0f64, f64::fmax);
         assert!(bridge_meas > 35.0, "expected ~40mm span, got {bridge_meas}");
 
         // Helper for multi-pillar deck: pillars at given (x_center, width)
@@ -4585,8 +4586,8 @@ mod tests {
             let mut min_x = f64::INFINITY;
             let mut max_x = f64::NEG_INFINITY;
             for (idx, &(cx, w)) in pillars.iter().enumerate() {
-                min_x = min_x.min(cx - 0.5 * w);
-                max_x = max_x.max(cx + 0.5 * w);
+                min_x = min_x.fmin(cx - 0.5 * w);
+                max_x = max_x.fmax(cx + 0.5 * w);
                 let mut p = make_box(w, pd, ph, (idx + 1) as u32);
                 p.translate(Vec3::new(cx, 0.0, ph * 0.5));
                 acc = Some(match acc {
@@ -4851,7 +4852,7 @@ mod tests {
         assert_eq!(rep_solid.checks["wall_thickness"], DfmCheckStatus::Pass);
         assert_eq!(rep_solid.stats.thin_wall_face_count, 0);
 
-        let r_top_gentle = 10.0 + 20.0 * 35.0f64.to_radians().tan();
+        let r_top_gentle = 10.0 + 20.0 * 35.0f64.to_radians().ftan();
         let gentle_cone = make_cone(10.0, r_top_gentle, 20.0, 32, 1);
         let rep_cone = audit_mesh(&gentle_cone, p1s, pla, &DfmOptions::default());
         assert_eq!(rep_cone.checks["wall_thickness"], DfmCheckStatus::Pass);
@@ -4891,7 +4892,7 @@ mod tests {
         assert!(rep_cone_stl.stats.min_wall_measured_mm.unwrap() > 1.0);
 
         // (b) gentle_cone (35 deg), 33.7 deg cone (r=16->4, h=8), and 45 deg cone exported to STL -> Pass
-        let r_top_gentle = 10.0 + 20.0 * 35.0f64.to_radians().tan();
+        let r_top_gentle = 10.0 + 20.0 * 35.0f64.to_radians().ftan();
         let gentle_stl = stl_roundtrip(&make_cone(10.0, r_top_gentle, 20.0, 32, 1));
         let rep_gentle = audit_mesh(&gentle_stl, p1s, pla, &DfmOptions::default());
         assert_eq!(
@@ -4946,7 +4947,7 @@ bracket = box(0.060, 0.040, 0.006, z0=0)
         assert!(rep_bracket_stl.stats.min_wall_measured_mm.unwrap() < 0.05);
 
         // (d) 15-deg razor blade STL, 0.4 mm flush tab STL, shell(0.35) STL, pocket(0.4) STL, box(0.005) STL -> all Fail
-        let half_w = 20.0 * 7.5f64.to_radians().tan();
+        let half_w = 20.0 * 7.5f64.to_radians().ftan();
         let razor_blade = make_extrude_2d(&[(-half_w, 0.0), (half_w, 0.0), (0.0, 20.0)], 0.0, 20.0, 1).unwrap();
         let razor_blade_stl = stl_roundtrip(&razor_blade);
         let rep_blade = audit_mesh(&razor_blade_stl, p1s, pla, &DfmOptions::default());
@@ -5034,7 +5035,7 @@ bracket = box(0.060, 0.040, 0.006, z0=0)
         for deg in [15.0f64, 19.0] {
             for tip in [0.1f64, 0.2, 0.5] {
                 let h = 19.25;
-                let half_base = 0.5 * tip + h * (deg * 0.5).to_radians().tan();
+                let half_base = 0.5 * tip + h * (deg * 0.5).to_radians().ftan();
                 let half_tip = 0.5 * tip;
                 let mut wedge = make_extrude_2d(
                     &[

@@ -2,6 +2,7 @@
 //! Blender 5.1 texture (defaults, or the settings set below) on a Displace modifier (direction Z,
 //! midlevel 0, strength 1) over the points `PTS`; the constants are the evaluated z offsets.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::blender_tex::{BlenderTexture, MusgraveType, NoiseBasis, TexKind, VoronoiMetric, Wave};
 use marmor_core::math::Vec3;
 
@@ -134,9 +135,9 @@ fn blender_texture_rgb_matches_blender() {
         for (p, w) in PTS.iter().zip(want.iter()) {
             let c = t.rgb(Vec3 { x: p[0], y: p[1], z: p[2] });
             let v = t.value(Vec3 { x: p[0], y: p[1], z: p[2] });
-            worst = worst.max((0..3).map(|a| (c[a] - w[a]).abs()).fold(0.0, f64::max));
+            worst = worst.fmax((0..3).map(|a| (c[a] - w[a]).abs()).fold(0.0, f64::fmax));
             // The value is the mean of the colour (Blender's `tin` for a colour result).
-            worst = worst.max((v - (w[0] + w[1] + w[2]) / 3.0).abs());
+            worst = worst.fmax((v - (w[0] + w[1] + w[2]) / 3.0).abs());
         }
         if worst > 1e-6 {
             bad += 1;

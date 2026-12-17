@@ -1,6 +1,7 @@
 //! Transactional multi-part modeling scene with O(1) copy-on-write snapshots,
 //! automatic topological invariant checks, and a compact (~100-token) LLM observation channel.
 
+use crate::fmath::Fmath;
 use crate::boolean::{boolean_op, BoolOp, OverlapCheck};
 use crate::export::export_mesh_with_unit;
 use crate::features::{extract_features, MeshFeatures};
@@ -1299,7 +1300,7 @@ impl Scene {
         reason = "public Scene primitive constructor API"
     )]
     pub fn add_cone(&mut self, name: &str, r_bot: f64, r_top: f64, h: f64, segs: usize, at: Vec3, axis: char) -> Result<MeshInvariants, SceneError> {
-        if !h.is_finite() || h <= 1e-9 || !r_bot.is_finite() || !r_top.is_finite() || r_bot < 0.0 || r_top < 0.0 || r_bot.max(r_top) <= 1e-9 {
+        if !h.is_finite() || h <= 1e-9 || !r_bot.is_finite() || !r_top.is_finite() || r_bot < 0.0 || r_top < 0.0 || r_bot.fmax(r_top) <= 1e-9 {
             return Err(SceneError::OpFailed(format!(
                 "cone requires positive height and at least one positive radius (r0={r_bot}, r1={r_top}, h={h})"
             )));
@@ -1880,7 +1881,7 @@ impl Scene {
                         let mut bb = *ba;
                         bb.include(bbx.min);
                         bb.include(bbx.max);
-                        let scale = bb.size().len().max(1e-9);
+                        let scale = bb.size().len().fmax(1e-9);
                         let (same, _) = crate::spatial::coplanar_overlap_area(ma, mb, ZFIGHT_PLANE_RATIO * scale);
                         let min_area = (ZFIGHT_MIN_SIDE_RATIO * scale).powi(2);
                         if same > min_area {

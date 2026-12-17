@@ -3,6 +3,7 @@
 //! type / boundary / creases, Screw merge, Remesh remove-disconnected, Weld vertex
 //! group, Edge Split by sharp marks, Array UV offset.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -113,7 +114,7 @@ fn subsurf_defaults_to_blenders_limit_surface() {
     // Blender 5.1's default Subdivision Surface (Use Limit Surface on): the same vertices to 1e-6;
     // on a 2-unit cube at level 2 its largest x is 0.839506.
     let lim = s.get_part("lim").expect("lim");
-    let max_x = lim.verts.iter().map(|v| v.x).fold(f64::MIN, f64::max);
+    let max_x = lim.verts.iter().map(|v| v.x).fold(f64::MIN, f64::fmax);
     assert!((inv(&s, "lim").volume - 2.453).abs() < 1e-3, "{}", inv(&s, "lim").volume);
     assert!((inv(&s, "cage").volume - 2.796).abs() < 1e-3, "limit_surface=false keeps the old positions");
     assert!((max_x - 0.839506).abs() < 1e-5, "{max_x}");
@@ -130,7 +131,7 @@ fn subsurf_defaults_to_blenders_limit_surface() {
     for (a, b) in [("ang", "lay"), ("ang_c", "lay_c")] {
         let (ma, mb) = (s2.get_part(a).expect("a"), s2.get_part(b).expect("b"));
         assert_eq!(ma.verts.len(), mb.verts.len());
-        let worst = ma.verts.iter().zip(&mb.verts).map(|(p, q)| (*p - *q).len()).fold(0.0, f64::max);
+        let worst = ma.verts.iter().zip(&mb.verts).map(|(p, q)| (*p - *q).len()).fold(0.0, f64::fmax);
         assert!(worst < 1e-12, "{a} vs {b}: {worst}");
     }
     // The Scene API (and the compact dialect, which calls it) takes the same default.
@@ -178,7 +179,7 @@ fn merge_vgroup_edge_split_sharp_array_uv_offset() {
     assert_eq!(inv(&s, "es0").faces, 6, "no angle split and no marks: unchanged");
     let au = s.get_part("au").unwrap();
     let us: Vec<f32> = au.faces.iter().flat_map(|f| f.uvs.iter().map(|uv| uv[0])).collect();
-    let (lo, hi) = us.iter().fold((f32::MAX, f32::MIN), |(a, b), &u| (a.min(u), b.max(u)));
+    let (lo, hi) = us.iter().fold((f32::MAX, f32::MIN), |(a, b), &u| (a.fmin(u), b.fmax(u)));
     assert!(lo >= -1e-6 && hi > 2.0 && hi <= 3.0 + 1e-6, "copies 1 and 2 shift U by 1 and 2: {lo}..{hi}");
 }
 
@@ -246,8 +247,8 @@ fn vertex_random_wireframe_crease_decimate_symmetry() {
     let worst = d
         .verts
         .iter()
-        .map(|p| d.verts.iter().map(|q| (*q - marmor_core::math::Vec3::new(-p.x, p.y, p.z)).len()).fold(f64::MAX, f64::min))
-        .fold(0.0, f64::max);
+        .map(|p| d.verts.iter().map(|q| (*q - marmor_core::math::Vec3::new(-p.x, p.y, p.z)).len()).fold(f64::MAX, f64::fmin))
+        .fold(0.0, f64::fmax);
     // Blender 5.1 on this mesh at 0.5: 242 V, every vertex on its mirror (3.6e-16).
     assert_eq!(d.verts.len(), 242);
     assert!(worst < 1e-6, "decimate symmetry: {worst}");

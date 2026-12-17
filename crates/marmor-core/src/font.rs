@@ -5,6 +5,7 @@
 //! The built-in block font of [`crate::primitives::make_text_3d`] stays the default; this module
 //! is used when a font file is given.
 
+use crate::fmath::Fmath;
 use crate::boolean::BoolOp;
 use crate::curves::make_extrude_2d_with_holes;
 use crate::math::Vec3;
@@ -299,12 +300,12 @@ fn probe(c: &[(f64, f64)]) -> (f64, f64) {
     for i in 0..c.len() {
         let (a, b) = (c[i], c[(i + 1) % c.len()]);
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l = dx.hypot(dy);
+        let l = dx.fhypot(dy);
         if l < 1e-9 {
             continue;
         }
         let m = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
-        let eps = (l * 1e-3).min(1e-3);
+        let eps = (l * 1e-3).fmin(1e-3);
         let q = (m.0 - s * dy / l * eps, m.1 + s * dx / l * eps);
         if inside(q, c) {
             return q;
@@ -702,7 +703,7 @@ fn layout_pass(cx: &Ctx, it: &mut FitIter, path: Option<&BlPath>) -> (Vec<CharTr
             if ct[i].do_break {
                 cur_len += twidth;
             } else {
-                longest = longest.max(cur_len);
+                longest = longest.fmax(cur_len);
                 cur_len = 0.0;
             }
             ox = xof_s + tb.x;
@@ -741,7 +742,7 @@ fn layout_pass(cx: &Ctx, it: &mut FitIter, path: Option<&BlPath>) -> (Vec<CharTr
         i += 1;
     }
     cur_len += ox + twidth - (xof_s + tb.x);
-    longest = longest.max(cur_len);
+    longest = longest.fmax(cur_len);
 
     // Horizontal alignment.
     match o.align {
@@ -841,8 +842,8 @@ fn layout_pass(cx: &Ctx, it: &mut FitIter, path: Option<&BlPath>) -> (Vec<CharTr
     // Text on a curve: each character's origin on the path, turned to its tangent.
     if let Some(p) = path {
         let sizefac = 1.0 / font_size;
-        let minx = ct.iter().map(|c| c.ox).fold(f64::INFINITY, f64::min);
-        let maxx = ct.iter().map(|c| c.ox).fold(f64::NEG_INFINITY, f64::max);
+        let minx = ct.iter().map(|c| c.ox).fold(f64::INFINITY, f64::fmin);
+        let maxx = ct.iter().map(|c| c.ox).fold(f64::NEG_INFINITY, f64::fmax);
         let size_x = maxx - minx;
         let mut distfac = if size_x != 0.0 {
             let d = sizefac * p.total() / size_x;
@@ -873,8 +874,8 @@ fn layout_pass(cx: &Ctx, it: &mut FitIter, path: Option<&BlPath>) -> (Vec<CharTr
             let ctime = (timeofs + distfac * (ch.ox - minx)).clamp(0.0, 1.0);
             let (pos, _) = p.at(ctime);
             let (_, dir) = p.at(ctime + dtime);
-            let rot = std::f64::consts::PI - dir.1.atan2(dir.0);
-            let (si, co) = rot.sin_cos();
+            let rot = std::f64::consts::PI - dir.1.fatan2(dir.0);
+            let (si, co) = rot.fsin_cos();
             let y = ch.oy;
             ch.ox = pos.0 * sizefac + si * y;
             ch.oy = pos.1 * sizefac + co * y;
@@ -942,13 +943,13 @@ impl BlPath {
         let mut pts: Vec<(f64, f64)> = Vec::with_capacity(points.len());
         for p in points {
             let q = (p.x, p.y);
-            if pts.last().is_none_or(|l: &(f64, f64)| (l.0 - q.0).hypot(l.1 - q.1) > 1e-12) {
+            if pts.last().is_none_or(|l: &(f64, f64)| (l.0 - q.0).fhypot(l.1 - q.1) > 1e-12) {
                 pts.push(q);
             }
         }
         let cyclic = pts.len() > 2 && {
             let (a, b) = (pts[0], pts[pts.len() - 1]);
-            (a.0 - b.0).hypot(a.1 - b.1) <= 1e-12
+            (a.0 - b.0).fhypot(a.1 - b.1) <= 1e-12
         };
         if cyclic {
             pts.pop();
@@ -962,7 +963,7 @@ impl BlPath {
         let mut l = 0.0;
         for i in 0..seg {
             let (a, b) = (pts[i], pts[(i + 1) % n]);
-            l += (b.0 - a.0).hypot(b.1 - a.1);
+            l += (b.0 - a.0).fhypot(b.1 - a.1);
             accum.push(l);
         }
         if l <= 1e-12 {
@@ -1117,7 +1118,7 @@ fn build_glyphs(cx: &Ctx, ct: &[CharTrans], fs: f64) -> Result<Vec<PlacedGlyph>,
         }
         let style = cx.style(i);
         let font = cx.fonts.of(style);
-        let (si, co) = c.rot.sin_cos();
+        let (si, co) = c.rot.fsin_cos();
         let sc = if c.is_smallcaps { o.small_caps_scale } else { 1.0 };
         let contours: Vec<Vec<(f64, f64)>> = font
             .outline(code)
@@ -1286,7 +1287,7 @@ fn inset_loop(pts: &[(f64, f64)], d: f64) -> Option<Vec<(f64, f64)>> {
     for e in 0..n {
         let (a, b) = (pts[e], pts[(e + 1) % n]);
         let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-        let l = dx.hypot(dy).max(1e-300);
+        let l = dx.fhypot(dy).fmax(1e-300);
         let t = (dx / l, dy / l);
         dir.push(t);
         base.push((a.0 - t.1 * d, a.1 + t.0 * d));
@@ -1299,7 +1300,7 @@ fn inset_loop(pts: &[(f64, f64)], d: f64) -> Option<Vec<(f64, f64)>> {
         // Mitre point capped at 4 d from the vertex (very sharp or parallel edges).
         let cap = |x: (f64, f64)| {
             let (dx, dy) = (x.0 - c.0, x.1 - c.1);
-            let l = dx.hypot(dy);
+            let l = dx.fhypot(dy);
             if l > 4.0 * d { (c.0 + dx / l * 4.0 * d, c.1 + dy / l * 4.0 * d) } else { x }
         };
         if den.abs() < 1e-12 {
@@ -1413,11 +1414,11 @@ fn bevelled_solid(outer: &[(f64, f64)], holes: &[Vec<(f64, f64)>], ch: char, opt
     let mut rings: Vec<(f64, f64)> = Vec::with_capacity(2 * segs + 2);
     for k in 0..=segs {
         let t = std::f64::consts::FRAC_PI_2 * k as f64 / segs as f64;
-        rings.push((b * (1.0 - t.sin()), b * (1.0 - t.cos())));
+        rings.push((b * (1.0 - t.fsin()), b * (1.0 - t.fcos())));
     }
     for k in (0..=segs).rev() {
         let t = std::f64::consts::FRAC_PI_2 * k as f64 / segs as f64;
-        rings.push((b * (1.0 - t.sin()), depth - b * (1.0 - t.cos())));
+        rings.push((b * (1.0 - t.fsin()), depth - b * (1.0 - t.fcos())));
     }
     let mut m = PolyMesh::new();
     // ids[ring][loop][i]: one id per input vertex, shared by vertices the inset merged.
@@ -1533,24 +1534,24 @@ pub struct TextGeom {
 fn blender_mitre(prev: (f64, f64), cur: (f64, f64), next: (f64, f64)) -> (f64, f64) {
     let (mut x1, mut y1) = (cur.0 - prev.0, cur.1 - prev.1);
     let (mut x2, mut y2) = (cur.0 - next.0, cur.1 - next.1);
-    let t01 = x1.hypot(y1);
+    let t01 = x1.fhypot(y1);
     let t01 = if t01 == 0.0 { 1.0 } else { t01 };
-    let t02 = x2.hypot(y2);
+    let t02 = x2.fhypot(y2);
     let t02 = if t02 == 0.0 { 1.0 } else { t02 };
     x1 /= t01;
     y1 /= t01;
     x2 /= t02;
     y2 /= t02;
     let d = x1 * x2 + y1 * y2;
-    let half = if d.abs() >= 1.0 { std::f64::consts::FRAC_PI_2 } else { d.acos() / 2.0 };
-    let s = half.sin();
+    let half = if d.abs() >= 1.0 { std::f64::consts::FRAC_PI_2 } else { d.facos() / 2.0 };
+    let s = half.fsin();
     let s = if s == 0.0 { 1.0 } else { s };
     let (mut x3, mut y3) = (x1 - x2, y1 - y2);
     if x3 == 0.0 && y3 == 0.0 {
         x3 = y1;
         y3 = -x1;
     } else {
-        let l = x3.hypot(y3);
+        let l = x3.fhypot(y3);
         x3 /= l;
         y3 /= l;
     }

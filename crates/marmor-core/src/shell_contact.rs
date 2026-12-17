@@ -14,6 +14,7 @@
 //! or corner are touches. A shell inside another without any contact is found by a winding
 //! number test.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 
@@ -99,7 +100,7 @@ fn seg_dist(p: Vec3, a: Vec3, b: Vec3) -> f64 {
 fn face_edge_dist(mesh: &PolyMesh, fi: usize, p: Vec3) -> f64 {
     let f = &mesh.faces[fi].verts;
     let n = f.len();
-    (0..n).map(|i| seg_dist(p, mesh.verts[f[i]], mesh.verts[f[(i + 1) % n]])).fold(f64::INFINITY, f64::min)
+    (0..n).map(|i| seg_dist(p, mesh.verts[f[i]], mesh.verts[f[(i + 1) % n]])).fold(f64::INFINITY, f64::fmin)
 }
 
 /// Area and diameter of the intersection of two coplanar triangles (normal `n`), by clipping.
@@ -136,7 +137,7 @@ fn coplanar_overlap_area(a: &[Vec3; 3], b: &[Vec3; 3], n: Vec3) -> (f64, f64) {
     let mut diam: f64 = 0.0;
     for i in 0..poly.len() {
         for j in i + 1..poly.len() {
-            diam = diam.max((poly[i] - poly[j]).len());
+            diam = diam.fmax((poly[i] - poly[j]).len());
         }
     }
     (0.5 * s.dot(n).abs(), diam)
@@ -182,7 +183,7 @@ fn plane_cut(t: &[Vec3; 3], o: Vec3, n: Vec3, eps: f64) -> Option<(Vec3, Vec3)> 
 /// Smallest altitude of a triangle (twice its area over its longest edge).
 fn thickness(p: &[Vec3; 3]) -> f64 {
     let area2 = (p[1] - p[0]).cross(p[2] - p[0]).len();
-    let longest = (p[1] - p[0]).len().max((p[2] - p[1]).len()).max((p[0] - p[2]).len());
+    let longest = (p[1] - p[0]).len().fmax((p[2] - p[1]).len()).fmax((p[0] - p[2]).len());
     if longest > 0.0 {
         area2 / longest
     } else {
@@ -200,7 +201,7 @@ fn pair(mesh: &PolyMesh, a: &Tri, b: &Tri, eps: f64, edge_eps: f64, area_eps: f6
         // width allowed is also kept well below the triangles' own thickness, so a part whose
         // size dwarfs its features (a 2-unit spike 1e9 long) still sees its walls overlap.
         let (area, diam) = coplanar_overlap_area(&a.p, &b.p, a.n);
-        let width_eps = area_eps.sqrt().min(1e-3 * thickness(&a.p).min(thickness(&b.p)));
+        let width_eps = area_eps.sqrt().fmin(1e-3 * thickness(&a.p).fmin(thickness(&b.p)));
         if area > area_eps && area > width_eps * diam {
             let at = (a.p[0] + a.p[1] + a.p[2]) * (1.0 / 3.0);
             return Some((if a.n.dot(b.n) > 0.0 { Contact::Overlap } else { Contact::SharedWall }, at));
@@ -212,8 +213,8 @@ fn pair(mesh: &PolyMesh, a: &Tri, b: &Tri, eps: f64, edge_eps: f64, area_eps: f6
     let dir = c.normalized();
     let (ta0, ta1) = (a0.dot(dir), a1.dot(dir));
     let (tb0, tb1) = (b0.dot(dir), b1.dot(dir));
-    let lo = ta0.min(ta1).max(tb0.min(tb1));
-    let hi = ta0.max(ta1).min(tb0.max(tb1));
+    let lo = ta0.fmin(ta1).fmax(tb0.fmin(tb1));
+    let hi = ta0.fmax(ta1).fmin(tb0.fmax(tb1));
     if hi < lo - eps {
         return None;
     }
@@ -236,7 +237,7 @@ fn winding(tris: &[Tri], shell: u32, p: Vec3) -> f64 {
         let (la, lb, lc) = (a.len(), b.len(), c.len());
         let num = a.dot(b.cross(c));
         let den = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
-        w += 2.0 * num.atan2(den);
+        w += 2.0 * num.fatan2(den);
     }
     w / (4.0 * std::f64::consts::PI)
 }
@@ -248,7 +249,7 @@ pub fn classify(mesh: &PolyMesh) -> ContactReport {
         return ContactReport { contact: Contact::Apart, at: None, shells: ns };
     }
     let bb = mesh.aabb();
-    let scale = bb.size().len().max(1e-300);
+    let scale = bb.size().len().fmax(1e-300);
     let (eps, edge_eps, area_eps) = (1e-9 * scale, 1e-7 * scale, (1e-6 * scale) * (1e-6 * scale));
     let mut tris: Vec<Tri> = Vec::with_capacity(mesh.faces.len() * 2);
     for (fi, &shell_fi) in shell.iter().enumerate().take(mesh.faces.len()) {
@@ -261,8 +262,8 @@ pub fn classify(mesh: &PolyMesh) -> ContactReport {
             let mut min = p[0];
             let mut max = p[0];
             for q in &p[1..] {
-                min = Vec3::new(min.x.min(q.x), min.y.min(q.y), min.z.min(q.z));
-                max = Vec3::new(max.x.max(q.x), max.y.max(q.y), max.z.max(q.z));
+                min = Vec3::new(min.x.fmin(q.x), min.y.fmin(q.y), min.z.fmin(q.z));
+                max = Vec3::new(max.x.fmax(q.x), max.y.fmax(q.y), max.z.fmax(q.z));
             }
             tris.push(Tri { p, n: n.normalized(), shell: shell_fi, face: fi as u32, min, max });
         }
@@ -303,8 +304,8 @@ pub fn classify(mesh: &PolyMesh) -> ContactReport {
     let mut sb: Vec<(Vec3, Vec3)> = vec![(Vec3::splat(f64::INFINITY), Vec3::splat(f64::NEG_INFINITY)); ns];
     for t in &tris {
         let b = &mut sb[t.shell as usize];
-        b.0 = Vec3::new(b.0.x.min(t.min.x), b.0.y.min(t.min.y), b.0.z.min(t.min.z));
-        b.1 = Vec3::new(b.1.x.max(t.max.x), b.1.y.max(t.max.y), b.1.z.max(t.max.z));
+        b.0 = Vec3::new(b.0.x.fmin(t.min.x), b.0.y.fmin(t.min.y), b.0.z.fmin(t.min.z));
+        b.1 = Vec3::new(b.1.x.fmax(t.max.x), b.1.y.fmax(t.max.y), b.1.z.fmax(t.max.z));
     }
     let mut probe: Vec<Option<(Vec3, f64)>> = vec![None; ns];
     for t in &tris {

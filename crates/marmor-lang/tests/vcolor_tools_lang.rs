@@ -3,6 +3,7 @@
 //! Marmor's mesh in Marmor's order): rotate, reverse and the float conversions agree within 1e-4
 //! (Blender's own sRGB / linear round trip), byte averaging exactly; the rules are pinned here.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::attributes::{self as at, Domain};
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -43,11 +44,11 @@ fn colors(s: &Scene, part: &str) -> (Domain, Vec<[f32; 4]>) {
 
 fn s2l(c: f32) -> f64 {
     let c = c as f64;
-    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).fpowf(2.4) }
 }
 
 fn l2s(c: f64) -> f64 {
-    if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.powf(1.0 / 2.4) - 0.055 }
+    if c <= 0.0031308 { c * 12.92 } else { 1.055 * c.fpowf(1.0 / 2.4) - 0.055 }
 }
 
 #[test]

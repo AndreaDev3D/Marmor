@@ -2,6 +2,7 @@
 //! attribute carry around every pipe op, and attribute reads in per-element expressions.
 //! Engine code lives in `marmor_core::attributes`.
 
+use marmor_core::fmath::Fmath;
 use super::deform_ops::VertexExpr;
 use super::{check_allowed_kwargs, check_positional_count, Parser, Val};
 use marmor_core::attributes::{self as at, AttrCarry, AttrType, Domain, Role};
@@ -1139,7 +1140,7 @@ pub(super) fn vert_mask(mesh: &PolyMesh, kw: &HashMap<String, Val>, ctx: &str) -
 
 fn common_opts(mesh: &PolyMesh, kw: &HashMap<String, Val>, ctx: &str) -> Result<marmor_core::weight_mods::WeightCommon, String> {
     use marmor_core::weight_mods::{WeightCommon, WeightFalloff};
-    let seed = kw.get("seed").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0).max(0.0) as u64;
+    let seed = kw.get("seed").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0).fmax(0.0) as u64;
     let falloff = match kw.get("falloff_type") {
         None => WeightFalloff::Linear,
         Some(v) => WeightFalloff::parse(v.as_str(ctx)?, seed).map_err(|e| format!("{ctx}: {e}"))?,
@@ -1405,7 +1406,7 @@ fn data_transfer_op(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<S
         o.max_distance = Some(m);
     }
     if let Some(v) = kw.get("ray_radius") {
-        o.ray_radius = v.as_num(ctx)?.max(0.0);
+        o.ray_radius = v.as_num(ctx)?.fmax(0.0);
     }
     o.mask = vgroup_weights_kw(mesh, kw, ctx)?;
     let mut out = mesh.clone();
@@ -1538,7 +1539,7 @@ fn face_set(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, V
             o => return Err(format!("{ctx}: by must be \"material\" or \"loose\" (got '{o}')")),
         };
         out.attrs.layers[li].data = ids;
-        let n = out.attrs.layers[li].data.iter().fold(0f32, |m, &x| m.max(x));
+        let n = out.attrs.layers[li].data.iter().fold(0f32, |m, &x| m.fmax(x));
         p.scene.push_note(format!("face_set: {n} sets by {by}"));
         return Ok(out);
     }
@@ -1753,7 +1754,7 @@ fn shape_key(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, 
     if has_edit {
         marmor_core::shape_keys::edit_meta(&mut out, &name, &edit).map_err(|e| format!("{ctx}: {e}"))?;
     }
-    let max = offs.iter().fold(0.0f64, |m, o| m.max(o.len()));
+    let max = offs.iter().fold(0.0f64, |m, o| m.fmax(o.len()));
     p.scene.push_note(format!("shape_key: {name} (largest offset {max:.4})"));
     Ok(out)
 }
@@ -1975,7 +1976,7 @@ fn bones_from_rig(p: &Parser, mesh: &PolyMesh, ctx: &str) -> Result<Vec<at::Bone
             return Err(format!("{ctx}: the joint hierarchy has a cycle"));
         }
     }
-    let size = mesh.aabb().size().len().max(1e-6);
+    let size = mesh.aabb().size().len().fmax(1e-6);
     let mut bones: Vec<at::Bone> = Vec::new();
     for &i in &order {
         let (n, head) = (named[i].0, named[i].1);
@@ -2073,7 +2074,7 @@ fn pose_op(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Va
 fn mark_connected(bones: &mut [at::Bone]) {
     for k in 0..bones.len() {
         if let Some(p) = bones[k].parent {
-            let tol = 1e-9 * (bones[p].tail - bones[p].head).len().max(1.0);
+            let tol = 1e-9 * (bones[p].tail - bones[p].head).len().fmax(1.0);
             bones[k].ext.connected = (bones[k].head - bones[p].tail).len() <= tol;
         }
     }
@@ -2149,7 +2150,7 @@ fn bone_op(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Va
         let c = bool_kw(kw, "connect", false, ctx)?;
         if c {
             let Some(pa) = bones[k].parent else { return Err(format!("{ctx}: connect=true needs a parent bone")) };
-            if (bones[k].head - bones[pa].tail).len() > 1e-9 * (bones[pa].tail - bones[pa].head).len().max(1.0) {
+            if (bones[k].head - bones[pa].tail).len() > 1e-9 * (bones[pa].tail - bones[pa].head).len().fmax(1.0) {
                 return Err(format!("{ctx}: connect=true needs the head on the parent's tail"));
             }
         }

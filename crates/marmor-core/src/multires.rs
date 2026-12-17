@@ -14,6 +14,7 @@
 //! then one vertex per edge (in first-seen order), then one per face, so every level's vertices
 //! are a prefix of the next level's.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use std::collections::{HashMap, HashSet};
@@ -338,7 +339,7 @@ fn fit_exact(start: &[Vec3], st: &[Step], levels: usize, limit: bool, target: &[
         let mut worst: f64 = 0.0;
         for i in 0..n0 {
             let d = target[i] - s[i];
-            worst = worst.max(d.len());
+            worst = worst.fmax(d.len());
             cage[i] += d;
         }
         if !worst.is_finite() || worst > 10.0 * scale {
@@ -465,7 +466,7 @@ impl Multires {
             return Err("the part's topology changed since its multires level was shown (an operation added or removed elements); multires_apply() keeps the current shape, or start again with multires(levels)".into());
         }
         let delta: Vec<Vec3> = cur.verts.iter().zip(&self.shown).map(|(a, b)| *a - *b).collect();
-        let scale = self.base.aabb().size().len().max(1e-12);
+        let scale = self.base.aabb().size().len().fmax(1e-12);
         if delta.iter().all(|d| d.len() <= 1e-12 * scale) {
             return Ok(false);
         }
@@ -589,7 +590,7 @@ impl Multires {
         let st = steps(&self.base, self.levels);
         let t = self.top(&st);
         let n0 = self.base.verts.len();
-        let scale = self.base.aabb().size().len().max(1e-12);
+        let scale = self.base.aabb().size().len().fmax(1e-12);
         // Inverse subdivision amplifies fine detail: stop at the last cage that is still a valid
         // part, or when the fit stops converging.
         let mut good = self.base.verts.clone();
@@ -599,7 +600,7 @@ impl Multires {
             let mut worst: f64 = 0.0;
             for i in 0..n0 {
                 let d = t[i] - s[i];
-                worst = worst.max(d.len());
+                worst = worst.fmax(d.len());
                 self.base.verts[i] += d;
             }
             if worst > prev * 1.01 || crate::element_ops::check_valid("apply_base", &self.base).is_err() {
@@ -702,7 +703,7 @@ impl Multires {
         // A mesh that is exactly a Catmull-Clark subdivision (plain or limit) gets its original
         // cage back; any other mesh keeps the coarse level's vertices where they are, as Blender's
         // Rebuild Subdivisions / Unsubdivide do, and the difference becomes displacement.
-        let scale = base.aabb().size().len().max(1e-12);
+        let scale = base.aabb().size().len().fmax(1e-12);
         let mut base = base;
         for limit in [false, true] {
             if let Some(cage) = fit_exact(&base.verts, &st, levels, limit, &t, scale) {
@@ -778,6 +779,6 @@ impl Multires {
 
     /// Largest displacement length (for notes).
     pub fn max_displacement(&self) -> f64 {
-        self.disp.iter().map(|d| d.len()).fold(0.0, f64::max)
+        self.disp.iter().map(|d| d.len()).fold(0.0, f64::fmax)
     }
 }

@@ -1,6 +1,7 @@
 //! Split / rip / separate / join (E7), grid fill and beauty fill (E6), delete by vertices and
 //! edges, delete edge loops (E5), snap to symmetry and origin modes (E8).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
@@ -123,7 +124,7 @@ fn grid_and_beauty_fill() {
     // The grid lies in the cap plane, inside the rim.
     let top: Vec<&Vec3> = fc.verts.iter().filter(|p| (p.z - 1.0).abs() < 1e-9).collect();
     assert_eq!(top.len(), 24 + 25);
-    assert!(top.iter().all(|p| p.x.hypot(p.y) <= 1.0 + 1e-9));
+    assert!(top.iter().all(|p| p.x.fhypot(p.y) <= 1.0 + 1e-9));
     assert!((fc.signed_volume() - c.signed_volume()).abs() < 1e-9);
     assert!(grid_fill(&oc, None, Some(12), 0, 1).unwrap_err().contains("span must be"));
     // An odd loop: one corner of the grid is a triangle, the rest quads; closed again.

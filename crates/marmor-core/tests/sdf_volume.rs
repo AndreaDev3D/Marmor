@@ -1,5 +1,6 @@
 //! Signed distance fields and `offset` (parity backlog N3).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{boolean_op, BoolOp};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -34,7 +35,7 @@ fn outward_offset_of_a_box_matches_the_rounded_box_volume() {
     assert!((v / exact - 1.0).abs() < 0.01, "volume {v} vs {exact}");
     // Every vertex lies at distance d from the box (Hausdorff within a fraction of a voxel).
     let s = MeshSampler::new(&make_box(a, b, c, 1));
-    let worst = m.verts.iter().map(|p| (s.closest(*p).unwrap().dist - d).abs()).fold(0.0, f64::max);
+    let worst = m.verts.iter().map(|p| (s.closest(*p).unwrap().dist - d).abs()).fold(0.0, f64::fmax);
     assert!(worst < 0.01, "max |dist - d| = {worst}");
     let bb = m.aabb().size();
     assert!((bb.x - (a + 2.0 * d)).abs() < 0.01 && (bb.z - (c + 2.0 * d)).abs() < 0.01, "{bb:?}");

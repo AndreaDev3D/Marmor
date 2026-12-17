@@ -3,6 +3,7 @@
 //! sensor fits, and panoramic cameras. The constants are Blender's evaluated UVs per face corner
 //! (`[x, y, z, face normal, u, v]`) on the same L-shaped prism.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -26,7 +27,7 @@ fn uv_error(projection: &str, bl: &[[f64; 8]]) -> f64 {
                 .iter()
                 .find(|b| (p - Vec3::new(b[0], b[1], b[2])).len() < 1e-5 && (nrm - Vec3::new(b[3], b[4], b[5])).len() < 1e-4)
                 .expect("Blender corner");
-            worst = worst.max((face.uvs[k][0] as f64 - b[6]).abs()).max((face.uvs[k][1] as f64 - b[7]).abs());
+            worst = worst.fmax((face.uvs[k][0] as f64 - b[6]).abs()).fmax((face.uvs[k][1] as f64 - b[7]).abs());
             n += 1;
         }
     }

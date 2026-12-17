@@ -1,5 +1,6 @@
 //! Tensor-product NURBS surfaces: `eval_nurbs_surface` (+ `make_sheet` to make a solid of the patch).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::curves::eval_nurbs_surface;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -47,12 +48,12 @@ fn weights_make_an_exact_quarter_cylinder() {
     let g = eval_nurbs_surface(&net, Some(&weights), (2, 1), (16, 4), false).expect("surface");
     for row in &g {
         for p in row {
-            assert!((p.x.hypot(p.y) - 1.0).abs() < 1e-12, "off the unit cylinder: {p:?}");
+            assert!((p.x.fhypot(p.y) - 1.0).abs() < 1e-12, "off the unit cylinder: {p:?}");
         }
     }
     // a non-rational net of the same points is not round
     let plain = eval_nurbs_surface(&net, None, (2, 1), (16, 4), false).expect("surface");
-    assert!(plain[0].iter().any(|p| (p.x.hypot(p.y) - 1.0).abs() > 1e-3));
+    assert!(plain[0].iter().any(|p| (p.x.fhypot(p.y) - 1.0).abs() > 1e-3));
 }
 
 #[test]
@@ -60,13 +61,13 @@ fn closed_rows_are_periodic_loops_without_a_seam() {
     // 8 control points on a square-ish ring, extruded in z
     let ring: Vec<(f64, f64)> = (0..8).map(|i| {
         let a = std::f64::consts::TAU * i as f64 / 8.0;
-        (2.0 * a.cos(), 2.0 * a.sin())
+        (2.0 * a.fcos(), 2.0 * a.fsin())
     }).collect();
     let net: Vec<Vec<Vec3>> = [0.0, 1.0, 2.0].iter().map(|&z| ring.iter().map(|&(x, y)| v(x, y, z)).collect()).collect();
     let g = eval_nurbs_surface(&net, None, (3, 2), (32, 6), true).expect("surface");
     assert!(g.iter().all(|row| row.len() == 32), "closed rows do not repeat the seam sample");
     // symmetric control ring -> every sample at the same radius phase repeats every 4 samples (8-fold symmetry)
-    let r: Vec<f64> = g[3].iter().map(|p| p.x.hypot(p.y)).collect();
+    let r: Vec<f64> = g[3].iter().map(|p| p.x.fhypot(p.y)).collect();
     for i in 0..32 {
         assert!((r[i] - r[(i + 4) % 32]).abs() < 1e-9, "not periodic at {i}");
         assert!(r[i] > 1.6 && r[i] < 2.0, "radius {}", r[i]);

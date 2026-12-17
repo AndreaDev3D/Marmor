@@ -8,6 +8,7 @@
 //! Blender's corner points land under the far end of a profile, its cutoff faces cross themselves
 //! (the base corners of a frustum, prism or pyramid); Marmor keeps the grid fill there.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::Scene;
@@ -26,8 +27,8 @@ fn part(src: &str) -> PolyMesh {
 
 /// Largest distance from a point of either set to the nearest point of the other.
 fn hausdorff(a: &[Vec3], b: &[Vec3]) -> f64 {
-    let one = |x: &[Vec3], y: &[Vec3]| x.iter().map(|p| y.iter().map(|q| (*p - *q).len()).fold(f64::INFINITY, f64::min)).fold(0.0, f64::max);
-    one(a, b).max(one(b, a))
+    let one = |x: &[Vec3], y: &[Vec3]| x.iter().map(|p| y.iter().map(|q| (*p - *q).len()).fold(f64::INFINITY, f64::fmin)).fold(0.0, f64::fmax);
+    one(a, b).fmax(one(b, a))
 }
 
 fn check(name: &str, got: &[Vec3], bl: &[(f64, f64, f64)]) {

@@ -1,6 +1,7 @@
 //! U2 projections (cube / cylinder / sphere / view, UV Project, UV Warp) and U4 (lightmap pack,
 //! follow active quads, smart project).
 
+use marmor_core::fmath::Fmath;
 mod uv_common;
 
 use marmor_core::math::Vec3;
@@ -54,12 +55,12 @@ fn cylinder_and_sphere_projection() {
             let uv = m.faces[f].uvs[k];
             // v = (z + 1) / 2 for the unit radius, u = (1 - atan2(x, y) / pi) / 2 (mod the wrap fix).
             assert!((uv[1] as f64 - (p.z + 1.0) / 2.0).abs() < 1e-6);
-            let u = (1.0 - p.x.atan2(p.y) / std::f64::consts::PI) / 2.0;
+            let u = (1.0 - p.x.fatan2(p.y) / std::f64::consts::PI) / 2.0;
             let du = (uv[0] as f64 - u).rem_euclid(1.0);
             assert!(!(1e-6..=1.0 - 1e-6).contains(&du), "u {} vs {u}", uv[0]);
         }
         let us: Vec<f32> = m.faces[f].uvs.iter().map(|q| q[0]).collect();
-        let span = us.iter().cloned().fold(f32::MIN, f32::max) - us.iter().cloned().fold(f32::MAX, f32::min);
+        let span = us.iter().cloned().fold(f32::MIN, f32::fmax) - us.iter().cloned().fold(f32::MAX, f32::fmin);
         assert!(span < 0.05, "a side face spans the seam: {span}");
     }
     // Side faces keep their orientation (the caps collapse to lines, as in Blender).
@@ -77,16 +78,16 @@ fn cylinder_and_sphere_projection() {
     for (f, face) in s.faces.iter().enumerate() {
         for (k, &v) in face.verts.iter().enumerate() {
             let p = s.verts[v];
-            let want = 1.0 - (p.z / p.len()).clamp(-1.0, 1.0).acos() / std::f64::consts::PI;
+            let want = 1.0 - (p.z / p.len()).clamp(-1.0, 1.0).facos() / std::f64::consts::PI;
             assert!((s.faces[f].uvs[k][1] as f64 - want).abs() < 1e-6);
         }
     }
     // Blender's seam handling: the seam column spans u 1 - 1/24 .. 1, so the bounds are 0..1.
     let us: Vec<f32> = s.faces.iter().flat_map(|f| f.uvs.iter().map(|q| q[0])).collect();
-    let (lo, hi) = (us.iter().cloned().fold(f32::MAX, f32::min), us.iter().cloned().fold(f32::MIN, f32::max));
+    let (lo, hi) = (us.iter().cloned().fold(f32::MAX, f32::fmin), us.iter().cloned().fold(f32::MIN, f32::fmax));
     assert!(lo.abs() < 1e-6 && (hi - 1.0).abs() < 1e-6, "u bounds {lo}..{hi}");
-    for face in s.faces.iter().filter(|f| f.verts.iter().all(|&v| s.verts[v].x.hypot(s.verts[v].y) > 1e-9)) {
-        let span = face.uvs.iter().map(|q| q[0]).fold(f32::MIN, f32::max) - face.uvs.iter().map(|q| q[0]).fold(f32::MAX, f32::min);
+    for face in s.faces.iter().filter(|f| f.verts.iter().all(|&v| s.verts[v].x.fhypot(s.verts[v].y) > 1e-9)) {
+        let span = face.uvs.iter().map(|q| q[0]).fold(f32::MIN, f32::fmax) - face.uvs.iter().map(|q| q[0]).fold(f32::MAX, f32::fmin);
         assert!(span < 1.0 / 24.0 + 1e-5, "a face spans {span}");
     }
 }
@@ -188,8 +189,8 @@ fn lightmap_pack_gives_every_face_its_own_island() {
     for f in &m.faces {
         let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
         for p in &f.uvs {
-            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
-            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+            lo = [lo[0].fmin(p[0]), lo[1].fmin(p[1])];
+            hi = [hi[0].fmax(p[0]), hi[1].fmax(p[1])];
         }
         assert!((hi[0] - lo[0] - (1.0 / 3.0 - 0.04)).abs() < 1e-4, "{lo:?}..{hi:?}");
         assert!((hi[1] - lo[1] - (1.0 / 3.0 - 0.04)).abs() < 1e-4, "{lo:?}..{hi:?}");
@@ -208,8 +209,8 @@ fn follow_active_quads_lays_out_a_grid() {
     for f in &m.faces {
         let us: Vec<f64> = f.uvs.iter().map(|q| q[0] as f64).collect();
         let vs: Vec<f64> = f.uvs.iter().map(|q| q[1] as f64).collect();
-        let w = us.iter().cloned().fold(f64::MIN, f64::max) - us.iter().cloned().fold(f64::MAX, f64::min);
-        let h = vs.iter().cloned().fold(f64::MIN, f64::max) - vs.iter().cloned().fold(f64::MAX, f64::min);
+        let w = us.iter().cloned().fold(f64::MIN, f64::fmax) - us.iter().cloned().fold(f64::MAX, f64::fmin);
+        let h = vs.iter().cloned().fold(f64::MIN, f64::fmax) - vs.iter().cloned().fold(f64::MAX, f64::fmin);
         assert!((w - 0.125).abs() < 1e-5 && (h - 0.125).abs() < 1e-5, "{w} {h}");
     }
     // With UVs on the active face, the layout follows them: stretch the seed 2x in U.
@@ -230,7 +231,7 @@ fn follow_active_quads_lays_out_a_grid() {
     follow_active_quads(&mut even, 0, FollowMode::Even, None).unwrap();
     for f in &even.faces {
         let us: Vec<f64> = f.uvs.iter().map(|q| q[0] as f64).collect();
-        let w = us.iter().cloned().fold(f64::MIN, f64::max) - us.iter().cloned().fold(f64::MAX, f64::min);
+        let w = us.iter().cloned().fold(f64::MIN, f64::fmax) - us.iter().cloned().fold(f64::MAX, f64::fmin);
         assert!((w - 0.25).abs() < 1e-5, "even mode makes the quads square: {w}");
     }
     let mut tri_box = make_cylinder(1.0, 1.0, 3, 0);

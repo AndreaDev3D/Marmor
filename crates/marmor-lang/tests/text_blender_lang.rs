@@ -2,6 +2,7 @@
 //! settings. The reference numbers are the bounds of Blender's converted mesh. Arial cannot be
 //! shipped, so the tests are ignored off Windows and skip with a message where the file is missing.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
 
@@ -170,7 +171,7 @@ fn text_on_a_curve_like_blender() {
     let arc: Vec<String> = (0..=32)
         .map(|i| {
             let a = std::f64::consts::PI * (1.0 - i as f64 / 32.0);
-            format!("({:.6},{:.6},0)", 3.0 * a.cos(), 3.0 * a.sin())
+            format!("({:.6},{:.6},0)", 3.0 * a.fcos(), 3.0 * a.fsin())
         })
         .collect();
     check(
@@ -196,7 +197,7 @@ fn text_bent_along_a_curve_like_blenders_curve_modifier() {
     let arc: Vec<String> = (0..=32)
         .map(|i| {
             let a = std::f64::consts::PI * (1.0 - i as f64 / 32.0);
-            format!("({:.6},{:.6},0)", 3.0 * a.cos() + 3.0, 3.0 * a.sin())
+            format!("({:.6},{:.6},0)", 3.0 * a.fcos() + 3.0, 3.0 * a.fsin())
         })
         .collect();
     check(

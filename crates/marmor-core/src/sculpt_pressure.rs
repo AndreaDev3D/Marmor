@@ -16,6 +16,7 @@
 //! extended (Extrapolated, the default of a brush curve, or Horizontal). Values are clipped to
 //! 0..1 (the brush curves' Use Clipping).
 
+use crate::fmath::Fmath;
 use crate::sculpt::Brush;
 
 /// Handle type of a curve point (Blender's point handle_type).
@@ -84,8 +85,8 @@ impl CurveMap {
         let mut bezt: Vec<Bez> = pts
             .iter()
             .map(|&(x, y, h)| {
-                mintable = mintable.min(x);
-                maxtable = maxtable.max(x);
+                mintable = mintable.fmin(x);
+                maxtable = maxtable.fmax(x);
                 Bez { vec: [[0.0; 2], [x, y], [0.0; 2]], h }
             })
             .collect();
@@ -99,7 +100,7 @@ impl CurveMap {
             if bezt[0].h == Handle::Auto {
                 let hlen = dist(bezt[0].vec[1], bezt[0].vec[2]);
                 let mut v = bezt[1].vec[0];
-                v[0] = v[0].max(bezt[0].vec[1][0]);
+                v[0] = v[0].fmax(bezt[0].vec[1][0]);
                 let v = [v[0] - bezt[0].vec[1][0], v[1] - bezt[0].vec[1][1]];
                 let nlen = (v[0] * v[0] + v[1] * v[1]).sqrt();
                 if nlen > f32::EPSILON {
@@ -113,7 +114,7 @@ impl CurveMap {
             if bezt[a].h == Handle::Auto {
                 let hlen = dist(bezt[a].vec[1], bezt[a].vec[0]);
                 let mut v = bezt[a - 1].vec[2];
-                v[0] = v[0].min(bezt[a].vec[1][0]);
+                v[0] = v[0].fmin(bezt[a].vec[1][0]);
                 let v = [v[0] - bezt[a].vec[1][0], v[1] - bezt[a].vec[1][1]];
                 let nlen = (v[0] * v[0] + v[1] * v[1]).sqrt();
                 if nlen > f32::EPSILON {
@@ -261,11 +262,11 @@ fn calchandle(b: &mut Bez, prev: Option<&Bez>, next: Option<&Bez>) {
                         b.vec[0][1] = p2[1];
                         b.vec[2][1] = p2[1];
                     } else if yd1 <= 0.0 {
-                        b.vec[0][1] = pv.vec[1][1].max(b.vec[0][1]);
-                        b.vec[2][1] = nx.vec[1][1].min(b.vec[2][1]);
+                        b.vec[0][1] = pv.vec[1][1].fmax(b.vec[0][1]);
+                        b.vec[2][1] = nx.vec[1][1].fmin(b.vec[2][1]);
                     } else {
-                        b.vec[0][1] = pv.vec[1][1].min(b.vec[0][1]);
-                        b.vec[2][1] = nx.vec[1][1].max(b.vec[2][1]);
+                        b.vec[0][1] = pv.vec[1][1].fmin(b.vec[0][1]);
+                        b.vec[2][1] = nx.vec[1][1].fmax(b.vec[2][1]);
                     }
                 }
             }
@@ -392,7 +393,7 @@ impl<'a> Pressure<'a> {
         let pc = if self.alpha { Self::eval(&self.o.strength_curve, p) } else { 1.0 };
         match self.brush {
             Brush::Clay => pc.powi(4),
-            Brush::ClayStrips => pc.powf(1.5),
+            Brush::ClayStrips => pc.fpowf(1.5),
             Brush::ClayThumb | Brush::Paint => pc * pc,
             Brush::Grab | Brush::SnakeHook | Brush::ElasticDeform | Brush::Pose | Brush::Boundary | Brush::Simplify => 1.0,
             Brush::Cloth if self.grab => 1.0,
@@ -408,8 +409,8 @@ impl<'a> Pressure<'a> {
         }
         let pe = Self::eval(&self.o.size_curve, p);
         match self.brush {
-            Brush::Clay => (r * 0.2).max(r * pe * pe * pe),
-            Brush::ClayStrips => (r * 0.3).max(r * pe.powf(1.5)),
+            Brush::Clay => (r * 0.2).fmax(r * pe * pe * pe),
+            Brush::ClayStrips => (r * 0.3).fmax(r * pe.fpowf(1.5)),
             Brush::ClayThumb => r * Self::eval(&self.o.size_curve, stabilized),
             _ => r * pe,
         }

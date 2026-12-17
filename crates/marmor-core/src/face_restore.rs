@@ -20,6 +20,7 @@
 //! Lineage, tags, material and op id of a merged face come from the group's faces, so face
 //! attribute layers (copied by source face) and position-based marks carry as before.
 
+use crate::fmath::Fmath;
 use crate::boolean::{check_self_intersections_near, OverlapCheck, SELF_INTERSECTION_BUDGET};
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Face, PolyMesh};
@@ -90,7 +91,7 @@ type Set<K> = HashSet<K, FxBuild>;
 
 fn scale_of(m: &PolyMesh) -> f64 {
     let s = m.aabb().size();
-    s.x.max(s.y).max(s.z).max(1e-300)
+    s.x.fmax(s.y).fmax(s.z).fmax(1e-300)
 }
 
 /// Grid lookup of the source vertices (a point is "original" when one lies within `tol`).
@@ -102,7 +103,7 @@ struct PointSet {
 
 impl PointSet {
     fn new(srcs: &[&PolyMesh], tol: f64) -> Self {
-        let cell = (tol * 64.0).max(1e-300);
+        let cell = (tol * 64.0).fmax(1e-300);
         let mut grid: Map<(i64, i64, i64), SmallVec<[Vec3; 2]>> = Map::default();
         for m in srcs {
             for &p in &m.verts {
@@ -211,7 +212,7 @@ pub fn restore_polygons(out: &PolyMesh, prov: &[Option<FaceSource>], srcs: &[&Po
         if welded + flat > 0 {
             c.compact_unused_verts();
             let sig = shape_sig(&c);
-            let vol_ok = (c.signed_volume() - vol0).abs() <= 1e-7 * vol0.abs().max(1e-300);
+            let vol_ok = (c.signed_volume() - vol0).abs() <= 1e-7 * vol0.abs().fmax(1e-300);
             if sig == sig0 && vol_ok {
                 w = c;
                 st.welded = welded;
@@ -387,7 +388,7 @@ pub fn restore_polygons(out: &PolyMesh, prov: &[Option<FaceSource>], srcs: &[&Po
             return None;
         }
         let sig = shape_sig(&res);
-        let vol_ok = (res.signed_volume() - vol0).abs() <= 1e-7 * vol0.abs().max(1e-300);
+        let vol_ok = (res.signed_volume() - vol0).abs() <= 1e-7 * vol0.abs().fmax(1e-300);
         if sig != sig0 || !vol_ok {
             return None;
         }
@@ -516,7 +517,7 @@ fn piece_polygons(w: &PolyMesh, tris: &[[u32; 3]], n: Vec3, tol: f64) -> Option<
         let (a, b, c) = (p2(p), p2(x), p2(q));
         let cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
         let l = ((c[0] - a[0]).powi(2) + (c[1] - a[1]).powi(2)).sqrt();
-        cr.abs() > tol * l.max(1e-300)
+        cr.abs() > tol * l.fmax(1e-300)
     };
     let corners: Vec<Vec<u32>> = all.iter().map(|l| l.iter().copied().filter(|&x| corner(x)).collect()).collect();
     if corners.iter().any(|c| c.len() < 3) {
@@ -526,7 +527,7 @@ fn piece_polygons(w: &PolyMesh, tris: &[[u32; 3]], n: Vec3, tol: f64) -> Option<
     let in_wedge = |p: u32, q: u32| -> bool {
         let (Some(&a), Some(&b)) = (prev_of.get(&p), next.get(&p)) else { return false };
         let (pp, pa, pb, pq) = (p2(p), p2(a), p2(b), p2(q));
-        let ang = |d: [f64; 2]| d[1].atan2(d[0]);
+        let ang = |d: [f64; 2]| d[1].fatan2(d[0]);
         let base = ang([pb[0] - pp[0], pb[1] - pp[1]]);
         let rel = |d: [f64; 2]| (ang(d) - base).rem_euclid(std::f64::consts::TAU);
         let to_a = rel([pa[0] - pp[0], pa[1] - pp[1]]);
@@ -560,12 +561,12 @@ fn piece_polygons(w: &PolyMesh, tris: &[[u32; 3]], n: Vec3, tol: f64) -> Option<
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     for &x in &all[0] {
         let p = p2(x);
-        lo = [lo[0].min(p[0]), lo[1].min(p[1])];
-        hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        lo = [lo[0].fmin(p[0]), lo[1].fmin(p[1])];
+        hi = [hi[0].fmax(p[0]), hi[1].fmax(p[1])];
     }
     // Equal lengths: within 1e-7 of the piece's size (and 100x the model's point tolerance), well
     // above the round-off of the kernel's crossing points, so mirror images tie in mm and in m.
-    let tie = (1e-7 * (hi[0] - lo[0]).hypot(hi[1] - lo[1])).max(100.0 * tol).max(1e-300);
+    let tie = (1e-7 * (hi[0] - lo[0]).fhypot(hi[1] - lo[1])).fmax(100.0 * tol).fmax(1e-300);
     let flat: Vec<u32> = corners.iter().flatten().copied().collect();
     if flat.len() > MAX_CUT_CORNERS {
         return None;
@@ -691,14 +692,14 @@ fn piece_polygons(w: &PolyMesh, tris: &[[u32; 3]], n: Vec3, tol: f64) -> Option<
             } else {
                 // First outgoing edge clockwise from the way back (b -> a).
                 let (pb, pa) = (p2(b), p2(a));
-                let back = (pa[1] - pb[1]).atan2(pa[0] - pb[0]);
+                let back = (pa[1] - pb[1]).fatan2(pa[0] - pb[0]);
                 let mut best: Option<(f64, u32)> = None;
                 for &c in outs.iter() {
                     if c == a {
                         continue;
                     }
                     let pc = p2(c);
-                    let cw = (back - (pc[1] - pb[1]).atan2(pc[0] - pb[0])).rem_euclid(std::f64::consts::TAU);
+                    let cw = (back - (pc[1] - pb[1]).fatan2(pc[0] - pb[0])).rem_euclid(std::f64::consts::TAU);
                     if best.is_none_or(|bst| cw < bst.0) {
                         best = Some((cw, c));
                     }
@@ -729,15 +730,15 @@ fn segments_touch(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
     let orient = |p: [f64; 2], q: [f64; 2], r: [f64; 2]| (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
     let (d1, d2) = (orient(a, b, c), orient(a, b, d));
     let (d3, d4) = (orient(c, d, a), orient(c, d, b));
-    let lab = (b[0] - a[0]).hypot(b[1] - a[1]);
-    let lcd = (d[0] - c[0]).hypot(d[1] - c[1]);
+    let lab = (b[0] - a[0]).fhypot(b[1] - a[1]);
+    let lcd = (d[0] - c[0]).fhypot(d[1] - c[1]);
     let eps = 1e-12 * lab * lcd;
     if d1.abs() <= eps && d2.abs() <= eps {
         // On one line: overlap of the projections onto a-b.
-        let dir = [(b[0] - a[0]) / lab.max(1e-300), (b[1] - a[1]) / lab.max(1e-300)];
+        let dir = [(b[0] - a[0]) / lab.fmax(1e-300), (b[1] - a[1]) / lab.fmax(1e-300)];
         let t = |p: [f64; 2]| (p[0] - a[0]) * dir[0] + (p[1] - a[1]) * dir[1];
         let (tc, td) = (t(c), t(d));
-        return tc.max(td) >= -1e-12 * lab && tc.min(td) <= lab * (1.0 + 1e-12);
+        return tc.fmax(td) >= -1e-12 * lab && tc.fmin(td) <= lab * (1.0 + 1e-12);
     }
     d1 * d2 <= 0.0 && d3 * d4 <= 0.0
 }
@@ -859,7 +860,7 @@ fn whole_face(w: &PolyMesh, g: &[usize], s: FaceSource, srcs: &[&PolyMesh], tol:
         sn += x;
         sarea += 0.5 * x.len();
     }
-    if (area - sarea).abs() > 1e-7 * sarea.max(1e-300) {
+    if (area - sarea).abs() > 1e-7 * sarea.fmax(1e-300) {
         return None;
     }
     if n.dot(sn) < 0.0 {

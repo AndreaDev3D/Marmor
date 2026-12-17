@@ -5,6 +5,7 @@
 //! edit-mode operator (Vertex > Smooth Laplacian, bmo_smooth_laplacian.cc), which differs: see
 //! [`laplacian_smooth_blender_edit`].
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use std::collections::HashMap;
@@ -60,7 +61,7 @@ fn fan_volume(center: Vec3, mesh: &PolyMesh, pos: &[Vec3]) -> f64 {
 fn solve(rows: &[Vec<(usize, f64)>], diag: &[f64], b: &[Vec3], x0: &[Vec3]) -> Option<Vec<Vec3>> {
     let n = rows.len();
     let mut x = x0.to_vec();
-    let scale = b.iter().fold(1e-12f64, |m, p| m.max(p.x.abs()).max(p.y.abs()).max(p.z.abs()));
+    let scale = b.iter().fold(1e-12f64, |m, p| m.fmax(p.x.abs()).fmax(p.y.abs()).fmax(p.z.abs()));
     for _ in 0..20_000 {
         let mut change = 0.0f64;
         for i in 0..n {
@@ -69,7 +70,7 @@ fn solve(rows: &[Vec<(usize, f64)>], diag: &[f64], b: &[Vec3], x0: &[Vec3]) -> O
                 s = s - x[j] * a;
             }
             let v = s / diag[i];
-            change = change.max((v - x[i]).len());
+            change = change.fmax((v - x[i]).len());
             x[i] = v;
         }
         if !change.is_finite() {
@@ -242,7 +243,7 @@ pub fn laplacian_smooth_blender(mesh: &PolyMesh, o: &BlenderLaplacianOpts) -> Re
         if o.preserve_volume {
             let vend = fan_volume(centroid, mesh, &pos);
             if vend != 0.0 {
-                let beta = (vini / vend).powf(1.0 / 3.0);
+                let beta = (vini / vend).fpowf(1.0 / 3.0);
                 for p in pos.iter_mut() {
                     let q = centroid + (*p - centroid) * beta;
                     *p = Vec3::new(
@@ -305,7 +306,7 @@ fn solve_least_squares(rows: &[Vec<(usize, f64)>], diag: &[f64], b: &[Vec3], sel
         let mut r: Vec<f64> = rhs.iter().zip(&ax).map(|(p, q)| p - q).collect();
         let mut p = r.clone();
         let mut rr = dot(&r, &r);
-        let tol = dot(&rhs, &rhs).max(1e-300) * 1e-28;
+        let tol = dot(&rhs, &rhs).fmax(1e-300) * 1e-28;
         let mut done = false;
         for _ in 0..(20 * n + 1000) {
             if rr <= tol {
@@ -527,7 +528,7 @@ pub fn laplacian_smooth_blender_edit(mesh: &PolyMesh, o: &BlenderLaplacianOpts, 
         if o.preserve_volume {
             let vend = tess_volume(mesh, &pos, &normals);
             if vend != 0.0 {
-                let beta = (vini / vend).powf(1.0 / 3.0);
+                let beta = (vini / vend).fpowf(1.0 / 3.0);
                 for (i, p) in pos.iter_mut().enumerate() {
                     if selected(i) {
                         *p = Vec3::new(

@@ -4,6 +4,7 @@
 //! (imported from `.obj`, so both have the same face and corner order) and the operator's
 //! defaults (margin 0.1, quality 12).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -26,7 +27,7 @@ fn check(src: &str, faces: usize, anchors: &[(usize, usize, [f64; 2])]) {
     assert_eq!(m.faces.len(), faces, "{src}");
     for &(f, c, want) in anchors {
         let got = m.faces[f].uvs[c];
-        let d = (f64::from(got[0]) - want[0]).abs().max((f64::from(got[1]) - want[1]).abs());
+        let d = (f64::from(got[0]) - want[0]).abs().fmax((f64::from(got[1]) - want[1]).abs());
         assert!(d < 2e-6, "{src}: face {f} corner {c}: {got:?} vs Blender {want:?}");
     }
     for f in &m.faces {

@@ -9,6 +9,7 @@
 //!   shades with their polygon (Newell) normal and corner angles measured in space; they were
 //!   once shaded as triangles, 1.67 deg off Blender at the patch corners.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
@@ -29,7 +30,7 @@ fn part(src: &str, name: &str) -> PolyMesh {
 /// space.
 fn blender_corner_normals(m: &PolyMesh, angle_deg: f64) -> Vec<Vec<Vec3>> {
     let fnorm: Vec<Vec3> = (0..m.faces.len()).map(|f| m.face_normal(f).normalized()).collect();
-    let ct = angle_deg.to_radians().cos();
+    let ct = angle_deg.to_radians().fcos();
     let mut ef: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     for (fi, f) in m.faces.iter().enumerate() {
         for i in 0..f.verts.len() {
@@ -71,7 +72,7 @@ fn blender_corner_normals(m: &PolyMesh, angle_deg: f64) -> Vec<Vec<Vec3>> {
                         let p = m.verts[v];
                         let e1 = (m.verts[gv[(k + gv.len() - 1) % gv.len()]] - p).normalized();
                         let e2 = (m.verts[gv[(k + 1) % gv.len()]] - p).normalized();
-                        acc += fnorm[g] * e1.dot(e2).clamp(-1.0, 1.0).acos();
+                        acc += fnorm[g] * e1.dot(e2).clamp(-1.0, 1.0).facos();
                     }
                     acc.normalized()
                 })
@@ -92,7 +93,7 @@ fn bevelled_box_shades_like_blender() {
         let theirs = blender_corner_normals(&m, if src.contains("60") { 60.0 } else { 40.0 });
         let mut worst = 0.0f64;
         for (a, b) in ours.iter().flatten().zip(theirs.iter().flatten()) {
-            worst = worst.max(a.dot(*b).clamp(-1.0, 1.0).acos().to_degrees());
+            worst = worst.fmax(a.dot(*b).clamp(-1.0, 1.0).facos().to_degrees());
         }
         eprintln!("{src}: worst {worst:.5} deg");
         assert!(worst < 1e-3, "{src}: shading {worst} deg off Blender's rule");

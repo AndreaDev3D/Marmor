@@ -32,6 +32,7 @@
 //! Both are pure functions of the corner positions (no hashing): the same in every run and in
 //! every export format.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use smallvec::SmallVec;
 
@@ -144,15 +145,15 @@ fn triangulate_with(pts3: &[Vec3], shaped: bool, forbid: &dyn Fn(usize, usize) -
         .collect();
     let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
     for &(x, y) in &pts {
-        lo = (lo.0.min(x), lo.1.min(y));
-        hi = (hi.0.max(x), hi.1.max(y));
+        lo = (lo.0.fmin(x), lo.1.fmin(y));
+        hi = (hi.0.fmax(x), hi.1.fmax(y));
     }
-    let span = (hi.0 - lo.0).max(hi.1 - lo.1).max(1e-300);
+    let span = (hi.0 - lo.0).fmax(hi.1 - lo.1).fmax(1e-300);
     // Area-unit tolerance for "on the line" (relative to the face size).
     let eps = span * span * 1e-12;
     // A corner is straight when its turn is within angle ~1e-9 rad (or `eps`) of zero.
     let flat = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| -> bool {
-        turn(a, b, c) <= eps.max(1e-9 * (d2(a, b) * d2(b, c)).sqrt())
+        turn(a, b, c) <= eps.fmax(1e-9 * (d2(a, b) * d2(b, c)).sqrt())
     };
 
     if n == 4 {
@@ -182,7 +183,7 @@ fn triangulate_with(pts3: &[Vec3], shaped: bool, forbid: &dyn Fn(usize, usize) -
                 let k = shorter_diag();
                 let worst = |k: usize| {
                     let q = |a: usize, b: usize, c: usize| quality3(pts3[a], pts3[b], pts3[c]);
-                    q(k, k + 1, (k + 2) % 4).min(q(k, (k + 2) % 4, (k + 3) % 4))
+                    q(k, k + 1, (k + 2) % 4).fmin(q(k, (k + 2) % 4, (k + 3) % 4))
                 };
                 let (wk, wo) = (worst(k), worst(1 - k));
                 if wk < 0.03 && wo > wk * 1.5 { 1 - k } else { k }
@@ -200,7 +201,7 @@ fn triangulate_with(pts3: &[Vec3], shaped: bool, forbid: &dyn Fn(usize, usize) -
     // A warped face (and every face in modelling) keeps plain ear-clipping order: the first clean
     // ear from the start. Output on a flat face takes the best-shaped ear, then flips towards Delaunay.
     // (On a warped face other diagonals would change the surface itself.)
-    let warp = pts3.iter().map(|&p| (p - c).dot(normal).abs()).fold(0.0, f64::max);
+    let warp = pts3.iter().map(|&p| (p - c).dot(normal).abs()).fold(0.0, f64::fmax);
     // Flat within the weld tolerance (1e-6 of the size): another diagonal moves the surface less
     // than two points the engine already treats as one.
     let flat_face = warp <= 1e-6 * span;
@@ -234,8 +235,8 @@ fn triangulate_with(pts3: &[Vec3], shaped: bool, forbid: &dyn Fn(usize, usize) -
             //   another diagonal would change the surface itself.
             let tiered = first_ear && flat_face;
             let wait = tiered && !needles;
-            let band = if wait { (1e-6 * span * d2(c, a).sqrt()).max(tol) } else { tol };
-            if wait && turn(a, b, c) <= 1e-6 * d2(a, b).max(d2(b, c)).max(d2(c, a)) {
+            let band = if wait { (1e-6 * span * d2(c, a).sqrt()).fmax(tol) } else { tol };
+            if wait && turn(a, b, c) <= 1e-6 * d2(a, b).fmax(d2(b, c)).fmax(d2(c, a)) {
                 return None;
             }
             for &jj in poly.iter().take(m) {
@@ -357,8 +358,8 @@ fn delaunay_flips(pts: &[(f64, f64)], tris: &mut [Tri], eps: f64, forbid: &dyn F
             }
             let (pa, pb, pc, pd) = (pts[a], pts[b], pts[c], pts[d]);
             // New triangles (c, a, d) and (d, b, c) must both be properly convex.
-            let l2 = d2(pa, pb).max(d2(pc, pd));
-            let tol_t = eps.max(1e-9 * l2);
+            let l2 = d2(pa, pb).fmax(d2(pc, pd));
+            let tol_t = eps.fmax(1e-9 * l2);
             if turn(pc, pa, pd) <= tol_t || turn(pd, pb, pc) <= tol_t {
                 continue;
             }

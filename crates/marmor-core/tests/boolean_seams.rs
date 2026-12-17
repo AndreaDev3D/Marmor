@@ -5,6 +5,7 @@
 //! - Two round prisms of the same radius with different facets (near-parallel faces crossing at
 //!   small angles), intersected.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{boolean_op, BoolOp};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -57,7 +58,7 @@ fn drill_seeded(seed: u64, holes: usize, faces: &[usize]) {
         s ^= s << 17;
         (s >> 11) as f64 / (1u64 << 53) as f64
     };
-    let hole = 0.5 * 25.0 * 16.0 * (2.0 * std::f64::consts::PI / 25.0).sin() * 9.0;
+    let hole = 0.5 * 25.0 * 16.0 * (2.0 * std::f64::consts::PI / 25.0).fsin() * 9.0;
     let mut part = board();
     let expected = MeshInvariants::compute(&part).volume;
     let mut taken: Vec<(usize, f64, f64)> = Vec::new();
@@ -75,7 +76,7 @@ fn drill_seeded(seed: u64, holes: usize, faces: &[usize]) {
         let (u, v) = (pick(next(), u_lo, u_hi), pick(next(), v_lo, v_hi));
         // Top and bottom holes meet at mid-thickness, so they keep clear of each other too.
         let near = |f: usize| f == face || f.max(face) == 1;
-        if taken.iter().any(|&(f, tu, tv)| near(f) && (tu - u).hypot(tv - v) < 12.0) {
+        if taken.iter().any(|&(f, tu, tv)| near(f) && (tu - u).fhypot(tv - v) < 12.0) {
             continue;
         }
         taken.push((face, u, v));
@@ -120,7 +121,7 @@ fn round_prisms_with_different_facets_intersect_closed() {
             for turn in [0.0f64, 0.1] {
                 let a = make_cone(450.0, 450.0, 100.0, na, 0);
                 let mut b = make_cone(450.0, 450.0, 300.0, nb, 0);
-                let (sin, cos) = turn.to_radians().sin_cos();
+                let (sin, cos) = turn.to_radians().fsin_cos();
                 for v in &mut b.verts {
                     *v = Vec3::new(v.x * cos - v.y * sin, v.x * sin + v.y * cos, v.z);
                 }

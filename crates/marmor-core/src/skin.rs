@@ -7,6 +7,7 @@
 //! then each vertex is pulled onto the exact surface (kept inside its voxel). Joints blend where
 //! the round cones meet, so branches never need booleans and can never leave a coplanar seam.
 
+use crate::fmath::Fmath;
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -65,9 +66,9 @@ fn sd_round_cone(p: Vec3, a: Vec3, b: Vec3, r1: f64, r2: f64) -> f64 {
     let l2 = ba.dot(ba);
     let rr = r1 - r2;
     let a2 = l2 - rr * rr;
-    if a2 <= 1e-12 * l2.max(1e-300) {
+    if a2 <= 1e-12 * l2.fmax(1e-300) {
         // One end sphere swallows the other.
-        return ((p - a).len() - r1).min((p - b).len() - r2);
+        return ((p - a).len() - r1).fmin((p - b).len() - r2);
     }
     let il2 = 1.0 / l2;
     let pa = p - a;
@@ -87,7 +88,7 @@ fn sd_round_cone(p: Vec3, a: Vec3, b: Vec3, r1: f64, r2: f64) -> f64 {
 }
 
 fn field(prims: &[Prim], p: Vec3) -> f64 {
-    prims.iter().map(|q| q.sd(p)).fold(f64::INFINITY, f64::min)
+    prims.iter().map(|q| q.sd(p)).fold(f64::INFINITY, f64::fmin)
 }
 
 fn gradient(prims: &[Prim], p: Vec3, e: f64) -> Vec3 {
@@ -129,7 +130,7 @@ fn primitives(o: &SkinOpts) -> Result<Vec<Prim>, String> {
         used[b] = true;
         let (pa, pb) = (o.points[a], o.points[b]);
         if (pb - pa).len() <= 1e-12 {
-            prims.push(Prim::Sphere(pa, o.radii[a].max(o.radii[b])));
+            prims.push(Prim::Sphere(pa, o.radii[a].fmax(o.radii[b])));
         } else {
             prims.push(Prim::Cone(pa, pb, o.radii[a], o.radii[b]));
         }
@@ -153,8 +154,8 @@ pub fn skin(o: &SkinOpts, op_id: u32) -> Result<(PolyMesh, SkinReport), String> 
         hi = hi.max(b);
     }
     let size = hi - lo;
-    let max_axis = size.x.max(size.y).max(size.z);
-    let r_min = o.radii.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_axis = size.x.fmax(size.y).fmax(size.z);
+    let r_min = o.radii.iter().copied().fold(f64::INFINITY, f64::fmin);
     let mut h = match o.voxel {
         Some(v) => {
             if !v.is_finite() || v <= 0.0 {
@@ -163,7 +164,7 @@ pub fn skin(o: &SkinOpts, op_id: u32) -> Result<(PolyMesh, SkinReport), String> 
             v
         }
         // A third of the thinnest radius, and at least 24 voxels across the whole shape.
-        None => (r_min / 3.0).min(max_axis / 24.0),
+        None => (r_min / 3.0).fmin(max_axis / 24.0),
     };
     let floor_h = max_axis / MAX_CELLS_PER_AXIS;
     if h < floor_h {
@@ -209,7 +210,7 @@ fn mesh_field(prims: &[Prim], lo: Vec3, hi: Vec3, h: f64, op_id: u32) -> Result<
         let cell = |v: f64, o: f64, n: usize, up: bool| -> usize {
             let t = (v - o) / h;
             let i = if up { t.ceil() + 2.0 } else { t.floor() - 2.0 };
-            (i.max(0.0) as usize).min(n - 1)
+            (i.fmax(0.0) as usize).min(n - 1)
         };
         let (x0, x1) = (cell(a.x, origin.x, nx, false), cell(b.x, origin.x, nx, true));
         let (y0, y1) = (cell(a.y, origin.y, ny, false), cell(b.y, origin.y, ny, true));

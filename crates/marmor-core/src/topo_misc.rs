@@ -9,6 +9,7 @@
 //!   `threshold` move to exact mirror positions, vertices that close to the mirror plane move onto
 //!   it.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::selection::VertSelector;
@@ -126,7 +127,7 @@ pub fn snap_to_symmetry(
     let mut out = mesh.clone();
     let mut st = SymmetryStats::default();
     // Grid of the target side for nearest-mirror lookups.
-    let cell = threshold.max(1e-12) * 2.0;
+    let cell = threshold.fmax(1e-12) * 2.0;
     let key = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
     let mut grid: std::collections::HashMap<(i64, i64, i64), Vec<usize>> = std::collections::HashMap::new();
     let src_side = |c: f64| if from_positive { c > threshold } else { c < -threshold };
@@ -187,7 +188,7 @@ pub fn snap_to_symmetry(
         }
     }
     for (v, q) in moves {
-        st.max_move = st.max_move.max((q - out.verts[v]).len());
+        st.max_move = st.max_move.fmax((q - out.verts[v]).len());
         out.verts[v] = q;
     }
     crate::loop_tools::finalize("snap_to_symmetry", mesh, &out, st.max_move > 0.0)?;

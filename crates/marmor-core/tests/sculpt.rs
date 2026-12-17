@@ -1,5 +1,6 @@
 //! Scripted sculpting (parity backlog S2): Blender 5.1 brush formulas and Essentials defaults.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
 use marmor_core::primitives::{make_box, make_icosphere, make_sphere};
@@ -32,7 +33,7 @@ fn vert_at(m: &PolyMesh, p: Vec3) -> usize {
 }
 
 fn top(m: &PolyMesh) -> f64 {
-    m.verts.iter().map(|p| p.z).fold(f64::MIN, f64::max)
+    m.verts.iter().map(|p| p.z).fold(f64::MIN, f64::fmax)
 }
 
 /// Largest angle between the normals of two triangles sharing an edge (degrees), and the smallest
@@ -56,12 +57,12 @@ fn quality(m: &PolyMesh) -> (f64, f64) {
     for fs in by_edge.values() {
         if fs.len() == 2 {
             let c = n[fs[0]].normalized().dot(n[fs[1]].normalized()).clamp(-1.0, 1.0);
-            max_dih = max_dih.max(c.acos().to_degrees());
+            max_dih = max_dih.fmax(c.facos().to_degrees());
         }
     }
     let areas: Vec<f64> = n.iter().map(|x| x.len() / 2.0).collect();
     let mean = areas.iter().sum::<f64>() / areas.len() as f64;
-    (max_dih, areas.iter().cloned().fold(f64::MAX, f64::min) / mean)
+    (max_dih, areas.iter().cloned().fold(f64::MAX, f64::fmin) / mean)
 }
 
 /// The QA stroke on the 2,562-vertex icosphere (Blender's default sculpt test object).
@@ -272,12 +273,12 @@ fn dyntopo_refines_under_the_stroke_only_and_keeps_tags() {
             let (a, b) = (out.verts[f.verts[i]], out.verts[f.verts[(i + 1) % k]]);
             let l = (a - b).len();
             if ((a + b) * 0.5 - Vec3::new(1.0, 0.0, 0.0)).len() < 0.2 {
-                near_max = near_max.max(l);
+                near_max = near_max.fmax(l);
                 near_sum += l;
                 near_n += 1;
             }
             if a.x < -0.5 {
-                far_max = far_max.max(l);
+                far_max = far_max.fmax(l);
             }
         }
     }
@@ -318,7 +319,7 @@ fn dyntopo_triangles_have_no_slivers() {
         let p: Vec<Vec3> = f.verts.iter().map(|&v| out.verts[v]).collect();
         for k in 0..3 {
             let (u, w) = (p[(k + 1) % 3] - p[k], p[(k + 2) % 3] - p[k]);
-            min_angle = min_angle.min(u.cross(w).len().atan2(u.dot(w)).to_degrees());
+            min_angle = min_angle.fmin(u.cross(w).len().fatan2(u.dot(w)).to_degrees());
         }
     }
     assert!(min_angle > 5.0, "min angle {min_angle}");
@@ -330,7 +331,7 @@ fn snake_hook_pulls_as_far_with_dyntopo_as_without() {
     let stroke = [vec![Vec3::new(0.0, -1.0, 0.0), Vec3::new(0.0, -1.2, 0.0), Vec3::new(0.0, -1.4, 0.0)]];
     let plain = run(&s, &stroke, &opts(Brush::SnakeHook, 0.3, 1.0));
     let dyn_ = run(&s, &stroke, &SculptOpts { dyntopo: Some(0.06), ..opts(Brush::SnakeHook, 0.3, 1.0) });
-    let tip = |m: &PolyMesh| m.verts.iter().map(|p| p.y).fold(f64::MAX, f64::min);
+    let tip = |m: &PolyMesh| m.verts.iter().map(|p| p.y).fold(f64::MAX, f64::fmin);
     assert!(tip(&plain) < -1.25, "plain tip {}", tip(&plain));
     assert!(tip(&dyn_) < -1.25, "dyntopo tip {}", tip(&dyn_));
 }

@@ -1,6 +1,7 @@
 //! Region inset (`marmor_core::bevel::inset_region` / `ops::inset_faces_opts`): flat and curved
 //! regions, even border along the surface, depth, outset, individual mode.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::bevel::inset_region;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::invariants::MeshInvariants;
@@ -74,8 +75,8 @@ fn cylinder_band_inset_and_sunk() {
         let mut hi = f64::NEG_INFINITY;
         for &f in &tagged(&out, "inner") {
             for &v in out.faces[f].verts.iter() {
-                lo = lo.min(out.verts[v].z);
-                hi = hi.max(out.verts[v].z);
+                lo = lo.fmin(out.verts[v].z);
+                hi = hi.fmax(out.verts[v].z);
             }
         }
         (lo, hi)
@@ -84,8 +85,8 @@ fn cylinder_band_inset_and_sunk() {
     // Removed: the 1.6-tall prism ring between the two 32-gons plus, at each end, the 0.2-tall
     // ring between the outer prism and the frustum the sloped rim spans.
     let n = 32.0;
-    let poly = |a: f64| n * a * a * (PI / n).tan();
-    let (a0, a1) = (poly((PI / n).cos()), poly((PI / n).cos() - 0.1));
+    let poly = |a: f64| n * a * a * (PI / n).ftan();
+    let (a0, a1) = (poly((PI / n).fcos()), poly((PI / n).fcos() - 0.1));
     let groove = 1.6 * (a0 - a1) + 2.0 * (0.2 * a0 - 0.2 / 3.0 * (a0 + a1 + (a0 * a1).sqrt()));
     let removed = c.signed_volume() - out.signed_volume();
     assert!((removed - groove).abs() < 1e-9, "{removed} vs {groove}");
@@ -97,12 +98,12 @@ fn curved_hull_region_inset_then_raised_and_sunk() {
     let mut secs = Vec::new();
     for i in 0..=8 {
         let z = -2.0 + 0.5 * i as f64;
-        let rx = 0.8 + 0.35 * (z * PI / 4.0).cos();
-        let ry = 0.6 + 0.25 * (z * PI / 4.0).cos();
+        let rx = 0.8 + 0.35 * (z * PI / 4.0).fcos();
+        let ry = 0.6 + 0.25 * (z * PI / 4.0).fcos();
         let ring: Vec<(f64, f64)> = (0..48)
             .map(|k| {
                 let a = 2.0 * PI * k as f64 / 48.0;
-                (rx * a.cos(), ry * a.sin())
+                (rx * a.fcos(), ry * a.fsin())
             })
             .collect();
         secs.push((z, ring));
@@ -164,7 +165,7 @@ fn curved_hull_region_inset_then_raised_and_sunk() {
                 let t = ((p - a).dot(e) / e.dot(e)).clamp(0.0, 1.0);
                 (p - (a + e * t)).len()
             })
-            .fold(f64::INFINITY, f64::min);
+            .fold(f64::INFINITY, f64::fmin);
         assert!(d > 0.05 * 0.9 && d < 0.05 * 1.45, "border distance {d}");
         if (d - 0.05).abs() < 0.05 * 0.05 {
             exact += 1;
@@ -208,16 +209,16 @@ fn boolean_cap_with_a_hole_and_sliver_fans_is_inset_cleanly() {
     assert_solid("plate flat", &flat);
     assert!((flat.signed_volume() - v0).abs() < 1e-12);
     // Inner region: the 1.8 square minus the hole grown by 0.1 (32-gon, apothem + 0.1).
-    let apo = 0.4 * (PI / 32.0).cos() + 0.1;
-    let inner_area = 1.8 * 1.8 - 32.0 * apo * apo * (PI / 32.0).tan();
+    let apo = 0.4 * (PI / 32.0).fcos() + 0.1;
+    let inner_area = 1.8 * 1.8 - 32.0 * apo * apo * (PI / 32.0).ftan();
     assert!((area(&flat, &tagged(&flat, "inner")) - inner_area).abs() < 1e-9);
     let sunk = inset_region(&plate, &top, 0.1, -0.05, false, 3).expect("sunk");
     assert_solid("plate sunk", &sunk);
     // The block under the inner region plus the material above the two sloped rims (frustums).
     let h = 0.05;
     let frustum = |a: f64, b: f64| h / 3.0 * (a + b + (a * b).sqrt());
-    let apo0 = 0.4 * (PI / 32.0).cos();
-    let (a0, a1) = (32.0 * apo0 * apo0 * (PI / 32.0).tan(), 32.0 * apo * apo * (PI / 32.0).tan());
+    let apo0 = 0.4 * (PI / 32.0).fcos();
+    let (a0, a1) = (32.0 * apo0 * apo0 * (PI / 32.0).ftan(), 32.0 * apo * apo * (PI / 32.0).ftan());
     let removed = h * inner_area + (frustum(4.0, 3.24) - h * 3.24) + (h * a1 - frustum(a0, a1));
     assert!((v0 - sunk.signed_volume() - removed).abs() < 1e-9, "{} vs {removed}", v0 - sunk.signed_volume());
 }

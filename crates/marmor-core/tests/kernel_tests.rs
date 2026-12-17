@@ -1,3 +1,4 @@
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::BoolOp;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -226,10 +227,10 @@ fn test_all_12_benchmark_geometries_and_export() {
             (0.65, 0.0), (0.65, 0.20), (0.55, 0.20), (0.28, 0.70),
             (0.20, 1.40), (0.36, 1.40), (0.36, 1.55), (0.20, 1.55), (0.20, z_join),
         ];
-        let a0 = ((z_join - 2.02) / 0.38).asin();
+        let a0 = ((z_join - 2.02) / 0.38).fasin();
         for k in 1..=14 {
             let a = a0 + (std::f64::consts::FRAC_PI_2 - a0) * (k as f64 / 14.0);
-            prof.push((0.38 * a.cos(), 2.02 + 0.38 * a.sin()));
+            prof.push((0.38 * a.fcos(), 2.02 + 0.38 * a.fsin()));
         }
         s.add_revolve("pawn", &prof, 32, Vec3::ZERO).unwrap();
         let inv = s.export(&out_dir.join("chess_pawn.glb"), None).unwrap();
@@ -356,10 +357,10 @@ fn test_pbr_materials_spatial_queries_and_headless_png_renderer() {
                 std::hint::black_box(marmor_core::render::render_quad_png_bytes(&flange, size).unwrap());
                 t.elapsed().as_secs_f64() * 1000.0
             })
-            .fold(f64::INFINITY, f64::min)
+            .fold(f64::INFINITY, f64::fmin)
     };
     let (ms_256, ms_1024) = (best_ms(256), best_ms(1024));
-    let ratio = ms_1024 / ms_256.max(0.05);
+    let ratio = ms_1024 / ms_256.fmax(0.05);
     println!("HEADLESS QUAD-VIEW PNG: 256px {ms_256:.2}ms, 1024px {ms_1024:.2}ms (ratio {ratio:.1}, {} bytes at 512px)", png_bytes.len());
     assert!(ratio < 40.0, "software renderer cost grows faster than the pixel count: {ms_256:.2}ms -> {ms_1024:.2}ms");
     assert!(png_bytes.len() < 150_000, "expected compressed PNG <150 KB, got {} bytes", png_bytes.len());
@@ -377,7 +378,7 @@ fn test_pipe_loft_thread_creased_subsurf_and_3mf_export() {
     let oct: Vec<(f64, f64)> = (0..8)
         .map(|k| {
             let a = std::f64::consts::TAU * (k as f64) / 8.0;
-            (0.6 * a.cos(), 0.6 * a.sin())
+            (0.6 * a.fcos(), 0.6 * a.fsin())
         })
         .collect();
     let loft = marmor_core::primitives::make_loft(&[(0.0, sq), (2.0, oct)], 24, 2).unwrap();
@@ -812,7 +813,7 @@ fn test_twisted_loft_shell_cut_and_scale_invariant_vol() {
         (0..n)
             .map(|i| {
                 let phi = 2.0 * PI * (i as f64) / (n as f64);
-                r_base * (1.0 + 0.22 * (3.0 * (phi + phase)).cos())
+                r_base * (1.0 + 0.22 * (3.0 * (phi + phase)).fcos())
             })
             .collect()
     };
@@ -823,9 +824,9 @@ fn test_twisted_loft_shell_cut_and_scale_invariant_vol() {
         for l in 0..(levels.len() - 1) {
             for s in 0..sub {
                 let f = (s as f64) / (sub as f64);
-                let w = 0.5 - 0.5 * (PI * f).cos();
+                let w = 0.5 - 0.5 * (PI * f).fcos();
                 let (a, b) = if l % 2 == 0 { (&ra, &rb) } else { (&rb, &ra) };
-                let zl = (levels[l] + f * (levels[l + 1] - levels[l])).max(z0);
+                let zl = (levels[l] + f * (levels[l + 1] - levels[l])).fmax(z0);
                 let rs: Vec<f64> = (0..n).map(|i| a[i] * (1.0 - w) + b[i] * w).collect();
                 raw.push((zl, rs));
             }
@@ -848,7 +849,7 @@ fn test_twisted_loft_shell_cut_and_scale_invariant_vol() {
                 let poly: Vec<(f64, f64)> = (0..n)
                     .map(|i| {
                         let phi = 2.0 * PI * (i as f64) / (n as f64);
-                        (rs[i] * phi.cos(), rs[i] * phi.sin())
+                        (rs[i] * phi.fcos(), rs[i] * phi.fsin())
                     })
                     .collect();
                 (z, poly)
@@ -1315,17 +1316,17 @@ fn test_issue_78_high_res_twisted_loft_shell_and_cut() {
         let mut boundary: Vec<(f64, f64)> = Vec::with_capacity(3 * samples);
         for k in 0..3 {
             let t = (90.0 + 120.0 * (k as f64) + if flip { 180.0 } else { 0.0 }).to_radians();
-            let (cx, cy) = (cd * t.cos(), cd * t.sin());
+            let (cx, cy) = (cd * t.fcos(), cd * t.fsin());
             for j in 0..samples {
                 let a = t - 60.0_f64.to_radians() + 120.0_f64.to_radians() * (j as f64) / (samples as f64);
-                boundary.push((cx + rr * a.cos(), cy + rr * a.sin()));
+                boundary.push((cx + rr * a.fcos(), cy + rr * a.fsin()));
             }
         }
         let m = boundary.len();
         (0..n)
             .map(|i| {
                 let phi = 2.0 * PI * (i as f64) / (n as f64);
-                let (dx, dy) = (phi.cos(), phi.sin());
+                let (dx, dy) = (phi.fcos(), phi.fsin());
                 let mut best = f64::INFINITY;
                 for j in 0..m {
                     let (x1, y1) = boundary[j];
@@ -1354,8 +1355,8 @@ fn test_issue_78_high_res_twisted_loft_shell_and_cut() {
             let (a, b) = if l % 2 == 0 { (&ra, &rb) } else { (&rb, &ra) };
             for s in 0..sub {
                 let f = (s as f64) / (sub as f64);
-                let w = 0.5 - 0.5 * (PI * f).cos();
-                let zl = (levels[l] + f * (levels[l + 1] - levels[l])).max(z0);
+                let w = 0.5 - 0.5 * (PI * f).fcos();
+                let zl = (levels[l] + f * (levels[l + 1] - levels[l])).fmax(z0);
                 let rs: Vec<f64> = (0..n).map(|i| a[i] * (1.0 - w) + b[i] * w).collect();
                 raw.push((zl, rs));
             }
@@ -1378,8 +1379,8 @@ fn test_issue_78_high_res_twisted_loft_shell_and_cut() {
                 let poly: Vec<(f64, f64)> = (0..n)
                     .map(|i| {
                         let phi = 2.0 * PI * (i as f64) / (n as f64);
-                        let x = (rs[i] * phi.cos() * 1e5).round() * 1e-5;
-                        let y = (rs[i] * phi.sin() * 1e5).round() * 1e-5;
+                        let x = (rs[i] * phi.fcos() * 1e5).round() * 1e-5;
+                        let y = (rs[i] * phi.fsin() * 1e5).round() * 1e-5;
                         (x, y)
                     })
                     .collect();

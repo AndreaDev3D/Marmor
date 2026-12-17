@@ -3,6 +3,7 @@
 //! a grid line (border steps a hair long whose ends sit on creases), with the rim width checked,
 //! the same result every run, and rim bevels on the sunk panels.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::bevel::{bevel, inset_region, BevelOptions};
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::invariants::MeshInvariants;
@@ -72,7 +73,7 @@ fn ring_widths(out: &PolyMesh, old: &[(Vec3, Vec3)]) -> Vec<f64> {
                     let t = ((p - a).dot(e) / e.dot(e)).clamp(0.0, 1.0);
                     (p - (a + e * t)).len()
                 })
-                .fold(f64::INFINITY, f64::min)
+                .fold(f64::INFINITY, f64::fmin)
         })
         .collect();
     ds.sort_by(|a, b| a.total_cmp(b));
@@ -88,11 +89,11 @@ fn worst_aspect(m: &PolyMesh, tag: &str) -> f64 {
             continue;
         }
         let k = f.verts.len();
-        let longest = (0..k).map(|i| (m.verts[f.verts[(i + 1) % k]] - m.verts[f.verts[i]]).len()).fold(0.0, f64::max);
+        let longest = (0..k).map(|i| (m.verts[f.verts[(i + 1) % k]] - m.verts[f.verts[i]]).len()).fold(0.0, f64::fmax);
         let area = m.face_area(fi);
         if area > 0.0 {
             let a = longest * longest / (2.0 * area);
-            worst = worst.max(a);
+            worst = worst.fmax(a);
         } else {
             worst = f64::INFINITY;
         }
@@ -120,9 +121,9 @@ fn narrow_faces(m: &PolyMesh, tag: &str, min: f64, chain: &[(Vec3, Vec3)]) -> Ve
             .map(|i| {
                 let (a, b) = (p[i], p[(i + 1) % k]);
                 let d = (b - a).normalized();
-                p.iter().map(|&q| ((q - a) - d * (q - a).dot(d)).len()).fold(0.0, f64::max)
+                p.iter().map(|&q| ((q - a) - d * (q - a).dot(d)).len()).fold(0.0, f64::fmax)
             })
-            .fold(f64::INFINITY, f64::min);
+            .fold(f64::INFINITY, f64::fmin);
         if alt >= min {
             continue;
         }

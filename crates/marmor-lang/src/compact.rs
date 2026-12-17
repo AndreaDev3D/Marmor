@@ -1,5 +1,6 @@
 //! Marmor-DSL: Compact EBNF-specified positional line-oriented modeling dialect.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::BoolOp;
 use marmor_core::math::Vec3;
 use marmor_core::selector::{EdgeSelector, FaceSelector};
@@ -110,7 +111,7 @@ fn parse_prim(
             let r1 = parse_f(tokens[idx + 1], line)?;
             let h = parse_f(tokens[idx + 2], line)?;
             idx += 3;
-            if !h.is_finite() || h <= 1e-9 || !r0.is_finite() || !r1.is_finite() || r0 < 0.0 || r1 < 0.0 || r0.max(r1) <= 1e-9 {
+            if !h.is_finite() || h <= 1e-9 || !r0.is_finite() || !r1.is_finite() || r0 < 0.0 || r1 < 0.0 || r0.fmax(r1) <= 1e-9 {
                 return Err(format!("line {line}: cone requires positive height and at least one positive radius"));
             }
             let mut segs = 32usize;

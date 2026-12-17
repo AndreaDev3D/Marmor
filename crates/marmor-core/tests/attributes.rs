@@ -1,6 +1,7 @@
 //! Stored data layers (parity backlog F3): storage, domain conversion, propagation through
 //! topology changes, crease-aware subdivision.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::attr_tools;
 use marmor_core::attributes::{self as at, AttrCarry, AttrType, Domain, Role, CREASE_EDGE};
 use marmor_core::boolean::{boolean_op, BoolOp};
@@ -164,7 +165,7 @@ fn edge_crease_weights_match_blender_subdivision() {
         let all: Vec<usize> = (0..n).collect();
         at::write(&mut m, li, &all, |_| [c as f32, 0.0, 0.0, 0.0]);
         let s = attr_tools::subsurf(&m, 2, None, 2);
-        let mx = s.verts.iter().map(|p| p.x).fold(f64::MIN, f64::max);
+        let mx = s.verts.iter().map(|p| p.x).fold(f64::MIN, f64::fmax);
         assert!((mx - blender_max_x).abs() < 2e-6, "crease {c}: {mx} vs Blender {blender_max_x}");
     }
     // A fully creased cube keeps its volume; an uncreased one shrinks.

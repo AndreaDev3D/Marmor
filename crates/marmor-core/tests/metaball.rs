@@ -1,5 +1,6 @@
 //! Metaballs (parity backlog C6): Blender's field, polygonised into closed solids.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
 use marmor_core::metaball::{make_metaball, MetaElem, MetaShape};
@@ -11,7 +12,7 @@ fn ball(pos: Vec3, radius: f64) -> MetaElem {
 
 /// Radius where one ball's field `s (1 - d^2/R^2)^3` equals the threshold.
 fn iso_radius(r: f64, s: f64, t: f64) -> f64 {
-    r * (1.0 - (t / s).cbrt()).sqrt()
+    r * (1.0 - (t / s).fcbrt()).sqrt()
 }
 
 #[test]
@@ -24,7 +25,7 @@ fn single_ball_matches_the_analytic_iso_radius() {
     let r = iso_radius(2.0, 2.0, 0.6);
     // Vertices lie on grid edges where the linear interpolation of the field crosses the
     // threshold: within a small fraction of a cell of the true sphere.
-    let worst = m.verts.iter().map(|p| (p.len() - r).abs()).fold(0.0, f64::max);
+    let worst = m.verts.iter().map(|p| (p.len() - r).abs()).fold(0.0, f64::fmax);
     assert!(worst < 0.01, "worst radius error {worst} (r = {r})");
     let v = 4.0 / 3.0 * PI * r * r * r;
     assert!((i.volume - v).abs() < 0.01 * v, "volume {} vs {v}", i.volume);

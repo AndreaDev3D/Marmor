@@ -4,6 +4,7 @@
 //! (`bm_bridge_best_rotation`, closed loops), joined by quads and triangles, the quads split by
 //! the Beauty rule and the rungs rotated by Beautify Fill (angle method, rungs only).
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::tri_methods::{split_13, QuadMethod};
@@ -126,7 +127,7 @@ fn tri_normal(a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
 
 fn angle(a: Vec3, b: Vec3) -> f64 {
     let (la, lb) = (a.len(), b.len());
-    (a.dot(b) / (la * lb)).clamp(-1.0, 1.0).acos()
+    (a.dot(b) / (la * lb)).clamp(-1.0, 1.0).facos()
 }
 
 /// Blender's `bm_edge_calc_rotate_beauty__angle` with the bridge's restriction (the new edge must

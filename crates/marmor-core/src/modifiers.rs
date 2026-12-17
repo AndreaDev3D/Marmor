@@ -11,6 +11,7 @@
 //!
 //! Every function returns a mesh valid for its kind (closed solid or open surface) or an error.
 
+use crate::fmath::Fmath;
 use crate::boolean::{boolean_op, BoolOp};
 use crate::invariants::MeshInvariants;
 use crate::math::{Aabb, Vec3};
@@ -52,7 +53,7 @@ pub struct MergeReport {
 
 /// Scale-relative weld tolerance used for seams (mirror plane, touching array copies).
 pub fn seam_tol(mesh: &PolyMesh) -> f64 {
-    (mesh.aabb().size().len() * 1e-6).max(1e-9)
+    (mesh.aabb().size().len() * 1e-6).fmax(1e-9)
 }
 
 fn grid_key(p: Vec3, inv: f64) -> (i64, i64, i64) {
@@ -574,7 +575,7 @@ fn clip_polygon(
         ends.push((out.verts[c[c.len() - 1]].dot(dir), j, true));
     }
     ends.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let scale = dir.len() * (1.0 + ends.iter().map(|e| e.0.abs()).fold(0.0, f64::max));
+    let scale = dir.len() * (1.0 + ends.iter().map(|e| e.0.abs()).fold(0.0, f64::fmax));
     let mut next = vec![usize::MAX; chains.len()];
     for pair in ends.chunks(2) {
         let [(ta, ca, ea), (tb, cb, eb)] = [pair[0], pair[1]];
@@ -640,7 +641,7 @@ fn seam_join(src: &PolyMesh, pl: &MirrorPlane, tol: f64) -> PolyMesh {
             out.verts[v] = out.verts[v - n];
         }
     }
-    let target = clusters_all(&out.verts, tol.max(1e-12), Some(&cand));
+    let target = clusters_all(&out.verts, tol.fmax(1e-12), Some(&cand));
     let (mut welded, _) = weld_with_targets(&out, &target);
     welded.compact_unused_verts();
     welded
@@ -652,7 +653,7 @@ fn is_mirror_symmetric(src: &PolyMesh, copy: &PolyMesh, tol: f64) -> bool {
     if src.verts.len() != copy.verts.len() || src.faces.len() != copy.faces.len() {
         return false;
     }
-    let tol = tol.max(1e-12);
+    let tol = tol.fmax(1e-12);
     let same = |a: &[Vec3], b: &[Vec3]| {
         let inv = 1.0 / tol;
         let mut cells: HashMap<(i64, i64, i64), Vec<Vec3>> = HashMap::new();
@@ -674,7 +675,7 @@ fn is_mirror_symmetric(src: &PolyMesh, copy: &PolyMesh, tol: f64) -> bool {
 }
 
 fn mirror_once(m: &PolyMesh, pl: &MirrorPlane, opts: &MirrorOpts, booleans: &mut usize, op_id: u32) -> Result<PolyMesh, String> {
-    let tol = opts.merge.unwrap_or(0.0).max(seam_tol(m));
+    let tol = opts.merge.unwrap_or(0.0).fmax(seam_tol(m));
     let src = if opts.bisect {
         let sign = if opts.flip { -1.0 } else { 1.0 };
         let half = clip_half_space(m, pl, sign, tol);
@@ -698,8 +699,8 @@ fn mirror_once(m: &PolyMesh, pl: &MirrorPlane, opts: &MirrorOpts, booleans: &mut
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     for &p in &src.verts {
         let d = pl.dist(p);
-        lo = lo.min(d);
-        hi = hi.max(d);
+        lo = lo.fmin(d);
+        hi = hi.fmax(d);
     }
     let one_sided = lo >= -tol || hi <= tol;
     if opts.bisect || one_sided {
@@ -946,7 +947,7 @@ fn combine(
             budget(&acc)?;
         }
         if weld_mode && (merge.is_some() || union) {
-            let d = merge.unwrap_or(0.0).max(seam_tol(&acc));
+            let d = merge.unwrap_or(0.0).fmax(seam_tol(&acc));
             // Candidates: vertices with a vertex of another copy within d.
             let inv = 1.0 / d;
             let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
@@ -1046,7 +1047,7 @@ pub fn array(mesh: &PolyMesh, opts: &ArrayOpts, op_id: u32) -> Result<(PolyMesh,
             }
             // Copies whose extent fits on the path: the first copy spans its own size along the step.
             let axis_len = axis_extent(&bb, offset);
-            fit_count((path_length(path) - axis_len).max(1e-9), offset.len()).map(|n| n.max(1))?
+            fit_count((path_length(path) - axis_len).fmax(1e-9), offset.len()).map(|n| n.max(1))?
         }
         (Some(_), Some(_), _) => return Err("array: give either a count or fit=, not both".into()),
         (None, None, None) => return Err("array: missing count (or fit= / along=)".into()),

@@ -3,6 +3,7 @@
 //! -1..3 x -0.5..1.5 as the lattice is 2 units across, three points moved) on
 //! the same L prism, for B-spline, linear and Catmull-Rom interpolation and a negative strength.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
 
@@ -95,7 +96,7 @@ fn lattice_strength_matches_blender() {
         assert_eq!(got.len(), 12);
         // load() keeps the vertices but not the file's order: matched to the nearest vertex.
         for (i, w) in want.iter().enumerate() {
-            let d = got.iter().map(|v| ((v.x - w[0]).powi(2) + (v.y - w[1]).powi(2) + (v.z - w[2]).powi(2)).sqrt()).fold(f64::MAX, f64::min);
+            let d = got.iter().map(|v| ((v.x - w[0]).powi(2) + (v.y - w[1]).powi(2) + (v.z - w[2]).powi(2)).sqrt()).fold(f64::MAX, f64::fmin);
             assert!(d < 2e-6, "strength {strength} {interp}: Blender vertex {i} {w:?} has no Marmor vertex within 2e-6 ({d})");
         }
     }

@@ -9,6 +9,7 @@
 //! vertices that moved; every other vertex must stay. Cases where Blender returns NaN are listed
 //! and only checked for a finite Marmor result.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::attributes::{self as at, AttrType, Domain, Role};
 use marmor_core::math::Vec3;
 use marmor_core::sculpt::{sculpt, Brush, SculptOpts};
@@ -112,7 +113,7 @@ fn pose_brush_matches_blender() {
                 at_v = i;
             }
         }
-        worst = worst.max(err);
+        worst = worst.fmax(err);
         let fm = out.verts.iter().zip(&m.verts).filter(|(a, b)| a != b).count();
         let want = moved.get(&at_v.to_string()).map(v3).unwrap_or(m.verts[at_v]);
         let (o0, f, b) = (m.verts[at_v], out.verts[at_v] - m.verts[at_v], want - m.verts[at_v]);

@@ -5,6 +5,7 @@
 //! joints, refusal of folds); this module only decides each ring's size and roll. An open path
 //! whose radius reaches 0 at an end closes in a point (a taper to a tip).
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use crate::primitives::{add_sweep_rings, add_tube_cap, TubeCap};
@@ -198,7 +199,7 @@ fn ring_params(path: &[Vec3], closed: bool, shape: &CurveShape, what: &str) -> R
 }
 
 fn rotate_scale(p: &[(f64, f64)], scale: f64, roll: f64) -> Vec<(f64, f64)> {
-    let (s, c) = roll.sin_cos();
+    let (s, c) = roll.fsin_cos();
     p.iter().map(|&(x, y)| ((x * c - y * s) * scale, (x * s + y * c) * scale)).collect()
 }
 
@@ -234,7 +235,7 @@ fn sweep_solid(
     // by one apex vertex.
     let rings = rings_for(&mut m, path, closed, up, tag, corners, &|i| {
         let (s, roll) = params[i];
-        rotate_scale(profile, s.max(1e-9), roll)
+        rotate_scale(profile, s.fmax(1e-9), roll)
     })?;
     let seg_count = if closed { n } else { n - 1 };
     let tip = |i: usize| !closed && params[i].0 <= 1e-9;
@@ -329,7 +330,7 @@ pub fn make_tube_shaped(
         TubeFill::Full => (0..segs)
             .map(|j| {
                 let a = 2.0 * PI * j as f64 / segs as f64;
-                (a.cos(), a.sin())
+                (a.fcos(), a.fsin())
             })
             .collect(),
         TubeFill::Half => {
@@ -337,7 +338,7 @@ pub fn make_tube_shaped(
             (0..=half)
                 .map(|j| {
                     let a = -PI / 2.0 + PI * j as f64 / half as f64;
-                    (a.cos(), a.sin())
+                    (a.fcos(), a.fsin())
                 })
                 .collect()
         }
@@ -406,7 +407,7 @@ pub fn make_ribbon(
     if profile.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
         return Err("ribbon: profile point is not finite".into());
     }
-    if profile.windows(2).any(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1) <= 1e-12) {
+    if profile.windows(2).any(|w| (w[1].0 - w[0].0).fhypot(w[1].1 - w[0].1) <= 1e-12) {
         return Err("ribbon: the profile has repeated points".into());
     }
     let params = ring_params(path, closed, shape, "ribbon")?;
@@ -498,7 +499,7 @@ pub(crate) fn blender_section(depth: f64, extrude: f64, res: usize, fill: Blende
     let quarter: Vec<(f64, f64)> = (0..=res)
         .map(|i| {
             let a = (PI / 2.0 / (res + 1) as f64) * i as f64;
-            (a.cos() * depth, a.sin() * depth)
+            (a.fcos() * depth, a.fsin() * depth)
         })
         .collect();
     if extrude == 0.0 && fill == BlenderFill::Full {
@@ -507,7 +508,7 @@ pub(crate) fn blender_section(depth: f64, extrude: f64, res: usize, fill: Blende
         let mut ang = -((nr - 1) as f64) * d;
         let mut out = Vec::with_capacity(nr);
         for _ in 0..nr {
-            out.push((ang.cos() * depth, ang.sin() * depth - extrude));
+            out.push((ang.fcos() * depth, ang.fsin() * depth - extrude));
             ang += d;
         }
         return (out, true);

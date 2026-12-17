@@ -6,6 +6,7 @@
 //! (`(cos(phi/2), sin(phi/2))` past `max`, mirrored past `min`). View-space z is kept. Without
 //! `min` / `max` the range is the selection's x extent, as Blender sets it.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 
@@ -53,7 +54,7 @@ pub fn named_view(name: &str) -> Option<[Vec3; 3]> {
 /// range is empty, as Blender does.
 pub fn vertex_warp(mesh: &PolyMesh, o: &VertexWarpOpts, sel: Option<&[bool]>) -> PolyMesh {
     let mut out = mesh.clone();
-    let (s, c) = o.offset_angle.sin_cos();
+    let (s, c) = o.offset_angle.fsin_cos();
     // Blender's viewmat_roll = Rz(offset) * viewmat.
     let [r0, r1, r2] = o.view;
     let rows = [r0 * c - r1 * s, r0 * s + r1 * c, r2];
@@ -67,7 +68,7 @@ pub fn vertex_warp(mesh: &PolyMesh, o: &VertexWarpOpts, sel: Option<&[bool]>) ->
     let (mut min, mut max) = o.range.unwrap_or_else(|| {
         picked.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &v| {
             let x = to_view(mesh.verts[v]).x - cv.x;
-            (lo.min(x), hi.max(x))
+            (lo.fmin(x), hi.fmax(x))
         })
     });
     if min > max {
@@ -79,7 +80,7 @@ pub fn vertex_warp(mesh: &PolyMesh, o: &VertexWarpOpts, sel: Option<&[bool]>) ->
     let angle = -o.warp_angle;
     let range = max - min;
     let mid = min + 0.5 * range;
-    let (dy, dx) = (angle * 0.5).sin_cos();
+    let (dy, dx) = (angle * 0.5).fsin_cos();
     for &v in &picked {
         let q = to_view(mesh.verts[v]);
         let (mut x, y) = (q.x - cv.x, q.y - cv.y);
@@ -92,7 +93,7 @@ pub fn vertex_warp(mesh: &PolyMesh, o: &VertexWarpOpts, sel: Option<&[bool]>) ->
             x = max;
         }
         let phi = (x - mid) / range * angle;
-        let (sp, cp) = phi.sin_cos();
+        let (sp, cp) = phi.fsin_cos();
         let w = Vec3::new(-sp * y + ax + cv.x, cp * y + ay + cv.y, q.z);
         out.verts[v] = from_view(w);
     }

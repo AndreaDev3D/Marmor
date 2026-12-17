@@ -5,6 +5,7 @@
 //! overlays, and a zero-dependency pure-Rust PNG encoder (for VLM visual inspection without
 //! needing a GPU, X11/Wayland, or Blender).
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use std::cell::RefCell;
@@ -109,10 +110,10 @@ impl Framebuffer {
             return;
         }
 
-        let min_x = p0[0].min(p1[0]).min(p2[0]).floor() as i32;
-        let max_x = p0[0].max(p1[0]).max(p2[0]).ceil() as i32;
-        let min_y = p0[1].min(p1[1]).min(p2[1]).floor() as i32;
-        let max_y = p0[1].max(p1[1]).max(p2[1]).ceil() as i32;
+        let min_x = p0[0].fmin(p1[0]).fmin(p2[0]).floor() as i32;
+        let max_x = p0[0].fmax(p1[0]).fmax(p2[0]).ceil() as i32;
+        let min_y = p0[1].fmin(p1[1]).fmin(p2[1]).floor() as i32;
+        let max_y = p0[1].fmax(p1[1]).fmax(p2[1]).ceil() as i32;
 
         let x0 = min_x.max(vp.0);
         let x1 = max_x.min(vp.2 - 1);
@@ -196,10 +197,10 @@ impl Framebuffer {
             return;
         }
 
-        let min_x = p0[0].min(p1[0]).min(p2[0]).floor() as i32;
-        let max_x = p0[0].max(p1[0]).max(p2[0]).ceil() as i32;
-        let min_y = p0[1].min(p1[1]).min(p2[1]).floor() as i32;
-        let max_y = p0[1].max(p1[1]).max(p2[1]).ceil() as i32;
+        let min_x = p0[0].fmin(p1[0]).fmin(p2[0]).floor() as i32;
+        let max_x = p0[0].fmax(p1[0]).fmax(p2[0]).ceil() as i32;
+        let min_y = p0[1].fmin(p1[1]).fmin(p2[1]).floor() as i32;
+        let max_y = p0[1].fmax(p1[1]).fmax(p2[1]).ceil() as i32;
 
         let x0 = min_x.max(vp.0);
         let x1 = max_x.min(vp.2 - 1);
@@ -310,10 +311,10 @@ impl Framebuffer {
             return;
         }
 
-        let min_x = p0[0].min(p1[0]).min(p2[0]).floor() as i32;
-        let max_x = p0[0].max(p1[0]).max(p2[0]).ceil() as i32;
-        let min_y = p0[1].min(p1[1]).min(p2[1]).floor() as i32;
-        let max_y = p0[1].max(p1[1]).max(p2[1]).ceil() as i32;
+        let min_x = p0[0].fmin(p1[0]).fmin(p2[0]).floor() as i32;
+        let max_x = p0[0].fmax(p1[0]).fmax(p2[0]).ceil() as i32;
+        let min_y = p0[1].fmin(p1[1]).fmin(p2[1]).floor() as i32;
+        let max_y = p0[1].fmax(p1[1]).fmax(p2[1]).ceil() as i32;
 
         let x0 = min_x.max(vp.0);
         let x1 = max_x.min(vp.2 - 1);
@@ -408,7 +409,7 @@ impl Framebuffer {
     ) {
         let dx = p1[0] - p0[0];
         let dy = p1[1] - p0[1];
-        let steps = dx.abs().max(dy.abs()).ceil() as i32;
+        let steps = dx.abs().fmax(dy.abs()).ceil() as i32;
         let max_steps = (self.w.max(self.h) * 2).max(2048) as i32;
         if steps <= 0 || steps > max_steps {
             return;
@@ -493,12 +494,12 @@ fn project_view_bounds(verts: &[Vec3], cam: &OrthoCam) -> (f64, f64, f64, f64, f
         let u = p.dot(cam.right);
         let v = p.dot(cam.up);
         let d = p.dot(cam.fwd);
-        u_min = u_min.min(u);
-        u_max = u_max.max(u);
-        v_min = v_min.min(v);
-        v_max = v_max.max(v);
-        d_min = d_min.min(d);
-        d_max = d_max.max(d);
+        u_min = u_min.fmin(u);
+        u_max = u_max.fmax(u);
+        v_min = v_min.fmin(v);
+        v_max = v_max.fmax(v);
+        d_min = d_min.fmin(d);
+        d_max = d_max.fmax(d);
     }
     (u_min, u_max, v_min, v_max, d_min, d_max)
 }
@@ -593,7 +594,7 @@ fn render_views_rgb(
                 } else {
                     raw_a
                 };
-                let em_s = mat.emissive_strength.max(0.0);
+                let em_s = mat.emissive_strength.fmax(0.0);
                 (
                     [mat.color[0], mat.color[1], mat.color[2]],
                     [mat.emissive[0] * em_s, mat.emissive[1] * em_s, mat.emissive[2] * em_s],
@@ -699,15 +700,15 @@ fn render_views_rgb(
             let vpw = (vp.2 - vp.0) as f64;
             let vph = (vp.3 - vp.1) as f64;
             let (u_min, u_max, v_min, v_max, d_min, d_max) = project_view_bounds(&mesh.verts, cam);
-            let d_span = (d_max - d_min).max(1e-4);
+            let d_span = (d_max - d_min).fmax(1e-4);
             let inv_d_span = 1.0 / d_span;
             let frame = fixed.unwrap_or_else(|| {
                 let u_mid = 0.5 * (u_min + u_max);
                 let v_mid = 0.5 * (v_min + v_max);
-                let u_span = (u_max - u_min).max(1e-4);
-                let v_span = (v_max - v_min).max(1e-4);
-                let label_pad = 22.0f64.min(vph * 0.12);
-                let scale = (0.86 * vpw / u_span).min(0.86 * (vph - label_pad) / v_span);
+                let u_span = (u_max - u_min).fmax(1e-4);
+                let v_span = (v_max - v_min).fmax(1e-4);
+                let label_pad = 22.0f64.fmin(vph * 0.12);
+                let scale = (0.86 * vpw / u_span).fmin(0.86 * (vph - label_pad) / v_span);
                 let cx = vp.0 as f64 + 0.5 * vpw;
                 let cy = vp.1 as f64 + 0.5 * label_pad + 0.5 * vph;
                 Framing { off_x: cx - u_mid * scale, off_y: cy + v_mid * scale, sx: scale, sy: scale }
@@ -727,10 +728,10 @@ fn render_views_rgb(
             let (bx0, bx1) = (frame.off_x + u_min * frame.sx, frame.off_x + u_max * frame.sx);
             let (by0, by1) = (frame.off_y - v_max * frame.sy, frame.off_y - v_min * frame.sy);
             let ssao_vp = (
-                ((bx0.min(bx1)).floor() as i32 - 2).max(vp.0),
-                ((by0.min(by1)).floor() as i32 - 2).max(vp.1),
-                ((bx0.max(bx1)).ceil() as i32 + 2).min(vp.2),
-                ((by0.max(by1)).ceil() as i32 + 2).min(vp.3),
+                ((bx0.fmin(bx1)).floor() as i32 - 2).max(vp.0),
+                ((by0.fmin(by1)).floor() as i32 - 2).max(vp.1),
+                ((bx0.fmax(bx1)).ceil() as i32 + 2).min(vp.2),
+                ((by0.fmax(by1)).ceil() as i32 + 2).min(vp.3),
             );
 
             let mut translucent_indices: Vec<(f32, usize)> = Vec::new();
@@ -933,8 +934,8 @@ impl StudioLights {
     /// fill are Lambert terms (a face turned away from a light gets none of it), so a face turned
     /// away from the key falls to ambient + sky/ground hemisphere + fill and stays readable.
     fn shade(&self, n: Vec3, w: LightWeights, base: [f32; 3], emissive: [f32; 3]) -> [f32; 3] {
-        let ndotk = n.dot(self.key_dir).max(0.0);
-        let ndotf = n.dot(self.fill_dir).max(0.0);
+        let ndotk = n.dot(self.key_dir).fmax(0.0);
+        let ndotf = n.dot(self.fill_dir).fmax(0.0);
         let hemi = 0.5 + 0.5 * n.z;
         let lum = (w.ambient + 0.16 * hemi + w.key * ndotk + 0.18 * ndotf) as f32;
         [
@@ -975,8 +976,8 @@ fn apply_ssao_and_silhouettes(fb: &mut Framebuffer, vp: (i32, i32, i32, i32)) {
             let n6 = next[x - 1];
             let n7 = next[x + 1];
             // Branchless SIMD-friendly min/max across all 8 neighbors: skips ~85% of flat interior pixels!
-            let max_n = n0.max(n1).max(n2.max(n3)).max(n4.max(n5).max(n6.max(n7)));
-            let min_n = n0.min(n1).min(n2.min(n3)).min(n4.min(n5).min(n6.min(n7)));
+            let max_n = n0.fmax(n1).fmax(n2.fmax(n3)).fmax(n4.fmax(n5).fmax(n6.fmax(n7)));
+            let min_n = n0.fmin(n1).fmin(n2.fmin(n3)).fmin(n4.fmin(n5).fmin(n6.fmin(n7)));
             let max_dz = z - min_n;
             if max_n > 1.5 || max_dz > 0.045 {
                 let ci = x * 3;
@@ -991,7 +992,7 @@ fn apply_ssao_and_silhouettes(fb: &mut Framebuffer, vp: (i32, i32, i32, i32)) {
                         occl += dz;
                     }
                 }
-                let factor = 1.0 - (occl * 2.8).min(0.32);
+                let factor = 1.0 - (occl * 2.8).fmin(0.32);
                 let ci = x * 3;
                 rgb_row[ci] = (rgb_row[ci] as f32 * factor) as u8;
                 rgb_row[ci + 1] = (rgb_row[ci + 1] as f32 * factor) as u8;
@@ -1413,7 +1414,7 @@ pub fn render_blueprint_svg_string_with_unit(
         }
     }
     edge_runs.sort_unstable_by_key(|&(k, _)| k);
-    let cos_thresh = 22.0f64.to_radians().cos();
+    let cos_thresh = 22.0f64.to_radians().fcos();
     let mut feature_edges: Vec<(Vec3, Vec3)> = Vec::new();
     let mut ei = 0usize;
     while ei < edge_runs.len() {
@@ -1455,11 +1456,11 @@ pub fn render_blueprint_svg_string_with_unit(
         let (u_min, u_max, v_min, v_max, _, _) = project_view_bounds(&mesh.verts, cam);
         let u_mid = 0.5 * (u_min + u_max);
         let v_mid = 0.5 * (v_min + v_max);
-        let u_span = (u_max - u_min).max(1e-4);
-        let v_span = (v_max - v_min).max(1e-4);
+        let u_span = (u_max - u_min).fmax(1e-4);
+        let v_span = (v_max - v_min).fmax(1e-4);
         let avail_w = if dims.is_some() { vw - 120.0 } else { vw - 50.0 };
         let avail_h = if dims.is_some() { vh - 105.0 } else { vh - 60.0 };
-        let scale = (avail_w.max(40.0) / u_span).min(avail_h.max(40.0) / v_span);
+        let scale = (avail_w.fmax(40.0) / u_span).fmin(avail_h.fmax(40.0) / v_span);
         let cx = vx + if dims.is_some() { 0.46 * vw } else { 0.5 * vw };
         let cy = vy + if dims.is_some() { 0.48 * vh } else { 0.52 * vh };
 
@@ -1481,11 +1482,11 @@ pub fn render_blueprint_svg_string_with_unit(
             let y0 = cy - (a.dot(cam.up) - v_mid) * scale;
             let x1 = cx + (b.dot(cam.right) - u_mid) * scale;
             let y1 = cy - (b.dot(cam.up) - v_mid) * scale;
-            min_x = min_x.min(x0).min(x1);
-            max_x = max_x.max(x0).max(x1);
-            min_y = min_y.min(y0).min(y1);
-            max_y = max_y.max(y0).max(y1);
-            if (x1 - x0).hypot(y1 - y0) > 0.3 {
+            min_x = min_x.fmin(x0).fmin(x1);
+            max_x = max_x.fmax(x0).fmax(x1);
+            min_y = min_y.fmin(y0).fmin(y1);
+            max_y = max_y.fmax(y0).fmax(y1);
+            if (x1 - x0).fhypot(y1 - y0) > 0.3 {
                 svg.push_str(&format!(
                     r#"<line x1="{x0:.2}" y1="{y0:.2}" x2="{x1:.2}" y2="{y1:.2}"/>"#
                 ));
@@ -1856,20 +1857,20 @@ pub(crate) fn fill_triangle_mask(m: &mut [u8], w: usize, h: usize, a: (f64, f64)
         return;
     }
     let s = area.signum();
-    let minx = a.0.min(b.0).min(c.0);
-    let maxx = a.0.max(b.0).max(c.0);
-    let miny = a.1.min(b.1).min(c.1);
-    let maxy = a.1.max(b.1).max(c.1);
-    let x0 = (minx - 0.5).ceil().max(0.0) as i64;
-    let x1 = (maxx - 0.5).floor().min(w as f64 - 1.0) as i64;
-    let y0 = (miny - 0.5).ceil().max(0.0) as i64;
-    let y1 = (maxy - 0.5).floor().min(h as f64 - 1.0) as i64;
+    let minx = a.0.fmin(b.0).fmin(c.0);
+    let maxx = a.0.fmax(b.0).fmax(c.0);
+    let miny = a.1.fmin(b.1).fmin(c.1);
+    let maxy = a.1.fmax(b.1).fmax(c.1);
+    let x0 = (minx - 0.5).ceil().fmax(0.0) as i64;
+    let x1 = (maxx - 0.5).floor().fmin(w as f64 - 1.0) as i64;
+    let y0 = (miny - 0.5).ceil().fmax(0.0) as i64;
+    let y1 = (maxy - 0.5).floor().fmin(h as f64 - 1.0) as i64;
     if x0 > x1 || y0 > y1 {
         return;
     }
     // Edge functions with a tiny distance tolerance so shared interior edges never leave cracks.
     let edges = [(b, c), (c, a), (a, b)];
-    let tol: [f64; 3] = edges.map(|(p, q)| 1e-9 * (q.0 - p.0).hypot(q.1 - p.1).max(1e-12));
+    let tol: [f64; 3] = edges.map(|(p, q)| 1e-9 * (q.0 - p.0).fhypot(q.1 - p.1).fmax(1e-12));
     for y in y0..=y1 {
         let py = y as f64 + 0.5;
         let row = y as usize * w;

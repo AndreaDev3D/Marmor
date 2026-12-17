@@ -14,6 +14,7 @@
 //! Blender does when the mesh fits in one PBVH leaf (its multi-node blur updates in place, in
 //! thread order).
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use smallvec::SmallVec;
 use std::collections::VecDeque;
@@ -241,8 +242,8 @@ fn bounds(pos: &[Vec3]) -> (Vec3, Vec3) {
     let mut lo = Vec3::new(f64::MAX, f64::MAX, f64::MAX);
     let mut hi = Vec3::new(f64::MIN, f64::MIN, f64::MIN);
     for p in pos {
-        lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
-        hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+        lo = Vec3::new(lo.x.fmin(p.x), lo.y.fmin(p.y), lo.z.fmin(p.z));
+        hi = Vec3::new(hi.x.fmax(p.x), hi.y.fmax(p.y), hi.z.fmax(p.z));
     }
     (lo, hi)
 }
@@ -297,7 +298,7 @@ const I3: M3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
 /// Rotation by `ang` about the unit `axis`.
 pub(crate) fn axis_angle(axis: Vec3, ang: f64) -> M3 {
-    let (s, c) = ang.sin_cos();
+    let (s, c) = ang.fsin_cos();
     let t = 1.0 - c;
     let (x, y, z) = (axis.x, axis.y, axis.z);
     [[t * x * x + c, t * x * y - s * z, t * x * z + s * y], [t * x * y + s * z, t * y * y + c, t * y * z - s * x], [t * x * z - s * y, t * y * z + s * x, t * z * z + c]]
@@ -306,9 +307,9 @@ pub(crate) fn axis_angle(axis: Vec3, ang: f64) -> M3 {
 /// Blender's `angle_normalized_v3v3`.
 fn angle_normalized(a: Vec3, b: Vec3) -> f64 {
     if a.dot(b) >= 0.0 {
-        2.0 * ((b - a).len() / 2.0).min(1.0).asin()
+        2.0 * ((b - a).len() / 2.0).fmin(1.0).fasin()
     } else {
-        std::f64::consts::PI - 2.0 * ((a + b).len() / 2.0).min(1.0).asin()
+        std::f64::consts::PI - 2.0 * ((a + b).len() / 2.0).fmin(1.0).fasin()
     }
 }
 
@@ -410,7 +411,7 @@ fn grow_factor(inp: &Input, pose_origin: Option<Vec3>, target: Vec3, max_len: f6
         let mut sum = Vec3::ZERO;
         let mut count = 0usize;
         for v in 0..factor.len() {
-            let max = inp.adj.nb[v].iter().fold(0.0f64, |m, &u| m.max(prev[u]));
+            let max = inp.adj.nb[v].iter().fold(0.0f64, |m, &u| m.fmax(prev[u]));
             if max > prev[v] {
                 factor[v] = max;
                 if pivot_symmetry(inp.pos[v], target, inp.symm) {

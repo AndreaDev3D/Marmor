@@ -1,5 +1,6 @@
 //! Curve primitives and path operations in Marmor-Pipe (parity backlog C3).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -38,9 +39,9 @@ ring_len = path_length(circle_path(1, segs=64))
 sq = extrude2d(rect_path(2, 2), 0, 0.5)
 star = extrude2d(star_path(6, 1, 0.5), 0, 1)
 "#);
-    let corners = 0.5 * 64.0 * 0.25 * (2.0 * PI / 64.0).sin();
+    let corners = 0.5 * 64.0 * 0.25 * (2.0 * PI / 64.0).fsin();
     assert!((vol(&s, "plate") - (8.0 - 4.0 * 0.25 + corners)).abs() < 1e-9, "plate {}", vol(&s, "plate"));
-    assert!((scalar(&s, "ring_len") - 128.0 * (PI / 64.0).sin()).abs() < 1e-12);
+    assert!((scalar(&s, "ring_len") - 128.0 * (PI / 64.0).fsin()).abs() < 1e-12);
     assert!((vol(&s, "sq") - 2.0).abs() < 1e-12);
     // Star: 12 triangles centre-tip-notch, each 0.5 * 1 * 0.5 * sin(30 deg).
     assert!((vol(&s, "star") - 12.0 * 0.5 * 0.5 * 0.5).abs() < 1e-9, "star {}", vol(&s, "star"));
@@ -59,8 +60,8 @@ u = tube(arc_path(1, 0, 180) | rot(90, 0, 0) | move(0, 0, 1), r=0.1)
     assert!((vol(&s, "block") - 9.0).abs() < 1e-12, "offset square 2 -> 3");
     let bb = s.get_part("block").expect("block").aabb();
     assert!((bb.min.x - 8.5).abs() < 1e-12 && (bb.max.x - 11.5).abs() < 1e-12);
-    assert!((scalar(&s, "L") - 2.0 * 64.0 * (PI / 128.0).sin() * 2.0).abs() < 1e-9);
-    assert!((scalar(&s, "T") - 0.5 * 64.0 * (PI / 32.0).sin()).abs() < 1e-9);
+    assert!((scalar(&s, "L") - 2.0 * 64.0 * (PI / 128.0).fsin() * 2.0).abs() < 1e-9);
+    assert!((scalar(&s, "T") - 0.5 * 64.0 * (PI / 32.0).fsin()).abs() < 1e-9);
     let ub = s.get_part("u").expect("u").aabb();
     assert!(ub.max.z > 1.95 && ub.min.y > -0.11 && ub.max.y < 0.11, "arc stood up in XZ: {ub:?}");
     let _ = scalar(&s, "R");
@@ -79,7 +80,7 @@ Z = path_length(smooth_path([(0,0),(1,1),(2,0),(3,1)], 0.5, 4))
 curve = [circle_path(1), rect_path(1, 1) | move(5, 0, 0)]
 two = extrude2d(curve | offset_path(0.1), 0, 1)
 "#);
-    let arc = 32.0 * 2.0 * 0.5 * (PI / 128.0).sin();
+    let arc = 32.0 * 2.0 * 0.5 * (PI / 128.0).fsin();
     assert!((scalar(&s, "F") - (3.0 + arc)).abs() < 1e-9);
     assert!((scalar(&s, "J") - 5.0).abs() < 1e-12);
     assert!((scalar(&s, "S") - 3.0).abs() < 1e-12);
@@ -87,8 +88,8 @@ two = extrude2d(curve | offset_path(0.1), 0, 1)
     assert!(scalar(&s, "Z") < 3.0 * 2f64.sqrt());
     let m = s.get_part("two").expect("two");
     assert_eq!(MeshInvariants::compute(m).components, 2, "a list of paths maps the op over each path");
-    let c = 1.0 + 0.1 / (PI / 32.0).cos();
-    let expected = 0.5 * 32.0 * c * c * (2.0 * PI / 32.0).sin() + 1.2 * 1.2;
+    let c = 1.0 + 0.1 / (PI / 32.0).fcos();
+    let expected = 0.5 * 32.0 * c * c * (2.0 * PI / 32.0).fsin() + 1.2 * 1.2;
     assert!((vol(&s, "two") - expected).abs() < 1e-9, "two {} vs {expected}", vol(&s, "two"));
 }
 

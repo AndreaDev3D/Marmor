@@ -1,6 +1,7 @@
 //! UV editor tools as script calls (Blender's UV editor and mesh UV operators), pinned UVs held
 //! by `unwrap`, and the overlap query. Anchors are Blender 5.1 results on the same mesh.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -112,8 +113,8 @@ fn weld_align_merge_snap() {
         for c in 0..m0.faces[f].uvs.len() {
             let q = uv_of(m0, f, c);
             for k in 0..2 {
-                lo[k] = lo[k].min(q[k]);
-                hi[k] = hi[k].max(q[k]);
+                lo[k] = lo[k].fmin(q[k]);
+                hi[k] = hi[k].fmax(q[k]);
             }
         }
     }

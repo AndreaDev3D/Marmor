@@ -6,6 +6,7 @@
 //! new path and refuses input it cannot handle (too few points, non-finite numbers, a fillet or
 //! an offset that would make the path cross itself) with a message instead of a broken result.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use std::f64::consts::PI;
 
@@ -40,13 +41,13 @@ fn scale_of(path: &[Vec3]) -> f64 {
         lo = lo.min(p);
         hi = hi.max(p);
     }
-    (hi - lo).len().max(1e-12)
+    (hi - lo).len().fmax(1e-12)
 }
 
 /// Distance under which two points of `path` count as the same point (relative to its size,
 /// with a floor relative to its coordinates so rounding noise on a tiny path is still merged).
 fn same_tol(path: &[Vec3]) -> f64 {
-    let mag = path.iter().map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs())).fold(0.0, f64::max);
+    let mag = path.iter().map(|p| p.x.abs().fmax(p.y.abs()).fmax(p.z.abs())).fold(0.0, f64::fmax);
     SAME_REL * scale_of(path) + 1e-12 * mag
 }
 
@@ -259,7 +260,7 @@ pub fn circle_path(r: f64, segs: usize) -> Result<Vec<Vec3>, String> {
     let pts = (0..segs)
         .map(|i| {
             let a = 2.0 * PI * i as f64 / segs as f64;
-            Vec3::new(r * a.cos(), r * a.sin(), 0.0)
+            Vec3::new(r * a.fcos(), r * a.fsin(), 0.0)
         })
         .collect();
     Ok(close_if(pts, true))
@@ -278,7 +279,7 @@ pub fn arc_path(r: f64, start_deg: f64, end_deg: f64, segs: usize) -> Result<Vec
     let pts: Vec<Vec3> = (0..=segs)
         .map(|i| {
             let a = (start_deg + span * i as f64 / segs as f64).to_radians();
-            Vec3::new(r * a.cos(), r * a.sin(), 0.0)
+            Vec3::new(r * a.fcos(), r * a.fsin(), 0.0)
         })
         .collect();
     Ok(pts)
@@ -287,7 +288,7 @@ pub fn arc_path(r: f64, start_deg: f64, end_deg: f64, segs: usize) -> Result<Vec
 /// Spiral from radius `r0` to `r1` over `turns` turns (counter-clockwise from +X), rising
 /// `height` in total: an Archimedean spiral when flat, a helix when `r0 == r1`.
 pub fn spiral_path(r0: f64, r1: f64, turns: f64, height: f64, segs_per_turn: usize) -> Result<Vec<Vec3>, String> {
-    if !r0.is_finite() || !r1.is_finite() || r0 < 0.0 || r1 < 0.0 || r0.max(r1) <= 1e-12 {
+    if !r0.is_finite() || !r1.is_finite() || r0 < 0.0 || r1 < 0.0 || r0.fmax(r1) <= 1e-12 {
         return Err(format!("spiral_path: radii must be >= 0 and not both 0 (got r0={r0}, r1={r1})"));
     }
     positive(turns, "turns", "spiral_path")?;
@@ -306,7 +307,7 @@ pub fn spiral_path(r0: f64, r1: f64, turns: f64, height: f64, segs_per_turn: usi
             let t = i as f64 / n as f64;
             let a = 2.0 * PI * turns * t;
             let r = r0 + (r1 - r0) * t;
-            Vec3::new(r * a.cos(), r * a.sin(), height * t)
+            Vec3::new(r * a.fcos(), r * a.fsin(), height * t)
         })
         .collect())
 }
@@ -322,7 +323,7 @@ pub fn star_path(points: usize, r_out: f64, r_in: f64) -> Result<Vec<Vec3>, Stri
         .map(|i| {
             let a = PI / 2.0 + PI * i as f64 / points as f64;
             let r = if i % 2 == 0 { r_out } else { r_in };
-            Vec3::new(r * a.cos(), r * a.sin(), 0.0)
+            Vec3::new(r * a.fcos(), r * a.fsin(), 0.0)
         })
         .collect();
     Ok(close_if(pts, true))
@@ -333,8 +334,8 @@ pub fn star_path(points: usize, r_out: f64, r_in: f64) -> Result<Vec<Vec3>, Stri
 pub fn rect_path(sx: f64, sy: f64, r: f64, segs: usize) -> Result<Vec<Vec3>, String> {
     positive(sx, "sx", "rect_path")?;
     positive(sy, "sy", "rect_path")?;
-    if !r.is_finite() || r < 0.0 || r > 0.5 * sx.min(sy) + 1e-12 {
-        return Err(format!("rect_path: r must be between 0 and half the shorter side {} (got {r})", 0.5 * sx.min(sy)));
+    if !r.is_finite() || r < 0.0 || r > 0.5 * sx.fmin(sy) + 1e-12 {
+        return Err(format!("rect_path: r must be between 0 and half the shorter side {} (got {r})", 0.5 * sx.fmin(sy)));
     }
     let (hx, hy) = (0.5 * sx, 0.5 * sy);
     if r <= 1e-12 {
@@ -351,12 +352,12 @@ pub fn rect_path(sx: f64, sy: f64, r: f64, segs: usize) -> Result<Vec<Vec3>, Str
     for (cx, cy, a0) in corners {
         for k in 0..=segs {
             let a = (a0 + 90.0 * k as f64 / segs as f64).to_radians();
-            pts.push(Vec3::new(cx + r * a.cos(), cy + r * a.sin(), 0.0));
+            pts.push(Vec3::new(cx + r * a.fcos(), cy + r * a.fsin(), 0.0));
         }
     }
     // Full-round sides (r = half a side) leave coincident points where two arcs meet.
     let mut pts = dedup(pts);
-    if pts.len() > 1 && (pts[0] - pts[pts.len() - 1]).len() <= SAME_REL * sx.max(sy) {
+    if pts.len() > 1 && (pts[0] - pts[pts.len() - 1]).len() <= SAME_REL * sx.fmax(sy) {
         pts.pop();
     }
     Ok(close_if(pts, true))
@@ -418,7 +419,7 @@ pub fn resample_length(path: &[Vec3], length: f64) -> Result<Vec<Vec3>, String> 
     positive(length, "length", "resample")?;
     let total = path_length(path);
     let closed = is_closed(path);
-    let steps = (total / length).round().max(if closed { 3.0 } else { 1.0 });
+    let steps = (total / length).round().fmax(if closed { 3.0 } else { 1.0 });
     if steps > MAX_PATH_POINTS as f64 {
         return Err(format!("resample: length {length} gives more than {MAX_PATH_POINTS} points"));
     }
@@ -527,7 +528,7 @@ pub fn fillet_path(path: &[Vec3], r: f64, segs: usize) -> Result<(Vec<Vec3>, usi
         let c = pts[(i + 1) % n];
         let (d0, d1) = ((b - a).normalized(), (c - b).normalized());
         let cos_t = d0.dot(d1).clamp(-1.0, 1.0);
-        let theta = cos_t.acos(); // turn angle
+        let theta = cos_t.facos(); // turn angle
         if theta < 1e-6 {
             return None;
         }
@@ -543,14 +544,14 @@ pub fn fillet_path(path: &[Vec3], r: f64, segs: usize) -> Result<(Vec<Vec3>, usi
         if theta > PI - 1e-6 {
             return Err(format!("fillet_path: the path turns straight back at point {i}; a fillet cannot round a 180-degree turn"));
         }
-        let half_t = (theta * 0.5).tan();
+        let half_t = (theta * 0.5).ftan();
         let prev_len = seg_len((i + n - 1) % n);
         let next_len = seg_len(i);
         let room_prev = if !closed && i == 1 { prev_len } else { 0.5 * prev_len };
         let room_next = if !closed && i + 2 == n { next_len } else { 0.5 * next_len };
         let mut t = r * half_t;
-        if t > room_prev.min(room_next) {
-            t = room_prev.min(room_next);
+        if t > room_prev.fmin(room_next) {
+            t = room_prev.fmin(room_next);
             reduced += 1;
         }
         let rr = t / half_t;
@@ -563,8 +564,8 @@ pub fn fillet_path(path: &[Vec3], r: f64, segs: usize) -> Result<(Vec<Vec3>, usi
         for k in 0..=segs {
             let s = k as f64 / segs as f64;
             // Spherical interpolation between the two radius vectors (angle = theta).
-            let w0 = ((1.0 - s) * theta).sin() / theta.sin();
-            let w1 = (s * theta).sin() / theta.sin();
+            let w0 = ((1.0 - s) * theta).fsin() / theta.fsin();
+            let w1 = (s * theta).fsin() / theta.fsin();
             out.push(centre + u0 * w0 + u1 * w1);
         }
     }
@@ -622,7 +623,7 @@ pub fn offset_path(path: &[Vec3], d: f64) -> Result<Vec<Vec3>, String> {
     let mut normals = Vec::with_capacity(seg_count);
     for k in 0..seg_count {
         let t = pts[(k + 1) % n] - pts[k];
-        let l = t.x.hypot(t.y);
+        let l = t.x.fhypot(t.y);
         if l <= 1e-12 * scale_of(&pts) {
             return Err(format!("offset_path: segment {k} has no extent in the XY plane (offset_path works in XY)"));
         }
@@ -647,7 +648,7 @@ pub fn offset_path(path: &[Vec3], d: f64) -> Result<Vec<Vec3>, String> {
                     out.push(p + b * d);
                     owner.extend([i, i]);
                 } else {
-                    out.push(p + (m / ml) * (d / cos_half.max(1e-6)));
+                    out.push(p + (m / ml) * (d / cos_half.fmax(1e-6)));
                     owner.push(i);
                 }
             }
@@ -708,7 +709,7 @@ mod tests {
         let knots: Vec<BezierKnot> = (0..4)
             .map(|i| {
                 let a = PI / 2.0 * i as f64;
-                BezierKnot::auto(Vec3::new(a.cos(), a.sin(), 0.0))
+                BezierKnot::auto(Vec3::new(a.fcos(), a.fsin(), 0.0))
             })
             .collect();
         let p = eval_bezier_spline(&knots, true, 16).expect("spline");

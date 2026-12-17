@@ -1,6 +1,7 @@
 //! Curve geometry (parity backlog C2): radius per point, taper, tilt, half fill, ribbons, and the
 //! twist closure of sweeps along closed paths.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::curve_geom::{make_ribbon, make_sweep_shaped, make_tube_shaped, Along, CurveShape, TubeFill};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -10,7 +11,7 @@ use std::f64::consts::PI;
 const FLAT: (TubeCap, TubeCap) = (TubeCap::Flat, TubeCap::Flat);
 
 fn poly_area(r: f64, n: usize) -> f64 {
-    0.5 * n as f64 * r * r * (2.0 * PI / n as f64).sin()
+    0.5 * n as f64 * r * r * (2.0 * PI / n as f64).fsin()
 }
 
 fn line(len: f64, n: usize) -> Vec<Vec3> {
@@ -77,7 +78,7 @@ fn wavy_loop(n: usize) -> Vec<Vec3> {
     (0..n)
         .map(|i| {
             let t = 2.0 * PI * i as f64 / n as f64;
-            Vec3::new(3.0 * t.cos(), 3.0 * t.sin(), 1.5 * (2.0 * t).sin())
+            Vec3::new(3.0 * t.fcos(), 3.0 * t.fsin(), 1.5 * (2.0 * t).fsin())
         })
         .collect()
 }
@@ -95,7 +96,7 @@ fn max_step_roll(m: &marmor_core::PolyMesh, path: &[Vec3], np: usize) -> f64 {
         // Compare after removing the tangent component.
         let pa = (a - t * a.dot(t)).normalized();
         let pb = (b - t * b.dot(t)).normalized();
-        worst = worst.max(pa.dot(pb).clamp(-1.0, 1.0).acos());
+        worst = worst.fmax(pa.dot(pb).clamp(-1.0, 1.0).facos());
     }
     worst
 }
@@ -105,7 +106,7 @@ fn trefoil(n: usize) -> Vec<Vec3> {
     (0..n)
         .map(|i| {
             let t = 2.0 * PI * i as f64 / n as f64;
-            Vec3::new(t.sin() + 2.0 * (2.0 * t).sin(), t.cos() - 2.0 * (2.0 * t).cos(), -(3.0 * t).sin())
+            Vec3::new(t.fsin() + 2.0 * (2.0 * t).fsin(), t.fcos() - 2.0 * (2.0 * t).fcos(), -(3.0 * t).fsin())
         })
         .collect()
 }
@@ -205,7 +206,7 @@ fn blender_corners_reproduce_blenders_vertices() {
     assert_eq!(m.verts.len(), 6);
     for b in blender {
         let b = Vec3::new(b.0, b.1, b.2);
-        let d = m.verts.iter().map(|v| (*v - b).len()).fold(f64::INFINITY, f64::min);
+        let d = m.verts.iter().map(|v| (*v - b).len()).fold(f64::INFINITY, f64::fmin);
         assert!(d < 1e-6, "Blender vertex {b:?} is {d} from the nearest Marmor vertex");
     }
     // The default mitre stretches the section at the turn instead (wider than 0.4 there).

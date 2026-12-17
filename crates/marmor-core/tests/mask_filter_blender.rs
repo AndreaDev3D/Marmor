@@ -6,6 +6,7 @@
 //! single precision; the port does the same arithmetic in the same order, so they must agree
 //! bit for bit.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::mask_filter::{self, MaskFilter};
 
 const OBJ: &str = include_str!("fixtures/mask_filter/sphere16.obj");
@@ -62,7 +63,7 @@ fn every_filter_matches_blender_bit_for_bit() {
             for (b, w) in want.iter().enumerate() {
                 let g = got[map[b]];
                 assert_eq!(g.to_bits(), w.to_bits(), "{kind} x{it}: vertex {b} is {g}, Blender {w}");
-                moved = moved.max((w - start[map[b]]).abs());
+                moved = moved.fmax((w - start[map[b]]).abs());
             }
             assert!(moved > 0.04, "{kind} x{it} should change the mask (moved {moved})");
             checked += 1;

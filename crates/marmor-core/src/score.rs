@@ -14,6 +14,7 @@
 //! Faces left of the line (seen from the view, walking along the line) get `<tag>_l`, faces right
 //! of it `<tag>_r`; the scored edges are `edges="tag:<tag>_l and tag:<tag>_r"`.
 
+use crate::fmath::Fmath;
 use crate::bvh::TriBvh;
 use crate::knife::{check_input, projection_frame, scale_of};
 use crate::math::Vec3;
@@ -60,7 +61,7 @@ pub(crate) fn clean_line(pts: &[(f64, f64)], idx: usize) -> Result<Vec<(f64, f64
     if pts.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
         return Err(format!("{name} has non-finite points"));
     }
-    let span = pts.iter().fold(0.0f64, |m, p| m.max(p.0.abs()).max(p.1.abs())).max(1e-300);
+    let span = pts.iter().fold(0.0f64, |m, p| m.fmax(p.0.abs()).fmax(p.1.abs())).fmax(1e-300);
     let tol = 1e-12 * span;
     let mut out: Vec<(f64, f64)> = Vec::with_capacity(pts.len());
     for &p in pts {
@@ -114,7 +115,7 @@ fn cut_scored(
     let tl = format!("{tag}_l");
     let tr = format!("{tag}_r");
     let tags = [None, Some(tl.as_str()), Some(tr.as_str())];
-    let scale = scale_of(mesh).max(scale_of(ribbon));
+    let scale = scale_of(mesh).fmax(scale_of(ribbon));
     let nudges = [(1u32, 0.0), (2, 0.0), (3, 0.0), (1, 1e-6), (1, 1e-5)];
     let mut last = String::new();
     for (attempt, nudge) in nudges {
@@ -195,8 +196,8 @@ pub fn score_lines(mesh: &PolyMesh, lines: &[Vec<(f64, f64)>], opts: &ScoreOptio
                 if i & 2 == 0 { bb.min.y } else { bb.max.y },
                 if i & 4 == 0 { bb.min.z } else { bb.max.z },
             );
-            lo = lo.min(c.dot(d));
-            hi = hi.max(c.dot(d));
+            lo = lo.fmin(c.dot(d));
+            hi = hi.fmax(c.dot(d));
         }
         let margin = 0.25 * (hi - lo) + 1e-3 * scale;
         // A line ending exactly on a vertex or an edge of the part stops there (the exact cut puts
@@ -340,10 +341,10 @@ pub fn connect_path(mesh: &PolyMesh, points: &[Vec3], tag: &str, op_id: u32) -> 
         let mut dmax = 0.0f64;
         for k in 1..8 {
             let q = pts[i].lerp(pts[i + 1], k as f64 / 8.0);
-            dmax = dmax.max(bvh.surface_distance(q).unwrap_or(0.0));
+            dmax = dmax.fmax(bvh.surface_distance(q).unwrap_or(0.0));
         }
-        depth[i] = depth[i].max(dmax);
-        depth[i + 1] = depth[i + 1].max(dmax);
+        depth[i] = depth[i].fmax(dmax);
+        depth[i + 1] = depth[i + 1].fmax(dmax);
     }
     let half: Vec<f64> = depth.iter().map(|&d| 3.0 * d + 0.01 * scale).collect();
     // A path ending on a vertex or an edge stops there (the exact cut puts the end on it).

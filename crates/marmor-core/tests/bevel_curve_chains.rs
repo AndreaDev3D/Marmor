@@ -4,6 +4,7 @@
 //! fair band: each face facing like the ideal profile surface at its centre, no slivers, and
 //! neighbouring faces turning no more than the ideal surface does.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::bevel::{bevel_edge_list, BevelOptions, WidthMode};
 use marmor_core::boolean::{boolean_op, BoolOp};
 use marmor_core::extrude::{extrude_selected, ExtrudeMode};
@@ -104,7 +105,7 @@ fn on_profile(segs: &[Seg], p: Vec3, w: f64, smooth: Smooth, edge: Option<Vec3>)
     let dir = (q - c).normalized();
     let start = (p1 - c).normalized();
     let sign = if start.dot(n1) >= 0.0 { 1.0 } else { -1.0 };
-    let angle = start.dot(dir).clamp(-1.0, 1.0).acos();
+    let angle = start.dot(dir).clamp(-1.0, 1.0).facos();
     if let Some(own) = edge {
         return (own * sign, angle, sign);
     }
@@ -150,7 +151,7 @@ fn measure(pre: &PolyMesh, edges: &[(usize, usize)], out: &PolyMesh, w: f64, smo
             n.len() != 2 || {
                 let p = pre.verts[v];
                 let (d1, d2) = ((p - pre.verts[n[0]]).normalized(), (pre.verts[n[1]] - p).normalized());
-                d1.dot(d2) < 25f64.to_radians().cos()
+                d1.dot(d2) < 25f64.to_radians().fcos()
             }
         })
         .map(|(&v, _)| pre.verts[v])
@@ -164,7 +165,7 @@ fn measure(pre: &PolyMesh, edges: &[(usize, usize)], out: &PolyMesh, w: f64, smo
             owner.insert((f.verts[i], f.verts[(i + 1) % k]), fi);
         }
     }
-    let ang = |a: Vec3, b: Vec3| a.normalized().dot(b.normalized()).clamp(-1.0, 1.0).acos().to_degrees();
+    let ang = |a: Vec3, b: Vec3| a.normalized().dot(b.normalized()).clamp(-1.0, 1.0).facos().to_degrees();
     let mut rep = Report { width: (f64::INFINITY, 0.0), normal_dev: 0.0, aspect: 0.0, dihedral: 0.0, corner_turn: 0.0 };
     // Band border points and the normal of the faces beside the band there.
     let mut edge_verts: HashMap<usize, Vec3> = HashMap::new();
@@ -209,7 +210,7 @@ fn measure(pre: &PolyMesh, edges: &[(usize, usize)], out: &PolyMesh, w: f64, smo
                         let (c, d) = (out.face_centroid(fi), out.face_centroid(g));
                         eprintln!("  turn {excess:.1} between {fi} ({:.4},{:.4},{:.4}) k={} and {g} ({:.4},{:.4},{:.4}) k={}", c.x, c.y, c.z, out.faces[fi].verts.len(), d.x, d.y, d.z, out.faces[g].verts.len());
                     }
-                    rep.dihedral = rep.dihedral.max(excess);
+                    rep.dihedral = rep.dihedral.fmax(excess);
                 }
             } else if !corner.contains(&g) {
                 for v in [a, b] {
@@ -217,18 +218,18 @@ fn measure(pre: &PolyMesh, edges: &[(usize, usize)], out: &PolyMesh, w: f64, smo
                         continue;
                     }
                     let d = nearest(&segs, out.verts[v]).0 / w;
-                    rep.width = (rep.width.0.min(d), rep.width.1.max(d));
+                    rep.width = (rep.width.0.fmin(d), rep.width.1.fmax(d));
                 }
             }
         }
         let dev = if by_corner(fi) { 0.0 } else { ang(out.face_normal(fi), ideal[&fi]) };
-        rep.normal_dev = rep.normal_dev.max(dev);
-        let longest = (0..k).map(|i| (out.verts[f.verts[(i + 1) % k]] - out.verts[f.verts[i]]).len()).fold(0.0, f64::max);
+        rep.normal_dev = rep.normal_dev.fmax(dev);
+        let longest = (0..k).map(|i| (out.verts[f.verts[(i + 1) % k]] - out.verts[f.verts[i]]).len()).fold(0.0, f64::fmax);
         let asp = longest * longest / (2.0 * out.face_area(fi));
-        rep.aspect = rep.aspect.max(asp);
+        rep.aspect = rep.aspect.fmax(asp);
         if std::env::var_os("BEVEL_TEST_TRACE").is_some() && (dev > 6.0 || asp > 16.0) {
             let c = out.face_centroid(fi);
-            let cd = corners.iter().map(|&q| (q - c).len()).fold(f64::INFINITY, f64::min) / w;
+            let cd = corners.iter().map(|&q| (q - c).len()).fold(f64::INFINITY, f64::fmin) / w;
             eprintln!("  face {fi} k={k} at ({:.4},{:.4},{:.4}) dev {dev:.1} aspect {asp:.1} edge-dist {:.3} corner-dist {cd:.1}", c.x, c.y, c.z, nearest(&segs, c).0 / w);
             for &v in &f.verts {
                 let (d, a, sg) = on_profile(&segs, out.verts[v], w, smooth, edge_verts.get(&v).copied());
@@ -253,7 +254,7 @@ fn measure(pre: &PolyMesh, edges: &[(usize, usize)], out: &PolyMesh, w: f64, smo
                     let c = out.face_centroid(fi);
                     eprintln!("  corner face {fi} at ({:.4},{:.4},{:.4}) turns {t:.1} to {g}", c.x, c.y, c.z);
                 }
-                rep.corner_turn = rep.corner_turn.max(t);
+                rep.corner_turn = rep.corner_turn.fmax(t);
             }
         }
     }
@@ -313,8 +314,8 @@ fn hull() -> PolyMesh {
     let mut secs = Vec::new();
     for i in 0..=16 {
         let z = -2.0 + 0.25 * i as f64;
-        let (rx, ry) = (0.8 + 0.3 * (z * 0.7).cos(), 0.6 + 0.2 * (z * 0.7).cos());
-        secs.push((z, (0..48).map(|k| { let a = 2.0 * PI * k as f64 / 48.0; (rx * a.cos(), ry * a.sin()) }).collect::<Vec<_>>()));
+        let (rx, ry) = (0.8 + 0.3 * (z * 0.7).fcos(), 0.6 + 0.2 * (z * 0.7).fcos());
+        secs.push((z, (0..48).map(|k| { let a = 2.0 * PI * k as f64 / 48.0; (rx * a.fcos(), ry * a.fsin()) }).collect::<Vec<_>>()));
     }
     make_loft(&secs, 48, 1).expect("loft")
 }
@@ -415,15 +416,15 @@ fn hole_rim_through_lofted_wall_bevels_at_five_shortest_edges() {
     let mut secs = Vec::new();
     for i in 0..=12 {
         let z = -0.6 + 0.1 * i as f64;
-        let off = 0.08 * (2.0 * z).sin();
+        let off = 0.08 * (2.0 * z).fsin();
         let mut s = Vec::new();
         for k in 0..=20 {
             let x = -0.8 + 0.08 * k as f64;
-            s.push((x, off - 0.1 + 0.05 * (3.0 * x).sin()));
+            s.push((x, off - 0.1 + 0.05 * (3.0 * x).fsin()));
         }
         for k in (0..=20).rev() {
             let x = -0.8 + 0.08 * k as f64;
-            s.push((x, off + 0.1 + 0.05 * (3.0 * x).sin()));
+            s.push((x, off + 0.1 + 0.05 * (3.0 * x).fsin()));
         }
         secs.push((z, s));
     }
@@ -434,7 +435,7 @@ fn hole_rim_through_lofted_wall_bevels_at_five_shortest_edges() {
     let wall_n = smooth_normals(&wall);
     let sel = "sharp:30 and y<-0.05 and x>-0.3 and x<0.3 and z>-0.3 and z<0.3";
     let edges = EdgeSelector::parse_simple(sel).expect("selector parses").select(&holed);
-    let shortest = edges.iter().map(|&(a, b)| (holed.verts[a] - holed.verts[b]).len()).fold(f64::INFINITY, f64::min);
+    let shortest = edges.iter().map(|&(a, b)| (holed.verts[a] - holed.verts[b]).len()).fold(f64::INFINITY, f64::fmin);
     eprintln!("hole rim: {} edges, shortest {shortest:.5}", edges.len());
     for w in [5.0 * shortest, 0.03] {
         for segs in [1, 3] {

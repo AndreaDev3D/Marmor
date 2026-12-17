@@ -6,6 +6,7 @@
 //! and Preserve Volume. The constants are Blender's evaluated vertex positions for the same meshes,
 //! groups and bones (`dump_inputs` writes them for Blender).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::armature_blender::{vec_roll_to_mat3, BBoneShape, Handle};
 use marmor_core::attributes::{self as at, Bone};
 use marmor_core::scene::Scene;
@@ -87,9 +88,9 @@ fn jh(h: &Handle) -> String {
 /// Blender's pose-bone basis for a world-axis rotation about the head: `A^T R A`, rows.
 fn world_basis(b: &Bone, e: [f64; 3]) -> String {
     let a = vec_roll_to_mat3(b.tail - b.head, b.ext.roll);
-    let (sx, cx) = e[0].to_radians().sin_cos();
-    let (sy, cy) = e[1].to_radians().sin_cos();
-    let (sz, cz) = e[2].to_radians().sin_cos();
+    let (sx, cx) = e[0].to_radians().fsin_cos();
+    let (sy, cy) = e[1].to_radians().fsin_cos();
+    let (sz, cz) = e[2].to_radians().fsin_cos();
     let r = [[cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx], [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx], [-sy, cy * sx, cy * cx]];
     // a[c] is column c of A (Blender layout); A[i][j] (row i, col j) = a[j][i].
     let am = |i: usize, j: usize| a[j][i];
@@ -191,11 +192,11 @@ fn armature_matches_blender() {
         let m = s.get_part("w").expect("part");
         let r = s.get_part("r").expect("rest");
         assert_eq!(m.verts.len(), bl.len(), "{name}");
-        let e = m.verts.iter().zip(bl).map(|(v, b)| (v.x - b[0]).abs().max((v.y - b[1]).abs()).max((v.z - b[2]).abs())).fold(0.0f64, f64::max);
-        let moved = m.verts.iter().zip(&r.verts).map(|(a, b)| (*a - *b).len()).fold(0.0f64, f64::max);
+        let e = m.verts.iter().zip(bl).map(|(v, b)| (v.x - b[0]).abs().fmax((v.y - b[1]).abs()).fmax((v.z - b[2]).abs())).fold(0.0f64, f64::fmax);
+        let moved = m.verts.iter().zip(&r.verts).map(|(a, b)| (*a - *b).len()).fold(0.0f64, f64::fmax);
         // The bones become Blender's posed bones (heads, then tails).
         let pb = at::bones(m);
-        let eb = pb.iter().map(|b| b.head).chain(pb.iter().map(|b| b.tail)).zip(blb).map(|(v, b)| (v.x - b[0]).abs().max((v.y - b[1]).abs()).max((v.z - b[2]).abs())).fold(0.0f64, f64::max);
+        let eb = pb.iter().map(|b| b.head).chain(pb.iter().map(|b| b.tail)).zip(blb).map(|(v, b)| (v.x - b[0]).abs().fmax((v.y - b[1]).abs()).fmax((v.z - b[2]).abs())).fold(0.0f64, f64::fmax);
         println!("{name}: max vertex difference {e:.2e}, bones {eb:.2e} (largest move {moved:.3})");
         assert!(e < 2e-5 && eb < 2e-5, "{name}: {e} {eb}");
         assert!(pb.iter().all(|b| b.ext.pose == marmor_core::armature_blender::PoseChannel::default()), "{name}: pose channels cleared");

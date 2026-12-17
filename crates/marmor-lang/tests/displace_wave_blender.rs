@@ -3,6 +3,7 @@
 //! normals; `dump_inputs` writes them) and evaluated the modifier with the same texture; the
 //! constants are Blender's evaluated positions.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
 
@@ -166,10 +167,10 @@ fn displace_and_wave_match_blender() {
         let s = scene(&format!("m = {}\nw = m | {}\n", c.1, c.2));
         let m = s.get_part("w").expect("part");
         assert_eq!(m.verts.len(), bl.len(), "{wn}");
-        let e = m.verts.iter().zip(bl).map(|(v, b)| (v.x - b[0]).abs().max((v.y - b[1]).abs()).max((v.z - b[2]).abs())).fold(0.0f64, f64::max);
-        let scale = bl.iter().flatten().fold(1.0f64, |a, b| a.max(b.abs()));
+        let e = m.verts.iter().zip(bl).map(|(v, b)| (v.x - b[0]).abs().fmax((v.y - b[1]).abs()).fmax((v.z - b[2]).abs())).fold(0.0f64, f64::fmax);
+        let scale = bl.iter().flatten().fold(1.0f64, |a, b| a.fmax(b.abs()));
         println!("{wn}: max vertex difference {e:.2e} (largest coordinate {scale:.1})");
-        worst = worst.max(e / scale);
+        worst = worst.fmax(e / scale);
     }
     assert!(worst < 1e-5, "worst relative {worst}");
 }

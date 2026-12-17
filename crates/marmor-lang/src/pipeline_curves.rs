@@ -6,6 +6,7 @@
 //! function, so it can go straight into `extrude2d` or a `sweep` profile. A closed path repeats
 //! its first point at the end. A list of paths is a curve with several splines.
 
+use marmor_core::fmath::Fmath;
 use super::{whole_count, ArgNames, Parser, Val};
 use marmor_core::boolean::BoolOp;
 use marmor_core::curve_geom::{self as cg, Along, CurveShape, TubeFill};
@@ -1114,8 +1115,8 @@ fn loft(
                 Val::List(pair) if pair.len() == 2 && matches!(pair[0], Val::Num(_)) => (pair[0].as_num(ctx)?, path(&pair[1], ctx)?.0),
                 other if is_3d_path(other) => {
                     let pts = path(other, ctx)?.0;
-                    let (lo, hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| (lo.min(q.z), hi.max(q.z)));
-                    if hi - lo > 1e-9 * (1.0 + hi.abs().max(lo.abs())) {
+                    let (lo, hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| (lo.fmin(q.z), hi.fmax(q.z)));
+                    if hi - lo > 1e-9 * (1.0 + hi.abs().fmax(lo.abs())) {
                         return Err(format!("{ctx}: a loft section path must lie in one z plane (z runs {lo} .. {hi})"));
                     }
                     (lo, pts)

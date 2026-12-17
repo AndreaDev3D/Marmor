@@ -1,6 +1,7 @@
 //! Open-surface parts in Marmor-Pipe (parity backlog F4): primitives, surface ops, closing ops
 //! and the solid-only refusals.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
@@ -116,7 +117,7 @@ cone = circle(1, segs=24, fill="ngon") | bridge(circle(0.5, segs=12, fill="ngon"
     assert_eq!(brim.size, [2.5, 2.5, 0.0]);
     solid(&s, "slab", 0.2);
     solid(&s, "slab2", 0.8);
-    let area24 = 0.5 * 24.0 * (2.0 * std::f64::consts::PI / 24.0).sin();
+    let area24 = 0.5 * 24.0 * (2.0 * std::f64::consts::PI / 24.0).fsin();
     solid(&s, "can", area24 * 2.0);
     solid(&s, "rings", area24 * 2.0);
     assert_eq!(part(&s, "rings").faces.iter().filter(|f| f.has_tag("bridge")).count(), 24 * 3);

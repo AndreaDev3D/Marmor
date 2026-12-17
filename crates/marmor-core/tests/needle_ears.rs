@@ -2,6 +2,7 @@
 //! needle is thinner than the weld tolerance, so the boolean's weld deletes it and the repair of
 //! the hole it leaves can fold a neighbour over (old_latch: a bent hull wall sent every later cut
 //! through the slow exact kernel).
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::triangulate::{newell, triangulate_stable};
 
@@ -19,8 +20,8 @@ fn thinnest(pts: &[Vec3], tris: &[[usize; 3]]) -> f64 {
         let cr = (b - a).cross(c - a);
         assert!(cr.dot(n) > 0.0, "triangle {t:?} is turned against the face");
         area += cr;
-        let long = (b - a).len().max((c - b).len()).max((a - c).len());
-        thinnest = thinnest.min(cr.len() / long / size);
+        let long = (b - a).len().fmax((c - b).len()).fmax((a - c).len());
+        thinnest = thinnest.fmin(cr.len() / long / size);
     }
     assert!((area - n).len() <= 1e-9 * n.len(), "triangles do not add up to the face");
     thinnest

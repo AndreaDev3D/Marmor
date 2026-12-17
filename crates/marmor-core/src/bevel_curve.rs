@@ -16,6 +16,7 @@
 //! 4. Where chains meet at a vertex the bands leave a hole, closed by a patch around a point
 //!    pushed towards the corner by the profile's bulge.
 
+use crate::fmath::Fmath;
 use crate::inset_curve;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
@@ -172,12 +173,12 @@ fn attempt(
 
     // 1. Faces near the edges, grouped into surfaces.
     let segs_list: Vec<(Vec3, Vec3)> = bev_sorted.iter().map(|&(a, b)| (base.verts[a], base.verts[b])).collect();
-    let cell = reach.max(1e-12);
+    let cell = reach.fmax(1e-12);
     let cell_of = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
     let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
     for (si, &(p, q)) in segs_list.iter().enumerate() {
-        let lo = cell_of(Vec3::new(p.x.min(q.x) - reach, p.y.min(q.y) - reach, p.z.min(q.z) - reach));
-        let hi = cell_of(Vec3::new(p.x.max(q.x) + reach, p.y.max(q.y) + reach, p.z.max(q.z) + reach));
+        let lo = cell_of(Vec3::new(p.x.fmin(q.x) - reach, p.y.fmin(q.y) - reach, p.z.fmin(q.z) - reach));
+        let hi = cell_of(Vec3::new(p.x.fmax(q.x) + reach, p.y.fmax(q.y) + reach, p.z.fmax(q.z) + reach));
         if (hi.0 - lo.0 + 1) * (hi.1 - lo.1 + 1) * (hi.2 - lo.2 + 1) > 1_000_000 {
             return Err("the edges are too long for this width".into());
         }
@@ -484,7 +485,7 @@ fn attempt(
             let (pa, pb, pl) = (res.verts[a], res.verts[b], base.verts[l]);
             let mid = pl + t * (0.5 * ((pa - pl).dot(t) + (pb - pl).dot(t)));
             let (ta, tb) = ((pa - pl).dot(t), (pb - pl).dot(t));
-            reach.push(((-ta).max(-tb).max(0.0), ta.max(tb).max(0.0)));
+            reach.push(((-ta).fmax(-tb).fmax(0.0), ta.fmax(tb).fmax(0.0)));
             tab.push((ta, tb));
             let prof = crate::bevel::profile_points(pa, mid, pb, t, segs, profile);
             let mut row = vec![a];
@@ -538,8 +539,8 @@ fn attempt(
             // is left to the corner patch.
             if !*closed {
                 let skew = |(ta, tb): (f64, f64)| (ta - tb).abs() > 0.1 * amount;
-                let s0 = if k == 0 && skew(tab[k]) { tab[k].0.max(tab[k].1).max(0.0) } else { 0.0 };
-                let s1 = if k1 == n - 1 && skew(tab[k1]) { (-tab[k1].0).max(-tab[k1].1).max(0.0) } else { 0.0 };
+                let s0 = if k == 0 && skew(tab[k]) { tab[k].0.fmax(tab[k].1).fmax(0.0) } else { 0.0 };
+                let s1 = if k1 == n - 1 && skew(tab[k1]) { (-tab[k1].0).fmax(-tab[k1].1).fmax(0.0) } else { 0.0 };
                 if s0 + s1 < len - 0.25 * amount {
                     let mut square = |s: f64, run_x: &mut Vec<usize>, run_y: &mut Vec<usize>| -> Option<Vec<usize>> {
                         let (pl, t) = along(&lp, s);
@@ -875,14 +876,14 @@ fn patch_turn(p: &[Vec3], tris: &[[usize; 3]], rim: &[Vec3]) -> f64 {
             by_edge.insert((t[i], t[(i + 1) % 3]), n);
         }
     }
-    let ang = |a: Vec3, b: Vec3| a.dot(b).clamp(-1.0, 1.0).acos().to_degrees();
+    let ang = |a: Vec3, b: Vec3| a.dot(b).clamp(-1.0, 1.0).facos().to_degrees();
     let mut worst: f64 = 0.0;
     for (&(a, b), &n) in &by_edge {
         if let Some(&m) = by_edge.get(&(b, a)) {
-            worst = worst.max(ang(n, m));
+            worst = worst.fmax(ang(n, m));
         } else if b == (a + k - 1) % k && a < k {
             // A loop edge, run backwards by the patch: the rim face lies across it.
-            worst = worst.max(ang(n, rim[b]));
+            worst = worst.fmax(ang(n, rim[b]));
         }
     }
     worst
@@ -900,7 +901,7 @@ fn flat_strip(verts: &[Vec3], u: &[usize], v: &[usize]) -> Option<SmallVec<[usiz
     poly.extend(v.iter().copied());
     poly.extend(u[1..].iter().rev().copied());
     let pts: Vec<Vec3> = poly.iter().map(|&i| verts[i]).collect();
-    let size = pts.iter().map(|&p| (p - pts[0]).len()).fold(0.0, f64::max);
+    let size = pts.iter().map(|&p| (p - pts[0]).len()).fold(0.0, f64::fmax);
     if size <= 0.0 {
         return None;
     }
@@ -1102,7 +1103,7 @@ fn stations(pts: &[Vec3], closed: bool, spacing: f64) -> Vec<(usize, Vec3)> {
             }
             let (j, k) = window(i);
             let (d1, d2) = ((pts[i] - pts[j]).normalized(), (pts[k] - pts[i]).normalized());
-            d1.dot(d2).clamp(-1.0, 1.0).acos()
+            d1.dot(d2).clamp(-1.0, 1.0).facos()
         })
         .collect();
     let sharp = 25f64.to_radians();
@@ -1114,7 +1115,7 @@ fn stations(pts: &[Vec3], closed: bool, spacing: f64) -> Vec<(usize, Vec3)> {
     for c in cand {
         let near = forced.iter().any(|&p| {
             let d = (arc[c] - arc[p]).abs();
-            let d = if closed { d.min(total - d) } else { d };
+            let d = if closed { d.fmin(total - d) } else { d };
             let end = !closed && (p == 0 || p == n - 1);
             d < if end { 0.5 * spacing } else { spacing }
         });

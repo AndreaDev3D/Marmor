@@ -2,6 +2,7 @@
 //! Includes: extrude, inset, bevel (exact circular/chamfer fillets + general polyhedral bevel),
 //! Catmull-Clark subdivision, shell/hollow, mirror, linear/radial/grid arrays, and relational placement.
 
+use crate::fmath::Fmath;
 use crate::boolean::{boolean_op, BoolOp};
 use crate::curves::{make_extrude_2d_with_holes, poly_area_2d, segs_properly_intersect};
 use crate::math::Vec3;
@@ -124,7 +125,7 @@ pub fn inset_faces(
         for i in 0..n {
             let rate = (corner[(i + 1) % n] - corner[i]).dot(edge_dir[i]);
             if rate < -1e-12 {
-                max_amount = max_amount.min(edge_len[i] / -rate);
+                max_amount = max_amount.fmin(edge_len[i] / -rate);
             }
         }
         if amount >= max_amount * (1.0 - 1e-9) {
@@ -325,14 +326,14 @@ pub fn bevel_edges_opts(
 fn simplify_collinear_2d(pts: &[(f64, f64)], rel_eps: f64) -> Vec<(f64, f64)> {
     let mut cur: Vec<(f64, f64)> = Vec::with_capacity(pts.len());
     for &p in pts {
-        if cur.last().is_none_or(|&q| (p.0 - q.0).hypot(p.1 - q.1) > 1e-12) {
+        if cur.last().is_none_or(|&q| (p.0 - q.0).fhypot(p.1 - q.1) > 1e-12) {
             cur.push(p);
         }
     }
     if cur.len() > 1
         && cur
             .last()
-            .is_some_and(|&last| (cur[0].0 - last.0).hypot(cur[0].1 - last.1) <= 1e-12)
+            .is_some_and(|&last| (cur[0].0 - last.0).fhypot(cur[0].1 - last.1) <= 1e-12)
     {
         cur.pop();
     }
@@ -349,8 +350,8 @@ fn simplify_collinear_2d(pts: &[(f64, f64)], rel_eps: f64) -> Vec<(f64, f64)> {
             let dy1 = b.1 - a.1;
             let dx2 = c.0 - b.0;
             let dy2 = c.1 - b.1;
-            let l1 = dx1.hypot(dy1);
-            let l2 = dx2.hypot(dy2);
+            let l1 = dx1.fhypot(dy1);
+            let l2 = dx2.fhypot(dy2);
             if l1 < 1e-12 || l2 < 1e-12 {
                 changed = true;
                 continue;
@@ -441,7 +442,7 @@ fn extract_z_prism_footprint(mesh: &PolyMesh) -> Option<ZPrismFootprint> {
     if h < 1e-9 {
         return None;
     }
-    let z_tol = (1e-4 * h).max(1e-9);
+    let z_tol = (1e-4 * h).fmax(1e-9);
 
     let mut top_faces: Vec<usize> = Vec::new();
     let mut bot_count = 0usize;
@@ -558,7 +559,7 @@ fn offset_polygon_2d(pts: &[(f64, f64)], dist: f64) -> Option<Vec<(f64, f64)>> {
         let b = pts[(i + 1) % n];
         let dx = b.0 - a.0;
         let dy = b.1 - a.1;
-        let len = dx.hypot(dy);
+        let len = dx.fhypot(dy);
         if len < 1e-12 {
             continue;
         }
@@ -641,7 +642,7 @@ fn try_bevel_vertical_prism(
     let ZPrismFootprint { z0, z1, outer: poly, holes } = extract_z_prism_footprint(mesh)?;
     let n = poly.len();
     let mut rounded: Vec<(f64, f64)> = Vec::with_capacity(n * (segments + 1));
-    let cos_sharp_thresh = 20.0_f64.to_radians().cos();
+    let cos_sharp_thresh = 20.0_f64.to_radians().fcos();
     let mut beveled_any = false;
     let mut min_clamped_d: Option<f64> = None;
 
@@ -651,8 +652,8 @@ fn try_bevel_vertical_prism(
         let next = poly[(i + 1) % n];
         let e1 = (prev.0 - curr.0, prev.1 - curr.1);
         let e2 = (next.0 - curr.0, next.1 - curr.1);
-        let l1 = e1.0.hypot(e1.1);
-        let l2 = e2.0.hypot(e2.1);
+        let l1 = e1.0.fhypot(e1.1);
+        let l2 = e2.0.fhypot(e2.1);
         if l1 < 1e-6 || l2 < 1e-6 {
             return None;
         }
@@ -671,9 +672,9 @@ fn try_bevel_vertical_prism(
         }
         beveled_any = true;
 
-        let d = radius.min(l1 * 0.45).min(l2 * 0.45);
+        let d = radius.fmin(l1 * 0.45).fmin(l2 * 0.45);
         if d < radius - 1e-9 {
-            min_clamped_d = Some(min_clamped_d.map_or(d, |m| m.min(d)));
+            min_clamped_d = Some(min_clamped_d.map_or(d, |m| m.fmin(d)));
         }
         let p_start = (curr.0 + u1.0 * d, curr.1 + u1.1 * d);
         let p_end = (curr.0 + u2.0 * d, curr.1 + u2.1 * d);
@@ -684,21 +685,21 @@ fn try_bevel_vertical_prism(
         } else {
             // Circular fillet tangent to both edges at p_start and p_end
             let dot = (u1.0 * u2.0 + u1.1 * u2.1).clamp(-0.999, 0.999);
-            let half_angle = dot.acos() * 0.5;
-            let tan_half = half_angle.tan();
+            let half_angle = dot.facos() * 0.5;
+            let tan_half = half_angle.ftan();
             let arc_r = d * tan_half;
             // Bisector direction pointing inward
             let bis = (u1.0 + u2.0, u1.1 + u2.1);
-            let bl = bis.0.hypot(bis.1);
+            let bl = bis.0.fhypot(bis.1);
             if bl < 1e-6 {
                 rounded.push(p_start);
                 rounded.push(p_end);
                 continue;
             }
-            let dist_c = d / half_angle.cos();
+            let dist_c = d / half_angle.fcos();
             let center = (curr.0 + (bis.0 / bl) * dist_c, curr.1 + (bis.1 / bl) * dist_c);
-            let a0 = (p_start.1 - center.1).atan2(p_start.0 - center.0);
-            let mut a1 = (p_end.1 - center.1).atan2(p_end.0 - center.0);
+            let a0 = (p_start.1 - center.1).fatan2(p_start.0 - center.0);
+            let mut a1 = (p_end.1 - center.1).fatan2(p_end.0 - center.0);
             let mut da = a1 - a0;
             while da > PI {
                 da -= 2.0 * PI;
@@ -710,7 +711,7 @@ fn try_bevel_vertical_prism(
             for s in 0..=segments {
                 let t = (s as f64) / (segments as f64);
                 let a = a0 + (a1 - a0) * t;
-                rounded.push((center.0 + arc_r * a.cos(), center.1 + arc_r * a.sin()));
+                rounded.push((center.0 + arc_r * a.fcos(), center.1 + arc_r * a.fsin()));
             }
         }
     }
@@ -852,8 +853,8 @@ fn inset_ccw_poly(poly: &[(f64, f64)], inset_d: f64) -> Vec<(f64, f64)> {
         let next = poly[(i + 1) % n];
         let e1 = (curr.0 - prev.0, curr.1 - prev.1);
         let e2 = (next.0 - curr.0, next.1 - curr.1);
-        let l1 = e1.0.hypot(e1.1).max(1e-9);
-        let l2 = e2.0.hypot(e2.1).max(1e-9);
+        let l1 = e1.0.fhypot(e1.1).fmax(1e-9);
+        let l2 = e2.0.fhypot(e2.1).fmax(1e-9);
         // Inward normals for CCW polygon: (-ey, ex)
         let n1 = (-e1.1 / l1, e1.0 / l1);
         let n2 = (-e2.1 / l2, e2.0 / l2);
@@ -865,7 +866,7 @@ fn inset_ccw_poly(poly: &[(f64, f64)], inset_d: f64) -> Vec<(f64, f64)> {
         } else {
             let dx = cx - curr.0;
             let dy = cy - curr.1;
-            let dl = dx.hypot(dy).max(1e-9);
+            let dl = dx.fhypot(dy).fmax(1e-9);
             out.push((curr.0 + dx / dl * inset_d, curr.1 + dy / dl * inset_d));
         }
     }
@@ -896,8 +897,8 @@ fn max_safe_poly_inset(poly: &[(f64, f64)]) -> f64 {
         let next = poly[(i + 1) % n];
         let e1 = (curr.0 - prev.0, curr.1 - prev.1);
         let e2 = (next.0 - curr.0, next.1 - curr.1);
-        let l1 = e1.0.hypot(e1.1).max(1e-9);
-        let l2 = e2.0.hypot(e2.1).max(1e-9);
+        let l1 = e1.0.fhypot(e1.1).fmax(1e-9);
+        let l2 = e2.0.fhypot(e2.1).fmax(1e-9);
         let n1 = (-e1.1 / l1, e1.0 / l1);
         let n2 = (-e2.1 / l2, e2.0 / l2);
         let denom = 1.0 + n1.0 * n2.0 + n1.1 * n2.1;
@@ -906,7 +907,7 @@ fn max_safe_poly_inset(poly: &[(f64, f64)]) -> f64 {
         } else {
             let dx = cx - curr.0;
             let dy = cy - curr.1;
-            let dl = dx.hypot(dy).max(1e-9);
+            let dl = dx.fhypot(dy).fmax(1e-9);
             miters.push((dx / dl, dy / dl));
         }
     }
@@ -917,7 +918,7 @@ fn max_safe_poly_inset(poly: &[(f64, f64)]) -> f64 {
         let j = (i + 1) % n;
         let ex = poly[j].0 - poly[i].0;
         let ey = poly[j].1 - poly[i].1;
-        let elen = ex.hypot(ey);
+        let elen = ex.fhypot(ey);
         if elen < 1e-12 {
             continue;
         }
@@ -925,7 +926,7 @@ fn max_safe_poly_inset(poly: &[(f64, f64)]) -> f64 {
         let ty = ey / elen;
         let shrink_rate = (miters[i].0 * tx + miters[i].1 * ty) - (miters[j].0 * tx + miters[j].1 * ty);
         if shrink_rate > 1e-9 {
-            max_d = max_d.min(0.9 * elen / shrink_rate);
+            max_d = max_d.fmin(0.9 * elen / shrink_rate);
         }
     }
 
@@ -935,12 +936,12 @@ fn max_safe_poly_inset(poly: &[(f64, f64)]) -> f64 {
         let dy = b.1 - a.1;
         let l2 = dx * dx + dy * dy;
         if l2 < 1e-18 {
-            return (p.0 - a.0).hypot(p.1 - a.1);
+            return (p.0 - a.0).fhypot(p.1 - a.1);
         }
         let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0);
         let qx = a.0 + dx * t;
         let qy = a.1 + dy * t;
-        (p.0 - qx).hypot(p.1 - qy)
+        (p.0 - qx).fhypot(p.1 - qy)
     };
     if n <= 128 {
         for i in 0..n {
@@ -955,7 +956,7 @@ fn max_safe_poly_inset(poly: &[(f64, f64)]) -> f64 {
                 let b = poly[(e + 1) % n];
                 let ex = b.0 - a.0;
                 let ey = b.1 - a.1;
-                let el = ex.hypot(ey);
+                let el = ex.fhypot(ey);
                 if el < 1e-12 {
                     continue;
                 }
@@ -966,19 +967,19 @@ fn max_safe_poly_inset(poly: &[(f64, f64)]) -> f64 {
                 }
                 let dist = point_seg_dist(p, a, b);
                 // Two opposite walls approach each other at speed ~2*d, so clamp at 0.45 * clearance
-                max_d = max_d.min(0.45 * dist);
+                max_d = max_d.fmin(0.45 * dist);
             }
         }
     } else {
         // O(n) fallback for very dense polygons: distance from centroid to each edge
         for e in 0..n {
             let dist = point_seg_dist((cx, cy), poly[e], poly[(e + 1) % n]);
-            max_d = max_d.min(0.9 * dist);
+            max_d = max_d.fmin(0.9 * dist);
         }
     }
 
     if max_d.is_finite() {
-        max_d.max(0.0)
+        max_d.fmax(0.0)
     } else {
         0.0
     }
@@ -1002,8 +1003,8 @@ fn try_bevel_z_rims(
     if h < 1e-9 {
         return None;
     }
-    let z_tol = (1e-4 * h).max(1e-9);
-    let xy_tol = (1e-5 * bb.size().x.max(bb.size().y)).max(1e-9);
+    let z_tol = (1e-4 * h).fmax(1e-9);
+    let xy_tol = (1e-5 * bb.size().x.fmax(bb.size().y)).fmax(1e-9);
     let top_faces: Vec<usize> = (0..mesh.faces.len())
         .filter(|&fi| mesh.face_normal(fi).z > 0.99 && (mesh.face_centroid(fi).z - z1).abs() < z_tol)
         .collect();
@@ -1020,7 +1021,7 @@ fn try_bevel_z_rims(
 
     // Helper: check if two consecutive rings have identical XY (i.e. a vertical side wall)
     let is_same_xy = |a: &[(f64, f64)], b: &[(f64, f64)]| -> bool {
-        a.iter().zip(b.iter()).all(|(p, q)| (p.0 - q.0).hypot(p.1 - q.1) < xy_tol)
+        a.iter().zip(b.iter()).all(|(p, q)| (p.0 - q.0).fhypot(p.1 - q.1) < xy_tol)
     };
 
     // Build final ring stack `(poly_xy, z, tag_from_prev)` preserving untouched ends!
@@ -1036,20 +1037,20 @@ fn try_bevel_z_rims(
 
     // If k == 2 and both ends requested, share available height symmetrically
     let (w_bot, w_top) = if k == 2 && do_top && do_bot {
-        let w = width.min(h * 0.45).min(bot_xy_max).min(top_xy_max);
+        let w = width.fmin(h * 0.45).fmin(bot_xy_max).fmin(top_xy_max);
         (w, w)
     } else {
-        let wb = width.min(bot_avail * 0.9).min(bot_xy_max);
-        let wt = width.min(top_avail * 0.9).min(top_xy_max);
+        let wb = width.fmin(bot_avail * 0.9).fmin(bot_xy_max);
+        let wt = width.fmin(top_avail * 0.9).fmin(top_xy_max);
         (wb, wt)
     };
 
     let mut clamped_w: Option<f64> = None;
     if do_bot && bot_is_vert && w_bot < width - 1e-9 {
-        clamped_w = Some(clamped_w.map_or(w_bot, |m| m.min(w_bot)));
+        clamped_w = Some(clamped_w.map_or(w_bot, |m| m.fmin(w_bot)));
     }
     if do_top && top_is_vert && w_top < width - 1e-9 {
-        clamped_w = Some(clamped_w.map_or(w_top, |m| m.min(w_top)));
+        clamped_w = Some(clamped_w.map_or(w_top, |m| m.fmin(w_top)));
     }
 
     // Bottom end
@@ -1061,7 +1062,7 @@ fn try_bevel_z_rims(
                 (w_bot * (1.0 - t), w_bot * t)
             } else {
                 let a = t * PI * 0.5;
-                (w_bot * (1.0 - a.sin()), w_bot * (1.0 - a.cos()))
+                (w_bot * (1.0 - a.fsin()), w_bot * (1.0 - a.fcos()))
             };
             final_rings.push((inset_ccw_poly(base_poly, ins), z0 + dz, "bevel"));
         }
@@ -1088,7 +1089,7 @@ fn try_bevel_z_rims(
                 (w_top * t, w_top * (1.0 - t))
             } else {
                 let a = t * PI * 0.5;
-                (w_top * (1.0 - a.cos()), w_top * (1.0 - a.sin()))
+                (w_top * (1.0 - a.fcos()), w_top * (1.0 - a.fsin()))
             };
             let tag = if s == 0 { "side" } else { "bevel" };
             final_rings.push((inset_ccw_poly(top_poly, ins), z1 - dz, tag));
@@ -1211,16 +1212,16 @@ fn bevel_general_polyhedron(
                 let l_next = (mesh.verts[next] - p).len();
                 let mut shift = Vec3::ZERO;
                 if e_prev_sel {
-                    let eff = width.min(l_prev * 0.35);
+                    let eff = width.fmin(l_prev * 0.35);
                     if eff < width - 1e-9 {
-                        min_clamped_w = Some(min_clamped_w.map_or(eff, |m| m.min(eff)));
+                        min_clamped_w = Some(min_clamped_w.map_or(eff, |m| m.fmin(eff)));
                     }
                     shift += d_prev * eff;
                 }
                 if e_next_sel {
-                    let eff = width.min(l_next * 0.35);
+                    let eff = width.fmin(l_next * 0.35);
                     if eff < width - 1e-9 {
-                        min_clamped_w = Some(min_clamped_w.map_or(eff, |m| m.min(eff)));
+                        min_clamped_w = Some(min_clamped_w.map_or(eff, |m| m.fmin(eff)));
                     }
                     shift += d_next * eff;
                 }
@@ -1230,12 +1231,12 @@ fn bevel_general_polyhedron(
                     p + shift
                 }
             } else {
-                let dist = (p - c).len().max(1e-6);
+                let dist = (p - c).len().fmax(1e-6);
                 let max_eff = dist * 0.35;
                 if max_eff < width - 1e-9 {
-                    min_clamped_w = Some(min_clamped_w.map_or(max_eff, |m| m.min(max_eff)));
+                    min_clamped_w = Some(min_clamped_w.map_or(max_eff, |m| m.fmin(max_eff)));
                 }
-                p.lerp(c, (width / dist).min(0.35))
+                p.lerp(c, (width / dist).fmin(0.35))
             };
             let nvi = out.add_vert(np);
             face_corner_map.insert((fi, v), nvi);
@@ -1319,7 +1320,7 @@ fn bevel_general_polyhedron(
             .filter_map(|&fi| {
                 let nvi = face_corner_map.get(&(fi, v)).copied()?;
                 let d = out.verts[nvi] - center;
-                Some((d.dot(v_ax).atan2(d.dot(u_ax)), nvi))
+                Some((d.dot(v_ax).fatan2(d.dot(u_ax)), nvi))
             })
             .collect();
         corners.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -1348,7 +1349,7 @@ pub fn subsurf_catmull_clark_creased(
     crease_deg: Option<f64>,
     op_id: u32,
 ) -> PolyMesh {
-    let cos_thresh = crease_deg.map(|d| d.to_radians().cos());
+    let cos_thresh = crease_deg.map(|d| d.to_radians().fcos());
     let mut curr = mesh.clone();
     for _ in 0..levels.min(4) {
         curr = catmull_clark_step(&curr, cos_thresh, op_id);
@@ -1533,8 +1534,8 @@ pub fn shell_solid(
     }
     let bb = mesh.aabb();
     let sz = bb.size();
-    let sx = (sz.x - 2.0 * thickness) / sz.x.max(1e-9);
-    let sy = (sz.y - 2.0 * thickness) / sz.y.max(1e-9);
+    let sx = (sz.x - 2.0 * thickness) / sz.x.fmax(1e-9);
+    let sy = (sz.y - 2.0 * thickness) / sz.y.fmax(1e-9);
     if sx <= 0.01 || sy <= 0.01 {
         return Err("shell thickness exceeds part dimensions".into());
     }
@@ -1543,7 +1544,7 @@ pub fn shell_solid(
             return Err("shell thickness exceeds part height".into());
         }
     } else {
-        let sz_s = (sz.z - 2.0 * thickness) / sz.z.max(1e-9);
+        let sz_s = (sz.z - 2.0 * thickness) / sz.z.fmax(1e-9);
         if sz_s <= 0.01 {
             return Err("shell thickness exceeds part height".into());
         }
@@ -1575,7 +1576,7 @@ pub fn shell_solid(
         }
         let z_floor = z0 + thickness;
         let z_top_ext = if open_top {
-            z1 + thickness.max(0.05 * sz.z.max(1e-6))
+            z1 + thickness.fmax(0.05 * sz.z.fmax(1e-6))
         } else {
             z1 - thickness
         };

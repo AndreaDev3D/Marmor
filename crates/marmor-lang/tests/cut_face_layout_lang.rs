@@ -15,6 +15,7 @@
 //! 180 degrees first gave two 6-gons, turned 90 degrees a quad on the long side), 20 + 20,
 //! 13 + 27, quad + 12-gon + quad between the pockets.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
@@ -223,7 +224,7 @@ fn hole_patterns_leave_every_point_on_its_source_planes() {
     let ring = |n: usize, r: f64| -> Vec<(f64, f64)> {
         (0..n).map(|i| {
             let a = std::f64::consts::TAU * i as f64 / n as f64;
-            (r * a.cos(), r * a.sin())
+            (r * a.fcos(), r * a.fsin())
         })
         .collect()
     };
@@ -259,7 +260,7 @@ fn hole_patterns_leave_every_point_on_its_source_planes() {
             let m = part(&src);
             let size = {
                 let s = m.aabb().size();
-                s.x.max(s.y).max(s.z)
+                s.x.fmax(s.y).fmax(s.z)
             };
             let mut planes = base_planes.clone();
             for &(x, y) in &p {
@@ -270,12 +271,12 @@ fn hole_patterns_leave_every_point_on_its_source_planes() {
                 let vs = &m.faces[f].verts;
                 let dev = planes
                     .iter()
-                    .map(|&(nn, d)| vs.iter().map(|&v| (nn[0] * m.verts[v].x + nn[1] * m.verts[v].y + nn[2] * m.verts[v].z - d).abs()).fold(0.0, f64::max))
-                    .fold(f64::MAX, f64::min);
-                worst = worst.max(dev);
+                    .map(|&(nn, d)| vs.iter().map(|&v| (nn[0] * m.verts[v].x + nn[1] * m.verts[v].y + nn[2] * m.verts[v].z - d).abs()).fold(0.0, f64::fmax))
+                    .fold(f64::MAX, f64::fmin);
+                worst = worst.fmax(dev);
                 let zs = vs.iter().map(|&v| m.verts[v].z);
-                let span = zs.clone().fold(f64::MIN, f64::max) - zs.fold(f64::MAX, f64::min);
-                let on_hole = p.iter().any(|&(x, y)| vs.iter().all(|&v| (m.verts[v].x - x).hypot(m.verts[v].y - y) <= rad * 1.001));
+                let span = zs.clone().fold(f64::MIN, f64::fmax) - zs.fold(f64::MAX, f64::fmin);
+                let on_hole = p.iter().any(|&(x, y)| vs.iter().all(|&v| (m.verts[v].x - x).fhypot(m.verts[v].y - y) <= rad * 1.001));
                 if span > 1e-6 && on_hole {
                     walls += 1;
                     if vs.len() != 4 {
@@ -298,7 +299,7 @@ type PatternCase = (&'static str, &'static str, &'static str, Vec<(f64, f64)>, V
 /// The layout at z mirrored in the line through the origin at angle `phi` (corners mirrored,
 /// winding turned back, each polygon turned to start at its smallest corner).
 fn layout_mirrored(m: &PolyMesh, z: f64, phi: f64) -> BTreeSet<Vec<P>> {
-    let (c, s) = ((2.0 * phi).cos(), (2.0 * phi).sin());
+    let (c, s) = ((2.0 * phi).fcos(), (2.0 * phi).fsin());
     let r = |x: f64| (x * 1e6).round() as i64;
     faces_at(m, z)
         .into_iter()
@@ -329,7 +330,7 @@ fn hole_patterns_at_many_positions_are_laid_out_as_one_cut() {
     let ring = |n: usize, r: f64| -> Vec<(f64, f64)> {
         (0..n).map(|i| {
             let a = std::f64::consts::TAU * i as f64 / n as f64;
-            (r * a.cos(), r * a.sin())
+            (r * a.fcos(), r * a.fsin())
         })
         .collect()
     };

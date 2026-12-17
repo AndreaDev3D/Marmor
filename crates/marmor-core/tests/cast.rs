@@ -1,5 +1,6 @@
 //! `mesh_tools::cast`: Blender's Cast modifier (sphere, cylinder, cuboid) and To Sphere.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::mesh::PolyMesh;
@@ -77,7 +78,7 @@ fn sphere_to_cuboid() {
     let m = cast(&s, CastShape::Cuboid, 1.0, 'z', 0.8, 0, BUDGET, 2).unwrap();
     assert_solid(&m);
     for v in &m.verts {
-        let inf = v.x.abs().max(v.y.abs()).max(v.z.abs());
+        let inf = v.x.abs().fmax(v.y.abs()).fmax(v.z.abs());
         assert!((inf - 0.8).abs() < 1e-12, "{v:?}");
     }
     assert!(m.signed_volume() < 1.6f64.powi(3) && m.signed_volume() > 0.9 * 1.6f64.powi(3));

@@ -1,6 +1,7 @@
 //! Pure-Rust triangle AABB BVH with Möller–Trumbore raycasting,
 //! Ericson closest-point surface distance, and AABB overlap queries.
 
+use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
 
@@ -447,8 +448,8 @@ fn ray_aabb_tmin(origin: Vec3, dir: Vec3, bb: &Aabb, best_t: f64, pad: f64) -> O
             if t0 > t1 {
                 std::mem::swap(&mut t0, &mut t1);
             }
-            tmin = tmin.max(t0);
-            tmax = tmax.min(t1);
+            tmin = tmin.fmax(t0);
+            tmax = tmax.fmin(t1);
             if tmin > tmax {
                 return None;
             }
@@ -497,9 +498,9 @@ fn ray_tri_mt(
 
 #[inline]
 fn point_aabb_dist_sq(p: Vec3, bb: &Aabb) -> f64 {
-    let dx = (bb.min.x - p.x).max(0.0).max(p.x - bb.max.x);
-    let dy = (bb.min.y - p.y).max(0.0).max(p.y - bb.max.y);
-    let dz = (bb.min.z - p.z).max(0.0).max(p.z - bb.max.z);
+    let dx = (bb.min.x - p.x).fmax(0.0).fmax(p.x - bb.max.x);
+    let dy = (bb.min.y - p.y).fmax(0.0).fmax(p.y - bb.max.y);
+    let dz = (bb.min.z - p.z).fmax(0.0).fmax(p.z - bb.max.z);
     dx * dx + dy * dy + dz * dz
 }
 

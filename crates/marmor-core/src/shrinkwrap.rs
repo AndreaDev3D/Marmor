@@ -21,6 +21,7 @@
 //! Only vertices land on the target: the faces between them are chords, so on a faceted target a
 //! wrapped base can dip slightly below its surface (a small `offset` clears it).
 
+use crate::fmath::Fmath;
 use crate::bvh::{RayHit, TriBvh};
 pub use crate::shrinkwrap_blender::{Cull, SnapMode};
 use crate::shrinkwrap_blender::{shrinkwrap_blender, BlenderWrap, WrapMethod};
@@ -206,7 +207,7 @@ pub(crate) fn union_diag(a: &PolyMesh, b: &PolyMesh) -> f64 {
         bb.include(bt.max);
     }
     if bb.is_valid() {
-        bb.size().len().max(1e-9)
+        bb.size().len().fmax(1e-9)
     } else {
         1.0
     }
@@ -335,7 +336,7 @@ impl<'a> ContactCtx<'a> {
         for (i, &p) in self.mesh.verts.iter().enumerate() {
             if self.used_m[i] {
                 if let Some((t, _)) = line_first_hit(&self.bvh_t, p, d, reach) {
-                    best = best.min(t);
+                    best = best.fmin(t);
                 }
             }
         }
@@ -344,7 +345,7 @@ impl<'a> ContactCtx<'a> {
         for (i, &q) in self.target.verts.iter().enumerate() {
             if self.used_t[i] {
                 if let Some((t, _)) = line_first_hit(&self.bvh_m, q, -d, reach) {
-                    best = best.min(t);
+                    best = best.fmin(t);
                 }
             }
         }
@@ -361,13 +362,13 @@ impl<'a> ContactCtx<'a> {
         let seg2 = |verts: &[Vec3], e: (usize, usize)| -> Seg2 {
             let a = (verts[e.0].dot(u), verts[e.0].dot(v));
             let b = (verts[e.1].dot(u), verts[e.1].dot(v));
-            (a, b, [a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1)])
+            (a, b, [a.0.fmin(b.0), a.1.fmin(b.1), a.0.fmax(b.0), a.1.fmax(b.1)])
         };
         let segs_m: Vec<Seg2> = self.edges_m.iter().map(|&e| seg2(&self.mesh.verts, e)).collect();
         let tol = 1e-12 * self.diag;
         let mut fbb = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
         for (_, _, bb) in &segs_m {
-            fbb = [fbb[0].min(bb[0]), fbb[1].min(bb[1]), fbb[2].max(bb[2]), fbb[3].max(bb[3])];
+            fbb = [fbb[0].fmin(bb[0]), fbb[1].fmin(bb[1]), fbb[2].fmax(bb[2]), fbb[3].fmax(bb[3])];
         }
         if segs_m.is_empty() || !fbb.iter().all(|x| x.is_finite()) {
             return;
@@ -377,10 +378,10 @@ impl<'a> ContactCtx<'a> {
         };
         // Grid over the footprint, about one detail edge per cell.
         let side = ((segs_m.len() as f64).sqrt().ceil() as usize).clamp(1, 256);
-        let cw = ((fbb[2] - fbb[0]) / side as f64).max(1e-300);
-        let ch = ((fbb[3] - fbb[1]) / side as f64).max(1e-300);
+        let cw = ((fbb[2] - fbb[0]) / side as f64).fmax(1e-300);
+        let ch = ((fbb[3] - fbb[1]) / side as f64).fmax(1e-300);
         let cells = |bb: &[f64; 4]| {
-            let c = |x: f64, lo: f64, w: f64| (((x - lo) / w).floor().max(0.0) as usize).min(side - 1);
+            let c = |x: f64, lo: f64, w: f64| (((x - lo) / w).floor().fmax(0.0) as usize).min(side - 1);
             (c(bb[0] - tol, fbb[0], cw), c(bb[1] - tol, fbb[1], ch), c(bb[2] + tol, fbb[0], cw), c(bb[3] + tol, fbb[1], ch))
         };
         let mut grid: Vec<Vec<u32>> = vec![Vec::new(); side * side];
@@ -414,7 +415,7 @@ impl<'a> ContactCtx<'a> {
                         }
                         let r = (a1.0 - a0.0, a1.1 - a0.1);
                         let denom = r.0 * s.1 - r.1 * s.0;
-                        let scale = (r.0.hypot(r.1) * s.0.hypot(s.1)).max(1e-300);
+                        let scale = (r.0.fhypot(r.1) * s.0.fhypot(s.1)).fmax(1e-300);
                         if denom.abs() <= 1e-12 * scale {
                             continue; // parallel in projection: vertex-face contacts cover it
                         }
@@ -429,7 +430,7 @@ impl<'a> ContactCtx<'a> {
                         let pt = self.target.verts[et.0].lerp(self.target.verts[et.1], b);
                         let t = (pt - pm).dot(d);
                         if t.is_finite() {
-                            *best = best.min(t);
+                            *best = best.fmin(t);
                         }
                     }
                 }
@@ -497,7 +498,7 @@ pub fn subdivide_linear_ex(mesh: &PolyMesh, levels: usize, max_faces: usize, op_
             break;
         }
         let bb = cur.aabb();
-        let tol = if bb.is_valid() { 1e-9 * bb.size().len().max(1e-9) } else { 1e-12 };
+        let tol = if bb.is_valid() { 1e-9 * bb.size().len().fmax(1e-9) } else { 1e-12 };
         let mut next = PolyMesh::new();
         next.verts = cur.verts.clone();
         next.materials = cur.materials.clone();
@@ -564,7 +565,7 @@ fn heights_along(mesh: &PolyMesh, used: &[bool], d: Vec3) -> Vec<f64> {
         .zip(used)
         .filter(|(_, u)| **u)
         .map(|(p, _)| p.dot(d))
-        .fold(f64::NEG_INFINITY, f64::max);
+        .fold(f64::NEG_INFINITY, f64::fmax);
     mesh.verts.iter().map(|p| lowest - p.dot(d)).collect()
 }
 

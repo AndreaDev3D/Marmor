@@ -4,6 +4,7 @@
 //! in Blender (clamped to 0..1). Each face is compared corner by corner (position and UV) in
 //! Blender's order: whole faces first, then the cut ones.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -175,7 +176,7 @@ fn mask_smooth_matches_blender() {
                 assert!(d < 3e-6, "{name}: face {i} corner {k} at {q:?}, Blender {p:?}");
                 if has_uv {
                     let u = f.uvs[k];
-                    let e = (f64::from(u[0]) - uv[0]).abs().max((f64::from(u[1]) - uv[1]).abs());
+                    let e = (f64::from(u[0]) - uv[0]).abs().fmax((f64::from(u[1]) - uv[1]).abs());
                     assert!(e < 1e-5, "{name}: face {i} corner {k} uv {u:?}, Blender {uv:?}");
                 }
             }

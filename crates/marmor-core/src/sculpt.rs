@@ -24,6 +24,7 @@
 //!   (Blender's thresholds); the work is local to the brush. Faces keep the tags and material of
 //!   the face they came from.
 
+use crate::fmath::Fmath;
 use crate::attributes as at;
 use crate::bvh::TriBvh;
 use crate::math::Vec3;
@@ -297,11 +298,11 @@ impl Falloff {
         if t >= 1.0 {
             return 0.0;
         }
-        let p = 1.0 - t.max(0.0);
+        let p = 1.0 - t.fmax(0.0);
         match self {
             Falloff::Smooth => p * p * (3.0 - 2.0 * p),
             Falloff::Smoother => p * p * p * (p * (p * 6.0 - 15.0) + 10.0),
-            Falloff::Sphere => (2.0 * p - p * p).max(0.0).sqrt(),
+            Falloff::Sphere => (2.0 * p - p * p).fmax(0.0).sqrt(),
             Falloff::Root => p.sqrt(),
             Falloff::Sharp => p * p,
             Falloff::Linear => p,
@@ -325,7 +326,7 @@ fn overlap(falloff: Falloff, spacing: f64) -> f64 {
     for i in 0..10 {
         let x0 = i as f64 / 10.0 - 1.0;
         let sum: f64 = (0..n).map(|j| (x0 + j as f64 * h).abs()).filter(|x| *x < 1.0).map(|x| falloff.weight(x)).sum();
-        max = max.max(sum);
+        max = max.fmax(sum);
     }
     if max > 0.0 {
         1.0 / max
@@ -351,16 +352,16 @@ fn hardness(t: f64, h: f64) -> f64 {
 /// units.
 fn cube_dist(x: f64, y: f64, roundness: f64) -> f64 {
     let (ax, ay) = (x.abs(), y.abs());
-    if ax.max(ay) > 1.0 {
+    if ax.fmax(ay) > 1.0 {
         return 1.0;
     }
     let hard = 1.0 - roundness;
     let rcp = if roundness > 0.0 { 1.0 / roundness } else { 0.0 };
-    if ax.min(ay) > hard {
+    if ax.fmin(ay) > hard {
         return ((ax - hard).powi(2) + (ay - hard).powi(2)).sqrt() * rcp;
     }
-    if ax.max(ay) > hard {
-        return (ax.max(ay) - hard) * rcp;
+    if ax.fmax(ay) > hard {
+        return (ax.fmax(ay) - hard) * rcp;
     }
     0.0
 }
@@ -818,7 +819,7 @@ impl Surf {
             let old = self.fnormal_with(f, &self.v);
             let q: Vec<Vec3> = t.iter().map(|&w| if w == a || w == b { m } else { self.v[w] }).collect();
             let new = (q[0]).cross(q[1]) + q[1].cross(q[2]) + q[2].cross(q[0]);
-            if new.len() <= 1e-12 * old.len().max(1e-300) || new.dot(old) <= 0.2 * new.len() * old.len() {
+            if new.len() <= 1e-12 * old.len().fmax(1e-300) || new.dot(old) <= 0.2 * new.len() * old.len() {
                 return false;
             }
         }
@@ -947,7 +948,7 @@ impl Surf {
     /// meet at a crease (more than 20 degrees), come from different faces, or the flip would fold.
     /// Removes the slivers that splitting next to unsplit triangles leaves.
     fn flip_edges(&mut self, verts: &[usize]) {
-        let crease = 20f64.to_radians().cos();
+        let crease = 20f64.to_radians().fcos();
         for _ in 0..3 {
             let mut flipped = 0;
             for (a, b) in self.edges_around(verts) {
@@ -969,7 +970,7 @@ impl Surf {
                 // Opposite angles summing past 180 degrees <=> cot(c) + cot(d) < 0.
                 let cot = |o: usize, u: usize, w: usize| {
                     let (x, y) = (p[u] - p[o], p[w] - p[o]);
-                    x.dot(y) / x.cross(y).len().max(1e-300)
+                    x.dot(y) / x.cross(y).len().fmax(1e-300)
                 };
                 if cot(c, a, b) + cot(d, a, b) >= -1e-9 {
                     continue;
@@ -1061,7 +1062,7 @@ fn resample(points: &[Vec3], press: &[f64], step: f64) -> Vec<(Vec3, f64)> {
 }
 
 fn rotate_about(v: Vec3, axis: Vec3, ang: f64) -> Vec3 {
-    let (s, c) = ang.sin_cos();
+    let (s, c) = ang.fsin_cos();
     v * c + axis.cross(v) * s + axis * (axis.dot(v) * (1.0 - c))
 }
 
@@ -1071,7 +1072,7 @@ fn area(sf: &Surf, c: Vec3, vn: Vec3, nrad: f64, prad: f64, orig: bool) -> (Vec3
     let mut nos = [Vec3::ZERO; 2];
     let mut cos = [Vec3::ZERO; 2];
     let mut cnt = [0usize; 2];
-    for (v, d) in sf.near(c, nrad.max(prad), orig) {
+    for (v, d) in sf.near(c, nrad.fmax(prad), orig) {
         let (p, n) = if orig { (sf.orig[v], sf.orig_n[v]) } else { (sf.v[v], sf.normal(v)) };
         let k = usize::from(vn.dot(n) <= 0.0);
         if d <= prad {
@@ -1484,9 +1485,9 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
                 let d = if brush == Brush::Thumb { d - an * d.dot(an) } else { d };
                 moves.push((c, d));
             }
-            let reach = moves.iter().map(|(_, d)| d.len() * bs).fold(0.0, f64::max);
+            let reach = moves.iter().map(|(_, d)| d.len() * bs).fold(0.0, f64::fmax);
             let along = ((delta - an0 * delta.dot(an0)).len() * bs, -delta.dot(an0) * bs);
-            max_drag = (max_drag.0.max(along.0), max_drag.1.max(along.1));
+            max_drag = (max_drag.0.fmax(along.0), max_drag.1.fmax(along.1));
             let n = ((reach / (0.5 * dt)).ceil() as usize).clamp(1, 400);
             for k in 0..=n {
                 for &(c, d) in &moves {
@@ -1563,7 +1564,7 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
             }
             if matches!(brush, Brush::Grab | Brush::Thumb) {
                 let along = ((delta - an0 * delta.dot(an0)).len() * bs, -delta.dot(an0) * bs);
-                max_drag = (max_drag.0.max(along.0), max_drag.1.max(along.1));
+                max_drag = (max_drag.0.fmax(along.0), max_drag.1.fmax(along.1));
                 if let Some(e) = fold_error(&sf, brush, r, dyntopo, along, max_slope(&weight)) {
                     return Err(e);
                 }
@@ -1614,7 +1615,7 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
                 (d, _) => d,
             };
             if brush == Brush::SnakeHook {
-                max_drag.0 = max_drag.0.max(gd0.len() * bs);
+                max_drag.0 = max_drag.0.fmax(gd0.len() * bs);
             }
             let vn0 = if brush == Brush::SnakeHook { n0 } else { hit(c0).1 };
             let mut main: Option<(Vec3, Vec3)> = None;
@@ -1681,7 +1682,7 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
         (out.verts.len(), 0.0)
     } else {
         let d: Vec<f64> = out.verts.iter().zip(&start).map(|(a, b)| (*a - *b).len()).collect();
-        (d.iter().filter(|x| **x > 0.0).count(), d.iter().cloned().fold(0.0, f64::max))
+        (d.iter().filter(|x| **x > 0.0).count(), d.iter().cloned().fold(0.0, f64::fmax))
     };
     let painted = paint.write(&mut out)?;
     crate::element_ops::check_valid("sculpt", &out).map_err(|e| format!("{e} ({})", fold_hint(brush, r, dyntopo, max_drag, max_slope(&weight))))?;
@@ -1749,7 +1750,7 @@ pub fn detail_flood_fill(mesh: &PolyMesh, detail: f64, op_id: u32) -> Result<(Po
     }
     let mut sf = Surf::new(mesh, true, None);
     let c = (bb.min + bb.max) * 0.5;
-    let reach = diag.max(detail);
+    let reach = diag.fmax(detail);
     let mut rep = FloodReport { faces_before: mesh.faces.len(), ..Default::default() };
     while rep.passes < 64 {
         rep.passes += 1;
@@ -1804,7 +1805,7 @@ fn dab(sf: &mut Surf, brush: Brush, x: &DabCtx, layer: &mut [f64], smooth_shown:
             for (v, _) in sf.near(c, r * 3f64.sqrt() * 1.5, false) {
                 let q = (sf.v[v] - pc) / r;
                 let (lx, ly, lz) = (q.dot(xa), q.dot(ya), q.dot(za));
-                let zf = (lz * (1.0 - lz)).max(0.0);
+                let zf = (lz * (1.0 - lz)).fmax(0.0);
                 if zf <= 0.0 {
                     continue;
                 }
@@ -1833,7 +1834,7 @@ fn dab(sf: &mut Surf, brush: Brush, x: &DabCtx, layer: &mut [f64], smooth_shown:
             let center = ac + an * (r * def.plane_offset * flip.signum());
             let xa = an.cross(gd).normalized();
             let ya = an.cross(xa).normalized();
-            let span = r * (1.0f64).max(h).max(dp) * 1.5;
+            let span = r * (1.0f64).fmax(h).fmax(dp) * 1.5;
             for (v, _) in sf.near(center, span, false) {
                 let q = (sf.v[v] - center) / r;
                 let (lx, ly, lz) = (q.dot(xa), q.dot(ya), q.dot(an));
@@ -1943,11 +1944,11 @@ fn dab(sf: &mut Surf, brush: Brush, x: &DabCtx, layer: &mut [f64], smooth_shown:
                         // The plane leans 15 degrees into the stroke, pushing clay ahead.
                         let t = if gd.len() > 1e-12 { (gd - an * gd.dot(an)).normalized() } else { Vec3::ZERO };
                         let lean = 15f64.to_radians();
-                        let pn = (an * lean.cos() - t * lean.sin()).normalized();
+                        let pn = (an * lean.fcos() - t * lean.fsin()).normalized();
                         let pc = ac + an * (r * 0.25 * flip);
                         let h = (p - pc).dot(pn) * flip;
                         if h < 0.0 {
-                            pn * (-(p - pc).dot(pn) * (bs.abs() * f).min(1.0))
+                            pn * (-(p - pc).dot(pn) * (bs.abs() * f).fmin(1.0))
                         } else {
                             Vec3::ZERO
                         }
@@ -1958,10 +1959,10 @@ fn dab(sf: &mut Surf, brush: Brush, x: &DabCtx, layer: &mut [f64], smooth_shown:
                         let half = (plane_angle * 0.5).to_radians();
                         let side = if (p - ac).dot(b) >= 0.0 { 1.0 } else { -1.0 };
                         let sg = flip.signum();
-                        let pn = (an * half.cos() + b * (side * sg * half.sin())).normalized();
+                        let pn = (an * half.fcos() + b * (side * sg * half.fsin())).normalized();
                         let h = (p - ac).dot(pn) * sg;
                         if h > 0.0 {
-                            pn * (-(p - ac).dot(pn) * (bs.abs() * f).min(1.0))
+                            pn * (-(p - ac).dot(pn) * (bs.abs() * f).fmin(1.0))
                         } else {
                             Vec3::ZERO
                         }
@@ -1969,7 +1970,7 @@ fn dab(sf: &mut Surf, brush: Brush, x: &DabCtx, layer: &mut [f64], smooth_shown:
                     Brush::SlideRelax => {
                         let d = avgs[k] - p;
                         let n = normals[k];
-                        (d - n * d.dot(n)) * (bs * f).min(1.0)
+                        (d - n * d.dot(n)) * (bs * f).fmin(1.0)
                     }
                     _ => Vec3::ZERO,
                 };
@@ -2120,7 +2121,7 @@ impl LayerPaint {
             Brush::Paint => {
                 let col = self.color;
                 for (v, d) in sf.near(c, r, false) {
-                    let f = (sf.mask[v] * weight(d / r) * bs).min(1.0);
+                    let f = (sf.mask[v] * weight(d / r) * bs).fmin(1.0);
                     if f <= 0.0 {
                         continue;
                     }
@@ -2142,7 +2143,7 @@ impl LayerPaint {
                 let prev: Vec<[f64; 4]> = near.iter().map(|&(v, _)| self.colors[v]).collect();
                 let mut new: Vec<(usize, [f64; 4])> = Vec::with_capacity(near.len());
                 for (k, &(v, d)) in near.iter().enumerate() {
-                    let f = (sf.mask[v] * weight(d / r) * bs).min(1.0);
+                    let f = (sf.mask[v] * weight(d / r) * bs).fmin(1.0);
                     if f <= 0.0 {
                         continue;
                     }
@@ -2207,7 +2208,7 @@ fn smear_displacement(sf: &mut Surf, limit: &[Vec3], c: Vec3, gd: Vec3, r: f64, 
         if v >= limit.len() {
             continue;
         }
-        let f = (sf.mask[v] * weight(d / r) * bs).min(1.0);
+        let f = (sf.mask[v] * weight(d / r) * bs).fmin(1.0);
         if f <= 0.0 {
             continue;
         }
@@ -2358,7 +2359,7 @@ fn automask_factors(sf: &Surf, am: &Automask, starts: &[Vec3], sets: Option<&[i3
 /// 135 degrees and did not at the stroke start. (A face only turning far from its start
 /// orientation, as on the walls of a deep dent, is not a fold.)
 fn folded_edges(sf: &Surf) -> usize {
-    let lim = -(135f64.to_radians().cos().abs());
+    let lim = -(135f64.to_radians().fcos().abs());
     let unit = |n: Vec3| if n.len() > 0.0 { n.normalized() } else { n };
     let mut seen: Vec<(usize, usize)> = Vec::new();
     for (f, t) in sf.faces.iter().enumerate() {
@@ -2385,7 +2386,7 @@ fn folded_edges(sf: &Surf) -> usize {
 /// Steepest slope of the falloff curve (per unit of `distance / radius`).
 fn max_slope(weight: &impl Fn(f64) -> f64) -> f64 {
     let n = 400;
-    (0..n).map(|i| (weight(i as f64 / n as f64) - weight((i + 1) as f64 / n as f64)).abs() * n as f64).fold(0.0, f64::max)
+    (0..n).map(|i| (weight(i as f64 / n as f64) - weight((i + 1) as f64 / n as f64)).abs() * n as f64).fold(0.0, f64::fmax)
 }
 
 /// What to do when a stroke folds the surface. `along` is the drag along the surface (model

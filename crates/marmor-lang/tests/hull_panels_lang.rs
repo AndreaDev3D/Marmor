@@ -4,6 +4,7 @@
 //! clamps each chain on its own, and a chain along an earlier band that does not fit stays sharp
 //! with a warning instead of slivers.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -30,7 +31,7 @@ fn min_angle(m: &PolyMesh, tag: &str) -> f64 {
             let a = m.verts[f.verts[(i + k - 1) % k]] - p;
             let b = m.verts[f.verts[(i + 1) % k]] - p;
             let c = (a.dot(b) / (a.len() * b.len())).clamp(-1.0, 1.0);
-            min_ang = min_ang.min(c.acos().to_degrees());
+            min_ang = min_ang.fmin(c.facos().to_degrees());
         }
     }
     min_ang

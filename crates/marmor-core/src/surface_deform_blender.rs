@@ -9,6 +9,7 @@
 //! corner triangles, ties going to the lower triangle (Blender's BVH order may break exact ties the
 //! other way; it only changes which of two equally near faces names the nearest vertex).
 
+use crate::fmath::Fmath;
 use crate::bvh::TriBvh;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
@@ -80,7 +81,7 @@ fn cross2(a: F2, b: F2) -> f32 {
     a[0] * b[1] - a[1] * b[0]
 }
 fn safe_asin(x: f32) -> f32 {
-    x.clamp(-1.0, 1.0).asin()
+    x.clamp(-1.0, 1.0).fasin()
 }
 /// `angle_normalized_v3v3`.
 fn angle_n3(a: F3, b: F3) -> f32 {
@@ -101,7 +102,7 @@ fn angle_n2(a: F2, b: F2) -> f32 {
 /// `angle_signed_v2v2`.
 fn angle_s2(a: F2, b: F2) -> f32 {
     let perp = a[1] * b[0] - a[0] * b[1];
-    perp.atan2(dot2(a, b))
+    perp.fatan2(dot2(a, b))
 }
 fn signf(f: f32) -> f32 {
     if f < 0.0 { -1.0 } else { 1.0 }
@@ -138,7 +139,7 @@ fn normal_tri(a: F3, b: F3, c: F3) -> F3 {
 }
 /// `rotate_normalized_v3_v3v3fl`, keeping x and y (`map_to_plane_axis_angle_v2_v3v3fl`).
 fn map_to_plane(co: F3, axis: F3, angle: f32) -> F2 {
-    let (c, s) = (angle.cos(), angle.sin());
+    let (c, s) = (angle.fcos(), angle.fsin());
     let x = ((c + (1.0 - c) * axis[0] * axis[0]) * co[0]) + (((1.0 - c) * axis[0] * axis[1] - axis[2] * s) * co[1]) + (((1.0 - c) * axis[0] * axis[2] + axis[1] * s) * co[2]);
     let y = (((1.0 - c) * axis[0] * axis[1] + axis[2] * s) * co[0]) + ((c + (1.0 - c) * axis[1] * axis[1]) * co[1]) + (((1.0 - c) * axis[1] * axis[2] - axis[0] * s) * co[2]);
     [x, y]
@@ -293,8 +294,8 @@ fn interp_weights_poly2(v: &[F2], co: F2) -> Vec<f32> {
     let n = v.len();
     let mut max_value = 0.0f32;
     for p in v {
-        max_value = max_value.max((p[0] - co[0]).abs());
-        max_value = max_value.max((p[1] - co[1]).abs());
+        max_value = max_value.fmax((p[0] - co[0]).abs());
+        max_value = max_value.fmax((p[1] - co[1]).abs());
     }
     let eps = 16.0 * EPS * max_value;
     let eps_sq = eps * eps;
@@ -706,11 +707,11 @@ fn bind_weights(t: &Topo, point: F3, nearest: usize, falloff: f32) -> Result<Vec
                         pa[1] = b.edgemid_angle - pa[0];
                     }
                 }
-                b.point_edgemid_angles = [pa[0].max(0.0), pa[1].max(0.0)];
+                b.point_edgemid_angles = [pa[0].fmax(0.0), pa[1].fmax(0.0)];
                 b.scale_mid = area_tri2(vert0, corner, vert1) / len2(sub2(vert0, vert1)) * 2.0f32.sqrt();
                 if b.inside {
-                    let min_dist = b.scales[0].min(b.scales[1]);
-                    b.scale_mid = interpf(b.scale_mid, (b.scales[0] + b.scales[1]) / 2.0, (b.weight_dist_proj / min_dist).min(1.0));
+                    let min_dist = b.scales[0].fmin(b.scales[1]);
+                    b.scale_mid = interpf(b.scale_mid, (b.scales[0] + b.scales[1]) / 2.0, (b.weight_dist_proj / min_dist).fmin(1.0));
                 }
                 if b.scale_mid < EPS || b.point_edgemid_angles[0] + b.point_edgemid_angles[1] < EPS {
                     return Err(BindErr::Generic);
@@ -766,20 +767,20 @@ fn bind_weights(t: &Topo, point: F3, nearest: usize, falloff: f32) -> Result<Vec
             if !(0.0..=1.0).contains(&b.dominant_angle_weight) {
                 return Err(BindErr::Generic);
             }
-            b.dominant_angle_weight = ((f64::from(b.dominant_angle_weight) * std::f64::consts::FRAC_PI_2) as f32).sin();
+            b.dominant_angle_weight = ((f64::from(b.dominant_angle_weight) * std::f64::consts::FRAC_PI_2) as f32).fsin();
             let ea = b.point_edgemid_angles[b.dominant_edge];
             let eb = b.point_edgemid_angles[1 - b.dominant_edge];
-            let mut sw = ea / ea.max(b.edgemid_angle);
-            sw /= sw + (eb / eb.max(b.edgemid_angle));
+            let mut sw = ea / ea.fmax(b.edgemid_angle);
+            sw /= sw + (eb / eb.fmax(b.edgemid_angle));
             let sqr = sw * sw;
             let mut inv = 1.0 - sw;
             inv *= inv;
             sw = sqr / (sqr + inv);
             b.scales[0] = interpf(b.scale_mid, interpf(b.scales[1 - b.dominant_edge], b.scales[b.dominant_edge], sw), b.dominant_angle_weight);
             b.weight_dist_proj /= b.scales[0];
-            b.weight_dist_proj = b.weight_dist_proj.powf(falloff);
+            b.weight_dist_proj = b.weight_dist_proj.fpowf(falloff);
             b.weight_dist /= avg_point_dist;
-            b.weight_dist = b.weight_dist.powf(falloff);
+            b.weight_dist = b.weight_dist.fpowf(falloff);
             if b.weight_dist < EPS {
                 inf |= INF_DIST_PROJ | INF_DIST;
             } else if b.weight_dist_proj < EPS {
@@ -791,7 +792,7 @@ fn bind_weights(t: &Topo, point: F3, nearest: usize, falloff: f32) -> Result<Vec
     } else if inf & INF_DIST == 0 {
         for b in &mut bp {
             b.weight_dist /= avg_point_dist;
-            b.weight_dist = b.weight_dist.powf(falloff);
+            b.weight_dist = b.weight_dist.fpowf(falloff);
             if b.weight_dist < EPS {
                 inf |= INF_DIST;
             }
@@ -820,7 +821,7 @@ fn bind_weights(t: &Topo, point: F3, nearest: usize, falloff: f32) -> Result<Vec
 
 /// `computeAngularWeight`.
 fn angular_weight(point_angle: f32, edgemid_angle: f32) -> f32 {
-    ((f64::from((point_angle / edgemid_angle).min(1.0)) * std::f64::consts::FRAC_PI_2) as f32).sin()
+    ((f64::from((point_angle / edgemid_angle).fmin(1.0)) * std::f64::consts::FRAC_PI_2) as f32).fsin()
 }
 
 /// `computeNormalDisplacement`.

@@ -1,5 +1,6 @@
 //! Deterministic random numbers and procedural noise (parity backlog F5).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::noise::{self as nz, Texture, VoronoiFeature};
 
@@ -69,7 +70,7 @@ fn perlin_is_zero_on_lattice_and_continuous() {
         let a = nz::perlin3(p, 1);
         let b = nz::perlin3(p + Vec3::new(1e-6, 1e-6, 1e-6), 1);
         assert!((a - b).abs() < 1e-4, "jump at {p:?}: {a} vs {b}");
-        max_abs = max_abs.max(a.abs());
+        max_abs = max_abs.fmax(a.abs());
         if a.abs() > 0.05 {
             nonzero += 1;
         }
@@ -122,9 +123,9 @@ fn voronoi_features_are_consistent() {
 fn det_sin_matches_std_sin() {
     for i in -2000..2000 {
         let x = i as f64 * 0.0137;
-        assert!((nz::det_sin(x) - x.sin()).abs() < 1e-9, "x={x}");
+        assert!((nz::det_sin(x) - x.fsin()).abs() < 1e-9, "x={x}");
     }
-    assert!((nz::det_sin(1000.0) - 1000f64.sin()).abs() < 1e-9);
+    assert!((nz::det_sin(1000.0) - 1000f64.fsin()).abs() < 1e-9);
 }
 
 #[test]

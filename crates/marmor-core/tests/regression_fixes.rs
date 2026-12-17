@@ -1,3 +1,4 @@
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{has_overlapping_components, overlap_check_work, OverlapCheck};
 use marmor_core::export::{write_glb_bytes, write_scene_glb_bytes};
 use marmor_core::import::read_glb_bytes;
@@ -512,8 +513,8 @@ fn test_concave_loft_alignment_hollow_loft_and_3d_sheet() {
         (0..n)
             .map(|i| {
                 let a = 2.0 * std::f64::consts::PI * (i as f64) / (n as f64);
-                let r = r_base + amp * (6.0 * a).sin();
-                (r * a.cos(), r * a.sin())
+                let r = r_base + amp * (6.0 * a).fsin();
+                (r * a.fcos(), r * a.fsin())
             })
             .collect()
     };
@@ -535,7 +536,7 @@ fn test_concave_loft_alignment_hollow_loft_and_3d_sheet() {
             (0..12)
                 .map(|c| {
                     let u = (c as f64) / 11.0 * 2.0 - 1.0;
-                    let z = 0.25 * (u * u - v * v) + 0.08 * (3.0 * u).sin();
+                    let z = 0.25 * (u * u - v * v) + 0.08 * (3.0 * u).fsin();
                     Vec3::new(u, v, z)
                 })
                 .collect()
@@ -556,10 +557,10 @@ fn test_concave_loft_alignment_hollow_loft_and_3d_sheet() {
             (0..28)
                 .map(|c| {
                     let a = 2.0 * std::f64::consts::PI * (c as f64) / 28.0;
-                    let pleat = (1.0 - t) * 0.045 * (5.0 * a).sin();
-                    let dip = (1.0 - t) * (-0.14 * a.cos().abs());
+                    let pleat = (1.0 - t) * 0.045 * (5.0 * a).fsin();
+                    let dip = (1.0 - t) * (-0.14 * a.fcos().abs());
                     let rad = r_base + pleat;
-                    Vec3::new(rad * a.cos(), rad * a.sin(), z_base + dip)
+                    Vec3::new(rad * a.fcos(), rad * a.fsin(), z_base + dip)
                 })
                 .collect()
         })

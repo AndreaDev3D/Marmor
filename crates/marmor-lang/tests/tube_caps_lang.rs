@@ -1,11 +1,12 @@
 //! `tube(..., cap=)` in Marmor-Pipe.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_lang::pipeline::eval_pipe;
 
 fn x_extent(s: &Scene, name: &str) -> (f64, f64) {
     let m = s.get_part(name).expect("part exists");
-    m.verts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.x), hi.max(p.x)))
+    m.verts.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.fmin(p.x), hi.fmax(p.x)))
 }
 
 #[test]

@@ -11,6 +11,7 @@
 //! [`BlenderTexture::rgb`] (the colour, for Displace's RGB to XYZ), and [`ModTexture`] /
 //! [`TexCoords`] (the texture placed on a part).
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 
@@ -71,7 +72,7 @@ impl NoiseBasis {
             Self::VoronoiF3 => voronoi_da(x, y, z)[2],
             Self::VoronoiF4 => voronoi_da(x, y, z)[3],
             Self::VoronoiF2F1 => voronoi_f1f2(x, y, z),
-            Self::VoronoiCrackle => (10.0 * voronoi_f1f2(x, y, z)).min(1.0),
+            Self::VoronoiCrackle => (10.0 * voronoi_f1f2(x, y, z)).fmin(1.0),
             Self::CellNoise => cell_noise_u(x, y, z),
         }
     }
@@ -277,7 +278,7 @@ impl VoronoiMetric {
                 let (x, y, z) = (x * x, y * y, z * z);
                 (x * x + y * y + z * z).sqrt().sqrt()
             }
-            Self::Minkovsky => (x.abs().powf(e) + y.abs().powf(e) + z.abs().powf(e)).powf(1.0 / e),
+            Self::Minkovsky => (x.abs().fpowf(e) + y.abs().fpowf(e) + z.abs().fpowf(e)).fpowf(1.0 / e),
         }
     }
 }
@@ -410,7 +411,7 @@ impl Wave {
     fn eval(self, a: f32) -> f32 {
         const B: f32 = 2.0 * std::f32::consts::PI;
         match self {
-            Self::Sin => 0.5 + 0.5 * a.sin(),
+            Self::Sin => 0.5 + 0.5 * a.fsin(),
             Self::Saw => {
                 let n = (a / B) as i32;
                 let mut a = a - n as f32 * B;
@@ -570,9 +571,9 @@ impl BlenderTexture {
                         }
                     }
                     3 => (2.0 + x + y) / 4.0,
-                    6 => y.atan2(x) / (2.0 * std::f32::consts::PI) + 0.5,
+                    6 => y.fatan2(x) / (2.0 * std::f32::consts::PI) + 0.5,
                     _ => {
-                        let v = (1.0 - (x * x + y * y + t[2] * t[2]).sqrt()).max(0.0);
+                        let v = (1.0 - (x * x + y * y + t[2] * t[2]).sqrt()).fmax(0.0);
                         if progression == 5 { v * v } else { v }
                     }
                 };
@@ -620,7 +621,7 @@ impl BlenderTexture {
                 if stucci_type == 2 {
                     v = 1.0 - v;
                 }
-                v.max(0.0)
+                v.fmax(0.0)
             }
             TexKind::Musgrave { musgrave_type } => {
                 let s = 1.0 / size;
@@ -676,7 +677,7 @@ impl BlenderTexture {
             }
         }
         let f = if color_mode >= 2 {
-            let t1 = ((da[1] - da[0]) * 10.0).min(1.0);
+            let t1 = ((da[1] - da[0]) * 10.0).fmin(1.0);
             if color_mode == 3 { t1 * tin } else { t1 * sc }
         } else {
             sc
@@ -760,41 +761,41 @@ impl ModTexture {
 
 fn magic(t: [f32; 3], n: i32, turbul: f32) -> [f32; 3] {
     let mut turb = turbul / 5.0;
-    let mut x = ((t[0] + t[1] + t[2]) * 5.0).sin();
-    let mut y = ((-t[0] + t[1] - t[2]) * 5.0).cos();
-    let mut z = -((-t[0] - t[1] + t[2]) * 5.0).cos();
+    let mut x = ((t[0] + t[1] + t[2]) * 5.0).fsin();
+    let mut y = ((-t[0] + t[1] - t[2]) * 5.0).fcos();
+    let mut z = -((-t[0] - t[1] + t[2]) * 5.0).fcos();
     if n > 0 {
         x *= turb;
         y *= turb;
         z *= turb;
-        y = -(x - y + z).cos();
+        y = -(x - y + z).fcos();
         y *= turb;
         if n > 1 {
-            x = (x - y - z).cos();
+            x = (x - y - z).fcos();
             x *= turb;
             if n > 2 {
-                z = (-x - y - z).sin();
+                z = (-x - y - z).fsin();
                 z *= turb;
                 if n > 3 {
-                    x = -(-x + y - z).cos();
+                    x = -(-x + y - z).fcos();
                     x *= turb;
                     if n > 4 {
-                        y = -(-x + y + z).sin();
+                        y = -(-x + y + z).fsin();
                         y *= turb;
                         if n > 5 {
-                            y = -(-x + y + z).cos();
+                            y = -(-x + y + z).fcos();
                             y *= turb;
                             if n > 6 {
-                                x = (x + y + z).cos();
+                                x = (x + y + z).fcos();
                                 x *= turb;
                                 if n > 7 {
-                                    z = (x + y - z).sin();
+                                    z = (x + y - z).fsin();
                                     z *= turb;
                                     if n > 8 {
-                                        x = -(-x - y + z).cos();
+                                        x = -(-x - y + z).fcos();
                                         x *= turb;
                                         if n > 9 {
-                                            y = -(x - y + z).sin();
+                                            y = -(x - y + z).fsin();
                                             y *= turb;
                                         }
                                     }
@@ -818,7 +819,7 @@ fn magic(t: [f32; 3], n: i32, turbul: f32) -> [f32; 3] {
 fn mg_fbm(x: f32, y: f32, z: f32, h: f32, lac: f32, oct: f32, basis: NoiseBasis) -> f32 {
     let (mut x, mut y, mut z) = (x, y, z);
     let (mut value, mut pwr) = (0.0f32, 1.0f32);
-    let pw_hl = lac.powf(-h);
+    let pw_hl = lac.fpowf(-h);
     for _ in 0..oct as i32 {
         value += basis.signed(x, y, z) * pwr;
         pwr *= pw_hl;
@@ -836,7 +837,7 @@ fn mg_fbm(x: f32, y: f32, z: f32, h: f32, lac: f32, oct: f32, basis: NoiseBasis)
 fn mg_multi_fractal(x: f32, y: f32, z: f32, h: f32, lac: f32, oct: f32, basis: NoiseBasis) -> f32 {
     let (mut x, mut y, mut z) = (x, y, z);
     let (mut value, mut pwr) = (1.0f32, 1.0f32);
-    let pw_hl = lac.powf(-h);
+    let pw_hl = lac.fpowf(-h);
     for _ in 0..oct as i32 {
         value *= pwr * basis.signed(x, y, z) + 1.0;
         pwr *= pw_hl;
@@ -855,7 +856,7 @@ fn mg_multi_fractal(x: f32, y: f32, z: f32, h: f32, lac: f32, oct: f32, basis: N
 fn mg_hetero(x: f32, y: f32, z: f32, h: f32, lac: f32, oct: f32, offset: f32, basis: NoiseBasis) -> f32 {
     let mut value = offset + basis.signed(x, y, z);
     let (mut x, mut y, mut z) = (x * lac, y * lac, z * lac);
-    let pw_hl = lac.powf(-h);
+    let pw_hl = lac.fpowf(-h);
     let mut pwr = pw_hl;
     for _ in 1..oct as i32 {
         let increment = (basis.signed(x, y, z) + offset) * pwr * value;
@@ -878,11 +879,11 @@ fn mg_hybrid(x: f32, y: f32, z: f32, h: f32, lac: f32, oct: f32, offset: f32, ga
     let mut result = basis.signed(x, y, z) + offset;
     let mut weight = gain * result;
     let (mut x, mut y, mut z) = (x * lac, y * lac, z * lac);
-    let pw_hl = lac.powf(-h);
+    let pw_hl = lac.fpowf(-h);
     let mut pwr = pw_hl;
     let mut i = 1;
     while weight > 0.001 && i < oct as i32 {
-        weight = weight.min(1.0);
+        weight = weight.fmin(1.0);
         let signal = (basis.signed(x, y, z) + offset) * pwr;
         pwr *= pw_hl;
         result += weight * signal;
@@ -902,9 +903,9 @@ fn mg_hybrid(x: f32, y: f32, z: f32, h: f32, lac: f32, oct: f32, offset: f32, ga
 #[expect(clippy::too_many_arguments, reason = "Blender's Musgrave parameters")]
 fn mg_ridged(x: f32, y: f32, z: f32, h: f32, lac: f32, oct: f32, offset: f32, gain: f32, basis: NoiseBasis) -> f32 {
     let (mut x, mut y, mut z) = (x, y, z);
-    let mut signal = (offset - basis.signed(x, y, z).abs()).powf(2.0);
+    let mut signal = (offset - basis.signed(x, y, z).abs()).fpowf(2.0);
     let mut result = signal;
-    let pw_hl = lac.powf(-h);
+    let pw_hl = lac.fpowf(-h);
     let mut pwr = pw_hl;
     for _ in 1..oct as i32 {
         x *= lac;

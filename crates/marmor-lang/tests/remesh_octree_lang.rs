@@ -2,6 +2,7 @@
 //! of intern/dualcon; marmor-core tests/dualcon_blender.rs compares 61 cases quad by quad). Here:
 //! the pipe options reach it, and Blender's counts on its default cube (= `box(2,2,2)`).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -44,7 +45,7 @@ fn cube_counts_equal_blender() {
     // Blocks: cell centres at +-(1 - 1/36) (the 8-cell grid spans 2/0.9).
     let (s, _) = run("a = box(2,2,2) | remesh(mode=\"blocks\", depth=3)");
     let m = s.get_part("a").unwrap();
-    let max = m.verts.iter().fold(0.0f64, |a, v| a.max(v.x.abs()));
+    let max = m.verts.iter().fold(0.0f64, |a, v| a.fmax(v.x.abs()));
     assert!((max - (1.0 - 1.0 / 36.0)).abs() < 1e-6, "{max}");
 }
 

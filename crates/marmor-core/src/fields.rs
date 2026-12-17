@@ -17,6 +17,7 @@
 //!
 //! [`shortest_paths`] is Blender's Shortest Edge Paths (Dijkstra from the end vertices).
 
+use crate::fmath::Fmath;
 use crate::attributes::{self as at, Domain};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
@@ -167,7 +168,7 @@ pub fn field(mesh: &PolyMesh, domain: Domain, name: &str) -> Option<Vec<f64>> {
                         // Face 1 runs a -> b.
                         let (f1, f2) = if fs[0].1 { (fs[0].0, fs[1].0) } else { (fs[1].0, fs[0].0) };
                         let (n1, n2) = (newell(mesh, f1).normalized(), newell(mesh, f2).normalized());
-                        let ang = n1.dot(n2).clamp(-1.0, 1.0).acos();
+                        let ang = n1.dot(n2).clamp(-1.0, 1.0).facos();
                         if !signed {
                             return ang;
                         }
@@ -229,7 +230,7 @@ pub fn shortest_paths(mesh: &PolyMesh, ends: &[bool], cost: impl Fn(usize, usize
             continue;
         }
         for &u in &adj[v] {
-            let nd = d + cost(u, v).max(0.0);
+            let nd = d + cost(u, v).fmax(0.0);
             if nd < dist[u] {
                 dist[u] = nd;
                 next[u] = v;

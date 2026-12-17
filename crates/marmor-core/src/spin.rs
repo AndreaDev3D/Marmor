@@ -17,6 +17,7 @@
 //! coincide on the axis: spinning a cube's face 4 steps about one of its edges gives 16 vertices
 //! and 12 faces here (two 6-sided sectors), 24 vertices and 22 quads in Blender; the same solid.
 
+use crate::fmath::Fmath;
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -70,14 +71,14 @@ impl SpinStats {
 
 fn rotate(p: Vec3, c: Vec3, k: Vec3, theta: f64) -> Vec3 {
     let v = p - c;
-    let (s, co) = theta.sin_cos();
+    let (s, co) = theta.fsin_cos();
     c + v * co + k.cross(v) * s + k * (k.dot(v) * (1.0 - co))
 }
 
 fn scale_of(m: &PolyMesh, c: Vec3) -> f64 {
     let mut bb = m.aabb();
     bb.include(c);
-    bb.size().len().max(1e-9)
+    bb.size().len().fmax(1e-9)
 }
 
 /// Checked options: (unit axis, full turn).

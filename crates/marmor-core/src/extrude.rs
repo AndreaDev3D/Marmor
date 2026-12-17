@@ -13,6 +13,7 @@
 //! boolean instead. Inward results always remove the swept volume (a pocket, Blender's "Extrude
 //! Manifold"), so the part stays a valid solid however deep the cut goes, unless it goes through.
 
+use crate::fmath::Fmath;
 use crate::boolean::{boolean_op, has_self_intersections, BoolOp};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -96,7 +97,7 @@ pub(crate) fn even_offsets(mesh: &PolyMesh, faces: &[usize], normals: &[Vec3], d
             let v = fv[i];
             let a = (mesh.verts[fv[(i + 1) % n]] - mesh.verts[v]).normalized();
             let b = (mesh.verts[fv[(i + n - 1) % n]] - mesh.verts[v]).normalized();
-            let ang = a.dot(b).clamp(-1.0, 1.0).acos();
+            let ang = a.dot(b).clamp(-1.0, 1.0).facos();
             let e = acc.entry(v).or_insert((Vec3::ZERO, Vec::new()));
             e.0 += normals[f] * ang;
             e.1.push(normals[f]);
@@ -115,7 +116,7 @@ pub(crate) fn even_offsets(mesh: &PolyMesh, faces: &[usize], normals: &[Vec3], d
                 uniq.push(n);
             }
         }
-        let shell = uniq.iter().map(|n| 1.0 / m.dot(*n).max(0.2)).sum::<f64>() / uniq.len() as f64;
+        let shell = uniq.iter().map(|n| 1.0 / m.dot(*n).fmax(0.2)).sum::<f64>() / uniq.len() as f64;
         out.insert(v, m * (d * shell));
     }
     Ok(out)

@@ -36,6 +36,7 @@ pub mod features;
 pub mod fields;
 pub mod fillet;
 pub mod fit;
+pub mod fmath;
 pub mod hull;
 pub mod image;
 pub mod import;

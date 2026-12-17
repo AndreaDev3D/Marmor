@@ -1,5 +1,6 @@
 //! Exact offsets of convex parts (`offset(part, d, join=, segments=)`), round-2 item 6.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
 use marmor_core::offset_exact::{convex_planes, offset_convex, Join};
@@ -15,7 +16,7 @@ fn solid(m: &PolyMesh) {
 }
 
 fn dist_to_cube(p: Vec3) -> f64 {
-    let q = Vec3::new((p.x.abs() - 1.0).max(0.0), (p.y.abs() - 1.0).max(0.0), (p.z.abs() - 1.0).max(0.0));
+    let q = Vec3::new((p.x.abs() - 1.0).fmax(0.0), (p.y.abs() - 1.0).fmax(0.0), (p.z.abs() - 1.0).fmax(0.0));
     q.len()
 }
 
@@ -31,7 +32,7 @@ fn hausdorff_rounded_cube(m: &PolyMesh, d: f64) -> f64 {
                 for j in 0..=(n - i) {
                     let (u, v) = (i as f64 / n as f64, j as f64 / n as f64);
                     let p = a * (1.0 - u - v) + b * u + c * v;
-                    worst = worst.max((dist_to_cube(p) - d).abs());
+                    worst = worst.fmax((dist_to_cube(p) - d).abs());
                 }
             }
         }
@@ -52,9 +53,9 @@ fn round_offset_of_a_cube_is_on_the_rounded_cube() {
         assert!(m.verts.iter().all(|p| (dist_to_cube(*p) - d).abs() < 1e-12));
         let h = hausdorff_rounded_cube(&m, d);
         let step = FRAC_PI_2 / segs as f64;
-        assert!(h <= d * (1.0 - step.cos()) + 1e-12, "segments {segs}: {h}");
+        assert!(h <= d * (1.0 - step.fcos()) + 1e-12, "segments {segs}: {h}");
         let v = m.signed_volume();
-        assert!(v < exact && v > exact * (1.0 - 2.0 * (1.0 - step.cos())), "segments {segs}: {v} vs {exact}");
+        assert!(v < exact && v > exact * (1.0 - 2.0 * (1.0 - step.fcos())), "segments {segs}: {v} vs {exact}");
     }
     // Faces parallel to the cube's keep its tags.
     let m = offset_convex(&cube, d, Join::Round, 8, 2).unwrap().unwrap();

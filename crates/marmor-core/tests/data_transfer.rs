@@ -2,6 +2,7 @@
 //! mask, custom normals, UV islands. Values cross-checked against Blender 5.1 in development
 //! (vertex / edge / corner mappings within 2e-6, custom normals within Blender's 16-bit storage).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::attributes::{self as at, AttrType, Domain, Role};
 use marmor_core::data_transfer::{self as dt, DtData, DtMix, DtOptions, EdgeMap, FaceMap, LoopMap, VertMap};
 use marmor_core::math::Vec3;
@@ -48,7 +49,7 @@ fn vertex_mappings_pick_the_right_sources() {
     let mut b = dst.clone();
     dt::transfer(&src, &mut b, &d, &opts(VertMap::PolyInterpNearest)).unwrap();
     let w = weights(&b, "g");
-    let worst = dst.verts.iter().enumerate().map(|(i, p)| (w[i] - src_weight(p.normalized())).abs()).fold(0.0, f64::max);
+    let worst = dst.verts.iter().enumerate().map(|(i, p)| (w[i] - src_weight(p.normalized())).abs()).fold(0.0, f64::fmax);
     assert!(worst < 0.01, "interpolated field off by {worst}");
     // Projected along the normals agrees with the nearest-face interpolation on a sphere.
     let mut c = dst.clone();
@@ -199,7 +200,7 @@ fn uvs_respect_source_seam_islands() {
             // A face straddling the seam takes one island; its corners beyond the seam take
             // that island's border (Blender's island choice).
             let x = dst.verts[v].x as f32;
-            let want = if right { x.max(0.0) + 10.0 } else { x.min(0.0) };
+            let want = if right { x.fmax(0.0) + 10.0 } else { x.fmin(0.0) };
             assert!((f.uvs[k][0] - want).abs() < 1e-4, "u {} want {want}", f.uvs[k][0]);
         }
     }
@@ -237,6 +238,6 @@ fn edge_and_face_mappings() {
     let mut t = dst;
     dt::transfer(&src, &mut t, &DtData { edge_data: true, ..Default::default() }, &o).unwrap();
     let got = &at::layer(&t, at::CREASE_EDGE).unwrap().data;
-    let worst = got.iter().zip(&src.attrs.layers[li].data).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+    let worst = got.iter().zip(&src.attrs.layers[li].data).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::fmax);
     assert!(worst < 0.1, "projected edges {worst}");
 }

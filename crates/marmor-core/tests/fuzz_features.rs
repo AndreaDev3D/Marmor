@@ -9,6 +9,7 @@
 //! - Extreme scales (1e-3..1e4) and huge translations (1e6)
 //! - Scene `OnceLock` cache hit, invalidation on mutation, and CoW rollback/undo parity
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::BoolOp;
 use marmor_core::export::export_mesh_bytes_with_unit;
 use marmor_core::features::{extract_features, MeshFeatures};
@@ -200,7 +201,7 @@ fn fuzz_60_random_multi_bore_plates_exact_recovery() {
             let v = rng.range_f64(-0.5 * d + margin, 0.5 * d - margin);
             if placed
                 .iter()
-                .all(|&(pu, pv, pr)| (u - pu).hypot(v - pv) > r + pr + 0.35)
+                .all(|&(pu, pv, pr)| (u - pu).fhypot(v - pv) > r + pr + 0.35)
             {
                 placed.push((u, v, r));
             }
@@ -246,9 +247,9 @@ fn fuzz_60_random_multi_bore_plates_exact_recovery() {
                 };
                 let found = bores.iter().any(|b| {
                     b.axis_label == expected_axis
-                        && (b.radius - r).abs() <= (0.02 * r).max(0.015)
-                        && (b.height - h).abs() <= (0.02 * h).max(0.015)
-                        && (Vec3::from_array(b.center) - exp_c).len() <= (0.03 * r).max(0.02)
+                        && (b.radius - r).abs() <= (0.02 * r).fmax(0.015)
+                        && (b.height - h).abs() <= (0.02 * h).fmax(0.015)
+                        && (Vec3::from_array(b.center) - exp_c).len() <= (0.03 * r).fmax(0.02)
                 });
                 assert!(
                     found,
@@ -389,7 +390,7 @@ fn fuzz_100_random_complex_cad_parts_determinism_and_finiteness() {
                 let module = rng.range_f64(0.5, 2.0);
                 let h = rng.range_f64(1.0, 4.0);
                 let pitch_r = 0.5 * module * teeth as f64;
-                let bore_r = (pitch_r * 0.35).max(0.4);
+                let bore_r = (pitch_r * 0.35).fmax(0.4);
                 let g = make_gear(teeth, module, h, 20.0, bore_r, 1).unwrap();
                 let f = extract_features(&g);
                 assert_features_sane(&format!("gear_{case}"), &f);

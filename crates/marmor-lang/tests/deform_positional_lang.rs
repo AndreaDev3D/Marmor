@@ -2,6 +2,7 @@
 //! Deform mode is used (as a Blender user would write it), and a value given both by position
 //! and as a keyword is refused.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
 
@@ -90,7 +91,7 @@ fn curve_bezier_spline_matches_blender() {
         let d = v
             .iter()
             .map(|p| ((p.x - want[0]).powi(2) + (p.y - want[1]).powi(2) + (p.z - want[2]).powi(2)).sqrt())
-            .fold(f64::MAX, f64::min);
+            .fold(f64::MAX, f64::fmin);
         assert!(d < 1e-5, "Blender vertex {i} {want:?}: nearest Marmor vertex at {d}");
     }
 }

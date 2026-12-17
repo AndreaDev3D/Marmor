@@ -12,6 +12,7 @@
 //!
 //! Sign convention: negative inside.
 
+use crate::fmath::Fmath;
 use crate::invariants::MeshInvariants;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
@@ -93,7 +94,7 @@ impl Sdf {
                 let r = Aabb { min: x.min.max(y.min), max: x.max.min(y.max) };
                 r.is_valid().then_some(r)
             }
-            Sdf::Offset(a, d) => a.bounds().map(|b| grow(b, d.max(0.0))),
+            Sdf::Offset(a, d) => a.bounds().map(|b| grow(b, d.fmax(0.0))),
             Sdf::Shell(a, _) => a.bounds(),
             Sdf::Smooth(a, r) => a.bounds().map(|b| grow(b, *r)),
             Sdf::Displace(a, t) => a.bounds().map(|b| grow(b, t.strength.abs())),
@@ -106,8 +107,8 @@ impl Sdf {
     /// within the cell limit. `None` for an empty field.
     pub fn auto_voxel(&self) -> Option<f64> {
         let size = self.bounds()?.size();
-        let max_axis = size.x.max(size.y).max(size.z);
-        Some((max_axis / 96.0).min(self.min_part_size() / 6.0).min(self.min_wall() / 3.0).max(max_axis / MAX_CELLS_PER_AXIS as f64))
+        let max_axis = size.x.fmax(size.y).fmax(size.z);
+        Some((max_axis / 96.0).fmin(self.min_part_size() / 6.0).fmin(self.min_wall() / 3.0).fmax(max_axis / MAX_CELLS_PER_AXIS as f64))
     }
 
     /// The smallest part's smallest box side (for the voxel count across it).
@@ -126,10 +127,10 @@ impl Sdf {
         match self {
             Sdf::Part(m) => {
                 let s = m.aabb().size();
-                s.x.min(s.y).min(s.z)
+                s.x.fmin(s.y).fmin(s.z)
             }
             Sdf::Points(_, r) => 2.0 * r,
-            Sdf::Union(a, b, _) | Sdf::Cut(a, b, _) | Sdf::Intersect(a, b, _) => a.min_part_size().min(b.min_part_size()),
+            Sdf::Union(a, b, _) | Sdf::Cut(a, b, _) | Sdf::Intersect(a, b, _) => a.min_part_size().fmin(b.min_part_size()),
             Sdf::Offset(a, _) | Sdf::Shell(a, _) | Sdf::Smooth(a, _) | Sdf::Displace(a, _) | Sdf::Expr(a, _, _) => a.min_part_size(),
         }
     }
@@ -137,8 +138,8 @@ impl Sdf {
     fn min_wall(&self) -> f64 {
         match self {
             Sdf::Part(_) | Sdf::Points(..) => f64::INFINITY,
-            Sdf::Union(a, b, _) | Sdf::Cut(a, b, _) | Sdf::Intersect(a, b, _) => a.min_wall().min(b.min_wall()),
-            Sdf::Shell(a, t) => a.min_wall().min(*t),
+            Sdf::Union(a, b, _) | Sdf::Cut(a, b, _) | Sdf::Intersect(a, b, _) => a.min_wall().fmin(b.min_wall()),
+            Sdf::Shell(a, t) => a.min_wall().fmin(*t),
             Sdf::Offset(a, _) | Sdf::Smooth(a, _) | Sdf::Displace(a, _) | Sdf::Expr(a, _, _) => a.min_wall(),
         }
     }
@@ -212,7 +213,7 @@ pub type ExprEval<'a> = dyn FnMut(&str, Vec3) -> Result<f64, String> + 'a;
 pub fn to_mesh(sdf: &Sdf, o: &ToMeshOpts, expr: &mut ExprEval, op_id: u32) -> Result<PolyMesh, String> {
     let bb = sdf.bounds().ok_or("the field is empty (the intersection of the shapes is empty)")?;
     let size = bb.size();
-    let max_axis = size.x.max(size.y).max(size.z);
+    let max_axis = size.x.fmax(size.y).fmax(size.z);
     if !(max_axis.is_finite() && max_axis > 0.0) {
         return Err("the field has no extent".into());
     }
@@ -245,7 +246,7 @@ pub fn to_mesh(sdf: &Sdf, o: &ToMeshOpts, expr: &mut ExprEval, op_id: u32) -> Re
             for x in 0..n[0] {
                 if x == 0 || y == 0 || z == 0 || x == n[0] - 1 || y == n[1] - 1 || z == n[2] - 1 {
                     let i = g.idx(x, y, z);
-                    val[i] = val[i].max(eps);
+                    val[i] = val[i].fmax(eps);
                 }
             }
         }
@@ -285,7 +286,7 @@ fn eval(sdf: &Sdf, g: &Grid, need: f64, expr: &mut ExprEval) -> Result<Vec<f64>,
                 .collect()
         }
         Sdf::Offset(a, d) => eval(a, g, need + d.abs(), expr)?.into_iter().map(|v| v - d).collect(),
-        Sdf::Shell(a, t) => eval(a, g, need + t, expr)?.into_iter().map(|v| v.max(-(v + t))).collect(),
+        Sdf::Shell(a, t) => eval(a, g, need + t, expr)?.into_iter().map(|v| v.fmax(-(v + t))).collect(),
         Sdf::Smooth(a, r) => {
             let v = eval(a, g, need + 2.0 * r, expr)?;
             mean_filter(g, v, *r)
@@ -334,8 +335,8 @@ fn points_grid(pts: &[Vec3], r: f64, g: &Grid, need: f64) -> Vec<f64> {
     let mut val = vec![need; g.len()];
     let reach = r + need;
     let cell = |v: f64, o: f64, k: usize| -> (usize, usize) {
-        let lo = ((v - reach - o) / g.h).floor().max(0.0) as usize;
-        let hi = (((v + reach - o) / g.h).ceil().max(0.0) as usize).min(k - 1);
+        let lo = ((v - reach - o) / g.h).floor().fmax(0.0) as usize;
+        let hi = (((v + reach - o) / g.h).ceil().fmax(0.0) as usize).min(k - 1);
         (lo.min(k - 1), hi)
     };
     for &c in pts {
@@ -360,7 +361,7 @@ fn points_grid(pts: &[Vec3], r: f64, g: &Grid, need: f64) -> Vec<f64> {
 /// Polynomial smooth minimum over `k` (`k = 0`: plain min).
 fn smin(a: f64, b: f64, k: f64) -> f64 {
     if k <= 0.0 {
-        return a.min(b);
+        return a.fmin(b);
     }
     let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
     b + (a - b) * h - k * h * (1.0 - h)
@@ -402,7 +403,7 @@ fn part_grid(m: &Arc<PolyMesh>, g: &Grid, need: f64) -> Result<Vec<f64>, String>
     let cell = |v: f64, o: f64, k: usize, up: bool| -> usize {
         let t = (v - o) / g.h;
         let i = if up { t.ceil() + r as f64 } else { t.floor() - r as f64 };
-        (i.max(0.0) as usize).min(k - 1)
+        (i.fmax(0.0) as usize).min(k - 1)
     };
     for t in &sampler.tris {
         let (a, b, c) = (m.verts[t.v[0]], m.verts[t.v[1]], m.verts[t.v[2]]);
@@ -486,7 +487,7 @@ fn part_grid(m: &Arc<PolyMesh>, g: &Grid, need: f64) -> Result<Vec<f64>, String>
 
 /// Separable box mean over radius `r`, twice (close to a Gaussian).
 fn mean_filter(g: &Grid, mut v: Vec<f64>, r: f64) -> Vec<f64> {
-    let w = ((r / g.h) / 2.0).round().max(1.0) as usize;
+    let w = ((r / g.h) / 2.0).round().fmax(1.0) as usize;
     for _pass in 0..2 {
         for axis in 0..3 {
             let mut out = v.clone();
@@ -756,7 +757,7 @@ pub fn offset_with(mesh: &PolyMesh, d: f64, o: &OffsetOpts, op_id: u32) -> Resul
     }
     let s = Sdf::Offset(Arc::new(Sdf::part(mesh)?), d);
     let size = mesh.aabb().size();
-    let min_side = size.x.min(size.y).min(size.z);
+    let min_side = size.x.fmin(size.y).fmin(size.z);
     if d < 0.0 && -d * 2.0 >= min_side {
         // Not a proof of emptiness, but a part thinner than 2|d| everywhere vanishes.
         let inner = to_mesh(&s, &ToMeshOpts { voxel: o.voxel, adaptivity }, &mut |_, _| Ok(0.0), op_id);
@@ -764,10 +765,10 @@ pub fn offset_with(mesh: &PolyMesh, d: f64, o: &OffsetOpts, op_id: u32) -> Resul
     }
     // Resolve the offset itself: at least 3 voxels across |d| when that stays affordable.
     let auto = o.voxel.or_else(|| {
-        let max_axis = (size + Vec3::splat(2.0 * d.max(0.0))).x.max(size.y + 2.0 * d.max(0.0)).max(size.z + 2.0 * d.max(0.0));
-        let fine = (d.abs() / 3.0).max(max_axis / 160.0);
-        let default = (max_axis / 96.0).min(min_side / 6.0);
-        Some(fine.min(default).max(max_axis / MAX_CELLS_PER_AXIS as f64))
+        let max_axis = (size + Vec3::splat(2.0 * d.fmax(0.0))).x.fmax(size.y + 2.0 * d.fmax(0.0)).fmax(size.z + 2.0 * d.fmax(0.0));
+        let fine = (d.abs() / 3.0).fmax(max_axis / 160.0);
+        let default = (max_axis / 96.0).fmin(min_side / 6.0);
+        Some(fine.fmin(default).fmax(max_axis / MAX_CELLS_PER_AXIS as f64))
     });
     to_mesh(&s, &ToMeshOpts { voxel: auto, adaptivity }, &mut |_, _| Ok(0.0), op_id)
 }

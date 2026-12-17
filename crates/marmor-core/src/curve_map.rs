@@ -4,6 +4,7 @@
 //! (the curve is evaluated in f64 here; Blender works in f32).
 
 /// Handle type of a curve point (Blender's `handle_type`).
+use crate::fmath::Fmath;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CurveHandle {
     Auto,
@@ -62,8 +63,8 @@ fn calc_handle(b: &mut Bez, prev: Option<[f64; 2]>, next: Option<[f64; 2]>) {
     };
     let da = [p2[0] - p1[0], p2[1] - p1[1]];
     let db = [p3[0] - p2[0], p3[1] - p2[1]];
-    let mut la = da[0].hypot(da[1]);
-    let mut lb = db[0].hypot(db[1]);
+    let mut la = da[0].fhypot(da[1]);
+    let mut lb = db[0].fhypot(db[1]);
     if la == 0.0 {
         la = 1.0;
     }
@@ -72,7 +73,7 @@ fn calc_handle(b: &mut Bez, prev: Option<[f64; 2]>, next: Option<[f64; 2]>) {
     }
     if b.kind != CurveHandle::Vector {
         let t = [db[0] / lb + da[0] / la, db[1] / lb + da[1] / la];
-        let len = t[0].hypot(t[1]) * 2.5614;
+        let len = t[0].fhypot(t[1]) * 2.5614;
         if len != 0.0 {
             let a = la / len;
             b.h1 = [p2[0] - t[0] * a, p2[1] - t[1] * a];
@@ -87,11 +88,11 @@ fn calc_handle(b: &mut Bez, prev: Option<[f64; 2]>, next: Option<[f64; 2]>) {
                         b.h2[1] = p2[1];
                     } else if y1 <= 0.0 {
                         // Handles do not go beyond the neighbours' heights.
-                        b.h1[1] = b.h1[1].max(pv[1]);
-                        b.h2[1] = b.h2[1].min(nx[1]);
+                        b.h1[1] = b.h1[1].fmax(pv[1]);
+                        b.h2[1] = b.h2[1].fmin(nx[1]);
                     } else {
-                        b.h1[1] = b.h1[1].min(pv[1]);
-                        b.h2[1] = b.h2[1].max(nx[1]);
+                        b.h1[1] = b.h1[1].fmin(pv[1]);
+                        b.h2[1] = b.h2[1].fmax(nx[1]);
                     }
                 }
             }
@@ -106,13 +107,13 @@ fn calc_handle(b: &mut Bez, prev: Option<[f64; 2]>, next: Option<[f64; 2]>) {
 /// first / last handle correction). `toward` is the neighbour's facing handle, `inner` the end
 /// point's handle on the curve side, `outer` the other one.
 fn correct_end(p: [f64; 2], toward: [f64; 2], inner: &mut [f64; 2], outer: &mut [f64; 2], first: bool) {
-    let hlen = (inner[0] - p[0]).hypot(inner[1] - p[1]);
+    let hlen = (inner[0] - p[0]).fhypot(inner[1] - p[1]);
     let mut v = toward;
     if (first && v[0] < p[0]) || (!first && v[0] > p[0]) {
         v[0] = p[0];
     }
     let v = [v[0] - p[0], v[1] - p[1]];
-    let nlen = v[0].hypot(v[1]);
+    let nlen = v[0].fhypot(v[1]);
     if nlen > FLT_EPS {
         let v = [v[0] * hlen / nlen, v[1] * hlen / nlen];
         *inner = [p[0] + v[0], p[1] + v[1]];
@@ -139,8 +140,8 @@ impl CurveMap {
         }
         let mut pts = points.to_vec();
         pts.sort_by(|a, b| a.x.total_cmp(&b.x));
-        let min = pts.iter().map(|p| p.x).fold(0.0_f64, f64::min);
-        let max = pts.iter().map(|p| p.x).fold(1.0_f64, f64::max);
+        let min = pts.iter().map(|p| p.x).fold(0.0_f64, f64::fmin);
+        let max = pts.iter().map(|p| p.x).fold(1.0_f64, f64::fmax);
         let mut bz: Vec<Bez> = pts.iter().map(|p| Bez { p: [p.x, p.y], h1: [p.x, p.y], h2: [p.x, p.y], kind: p.handle }).collect();
         let n = bz.len();
         for i in 0..n {

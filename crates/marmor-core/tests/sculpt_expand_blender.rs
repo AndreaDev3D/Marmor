@@ -6,6 +6,7 @@
 //! a second vertex and clicks; the mask or face sets are then read back. Symmetry is off. The
 //! meshes are read here in the OBJ's own vertex and face order, which is Blender's.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::sculpt_expand::{self as ex, Falloff, Opts, Target};
 use marmor_core::PolyMesh;
@@ -91,7 +92,7 @@ fn every_case_matches_blender() {
                 let mut worst = 0f32;
                 for (v, w) in want.iter().enumerate() {
                     assert_eq!(mask[v] > 0.0, *w > 0.0, "{name}: vertex {v} is {} in Marmor, {w} in Blender", mask[v]);
-                    worst = worst.max((mask[v] - w).abs());
+                    worst = worst.fmax((mask[v] - w).abs());
                 }
                 // The gradient divides in single precision; Blender's operation order differs by
                 // a rounding step.

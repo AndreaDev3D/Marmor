@@ -3,6 +3,7 @@
 //! - 50 randomized meshing gear pairs (even/odd combinations) verified collision-free with clearance > 0
 //! - 500 randomized parser/macro/comprehension/scalar-tx/strict-rollback fuzz episodes (zero panics, zero NaNs)
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{check_self_intersections, OverlapCheck, SELF_INTERSECTION_BUDGET};
 use marmor_core::spatial::clearance;
 use marmor_core::{MeshInvariants, Scene};
@@ -48,7 +49,7 @@ fn fuzz_200_random_gears_watertight_and_non_self_intersecting() {
         let height = rng.range_f64(0.1, 40.0);
         let pa = rng.range_f64(5.0, 45.0);
         let rp = module * (teeth as f64) * 0.5;
-        let rf = (rp - 1.25 * module).max(0.1 * rp);
+        let rf = (rp - 1.25 * module).fmax(0.1 * rp);
         let has_bore = case % 2 == 1 && rf > 0.05;
         let bore = if has_bore {
             rng.range_f64(0.05 * rf, 0.85 * rf)
@@ -184,7 +185,7 @@ fn fuzz_500_adversarial_parser_macros_comprehensions_and_scalar_tx() {
                     "def boss(r, h=1.2) = cyl(r, h, segs=20, z0=0) | bevel(top_rim, 0.08)\n\
                      _b = boss({:.3})\n\
                      part_m = box({w:.3}, {w:.3}, 0.6, z0=0) | add(_b)",
-                    (w * 0.25).max(0.25)
+                    (w * 0.25).fmax(0.25)
                 )
             }
             2 => {

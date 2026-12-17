@@ -4,6 +4,7 @@
 //! and curved vertex mapping), envelopes, the modifier's vertex-group mask, and the linear and
 //! dual-quaternion mixers.
 
+use crate::fmath::Fmath;
 use crate::attributes::{self as at, Bone};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -262,16 +263,16 @@ fn scale_m4(s: [f64; 3]) -> M4 {
 
 /// Blender's `eul_to_mat3` (Euler XYZ, radians).
 fn euler_m3(e: [f64; 3]) -> M3 {
-    let (si, ci) = e[0].sin_cos();
-    let (sj, cj) = e[1].sin_cos();
-    let (sh, ch) = e[2].sin_cos();
+    let (si, ci) = e[0].fsin_cos();
+    let (sj, cj) = e[1].fsin_cos();
+    let (sh, ch) = e[2].fsin_cos();
     let (cc, cs, sc, ss) = (ci * ch, ci * sh, si * ch, si * sh);
     [[cj * ch, cj * sh, -sj], [sj * sc - cs, sj * ss + cc, cj * si], [sj * cc + ss, sj * cs - sc, cj * ci]]
 }
 
 /// Blender's `axis_angle_normalized_to_mat3`.
 fn axis_angle_m3(n: Vec3, angle: f64) -> M3 {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = angle.fsin_cos();
     let ico = 1.0 - c;
     let nsi = n * s;
     let (n00, n01, n11, n02, n12, n22) = (n.x * n.x * ico, n.x * n.y * ico, n.y * n.y * ico, n.x * n.z * ico, n.y * n.z * ico, n.z * n.z * ico);
@@ -376,7 +377,7 @@ pub fn mat3_vec_to_roll(mat: &[[f64; 3]; 3], vec: Vec3) -> f64 {
     if q[0] < 0.0 {
         q = q.map(|x| -x);
     }
-    2.0 * q[2].atan2(q[0])
+    2.0 * q[2].fatan2(q[0])
 }
 
 /// Blender's `cubic_tangent_factor_circle_v3`.
@@ -389,8 +390,8 @@ fn tangent_circle_factor(a: Vec3, b: Vec3) -> f64 {
     if d < -1.0 + eps {
         return 0.5;
     }
-    let angle = d.acos() / 2.0;
-    let (s, c) = angle.sin_cos();
+    let angle = d.facos() / 2.0;
+    let (s, c) = angle.fsin_cos();
     ((1.0 - c) / (s * 2.0)) / s
 }
 
@@ -817,10 +818,10 @@ impl Evaluated {
             let normal: Vec<Vec3> = rest_m.iter().map(|m| normalize(tv(arm, col(m, 1))).0).collect();
             let offset: Vec<f64> = point.iter().zip(&normal).map(|(p, n)| p.dot(*n)).collect();
             let arc: f64 = point.windows(2).map(|w| (w[1] - w[0]).len()).sum();
-            let bsp_depth = ((segments + 2) as f64).log2().ceil() as usize;
+            let bsp_depth = ((segments + 2) as f64).flog2().ceil() as usize;
             let straight = (point[0] - point[segments]).len();
             let max_depth_scale = segments as f64 * (straight / arc) * 0.222;
-            let scale_factor = max_depth_scale.max(1.0).powf(1.0 / (bsp_depth as f64 - 1.0));
+            let scale_factor = max_depth_scale.fmax(1.0).fpowf(1.0 / (bsp_depth as f64 - 1.0));
             let mut depth_scale = vec![0.0; segments + 1];
             depth_scale[0] = segments as f64 / max_depth_scale;
             for i in 1..bsp_depth.min(segments + 1) {
@@ -998,11 +999,11 @@ fn spline(p: &mut Params) -> Vec<M4> {
     p.segments = p.segments.min(MAX_SEGMENTS);
     let c3 = Vec3::new(0.0, length, 0.0);
     let c = [Vec3::ZERO, h1, c3 + h2, c3];
-    p.scale_in[1] = p.scale_in[1].max(0.0001);
-    p.scale_out[1] = p.scale_out[1].max(0.0001);
-    let (lin, lout) = (p.scale_in[1].ln(), p.scale_out[1].ln());
+    p.scale_in[1] = p.scale_in[1].fmax(0.0001);
+    p.scale_out[1] = p.scale_out[1].fmax(0.0001);
+    let (lin, lout) = (p.scale_in[1].fln(), p.scale_out[1].fln());
     let n = p.segments;
-    let scales: Vec<f64> = (0..n).map(|i| interpf(lout, lin, i as f64 / (n - 1) as f64).exp()).collect();
+    let scales: Vec<f64> = (0..n).map(|i| interpf(lout, lin, i as f64 / (n - 1) as f64).fexp()).collect();
     let pts = equalize(&c, MAX_SEGMENTS, n, &scales);
     let make = |pos: Vec3, axis: Vec3, roll: f64, sx: f64, sz: f64| -> M4 {
         let mut r = m4_from(&vec_roll_to_mat3(axis, roll), pos);

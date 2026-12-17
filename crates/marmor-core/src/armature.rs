@@ -2,6 +2,7 @@
 //! weights into one vertex group per bone, linear-blend skinning for `pose`, and the per-vertex
 //! joints / weights the `.glb` exporter writes as a glTF skin.
 
+use crate::fmath::Fmath;
 use crate::attributes::{self as at, Bone};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -52,7 +53,7 @@ pub fn auto_weights(mesh: &mut PolyMesh, bones: &[Bone], falloff: f64) -> Result
             w[i][k] = 1.0;
             continue;
         }
-        let mut raw: Vec<(f64, usize)> = d.iter().enumerate().map(|(k, &x)| (x.powf(-falloff), k)).collect();
+        let mut raw: Vec<(f64, usize)> = d.iter().enumerate().map(|(k, &x)| (x.fpowf(-falloff), k)).collect();
         raw.sort_by(|a, b| b.0.total_cmp(&a.0));
         raw.truncate(4);
         let sum: f64 = raw.iter().map(|r| r.0).sum();
@@ -76,9 +77,9 @@ pub fn auto_weights(mesh: &mut PolyMesh, bones: &[Bone], falloff: f64) -> Result
 
 /// Rotation matrix (rows) from Euler XYZ degrees (applied X, then Y, then Z).
 pub fn euler_rows(deg: Vec3) -> [Vec3; 3] {
-    let (sx, cx) = deg.x.to_radians().sin_cos();
-    let (sy, cy) = deg.y.to_radians().sin_cos();
-    let (sz, cz) = deg.z.to_radians().sin_cos();
+    let (sx, cx) = deg.x.to_radians().fsin_cos();
+    let (sy, cy) = deg.y.to_radians().fsin_cos();
+    let (sz, cz) = deg.z.to_radians().fsin_cos();
     // R = Rz * Ry * Rx
     [
         Vec3::new(cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx),
@@ -184,7 +185,7 @@ fn cot_at(v1: Vec3, v2: Vec3, v3: Vec3) -> f64 {
 
 fn angle_at(v1: Vec3, v2: Vec3, v3: Vec3) -> f64 {
     let (a, b) = ((v2 - v1).normalized(), (v3 - v1).normalized());
-    a.dot(b).clamp(-1.0, 1.0).acos()
+    a.dot(b).clamp(-1.0, 1.0).facos()
 }
 
 /// Blender's "With Automatic Weights" (bone heat, Baran and Popovic 2007, as in Blender's
@@ -290,7 +291,7 @@ pub fn heat_weights(mesh: &mut PolyMesh, bones: &[Bone]) -> Result<Option<String
     let mut closest: Vec<Vec<bool>> = vec![vec![false; bones.len()]; n];
     for i in 0..n {
         let ds: Vec<f64> = bones.iter().map(|b| src_dist(i, b)).collect();
-        let mind = ds.iter().cloned().fold(1e10f64, f64::min);
+        let mind = ds.iter().cloned().fold(1e10f64, f64::fmin);
         let mut num = 0;
         for (j, b) in bones.iter().enumerate() {
             if ds[j] <= mind * (1.0 + 1e-4) && visible(i, b) {
@@ -299,7 +300,7 @@ pub fn heat_weights(mesh: &mut PolyMesh, bones: &[Bone]) -> Result<Option<String
             }
         }
         pv[i] = if num > 0 { 1.0 / num as f64 } else { 0.0 };
-        h[i] = if num > 0 { num as f64 / mind.max(1e-4).powi(2) } else { 0.0 };
+        h[i] = if num > 0 { num as f64 / mind.fmax(1e-4).powi(2) } else { 0.0 };
     }
     // Cotangent Laplacian with Blender's area weights.
     let mut ecount: std::collections::HashMap<(usize, usize), f64> = std::collections::HashMap::new();
@@ -536,7 +537,7 @@ pub fn fit_affine(from: &[Vec3], to: &[Vec3]) -> Option<Rigid> {
     let v3 = far(&[v0, v1, v2], &|p| n.dot(p - from[v0]).abs());
     let e = [from[v1] - from[v0], from[v2] - from[v0], from[v3] - from[v0]];
     let f = [to[v1] - to[v0], to[v2] - to[v0], to[v3] - to[v0]];
-    let size = e[0].len().max(1e-12);
+    let size = e[0].len().fmax(1e-12);
     if n.dot(e[2]).abs() < 1e-9 * size * size * size {
         return None; // flat part: the fit is not determined
     }
@@ -547,7 +548,7 @@ pub fn fit_affine(from: &[Vec3], to: &[Vec3]) -> Option<Rigid> {
     let m0 = Rigid { rows, t: Vec3::ZERO };
     let t = to[v0] - m0.apply(from[v0]);
     let m = Rigid { rows, t };
-    let tol = 1e-9 * size.max(1.0);
+    let tol = 1e-9 * size.fmax(1.0);
     if from.iter().zip(to).any(|(p, q)| (m.apply(*p) - *q).len() > tol) {
         return None;
     }

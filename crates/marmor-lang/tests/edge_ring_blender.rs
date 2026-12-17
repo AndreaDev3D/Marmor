@@ -3,6 +3,7 @@
 //! smoothness, profile shape and factor give the same rings (mean radius and height per ring)
 //! and volume.
 
+use marmor_core::fmath::Fmath;
 use marmor_lang::{eval_script, Dialect};
 use marmor_core::scene::Scene;
 use std::collections::BTreeMap;
@@ -18,7 +19,7 @@ fn run(src: &str) -> marmor_core::PolyMesh {
 fn rings(m: &marmor_core::PolyMesh) -> Vec<(f64, f64)> {
     let mut by: BTreeMap<i64, Vec<f64>> = BTreeMap::new();
     for p in &m.verts {
-        by.entry((p.z * 1e4).round() as i64).or_default().push(p.x.hypot(p.y));
+        by.entry((p.z * 1e4).round() as i64).or_default().push(p.x.fhypot(p.y));
     }
     by.into_iter().map(|(z, r)| (z as f64 * 1e-4, r.iter().sum::<f64>() / r.len() as f64)).collect()
 }

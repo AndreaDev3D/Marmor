@@ -1,5 +1,6 @@
 //! U3: several UV maps exported as TEXCOORD_n, UV layout export.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::export::write_glb_bytes;
 use marmor_core::marks;
 use marmor_core::primitives::make_box;
@@ -65,8 +66,8 @@ fn second_uv_map_is_exported_as_texcoord_1() {
     assert_eq!(t0.len(), npos);
     assert_eq!(t1.len(), npos);
     // TEXCOORD_0 is the first map (full square), TEXCOORD_1 the squeezed one, vertex by vertex.
-    let max0 = t0.iter().fold(0f32, |a, u| a.max(u[0]).max(u[1]));
-    let max1 = t1.iter().fold(0f32, |a, u| a.max(u[0]).max(u[1]));
+    let max0 = t0.iter().fold(0f32, |a, u| a.fmax(u[0]).fmax(u[1]));
+    let max1 = t1.iter().fold(0f32, |a, u| a.fmax(u[0]).fmax(u[1]));
     assert!(max0 > 0.6 && max1 <= 0.5 + 1e-6, "max0 {max0} max1 {max1}");
     for (a, b) in t0.iter().zip(&t1) {
         assert!((a[0] * 0.5 - b[0]).abs() < 1e-6 && (a[1] * 0.5 - b[1]).abs() < 1e-6, "{a:?} {b:?}");
@@ -77,7 +78,7 @@ fn second_uv_map_is_exported_as_texcoord_1() {
     let (json2, bin2) = glb_chunks(&write_glb_bytes(&m, true).unwrap());
     let a2 = &json2["meshes"][0]["primitives"][0]["attributes"];
     let t1b = back(vec2_accessor(&json2, &bin2, a2["TEXCOORD_1"].as_u64().unwrap() as usize));
-    let max1b = t1b.iter().fold(0f32, |a, u| a.max(u[0]).max(u[1]));
+    let max1b = t1b.iter().fold(0f32, |a, u| a.fmax(u[0]).fmax(u[1]));
     assert!(max1b <= 0.5 + 1e-6);
 }
 

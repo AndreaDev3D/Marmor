@@ -22,6 +22,7 @@
 //! Crease Inner / Outer / Rim, Even Thickness and High Quality Normals are Simple-mode options:
 //! Blender's Complex mode has none of them.
 
+use crate::fmath::Fmath;
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
@@ -154,7 +155,7 @@ fn safe_asin(a: f32) -> f32 {
     } else if a >= 1.0 {
         std::f32::consts::FRAC_PI_2
     } else {
-        a.asin()
+        a.fasin()
     }
 }
 
@@ -188,7 +189,7 @@ fn project(r: &mut F3, a: F3) -> f32 {
 /// The file's `angle_signed_on_axis_normalized_v3v3_v3`.
 fn angle_signed_on_axis(n: F3, ref_n: F3, axis: F3) -> f32 {
     let d = dot(n, ref_n).clamp(-1.0, 1.0);
-    let mut angle = d.acos();
+    let mut angle = d.facos();
     if dot(cross(n, ref_n), axis) >= 0.0 {
         angle = (2.0 * std::f64::consts::PI - f64::from(angle)) as f32;
     }
@@ -197,9 +198,9 @@ fn angle_signed_on_axis(n: F3, ref_n: F3, axis: F3) -> f32 {
 
 fn clamp_nonzero(value: f32, epsilon: f32) -> f32 {
     if value < 0.0 {
-        value.min(-epsilon)
+        value.fmin(-epsilon)
     } else {
-        value.max(epsilon)
+        value.fmax(epsilon)
     }
 }
 
@@ -1178,7 +1179,7 @@ pub fn solidify_complex(mesh: &PolyMesh, o: &SolidifyOpts, c: &ComplexOpts, op_i
                 .map(|f| {
                     let mut s = 1.0f32;
                     for &v in &cv[fstart[f]..fstart[f + 1]] {
-                        s = w[v].min(s);
+                        s = w[v].fmin(s);
                     }
                     vg_fac + s * vg_fac_inv
                 })
@@ -1265,7 +1266,7 @@ pub fn solidify_complex(mesh: &PolyMesh, o: &SolidifyOpts, c: &ComplexOpts, op_i
                     min_p = 1.0;
                     min_n1 = 2;
                     for k in 2..qi {
-                        let max_p = dot(p3(&planes[0]), p3(&planes[k])).max(dot(p3(&planes[1]), p3(&planes[k])));
+                        let max_p = dot(p3(&planes[0]), p3(&planes[k])).fmax(dot(p3(&planes[1]), p3(&planes[k])));
                         if max_p <= min_p {
                             min_p = max_p;
                             min_n1 = k;
@@ -1322,7 +1323,7 @@ pub fn solidify_complex(mesh: &PolyMesh, o: &SolidifyOpts, c: &ComplexOpts, op_i
                         let mut greatest_angle_cos = 1.0f32;
                         for k in 0..2 {
                             for m in 2..size {
-                                greatest_angle_cos = dot(p3(&planes[m]), p3(&planes[k])).min(greatest_angle_cos);
+                                greatest_angle_cos = dot(p3(&planes[m]), p3(&planes[k])).fmin(greatest_angle_cos);
                             }
                         }
                         if greatest_angle_cos > boundary_fix_threshold {
@@ -1527,12 +1528,12 @@ pub fn solidify_complex(mesh: &PolyMesh, o: &SolidifyOpts, c: &ComplexOpts, op_i
                         let mut angle = (0.5 * std::f64::consts::PI) as f32;
                         for (k, &e) in g.edges.iter().enumerate() {
                             let l = orig_edge_lengths[nedges[e].old_edge];
-                            angle = nedges[e].angle.max(angle);
+                            angle = nedges[e].angle.fmax(angle);
                             if l < min_length || k == 0 {
                                 min_length = l;
                             }
                         }
-                        let cos_ang = (angle * 0.5).cos();
+                        let cos_ang = (angle * 0.5).fcos();
                         if cos_ang > 0.0 {
                             let max_off = min_length * 0.5 / cos_ang;
                             if max_off < clamp_offset * 0.5 {
@@ -1681,7 +1682,7 @@ pub fn solidify_complex(mesh: &PolyMesh, o: &SolidifyOpts, c: &ComplexOpts, op_i
                 let elen = g.edges.len();
                 if elen == 2 {
                     if crease_active {
-                        max_crease = orig_edge_crease.as_ref().map_or(0.0, |c| c[nedges[g.edges[0]].old_edge].min(c[nedges[g.edges[1]].old_edge]));
+                        max_crease = orig_edge_crease.as_ref().map_or(0.0, |c| c[nedges[g.edges[0]].old_edge].fmin(c[nedges[g.edges[1]].old_edge]));
                     }
                 } else {
                     for k in 1..elen.saturating_sub(1) {
@@ -1702,9 +1703,9 @@ pub fn solidify_complex(mesh: &PolyMesh, o: &SolidifyOpts, c: &ComplexOpts, op_i
                         }
                     }
                 }
-                let bweight_open_edge = orig_edge_bweight.as_ref().map_or(0.0, |b| b[nedges[g.edges[0]].old_edge].min(b[nedges[g.edges[elen - 1]].old_edge]));
+                let bweight_open_edge = orig_edge_bweight.as_ref().map_or(0.0, |b| b[nedges[g.edges[0]].old_edge].fmin(b[nedges[g.edges[elen - 1]].old_edge]));
                 if bweight_open_edge > 0.0 {
-                    max_bweight = bweight_open_edge.min(max_bweight);
+                    max_bweight = bweight_open_edge.fmin(max_bweight);
                 } else if bevel_convex < 0.0 {
                     max_bweight = 0.0;
                 }
@@ -1713,7 +1714,7 @@ pub fn solidify_complex(mesh: &PolyMesh, o: &SolidifyOpts, c: &ComplexOpts, op_i
                     let gs = vgroups[i].as_mut().ok_or("solidify: internal error")?;
                     gs[lg].open_face_edge = edge_index as u32;
                     let e = [gs[lg].new_vert, new_vert];
-                    set_edge(&mut out_edges, &mut out_crease, &mut out_bweight, edge_index, e, mv_crease.max(last_max_crease.min(max_crease)), mv_bweight.max(last_max_bweight.min(max_bweight)));
+                    set_edge(&mut out_edges, &mut out_crease, &mut out_bweight, edge_index, e, mv_crease.fmax(last_max_crease.fmin(max_crease)), mv_bweight.fmax(last_max_bweight.fmin(max_bweight)));
                     edge_index += 1;
                 } else {
                     first_g = Some(gi);
@@ -1738,7 +1739,7 @@ pub fn solidify_complex(mesh: &PolyMesh, o: &SolidifyOpts, c: &ComplexOpts, op_i
                     let gs = vgroups[i].as_mut().ok_or("solidify: internal error")?;
                     gs[lg].open_face_edge = edge_index as u32;
                     let e = [gs[lg].new_vert, gs[fg].new_vert];
-                    set_edge(&mut out_edges, &mut out_crease, &mut out_bweight, edge_index, e, mv_crease.max(last_max_crease.min(first_max_crease)), mv_bweight.max(last_max_bweight.min(first_max_bweight)));
+                    set_edge(&mut out_edges, &mut out_crease, &mut out_bweight, edge_index, e, mv_crease.fmax(last_max_crease.fmin(first_max_crease)), mv_bweight.fmax(last_max_bweight.fmin(first_max_bweight)));
                     edge_index += 1;
                     let gs = vgroups[i].as_ref().ok_or("solidify: internal error")?;
                     // The material by consensus (Blender counts from g2, which only moves past

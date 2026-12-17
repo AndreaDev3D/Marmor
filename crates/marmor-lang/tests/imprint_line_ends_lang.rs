@@ -5,6 +5,7 @@
 //! from the vertex (a later `shell` failed, a closed outline next to them came back as two
 //! faces, several lines in one call could not be cut).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::mesh::PolyMesh;
@@ -32,7 +33,7 @@ fn shortest_edge(m: &PolyMesh) -> f64 {
     for f in &m.faces {
         let n = f.verts.len();
         for i in 0..n {
-            best = best.min((m.verts[f.verts[i]] - m.verts[f.verts[(i + 1) % n]]).len());
+            best = best.fmin((m.verts[f.verts[i]] - m.verts[f.verts[(i + 1) % n]]).len());
         }
     }
     best

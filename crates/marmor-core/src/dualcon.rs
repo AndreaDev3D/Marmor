@@ -10,6 +10,7 @@
 //! (8a1083e9bf41).
 #![expect(clippy::needless_range_loop, reason = "index loops mirror Blender's C++ loops one to one")]
 
+use crate::fmath::Fmath;
 use crate::dualcon_tables::MANIFOLD_TABLE;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -2954,8 +2955,8 @@ pub fn remesh_octree_report(
     let mut max = co[0];
     for p in &co {
         for k in 0..3 {
-            min[k] = min[k].min(p[k]);
-            max[k] = max[k].max(p[k]);
+            min[k] = min[k].fmin(p[k]);
+            max[k] = max[k].fmax(p[k]);
         }
     }
 
@@ -3080,7 +3081,7 @@ pub fn split_pinches(m: &mut PolyMesh, guide: Option<&[[f32; 3]]>) -> Vec<(usize
                 let f = &m.faces[fi];
                 let c = f.verts.iter().fold(Vec3::ZERO, |s, &v| s + pos[v]) / f.verts.len() as f64;
                 let w = c - pa;
-                (w.dot(e2).atan2(w.dot(e1)), fi, normal(&f.verts))
+                (w.dot(e2).fatan2(w.dot(e1)), fi, normal(&f.verts))
             })
             .collect();
         around.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
@@ -3094,7 +3095,7 @@ pub fn split_pinches(m: &mut PolyMesh, guide: Option<&[[f32; 3]]>) -> Vec<(usize
                 t1 += std::f64::consts::TAU;
             }
             let t = 0.5 * (t0 + t1);
-            let d = e1 * t.cos() + e2 * t.sin();
+            let d = e1 * t.fcos() + e2 * t.fsin();
             n0.dot(d) < 0.0 && n1.dot(d) < 0.0
         };
         let off = usize::from(!inside(0));

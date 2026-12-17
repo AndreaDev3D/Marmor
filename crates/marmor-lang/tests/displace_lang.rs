@@ -1,5 +1,6 @@
 //! `displace(...)`, `displace(expr=...)` and `set_position(...)` in scripts (D2, N2).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
 use marmor_core::noise::{self as nz, Texture};
@@ -61,7 +62,7 @@ fn per_vertex_expressions() {
     let g = marmor_core::surface::make_grid(2.0, 2.0, 12, 12, 1).unwrap();
     let w = s.get_part("wavy").unwrap();
     for (p, q) in g.verts.iter().zip(&w.verts) {
-        let want = 0.1 * (3.0 * p.x).sin() * (3.0 * p.y).cos();
+        let want = 0.1 * (3.0 * p.x).fsin() * (3.0 * p.y).fcos();
         assert!((q.z - want).abs() < 1e-6);
     }
     let sh = s.get_part("shifted").unwrap();

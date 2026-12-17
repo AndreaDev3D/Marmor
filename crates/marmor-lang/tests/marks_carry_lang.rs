@@ -1,6 +1,7 @@
 //! Seams, sharp marks, extra UV maps, custom normals and face strengths carried through
 //! topology-changing operations by the attribute carry (marmor_core::marks_layers).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::marks::{self, EdgeMark};
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
@@ -21,7 +22,7 @@ fn part<'a>(s: &'a Scene, name: &str) -> &'a PolyMesh {
 }
 
 fn angle_deg(a: Vec3, b: Vec3) -> f64 {
-    (a.normalized().dot(b.normalized())).clamp(-1.0, 1.0).acos().to_degrees()
+    (a.normalized().dot(b.normalized())).clamp(-1.0, 1.0).facos().to_degrees()
 }
 
 #[test]
@@ -58,7 +59,7 @@ fn seams_and_sharp_marks_follow_subsurf_and_subdivide() {
     let d = part(&s, "d");
     for (a, b) in marks::edge_marks(d, EdgeMark::Seam) {
         assert!((d.verts[a].z - 1.0).abs() < 1e-12 && (d.verts[b].z - 1.0).abs() < 1e-12);
-        assert!(d.verts[a].x.abs().max(d.verts[a].y.abs()) > 1.0 - 1e-12);
+        assert!(d.verts[a].x.abs().fmax(d.verts[a].y.abs()) > 1.0 - 1e-12);
     }
 }
 
@@ -107,7 +108,7 @@ fn custom_normals_survive_subdivide_bevel_boolean_and_loop_cut() {
                 } else if !(name == "s3" && fnorm.z.abs() < 0.5 && (p.x * p.x + p.y * p.y).sqrt() < 0.31) {
                     // (The hole wall comes from the cutter, which has no custom normals.)
                     // Interpolated inside the old face: close to the pointed direction.
-                    worst = worst.max(angle_deg(n, target - p));
+                    worst = worst.fmax(angle_deg(n, target - p));
                 }
             }
         }

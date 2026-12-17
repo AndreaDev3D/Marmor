@@ -9,6 +9,7 @@
 //! the result is a closed solid; with `boundary` off it is an open surface. Positions match
 //! Blender's (Even and Relative Thickness included) to float precision.
 
+use crate::fmath::Fmath;
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, Face, PolyMesh};
@@ -109,7 +110,7 @@ pub fn wireframe_with(mesh: &PolyMesh, o: &WireframeOpts, op_id: u32) -> Result<
             let p = mesh.verts[f.verts[(i + n - 1) % n]];
             let c = mesh.verts[f.verts[i]];
             let q = mesh.verts[f.verts[(i + 1) % n]];
-            let ang = (p - c).normalized().dot((q - c).normalized()).clamp(-1.0, 1.0).acos();
+            let ang = (p - c).normalized().dot((q - c).normalized()).clamp(-1.0, 1.0).facos();
             vn[f.verts[i]] += fnorm[fi] * ang;
         }
     }
@@ -185,7 +186,7 @@ pub fn wireframe_with(mesh: &PolyMesh, o: &WireframeOpts, op_id: u32) -> Result<
         // Small faces narrow the strut locally: at most 0.8 of the face's inradius estimate
         // 2A/P, so the inset polygon cannot collapse (Blender has no such clamp and overlaps).
         let perim: f64 = (0..n).map(|i| (pts[(i + 1) % n] - pts[i]).len()).sum();
-        let clamp_w = 0.8 * 2.0 * mesh.face_area(fi) / perim.max(1e-300);
+        let clamp_w = 0.8 * 2.0 * mesh.face_area(fi) / perim.fmax(1e-300);
         // Inset corners in the face's plane.
         let mut inset: Vec<Vec3> = Vec::with_capacity(n);
         for i in 0..n {
@@ -197,7 +198,7 @@ pub fn wireframe_with(mesh: &PolyMesh, o: &WireframeOpts, op_id: u32) -> Result<
             let Some(d) = miter(in1, in2, o.even) else {
                 return Err(format!("wireframe: a face corner near ({:.3}, {:.3}, {:.3}) is too sharp to inset", c.x, c.y, c.z));
             };
-            let w = (half_w * rf[f.verts[i]]).min(clamp_w);
+            let w = (half_w * rf[f.verts[i]]).fmin(clamp_w);
             inset.push(c + d * w);
         }
         // The inset polygon must keep its orientation and not swallow an edge.
@@ -259,7 +260,7 @@ pub fn wireframe_with(mesh: &PolyMesh, o: &WireframeOpts, op_id: u32) -> Result<
                 return Err(format!("wireframe: the open edge at ({:.3}, {:.3}, {:.3}) turns back on itself", p.x, p.y, p.z));
             }
             if o.even {
-                let c = (1.0 - d.dot(ta).powi(2)).max(0.0).sqrt();
+                let c = (1.0 - d.dot(ta).powi(2)).fmax(0.0).sqrt();
                 if c < 1e-6 {
                     return Err(format!("wireframe: the open edge at ({:.3}, {:.3}, {:.3}) is too sharp", p.x, p.y, p.z));
                 }

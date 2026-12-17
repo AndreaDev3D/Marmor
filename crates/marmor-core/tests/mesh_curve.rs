@@ -1,5 +1,6 @@
 //! Mesh to curve (parity backlog C7): boundary loops, plane sections and edge chains as paths.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::mesh_curve::{boundary_paths, edge_paths, section_paths};
 use marmor_core::path::{is_closed, path_length};
@@ -19,7 +20,7 @@ fn section_of_a_pipe_is_an_outer_loop_and_a_hole() {
     assert_eq!(loops.len(), 2);
     assert!(loops.iter().all(|l| is_closed(l)));
     let (outer, hole) = (&loops[0], &loops[1]);
-    let poly = |r: f64| 0.5 * 32.0 * r * r * (2.0 * PI / 32.0).sin();
+    let poly = |r: f64| 0.5 * 32.0 * r * r * (2.0 * PI / 32.0).fsin();
     assert!((area_xy(outer) - poly(2.0)).abs() < 1e-9, "outer CCW, area {}", area_xy(outer));
     assert!((area_xy(hole) + poly(1.0)).abs() < 1e-9, "hole CW, area {}", area_xy(hole));
     assert!(outer.iter().all(|p| (p.z - 0.3).abs() < 1e-12));
@@ -53,7 +54,7 @@ fn selected_edges_chain_into_paths() {
     let paths = edge_paths(&c, &top).expect("edges");
     assert_eq!(paths.len(), 1);
     assert!(is_closed(&paths[0]) && paths[0].len() == 25);
-    assert!((path_length(&paths[0]) - 48.0 * (PI / 24.0).sin()).abs() < 1e-9);
+    assert!((path_length(&paths[0]) - 48.0 * (PI / 24.0).fsin()).abs() < 1e-9);
     // Vertical box edges are four separate open chains.
     let b = make_box(1.0, 1.0, 3.0, 1);
     let v = edge_paths(&b, &EdgeSelector::parse_simple("vertical").expect("selector")).expect("edges");

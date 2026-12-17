@@ -3,6 +3,7 @@
 //! an inset panel on a curved hull bevel at full width into a clean band (no near-zero faces, no
 //! folds).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::mesh::PolyMesh;
@@ -37,10 +38,10 @@ fn quality(m: &PolyMesh) -> (f64, f64) {
     for (&(a, b), &f) in &owner {
         if let Some(&g) = owner.get(&(b, a)) {
             let (n, o) = (m.face_normal(f).normalized(), m.face_normal(g).normalized());
-            worst = worst.max(n.dot(o).clamp(-1.0, 1.0).acos().to_degrees());
+            worst = worst.fmax(n.dot(o).clamp(-1.0, 1.0).facos().to_degrees());
         }
     }
-    let smallest = (0..m.faces.len()).map(|f| m.face_area(f)).fold(f64::INFINITY, f64::min);
+    let smallest = (0..m.faces.len()).map(|f| m.face_area(f)).fold(f64::INFINITY, f64::fmin);
     (smallest, worst)
 }
 
@@ -140,11 +141,11 @@ fn mirror_error(a: &PolyMesh, b: &PolyMesh, axis: usize) -> f64 {
                 let o = if fx { (o.x, o.y, o.z) } else { flip(o) };
                 ((o.0 - r.0).powi(2) + (o.1 - r.1).powi(2) + (o.2 - r.2).powi(2)).sqrt()
             });
-            worst = worst.max(d.fold(f64::MAX, f64::min));
+            worst = worst.fmax(d.fold(f64::MAX, f64::fmin));
         }
         worst
     };
-    one(a, b, true).max(one(b, a, false))
+    one(a, b, true).fmax(one(b, a, false))
 }
 
 /// (part script, box lower corner, box upper corner, mirror checked across x / y)
@@ -267,8 +268,8 @@ type BlenderCase = (String, String, usize, [f64; 2], Vec<marmor_core::math::Vec3
 
 /// Largest distance from a point of either set to the nearest point of the other.
 fn hausdorff(a: &[marmor_core::math::Vec3], b: &[marmor_core::math::Vec3]) -> f64 {
-    let one = |x: &[marmor_core::math::Vec3], y: &[marmor_core::math::Vec3]| x.iter().map(|p| y.iter().map(|q| (*p - *q).len()).fold(f64::INFINITY, f64::min)).fold(0.0, f64::max);
-    one(a, b).max(one(b, a))
+    let one = |x: &[marmor_core::math::Vec3], y: &[marmor_core::math::Vec3]| x.iter().map(|p| y.iter().map(|q| (*p - *q).len()).fold(f64::INFINITY, f64::fmin)).fold(0.0, f64::fmax);
+    one(a, b).fmax(one(b, a))
 }
 
 #[test]

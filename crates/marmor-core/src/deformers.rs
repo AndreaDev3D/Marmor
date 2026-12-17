@@ -10,6 +10,7 @@
 //! triangles, faces that collapse, results that turn inside out (solids) or pass through
 //! themselves are refused. Open surfaces (`PolyMesh::surface`) are accepted and stay surfaces.
 
+use crate::fmath::Fmath;
 use crate::edit::{Falloff, Prop};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -87,7 +88,7 @@ pub fn vertex_normals(mesh: &PolyMesh) -> Vec<Vec3> {
             let p = mesh.verts[f.verts[i]];
             let a = (mesh.verts[f.verts[(i + k - 1) % k]] - p).normalized();
             let b = (mesh.verts[f.verts[(i + 1) % k]] - p).normalized();
-            let ang = a.dot(b).clamp(-1.0, 1.0).acos();
+            let ang = a.dot(b).clamp(-1.0, 1.0).facos();
             acc[f.verts[i]] += n * ang;
         }
     }
@@ -659,7 +660,7 @@ pub fn deform_simple_ext(
         SimpleMode::Twist | SimpleMode::Bend => angle_deg.to_radians(),
         SimpleMode::Taper | SimpleMode::Stretch => factor,
     };
-    let f = amount / (a1 - a0).abs().max(1e-5);
+    let f = amount / (a1 - a0).abs().fmax(1e-5);
     let mut out = base.clone();
     for (i, v) in out.verts.iter_mut().enumerate() {
         if w[i] <= 0.0 {
@@ -680,7 +681,7 @@ pub fn deform_simple_ext(
         let mut q = r;
         match mode {
             SimpleMode::Twist => {
-                let (s, cs) = (tc * f).sin_cos();
+                let (s, cs) = (tc * f).fsin_cos();
                 let (k1, k2) = match ax {
                     0 => (1, 2),
                     1 => (2, 0),
@@ -706,7 +707,7 @@ pub fn deform_simple_ext(
             SimpleMode::Bend => {
                 if f.abs() > 1e-6 {
                     let radius = 1.0 / f;
-                    let (s, cs) = (tc * f).sin_cos();
+                    let (s, cs) = (tc * f).fsin_cos();
                     let rr = radius - comp(r, up);
                     // Past a limit the part continues straight along the bent end's direction.
                     set_comp(&mut q, long, rr * s + cut * cs);
@@ -765,7 +766,7 @@ fn q_axis_angle(axis: Vec3, angle: f64) -> Quat {
         return [1.0, 0.0, 0.0, 0.0];
     }
     let n = axis / l;
-    let (s, c) = (0.5 * angle).sin_cos();
+    let (s, c) = (0.5 * angle).fsin_cos();
     [c, n.x * s, n.y * s, n.z * s]
 }
 
@@ -778,9 +779,9 @@ fn q_slerp(a: Quat, b: Quat, t: f64) -> Quat {
         qa = [-a[0], -a[1], -a[2], -a[3]];
     }
     let (w0, w1) = if cosom.abs() < 1.0 - 1e-4 {
-        let omega = cosom.acos();
-        let s = omega.sin();
-        (((1.0 - t) * omega).sin() / s, (t * omega).sin() / s)
+        let omega = cosom.facos();
+        let s = omega.fsin();
+        (((1.0 - t) * omega).fsin() / s, (t * omega).fsin() / s)
     } else {
         (1.0 - t, t)
     };
@@ -790,9 +791,9 @@ fn q_slerp(a: Quat, b: Quat, t: f64) -> Quat {
 /// Blender's `angle_normalized_v3v3`.
 fn angle_normalized(a: Vec3, b: Vec3) -> f64 {
     if a.dot(b) >= 0.0 {
-        2.0 * ((a - b).len() / 2.0).clamp(-1.0, 1.0).asin()
+        2.0 * ((a - b).len() / 2.0).clamp(-1.0, 1.0).fasin()
     } else {
-        std::f64::consts::PI - 2.0 * ((a + b).len() / 2.0).clamp(-1.0, 1.0).asin()
+        std::f64::consts::PI - 2.0 * ((a + b).len() / 2.0).clamp(-1.0, 1.0).fasin()
     }
 }
 
@@ -809,14 +810,14 @@ fn vec_to_quat_negz_yup(vec: Vec3) -> Quat {
     }
     let co = tvec.z / len;
     let nor = nor.normalized();
-    let half = 0.5 * co.clamp(-1.0, 1.0).acos();
-    let (s, c) = half.sin_cos();
+    let half = 0.5 * co.clamp(-1.0, 1.0).facos();
+    let (s, c) = half.fsin_cos();
     let q = [c, nor.x * s, nor.y * s, nor.z * s];
     // Roll so Y is up (axis Z != upflag Y): the image of Z under q.
     let (q0, q1, q2, q3) = (q[0], q[1], q[2], q[3]);
     let fp = [2.0 * (q0 * q2 + q1 * q3), 2.0 * (q2 * q3 - q0 * q1), 1.0 - 2.0 * (q1 * q1 + q2 * q2)];
-    let angle = -0.5 * (-fp[0]).atan2(-fp[1]);
-    let (si, co2) = angle.sin_cos();
+    let angle = -0.5 * (-fp[0]).fatan2(-fp[1]);
+    let (si, co2) = angle.fsin_cos();
     let si = si / len;
     let q2 = [co2, tvec.x * si, tvec.y * si, tvec.z * si];
     q_mul(q2, q)
@@ -1202,17 +1203,17 @@ pub fn laplacian_smooth(mesh: &PolyMesh, opts: &LaplacianSmoothOpts) -> Result<P
                 }
                 avg = avg / adj[i].len() as f64;
                 let nx = (rhs[i] + avg * l) / (1.0 + l);
-                change = change.max((nx - x[i]).len_sq());
+                change = change.fmax((nx - x[i]).len_sq());
                 x[i] = nx;
             }
-            if change.sqrt() <= 1e-12 * (1.0 + v0.abs().cbrt()) {
+            if change.sqrt() <= 1e-12 * (1.0 + v0.abs().fcbrt()) {
                 break;
             }
         }
         if opts.preserve_volume && !mesh.surface && v0 > 0.0 {
             let v1 = fan_volume(mesh, &x);
             if v1 > 0.0 {
-                let s = (v0 / v1).cbrt();
+                let s = (v0 / v1).fcbrt();
                 // Scale about the centroid of the moved vertices so fixed ones barely move.
                 let (mut c, mut n) = (Vec3::ZERO, 0.0);
                 for i in 0..x.len() {
@@ -1367,7 +1368,7 @@ fn cs_tangents(mesh: &PolyMesh, pos: &[Vec3]) -> Vec<(usize, [Vec3; 3], f64)> {
             let mut ts = [dn - dp, dp + dn, Vec3::ZERO];
             ts[2] = ts[1].cross(ts[0]);
             cs_ortho(&mut ts);
-            out.push((c, ts, dn.dot(dp).clamp(-1.0, 1.0).acos().abs()));
+            out.push((c, ts, dn.dot(dp).clamp(-1.0, 1.0).facos().abs()));
         }
     }
     out
@@ -1695,9 +1696,9 @@ fn quat_from_mat3(m: &[[f64; 3]; 3]) -> [f64; 4] {
 fn slerp_from_identity(q: [f64; 4], t: f64) -> [f64; 4] {
     let cosom = q[0];
     let (sc1, sc2) = if 1.0 - cosom > 1e-4 {
-        let omega = cosom.clamp(-1.0, 1.0).acos();
-        let sinom = omega.sin();
-        (((1.0 - t) * omega).sin() / sinom, (t * omega).sin() / sinom)
+        let omega = cosom.clamp(-1.0, 1.0).facos();
+        let sinom = omega.fsin();
+        (((1.0 - t) * omega).fsin() / sinom, (t * omega).fsin() / sinom)
     } else {
         (1.0 - t, t)
     };
@@ -1842,7 +1843,7 @@ pub fn wave(mesh: &PolyMesh, o: &WaveOpts, max_faces: usize, op_id: u32) -> Resu
         let x = elapsed - o.lifetime;
         lifefac = if x > damp { 0.0 } else { o.height * (1.0 - (x / damp).sqrt()) };
     }
-    let minfac = (-(o.width * o.narrowness) * (o.width * o.narrowness)).exp();
+    let minfac = (-(o.width * o.narrowness) * (o.width * o.narrowness)).fexp();
     let mut out = base.clone();
     if lifefac != 0.0 {
         for (i, p) in out.verts.iter_mut().enumerate() {
@@ -1865,7 +1866,7 @@ pub fn wave(mesh: &PolyMesh, o: &WaveOpts, max_faces: usize, op_id: u32) -> Resu
             if fall == 0.0 || s <= -o.width || s >= o.width {
                 continue;
             }
-            let mut g = (-(s * o.narrowness) * (s * o.narrowness)).exp() - minfac;
+            let mut g = (-(s * o.narrowness) * (s * o.narrowness)).fexp() - minfac;
             if let Some(t) = &tex {
                 g *= t[i];
             }
@@ -2014,11 +2015,11 @@ fn mvc_point(p: Vec3, rest: &[Vec3], moved: &[Vec3], tris: &[[usize; 3]], eps: f
     let (mut acc, mut total) = (Vec3::ZERO, 0.0);
     for t in tris {
         let l = [(u[t[1]] - u[t[2]]).len(), (u[t[2]] - u[t[0]]).len(), (u[t[0]] - u[t[1]]).len()];
-        let th = [2.0 * (l[0] * 0.5).min(1.0).asin(), 2.0 * (l[1] * 0.5).min(1.0).asin(), 2.0 * (l[2] * 0.5).min(1.0).asin()];
+        let th = [2.0 * (l[0] * 0.5).fmin(1.0).fasin(), 2.0 * (l[1] * 0.5).fmin(1.0).fasin(), 2.0 * (l[2] * 0.5).fmin(1.0).fasin()];
         let h = 0.5 * (th[0] + th[1] + th[2]);
         if PI - h < 1e-9 {
             // p lies on this triangle: 2D barycentric coordinates.
-            let w = [th[0].sin() * d[t[2]] * d[t[1]], th[1].sin() * d[t[0]] * d[t[2]], th[2].sin() * d[t[1]] * d[t[0]]];
+            let w = [th[0].fsin() * d[t[2]] * d[t[1]], th[1].fsin() * d[t[0]] * d[t[2]], th[2].fsin() * d[t[1]] * d[t[0]]];
             let s = w[0] + w[1] + w[2];
             if s <= 0.0 {
                 return None;
@@ -2032,8 +2033,8 @@ fn mvc_point(p: Vec3, rest: &[Vec3], moved: &[Vec3], tris: &[[usize; 3]], eps: f
         let mut skip = false;
         for i in 0..3 {
             let (ip, im) = ((i + 1) % 3, (i + 2) % 3);
-            c[i] = (2.0 * h.sin() * (h - th[i]).sin()) / (th[ip].sin() * th[im].sin()) - 1.0;
-            s[i] = sign * (1.0 - c[i] * c[i]).max(0.0).sqrt();
+            c[i] = (2.0 * h.fsin() * (h - th[i]).fsin()) / (th[ip].fsin() * th[im].fsin()) - 1.0;
+            s[i] = sign * (1.0 - c[i] * c[i]).fmax(0.0).sqrt();
             if s[i].abs() <= 1e-9 || !c[i].is_finite() {
                 skip = true;
             }
@@ -2044,7 +2045,7 @@ fn mvc_point(p: Vec3, rest: &[Vec3], moved: &[Vec3], tris: &[[usize; 3]], eps: f
         }
         for i in 0..3 {
             let (ip, im) = ((i + 1) % 3, (i + 2) % 3);
-            let w = (th[i] - c[ip] * th[im] - c[im] * th[ip]) / (d[t[i]] * th[ip].sin() * s[im]);
+            let w = (th[i] - c[ip] * th[im] - c[im] * th[ip]) / (d[t[i]] * th[ip].fsin() * s[im]);
             if w.is_finite() {
                 acc += moved[t[i]] * w;
                 total += w;
@@ -2093,7 +2094,7 @@ pub fn mesh_deform(
         ));
     }
     let bb = cage_rest.aabb();
-    let eps = 1e-12 * bb.size().len().max(1e-9);
+    let eps = 1e-12 * bb.size().len().fmax(1e-9);
     let mut out = base.clone();
     for (i, p) in out.verts.iter_mut().enumerate() {
         if w[i] <= 0.0 {
@@ -2173,7 +2174,7 @@ pub fn surface_deform(
     let base = refine(mesh, subdivs, max_faces, op_id, WHAT)?;
     let w = influence.weights(&base, WHAT)?;
     let tb = target_rest.aabb();
-    let scale = tb.size().len().max(1e-9);
+    let scale = tb.size().len().fmax(1e-9);
     let mut cand: Vec<usize> = Vec::new();
     let mut out = base.clone();
     for (i, p) in out.verts.iter_mut().enumerate() {
@@ -2211,7 +2212,7 @@ pub fn surface_deform(
             let off = *p - cp;
             let cp2 = a2 * bc[0] + b2 * bc[1] + c2 * bc[2];
             let moved = cp2 + t1 * off.dot(t0) + s1 * off.dot(s0) + n1 * off.dot(n0);
-            let wt = 1.0 / (dist + eps).powf(falloff);
+            let wt = 1.0 / (dist + eps).fpowf(falloff);
             acc += moved * wt;
             total += wt;
         }
@@ -2365,7 +2366,7 @@ fn solve_laplacian(
     let dot = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).map(|(p, q)| p.dot(*q)).sum::<f64>();
     let mut d = r.clone();
     let mut rr = dot(&r, &r);
-    let r0 = rr.max(1e-300);
+    let r0 = rr.fmax(1e-300);
     for _ in 0..MAX_CG_ITERS {
         if rr <= 1e-24 * r0 || rr < 1e-30 {
             break;

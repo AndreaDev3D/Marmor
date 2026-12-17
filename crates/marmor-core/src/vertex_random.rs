@@ -5,6 +5,7 @@
 //! own generator (`RandomNumberGenerator`, the drand48 recurrence seeded with `seed`), computed in
 //! single precision as Blender does, so the same seed gives Blender's positions.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 
@@ -42,7 +43,7 @@ impl BlenderRng {
         if r > 0.0 {
             let a = std::f32::consts::TAU * self.get_float();
             let r = r.sqrt();
-            [r * a.cos(), r * a.sin(), z]
+            [r * a.fcos(), r * a.fsin(), z]
         } else {
             [0.0, 0.0, 1.0]
         }
@@ -62,7 +63,7 @@ fn vertex_normals(mesh: &PolyMesh) -> Vec<Vec3> {
             let (la, lb) = (a.len(), b.len());
             if la > 0.0 && lb > 0.0 {
                 let c = (a.dot(b) / (la * lb)).clamp(-1.0, 1.0);
-                n[f.verts[i]] += fnorm * c.acos();
+                n[f.verts[i]] += fnorm * c.facos();
             }
         }
     }
@@ -93,7 +94,7 @@ pub fn vertex_random(mesh: &PolyMesh, o: &VertexRandomOpts, sel: Option<&[bool]>
         if sel.is_some_and(|s| !s[v]) {
             continue;
         }
-        let t = (uniform + (1.0 - uniform) * rng.get_float()).max(0.0);
+        let t = (uniform + (1.0 - uniform) * rng.get_float()).fmax(0.0);
         let r = rng.get_unit_float3();
         let mut dir = Vec3::new(f64::from(r[0]), f64::from(r[1]), f64::from(r[2]));
         if use_normal {
@@ -110,9 +111,9 @@ pub fn vertex_random(mesh: &PolyMesh, o: &VertexRandomOpts, sel: Option<&[bool]>
 fn slerp_safe(a: Vec3, b: Vec3, t: f64) -> Vec3 {
     let cosom = a.dot(b);
     if cosom.abs() < 1.0 - 1e-4 {
-        let omega = cosom.acos();
-        let s = omega.sin();
-        a * (((1.0 - t) * omega).sin() / s) + b * ((t * omega).sin() / s)
+        let omega = cosom.facos();
+        let s = omega.fsin();
+        a * (((1.0 - t) * omega).fsin() / s) + b * ((t * omega).fsin() / s)
     } else {
         a * (1.0 - t) + b * t
     }

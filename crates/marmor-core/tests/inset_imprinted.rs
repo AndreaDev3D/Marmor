@@ -3,6 +3,7 @@
 //! Curved panels (sphere, doubly curved hull), panels across a sharp crease, an amount sweep, and
 //! the fillet fallback on an extruded panel.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::bevel::{fillet_any, inset_region};
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::invariants::MeshInvariants;
@@ -57,7 +58,7 @@ fn border(m: &PolyMesh, sel: &[usize]) -> Vec<(Vec3, Vec3)> {
 }
 
 fn shortest(segs: &[(Vec3, Vec3)]) -> f64 {
-    segs.iter().map(|&(a, b)| (b - a).len()).fold(f64::INFINITY, f64::min)
+    segs.iter().map(|&(a, b)| (b - a).len()).fold(f64::INFINITY, f64::fmin)
 }
 
 /// Distances from the new inner border (vertices shared by rim and inner faces) to the old border.
@@ -74,7 +75,7 @@ fn ring_widths(out: &PolyMesh, old: &[(Vec3, Vec3)]) -> Vec<f64> {
                     let t = ((p - a).dot(e) / e.dot(e)).clamp(0.0, 1.0);
                     (p - (a + e * t)).len()
                 })
-                .fold(f64::INFINITY, f64::min)
+                .fold(f64::INFINITY, f64::fmin)
         })
         .collect();
     ds.sort_by(|a, b| a.total_cmp(b));
@@ -128,7 +129,7 @@ fn sphere_panels_with_short_border_edges() {
     let circle: Vec<(f64, f64)> = (0..24)
         .map(|i| {
             let a = 2.0 * PI * i as f64 / 24.0;
-            (0.3 * a.cos() + 0.05, 0.3 * a.sin() + 0.02)
+            (0.3 * a.fcos() + 0.05, 0.3 * a.fsin() + 0.02)
         })
         .collect();
     let (p, sel) = panel(&make_sphere(1.0, 48, 24, 1), &circle, down);
@@ -148,7 +149,7 @@ fn amount_sweep_is_limited_only_by_the_region() {
     let mut amts: Vec<f64> = [0.25, 0.5, 1.0, 2.0, 3.0, 4.0].iter().map(|k| k * e).collect();
     amts.extend([0.01, 0.02, 0.04, 0.08, 0.12, 0.16, 0.2, 0.24, 0.27]);
     for amt in amts {
-        let out = inset_region(&p, &sel, amt, -0.5 * amt.min(0.05), false, 3).unwrap_or_else(|err| panic!("amt {amt} (shortest edge {e}): {err}"));
+        let out = inset_region(&p, &sel, amt, -0.5 * amt.fmin(0.05), false, 3).unwrap_or_else(|err| panic!("amt {amt} (shortest edge {e}): {err}"));
         assert_solid(&format!("amt {amt}"), &out);
     }
     // Wider than the panel's half-width (about 0.3): refused because of the region itself.
@@ -162,20 +163,20 @@ fn doubly_curved_hull_panel() {
     let mut secs = Vec::new();
     for i in 0..=16 {
         let z = -2.0 + 0.25 * i as f64;
-        let (rx, ry) = (0.8 + 0.3 * (z * 0.7).cos(), 0.6 + 0.2 * (z * 0.7).cos());
-        secs.push((z, (0..48).map(|k| { let a = 2.0 * PI * k as f64 / 48.0; (rx * a.cos(), ry * a.sin()) }).collect::<Vec<_>>()));
+        let (rx, ry) = (0.8 + 0.3 * (z * 0.7).fcos(), 0.6 + 0.2 * (z * 0.7).fcos());
+        secs.push((z, (0..48).map(|k| { let a = 2.0 * PI * k as f64 / 48.0; (rx * a.fcos(), ry * a.fsin()) }).collect::<Vec<_>>()));
     }
     let hull = make_loft(&secs, 48, 1).expect("loft");
     // Seen from +x the outline axes are (y, z).
     let outline: Vec<(f64, f64)> = (0..32)
         .map(|i| {
             let a = 2.0 * PI * i as f64 / 32.0;
-            (0.35 * a.cos(), 0.7 * a.sin() + 0.1)
+            (0.35 * a.fcos(), 0.7 * a.fsin() + 0.1)
         })
         .collect();
     let (p, sel) = panel(&hull, &outline, Vec3::new(1.0, 0.0, 0.0));
     let e = shortest(&border(&p, &sel));
-    let amt = (3.0 * e).max(0.05);
+    let amt = (3.0 * e).fmax(0.05);
     assert!(amt >= 3.0 * e);
     inset_and_check("hull sunk", &p, &sel, amt, -0.03, 0.08);
     let up = inset_region(&p, &sel, amt, 0.03, false, 3).expect("raise");

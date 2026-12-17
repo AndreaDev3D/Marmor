@@ -1,5 +1,6 @@
 //! Point distribution and sampling queries (parity backlog N1, N2).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::primitives::{make_box, make_sphere};
 use marmor_core::sampling::{self as smp, MeshSampler};
@@ -66,7 +67,7 @@ fn min_pair_dist(pts: &[sc::OrientedPoint]) -> f64 {
     let mut best = f64::INFINITY;
     for i in 0..pts.len() {
         for j in i + 1..pts.len() {
-            best = best.min((pts[i].pos - pts[j].pos).len());
+            best = best.fmin((pts[i].pos - pts[j].pos).len());
         }
     }
     best
@@ -117,8 +118,8 @@ fn volume_scatter_random_and_grid() {
     for (h, n, extent) in [(0.5, 125, 1.0), (0.3, 343, 0.9), (0.7, 27, 0.7)] {
         let gp = sc::scatter_volume(&cube, &VolumeOpts { spacing: Some(h), ..g.clone() }).unwrap();
         assert_eq!(gp.len(), n, "spacing {h}");
-        let max = gp.iter().map(|p| p.pos.x.max(p.pos.y).max(p.pos.z)).fold(f64::MIN, f64::max);
-        let min = gp.iter().map(|p| p.pos.x.min(p.pos.y).min(p.pos.z)).fold(f64::MAX, f64::min);
+        let max = gp.iter().map(|p| p.pos.x.fmax(p.pos.y).fmax(p.pos.z)).fold(f64::MIN, f64::fmax);
+        let min = gp.iter().map(|p| p.pos.x.fmin(p.pos.y).fmin(p.pos.z)).fold(f64::MAX, f64::fmin);
         assert!((max - extent).abs() < 1e-9 && (min + extent).abs() < 1e-9, "spacing {h}: {min}..{max}");
         // The same box elsewhere gets the same lattice, moved with it.
         let mut moved = cube.clone();

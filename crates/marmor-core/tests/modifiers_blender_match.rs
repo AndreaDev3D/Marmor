@@ -2,6 +2,7 @@
 //! runs on the same input mesh (settings in the comments). Volumes are compared loosely because
 //! Blender triangulates non-planar quads differently; vertex positions are compared to 1e-5.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
 use marmor_core::mesh_tools::subdivide;
@@ -154,7 +155,7 @@ fn triangulate_quad_methods_match_blender() {
     for j in 0..n {
         for i in 0..n {
             let (fi, fj) = (i as f64, j as f64);
-            m.add_vert(Vec3::new(fi + 0.35 * (1.7 * fi + 2.3 * fj).sin(), fj + 0.3 * (2.1 * fi - 1.3 * fj).cos(), 0.25 * (1.1 * fi * fj + 0.5).sin()));
+            m.add_vert(Vec3::new(fi + 0.35 * (1.7 * fi + 2.3 * fj).fsin(), fj + 0.3 * (2.1 * fi - 1.3 * fj).fcos(), 0.25 * (1.1 * fi * fj + 0.5).fsin()));
         }
     }
     let quads: Vec<[usize; 4]> = (0..3).flat_map(|j| (0..3).map(move |i| [j * 4 + i, j * 4 + i + 1, j * 4 + i + 5, j * 4 + i + 4])).collect();

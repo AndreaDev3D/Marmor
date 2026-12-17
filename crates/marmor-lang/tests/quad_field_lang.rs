@@ -1,6 +1,7 @@
 //! Quad remesh edge flow (round 3): the cross-field layout on QA's cases, with the irregular
 //! vertex counts it reaches (QuadriFlow's in Blender 5.1: boss 20, sphere 8, torus 18).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::{PolyMesh, Scene};
 use marmor_lang::{eval_script, Dialect};
@@ -52,7 +53,7 @@ fn qa_cases_reach_far_fewer_irregular_vertices() {
     }
     // The boss keeps its sharp rims exactly: the top of the cylinder and of the box.
     let b = s.get_part("b").expect("part");
-    let top = b.verts.iter().map(|p| p.z).fold(f64::MIN, f64::max);
+    let top = b.verts.iter().map(|p| p.z).fold(f64::MIN, f64::fmax);
     assert!((top - 1.0).abs() < 1e-9);
 }
 

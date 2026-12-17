@@ -2,6 +2,7 @@
 //! Smooth Normals Vectors, Rotate Normals, Flip (custom normals only) and Average Normals per
 //! smooth fan. Normal ops never move a vertex.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::marks;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
@@ -168,7 +169,7 @@ fn average_normals_works_per_smooth_fan() {
 
 /// Angle in degrees between two directions.
 fn deg(a: Vec3, b: Vec3) -> f64 {
-    (a.dot(b) / (a.len() * b.len())).clamp(-1.0, 1.0).acos().to_degrees()
+    (a.dot(b) / (a.len() * b.len())).clamp(-1.0, 1.0).facos().to_degrees()
 }
 
 #[test]

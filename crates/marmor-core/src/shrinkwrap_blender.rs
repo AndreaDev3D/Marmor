@@ -8,6 +8,7 @@
 //! Normal Project) interpolate the target's angle-weighted vertex normals. Everything is in world
 //! space, so the object transforms of Blender's `SpaceTransform` are identities.
 
+use crate::fmath::Fmath;
 use crate::bvh::{closest_pt_on_tri, TriBvh};
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{edge_key, PolyMesh};
@@ -405,8 +406,8 @@ impl TriSolve {
 }
 
 fn tri_clamp(x: &mut [f64; 3]) {
-    x[0] = x[0].max(0.0);
-    x[1] = x[1].max(0.0);
+    x[0] = x[0].fmax(0.0);
+    x[1] = x[1].fmax(0.0);
     if x[0] + x[1] > 1.0 {
         x[0] /= x[0] + x[1];
         x[1] = 1.0 - x[0];
@@ -424,7 +425,7 @@ fn tri_correct(x: [f64; 3], step: &mut [f64; 3], x_next: &mut [f64; 3]) -> bool 
     if sum + sstep > 1.0 {
         let ldist = 1.0 - sum;
         if ldist < epsilon * sqrt2 {
-            let step_len = step[0].hypot(step[1]);
+            let step_len = step[0].fhypot(step[1]);
             if step_len > epsilon && sstep > step_len * dir_epsilon * sqrt2 {
                 return false;
             }
@@ -444,7 +445,7 @@ fn tri_correct(x: [f64; 3], step: &mut [f64; 3], x_next: &mut [f64; 3]) -> bool 
     for i in 0..2 {
         if step[i] > x[i] {
             if x[i] < epsilon {
-                let step_len = step[0].hypot(step[1]);
+                let step_len = step[0].fhypot(step[1]);
                 if step_len > epsilon && (locked || step[i] > step_len * dir_epsilon) {
                     return false;
                 }
@@ -502,7 +503,7 @@ fn solve_point_tri(co: [Vec3; 3], no: [Vec3; 3], p: Vec3, hit: Vec3, hit_d2: f64
             let step_len = (step[0] * step[0] + step[1] * step[1] + step[2] * step[2]).sqrt();
             let g01 = -g0 / step_len;
             let det = 2.0 * (g1 - g0 - g01);
-            let l = if det == 0.0 { 0.1 } else { -g01 / det }.max(0.1);
+            let l = if det == 0.0 { 0.1 } else { -g01 / det }.fmax(0.1);
             for v in step.iter_mut() {
                 *v *= l;
             }
@@ -588,7 +589,7 @@ fn target_project_tri(tree: &Tree, t: usize, p: Vec3, best: &mut Nearest) {
 /// triangle whose closest point could beat the best one is tried, as Blender's BVH search does).
 fn target_project_nearest(tree: &Tree, p: Vec3) -> Nearest {
     let r0 = tree.bvh.closest_point(p)?.dist;
-    let span = tree.bvh.root_aabb().size().len().max(1e-12);
+    let span = tree.bvh.root_aabb().size().len().fmax(1e-12);
     let mut r = r0 * 1.5 + span * 1e-6;
     let mut cand = Vec::new();
     loop {

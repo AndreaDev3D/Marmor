@@ -10,6 +10,7 @@
 //! 6e-8.
 
 /// Handle type of a profile point (Blender's `HD_FREE`, `HD_AUTO`, `HD_VECT`, `HD_ALIGN`).
+use crate::fmath::Fmath;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HandleType {
     Free,
@@ -238,8 +239,8 @@ fn preset_path(p: ProfilePreset, segs: usize) -> Vec<Pt> {
             path[1] = pt(1.0, 0.5, V);
             for (i, q) in path.iter_mut().enumerate().take(n - 2).skip(1) {
                 let t = (i as f32 / (n - 3) as f32) * std::f32::consts::FRAC_PI_2;
-                let x = 1.0 - (0.5 * (1.0 - t.cos()));
-                let y = 0.5 + 0.5 * t.sin();
+                let x = 1.0 - (0.5 * (1.0 - t.fcos()));
+                let y = 0.5 + 0.5 * t.fsin();
                 *q = pt(x, y, A);
             }
             path[n - 2] = pt(0.5, 1.0, V);
@@ -382,7 +383,7 @@ fn safe_asin(x: f32) -> f32 {
     } else if x >= 1.0 {
         std::f32::consts::FRAC_PI_2
     } else {
-        x.asin()
+        x.fasin()
     }
 }
 

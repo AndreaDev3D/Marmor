@@ -3,6 +3,7 @@
 //! Precision and Dynamic), then the cage's vertices were moved to the deformed cage's places
 //! (`dump_inputs` writes both); the constants are Blender's evaluated positions.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
 
@@ -71,9 +72,9 @@ fn mesh_deform_matches_blender() {
         let s = scene(&src(c));
         let m = s.get_part("w").expect("part");
         assert_eq!(m.verts.len(), bl.len(), "{wn}");
-        let e = m.verts.iter().zip(bl).map(|(v, b)| (v.x - b[0]).abs().max((v.y - b[1]).abs()).max((v.z - b[2]).abs())).fold(0.0f64, f64::max);
+        let e = m.verts.iter().zip(bl).map(|(v, b)| (v.x - b[0]).abs().fmax((v.y - b[1]).abs()).fmax((v.z - b[2]).abs())).fold(0.0f64, f64::fmax);
         println!("{wn}: max vertex difference {e:.2e}");
-        worst = worst.max(e);
+        worst = worst.fmax(e);
     }
     assert!(worst < 1e-5, "worst {worst}");
 }

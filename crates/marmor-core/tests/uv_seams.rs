@@ -1,5 +1,6 @@
 //! U1: seams (mark, clear, from islands), seam-aware unwrap, marks carried through operations.
 
+use marmor_core::fmath::Fmath;
 mod uv_common;
 
 use marmor_core::marks::{self, EdgeMark, MarksCarry};
@@ -73,15 +74,15 @@ fn cylinder_seams_give_three_islands_and_split_the_side_seam() {
     let (w, h) = {
         let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
         for p in &pts {
-            x0 = x0.min(p[0]);
-            x1 = x1.max(p[0]);
-            y0 = y0.min(p[1]);
-            y1 = y1.max(p[1]);
+            x0 = x0.fmin(p[0]);
+            x1 = x1.fmax(p[0]);
+            y0 = y0.fmin(p[1]);
+            y1 = y1.fmax(p[1]);
         }
         (x1 - x0, y1 - y0)
     };
-    let ratio = w.max(h) / w.min(h);
-    let expect = 16.0 * 2.0 * (std::f64::consts::PI / 16.0).sin() / 2.0; // polygon perimeter / height
+    let ratio = w.fmax(h) / w.fmin(h);
+    let expect = 16.0 * 2.0 * (std::f64::consts::PI / 16.0).fsin() / 2.0; // polygon perimeter / height
     assert!((ratio - expect).abs() < 0.02 * expect, "side band ratio {ratio} vs {expect}");
 }
 
@@ -186,6 +187,6 @@ fn face_selection_limits_the_unwrap() {
     }
     // The single square fills the unit square up to the margin.
     let u: Vec<f32> = m.faces[top[0]].uvs.iter().map(|p| p[0]).collect();
-    let span = u.iter().cloned().fold(f32::MIN, f32::max) - u.iter().cloned().fold(f32::MAX, f32::min);
+    let span = u.iter().cloned().fold(f32::MIN, f32::fmax) - u.iter().cloned().fold(f32::MAX, f32::fmin);
     assert!(span > 0.95, "span {span}");
 }

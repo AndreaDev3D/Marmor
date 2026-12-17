@@ -1,6 +1,7 @@
 //! Modifiers that read or write stored data layers (parity backlog F3, G5): Mask (vertex group
 //! mode), Vertex Weight Edit / Mix / Proximity and Data Transfer. Only Mask changes geometry.
 
+use crate::fmath::Fmath;
 use crate::attributes::{self as at, AttrType, Domain, Layer, Role};
 use crate::bvh::TriBvh;
 use crate::math::Vec3;
@@ -182,7 +183,7 @@ impl WeightFalloff {
             Self::Sharp => x * x,
             Self::Smooth => 3.0 * x * x - 2.0 * x * x * x,
             Self::Root => x.sqrt(),
-            Self::Sphere => (2.0 * x - x * x).max(0.0).sqrt(),
+            Self::Sphere => (2.0 * x - x * x).fmax(0.0).sqrt(),
             Self::Step => {
                 if x >= 0.5 {
                     1.0
@@ -238,8 +239,8 @@ impl WeightCommon {
 fn update_group(g: &mut crate::vgroups::Group, idx: &[usize], weights: &[f64], add: Option<f64>, remove: Option<f64>, normalize: bool) -> usize {
     let (mut lo, mut fac) = (0.0, 1.0);
     if normalize && !weights.is_empty() {
-        let lo0 = weights.iter().copied().fold(f64::INFINITY, f64::min);
-        let hi0 = weights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let lo0 = weights.iter().copied().fold(f64::INFINITY, f64::fmin);
+        let hi0 = weights.iter().copied().fold(f64::NEG_INFINITY, f64::fmax);
         if (hi0 - lo0).abs() > f32::EPSILON as f64 {
             lo = lo0;
             fac = 1.0 / (hi0 - lo0);
@@ -349,8 +350,8 @@ impl MixMode {
             }
             Self::Diff => (a - b).abs(),
             Self::Avg => (a + b) * 0.5,
-            Self::Min => a.min(b),
-            Self::Max => a.max(b),
+            Self::Min => a.fmin(b),
+            Self::Max => a.fmax(b),
         }
     }
 }
@@ -489,7 +490,7 @@ pub fn distances(mesh: &PolyMesh, target: &ProximityTarget) -> Vec<f64> {
                     let mut d = f64::INFINITY;
                     if *verts {
                         for q in &t.verts {
-                            d = d.min((*q - *p).len());
+                            d = d.fmin((*q - *p).len());
                         }
                     }
                     for &(a, b) in &tedges {
@@ -497,10 +498,10 @@ pub fn distances(mesh: &PolyMesh, target: &ProximityTarget) -> Vec<f64> {
                         let ab = b - a;
                         let l2 = ab.len_sq();
                         let s = if l2 > 1e-300 { ((*p - a).dot(ab) / l2).clamp(0.0, 1.0) } else { 0.0 };
-                        d = d.min((a + ab * s - *p).len());
+                        d = d.fmin((a + ab * s - *p).len());
                     }
                     if let Some(h) = bvh.as_ref().and_then(|b| b.closest_point(*p)) {
-                        d = d.min(h.dist);
+                        d = d.fmin(h.dist);
                     }
                     d
                 })
@@ -544,7 +545,7 @@ pub fn weight_proximity(mesh: &mut PolyMesh, name: &str, target: &ProximityTarge
     let vals: Vec<f64> = idx
         .iter()
         .map(|&i| {
-            range = (range.0.min(d[i]), range.1.max(d[i]));
+            range = (range.0.fmin(d[i]), range.1.fmax(d[i]));
             let t = proximity_map(d[i], lo, hi);
             let new = if map { c.mapped(t, i) } else { t };
             c.mix(g.w[i], new, i)

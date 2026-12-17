@@ -1,0 +1,33 @@
+# sphere() | limited_dissolve() and sphere(1, segs=48) | scale(3,1,1) | limited_dissolve() with the ties
+# broken by a seeded hash instead of the edge order (40 seeds; costs as Blender's f32 heap holds them).
+# Marmor's order: 450/424 and 406/372. Blender 5.1: 451/422 and 413/372 (seed 39 here gives both).
+# count  sphere V F
+1 448 419
+1 450 420
+3 450 421
+2 450 422
+1 451 420
+3 451 421
+2 451 422
+1 452 420
+4 452 422
+7 452 423
+1 452 424
+1 453 420
+2 453 421
+1 453 422
+2 453 423
+1 453 424
+2 454 422
+4 454 423
+1 455 422
+# count  stretched V (F is 372 on every seed)
+1 409
+2 410
+4 411
+5 412
+7 413
+8 414
+7 415
+4 416
+2 417

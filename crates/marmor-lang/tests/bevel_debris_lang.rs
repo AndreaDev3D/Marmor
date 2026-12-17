@@ -7,6 +7,7 @@
 //! bevel). They are merged now (both ends new, less than a tenth of the width apart), and a face
 //! a merged point bent is split into triangles.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::Scene;
@@ -55,7 +56,7 @@ fn swept_rim_bevel_leaves_no_short_edges_and_flat_faces() {
         }
         let n = after.face_normal(fi);
         let c = after.face_centroid(fi);
-        let bent = f.verts.iter().map(|&v| (after.verts[v] - c).dot(n).abs()).fold(0.0, f64::max);
+        let bent = f.verts.iter().map(|&v| (after.verts[v] - c).dot(n).abs()).fold(0.0, f64::fmax);
         assert!(bent < 1e-9 * size, "face {fi} ({} points) is bent by {bent:.2e}", f.verts.len());
     }
     // The volume changes by the bevel's own (two 0.5 mm bands round a 90 mm rim, one taking off,

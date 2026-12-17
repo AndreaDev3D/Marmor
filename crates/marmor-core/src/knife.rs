@@ -19,6 +19,7 @@
 //! points are created once per (edge, triangle) and shared by every triangle that touches them,
 //! so the new edges are shared exactly by both sides (no T-junctions).
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{Face, PolyMesh};
 use smallvec::SmallVec;
@@ -111,7 +112,7 @@ pub fn parse_dir_name(s: &str) -> Result<Vec3, String> {
 pub(crate) fn scale_of(m: &PolyMesh) -> f64 {
     let bb = m.aabb();
     if bb.is_valid() {
-        (bb.max - bb.min).len().max(1e-300)
+        (bb.max - bb.min).len().fmax(1e-300)
     } else {
         1.0
     }
@@ -162,7 +163,7 @@ fn clean_outline(pts: &[(f64, f64)], idx: usize) -> Result<Vec<(f64, f64)>, Stri
     if pts.iter().any(|p| !p.0.is_finite() || !p.1.is_finite()) {
         return Err(format!("{name} has non-finite points"));
     }
-    let span = pts.iter().fold(0.0f64, |m, p| m.max(p.0.abs()).max(p.1.abs())).max(1e-300);
+    let span = pts.iter().fold(0.0f64, |m, p| m.fmax(p.0.abs()).fmax(p.1.abs())).fmax(1e-300);
     let tol = 1e-12 * span;
     let mut out: Vec<(f64, f64)> = Vec::with_capacity(pts.len());
     for &p in pts {
@@ -194,10 +195,10 @@ fn clean_outline(pts: &[(f64, f64)], idx: usize) -> Result<Vec<(f64, f64)>, Stri
                 // Collinear disjoint segments pass the sign test only when they overlap.
                 let disjoint = o1 == 0.0
                     && o2 == 0.0
-                    && (a.0.max(b.0) < c.0.min(d.0)
-                        || c.0.max(d.0) < a.0.min(b.0)
-                        || a.1.max(b.1) < c.1.min(d.1)
-                        || c.1.max(d.1) < a.1.min(b.1));
+                    && (a.0.fmax(b.0) < c.0.fmin(d.0)
+                        || c.0.fmax(d.0) < a.0.fmin(b.0)
+                        || a.1.fmax(b.1) < c.1.fmin(d.1)
+                        || c.1.fmax(d.1) < a.1.fmin(b.1));
                 if !disjoint {
                     return Err(format!("{name} crosses itself (segments {} and {})", i + 1, j + 1));
                 }
@@ -222,8 +223,8 @@ fn outline_prism(outline: &[(f64, f64)], frame: (Vec3, Vec3, Vec3), part: &PolyM
             if i & 2 == 0 { bb.min.y } else { bb.max.y },
             if i & 4 == 0 { bb.min.z } else { bb.max.z },
         );
-        lo = lo.min(c.dot(d));
-        hi = hi.max(c.dot(d));
+        lo = lo.fmin(c.dot(d));
+        hi = hi.fmax(c.dot(d));
     }
     let margin = 0.25 * (hi - lo) + 1e-3 * scale_of(part);
     let mut prism = crate::primitives::make_extrude_2d(outline, lo - margin, hi + margin, 0)?;
@@ -248,7 +249,7 @@ fn cut_with_tool(
     // the predicates). A tool edge lying exactly in a face of the part still leaves seam points a
     // few grid steps apart, too close for float triangulation; the last attempts move the tool
     // itself by 1e-6 / 1e-5 of the model. The part's surface never moves, only the seam does.
-    let scale = scale_of(mesh).max(scale_of(tool));
+    let scale = scale_of(mesh).fmax(scale_of(tool));
     let nudges = [(1u32, 0.0), (2, 0.0), (3, 0.0), (1, 1e-6), (1, 1e-5)];
     for (attempt, nudge) in nudges {
         let moved;
@@ -503,7 +504,7 @@ pub fn snap_outline_corners(
         }
     }
     let bb = mesh.aabb();
-    let far = (bb.max - bb.min).len() + bb.min.len().max(bb.max.len()) + 1.0;
+    let far = (bb.max - bb.min).len() + bb.min.len().fmax(bb.max.len()) + 1.0;
     let trap = 1e-4 * scale;
     let on = 1e-9 * scale;
     let mut traps: Vec<(f64, &'static str, Vec3)> = Vec::new();
@@ -521,7 +522,7 @@ pub fn snap_outline_corners(
                 *corner = at;
                 moved_here.push(k);
                 rep.moved += 1;
-                rep.largest_move = rep.largest_move.max(dist);
+                rep.largest_move = rep.largest_move.fmax(dist);
             } else {
                 traps.push((dist, kind, world));
             }
@@ -530,7 +531,7 @@ pub fn snap_outline_corners(
             continue;
         }
         let name = if n_out == 1 { what.to_string() } else { format!("{what} {}", oi + 1) };
-        let span = o.iter().fold(0.0f64, |m, p| m.max(p.0.abs()).max(p.1.abs())).max(1e-300);
+        let span = o.iter().fold(0.0f64, |m, p| m.fmax(p.0.abs()).fmax(p.1.abs())).fmax(1e-300);
         for &k in &moved_here {
             for j in 0..o.len() {
                 if j != k && (o[j].0 - o[k].0).abs() <= 1e-12 * span && (o[j].1 - o[k].1).abs() <= 1e-12 * span {
@@ -953,7 +954,7 @@ fn assemble_with(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], op_id: 
         return Err("snapping left a face without area".into());
     }
     let (v0, v1) = (a.signed_volume(), out.signed_volume());
-    if (v1 - v0).abs() > 1e-7 * v0.abs().max(1e-300) + 1e-12 * scale * scale * scale {
+    if (v1 - v0).abs() > 1e-7 * v0.abs().fmax(1e-300) + 1e-12 * scale * scale * scale {
         return Err(format!("the cut changed the volume ({v0} -> {v1})"));
     }
     Ok(out)
@@ -1003,7 +1004,7 @@ fn snap_to_part_vertices(arr: &Arrangement, a: &PolyMesh, rep: &mut [u32], snap:
         }
         let p = arr.verts[x as usize];
         let dirs: SmallVec<[Vec3; 2]> = classes.iter().filter(|(_, c)| c.len() > 1).map(|(&y, _)| (arr.verts[y as usize] - p).normalized()).collect();
-        dirs.len() != 2 || dirs[0].dot(dirs[1]) > -(30f64.to_radians().cos())
+        dirs.len() != 2 || dirs[0].dot(dirs[1]) > -(30f64.to_radians().fcos())
     };
     let cell = |p: Vec3| -> (i64, i64, i64) { ((p.x / snap).floor() as i64, (p.y / snap).floor() as i64, (p.z / snap).floor() as i64) };
     let mut grid: HashMap<(i64, i64, i64), SmallVec<[u32; 2]>> = HashMap::new();
@@ -1109,7 +1110,7 @@ fn unspike(faces: &mut [Face], verts: &mut [Vec3], kind: &[u8], scale: f64) {
                 let (p, v, q) = (fv[(i + n - 1) % n], fv[i], fv[(i + 1) % n]);
                 let (da, db) = (verts[p] - verts[v], verts[q] - verts[v]);
                 let (la, lb) = (da.len(), db.len());
-                if la <= 0.0 || lb <= 0.0 || da.dot(db) <= 0.0 || da.cross(db).len() > tol * la.max(lb) {
+                if la <= 0.0 || lb <= 0.0 || da.dot(db) <= 0.0 || da.cross(db).len() > tol * la.fmax(lb) {
                     continue;
                 }
                 // The face next door along the longer leg, and the point that goes onto it.
@@ -1269,8 +1270,8 @@ fn face_is_planar(m: &PolyMesh, fi: usize) -> bool {
         return false;
     }
     let p0 = m.verts[f.verts[0]];
-    let ext = f.verts.iter().map(|&v| (m.verts[v] - p0).len()).fold(0.0, f64::max);
-    f.verts.iter().all(|&v| n.dot(m.verts[v] - p0).abs() <= 1e-10 * ext.max(1e-300))
+    let ext = f.verts.iter().map(|&v| (m.verts[v] - p0).len()).fold(0.0, f64::fmax);
+    f.verts.iter().all(|&v| n.dot(m.verts[v] - p0).abs() <= 1e-10 * ext.fmax(1e-300))
 }
 
 /// Merge triangles of one planar region (consistent winding) into simple polygons: grow a

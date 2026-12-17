@@ -10,6 +10,7 @@
 
 #![allow(clippy::unreadable_literal, clippy::excessive_precision, reason = "Blender reference data")]
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::scene::Scene;
 use marmor_core::PolyMesh;
@@ -113,7 +114,7 @@ fn use_custom_normals_matches_blender() {
             for (ci, &v) in f.verts.iter().enumerate() {
                 let p = m.verts[v];
                 let b = want.iter().filter(|c| (Vec3::new(c[0], c[1], c[2]) - p).len() < 1e-5).map(|c| Vec3::new(c[3], c[4], c[5]));
-                let best = b.map(|q| (q - n[fi][ci]).len()).fold(f64::INFINITY, f64::min);
+                let best = b.map(|q| (q - n[fi][ci]).len()).fold(f64::INFINITY, f64::fmin);
                 // Blender stores custom normals compressed (about 5e-5).
                 assert!(best < 1e-4, "corner at {p:?}: {:?} is {best} from Blender's", n[fi][ci]);
                 checked += 1;

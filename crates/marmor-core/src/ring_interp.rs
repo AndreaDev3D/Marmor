@@ -7,6 +7,7 @@
 //! Matches Blender 5.1 to float precision on the cases measured (cylinder and cone with caps,
 //! bands of a tube, cube): see `tests/edge_ring_interp.rs`.
 
+use crate::fmath::Fmath;
 use crate::edit::Falloff;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -131,7 +132,7 @@ fn bezier(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, t: f64) -> Vec3 {
 
 /// Rotation (unit axis, angle) applied to a vector.
 fn rot(v: Vec3, k: Vec3, a: f64) -> Vec3 {
-    let (s, c) = a.sin_cos();
+    let (s, c) = a.fsin_cos();
     v * c + k.cross(v) * s + k * (k.dot(v) * (1.0 - c))
 }
 
@@ -249,7 +250,7 @@ pub fn ring_points(mesh: &PolyMesh, ring: &RingPair, ring_faces: &std::collectio
             }
             let mut frame = vec![Mat::I; res];
             for i in 1..res {
-                let a = dir[i - 1].dot(dir[i]).clamp(-1.0, 1.0).acos();
+                let a = dir[i - 1].dot(dir[i]).clamp(-1.0, 1.0).facos();
                 frame[i] = if a > 0.0 {
                     let k = dir[i - 1].cross(dir[i]);
                     if k.len() > 1e-300 { frame[i - 1].then_rot(k.normalized(), a) } else { frame[i - 1] }

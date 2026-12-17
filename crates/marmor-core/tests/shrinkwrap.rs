@@ -1,4 +1,5 @@
 //! Shrinkwrap / conform: fitting a detail ("floater") onto another part's surface.
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::bvh::TriBvh;
 use marmor_core::invariants::MeshInvariants;
@@ -47,7 +48,7 @@ fn indices_at_z(m: &PolyMesh, z: f64) -> Vec<usize> {
 fn max_dist(bvh: &TriBvh, m: &PolyMesh, idx: &[usize]) -> f64 {
     idx.iter()
         .map(|&i| bvh.surface_distance(m.verts[i]).expect("target has faces"))
-        .fold(0.0, f64::max)
+        .fold(0.0, f64::fmax)
 }
 
 fn floater_opts() -> ShrinkwrapOptions {
@@ -69,7 +70,7 @@ fn check_boss_floater(target: &PolyMesh, base_z: f64) {
     let gap = max_dist(&bvh, &out, &base);
     assert!(gap < 1e-6, "base sits {gap} off the surface");
     let tz: Vec<f64> = top.iter().map(|&i| out.verts[i].z).collect();
-    let (lo, hi) = tz.iter().fold((f64::MAX, f64::MIN), |(a, b), &z| (a.min(z), b.max(z)));
+    let (lo, hi) = tz.iter().fold((f64::MAX, f64::MIN), |(a, b), &z| (a.fmin(z), b.fmax(z)));
     assert!(hi - lo < 1e-9, "top must stay flat, z spans {lo}..{hi}");
     // The top rode down with the part: it now sits 0.2 above the contact point.
     let contact = contact_travel(&b, target, DOWN).expect("boss meets target");

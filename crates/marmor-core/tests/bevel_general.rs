@@ -1,6 +1,7 @@
 //! General multi-segment bevel (`marmor_core::bevel`): exact volumes on simple solids, curved edge
 //! chains after booleans, corner patches, bevel ends, profile and width options.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::bevel::{bevel, bevel_edge_list, BevelOptions, WidthMode};
 use marmor_core::boolean::{boolean_op, has_self_intersections, BoolOp};
 use marmor_core::invariants::MeshInvariants;
@@ -24,7 +25,7 @@ fn opts(w: f64, segs: usize) -> BevelOptions {
 
 /// Area of the polygon inscribed in a quarter circle of radius r with `n` chords.
 fn quarter_poly(r: f64, n: usize) -> f64 {
-    0.5 * r * r * n as f64 * (PI / (2.0 * n as f64)).sin()
+    0.5 * r * r * n as f64 * (PI / (2.0 * n as f64)).fsin()
 }
 
 fn sel_box(lo: Vec3, hi: Vec3, base: EdgeSelector) -> EdgeSelector {
@@ -41,12 +42,12 @@ fn hull() -> PolyMesh {
     let mut secs = Vec::new();
     for i in 0..=8 {
         let z = -2.0 + 0.5 * i as f64;
-        let rx = 0.8 + 0.35 * (z * PI / 4.0).cos();
-        let ry = 0.6 + 0.25 * (z * PI / 4.0).cos();
+        let rx = 0.8 + 0.35 * (z * PI / 4.0).fcos();
+        let ry = 0.6 + 0.25 * (z * PI / 4.0).fcos();
         let ring: Vec<(f64, f64)> = (0..48)
             .map(|k| {
                 let a = 2.0 * PI * k as f64 / 48.0;
-                (rx * a.cos(), ry * a.sin())
+                (rx * a.fcos(), ry * a.fsin())
             })
             .collect();
         secs.push((z, ring));
@@ -211,8 +212,8 @@ fn pocket_rim_on_a_sphere_matches_the_round_formula() {
     let removed = pocket.signed_volume() - res.mesh.signed_volume();
     // Round of tangent length d on an edge with material angle a: d^2 (tan(a/2) - tan^2(a/2) (pi - a) / 2)
     // per unit length; the rim is a circle of radius 0.3 where the wall meets the sphere (a ~ 72.5 deg).
-    let a = PI - (-0.3f64).acos();
-    let t = (a / 2.0).tan();
+    let a = PI - (-0.3f64).facos();
+    let t = (a / 2.0).ftan();
     let want = d * d * (t - t * t * (PI - a) / 2.0) * 2.0 * PI * 0.3;
     assert!((removed - want).abs() < 0.12 * want, "removed {removed} vs {want}");
 }

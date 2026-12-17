@@ -1,6 +1,7 @@
 //! Colour attributes, face sets, shape keys and the per-vertex data the exporters and the preview
 //! renderer read from the stored layers (parity backlog F3): `COLOR_0`, glTF morph targets.
 
+use crate::fmath::Fmath;
 use crate::attributes::{self as at, AttrType, Domain, Role};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -563,7 +564,7 @@ pub fn mirror_key(mesh: &PolyMesh, name: &str) -> Result<(PolyMesh, usize), Stri
         return Err(no_key(&keys, name));
     };
     let bb = mesh.aabb();
-    let map = crate::vgroups::mirror_map(mesh, 0, 1e-5 * (bb.max - bb.min).len().max(1e-12));
+    let map = crate::vgroups::mirror_map(mesh, 0, 1e-5 * (bb.max - bb.min).len().fmax(1e-12));
     let old = keys[ki].1.clone();
     let mut unpaired = 0;
     for (i, m) in map.iter().enumerate() {

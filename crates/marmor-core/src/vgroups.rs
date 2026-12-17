@@ -6,6 +6,7 @@
 //! the group always stores weight 0). Groups from before membership was stored count the
 //! vertices with a weight above 0 as members. Geometry is never touched.
 
+use crate::fmath::Fmath;
 use crate::attributes::{self as at, AttrType, Domain, Role};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -177,7 +178,7 @@ pub fn assign(mesh: &mut PolyMesh, name: &str, weights: &[(usize, f64)], mode: A
             AssignMode::Replace => g.set(v, w),
             AssignMode::Add => {
                 if g.member[v] {
-                    g.w[v] = (g.w[v] + w).min(1.0);
+                    g.w[v] = (g.w[v] + w).fmin(1.0);
                 } else {
                     g.set(v, w);
                 }
@@ -200,7 +201,7 @@ pub fn assign(mesh: &mut PolyMesh, name: &str, weights: &[(usize, f64)], mode: A
 /// Blender "Normalize": scale the group so its largest member weight is 1.
 pub fn normalize(mesh: &mut PolyMesh, name: &str) -> Result<f64, String> {
     let mut g = Group::read(mesh, name)?;
-    let max = (0..g.w.len()).filter(|&v| g.member[v]).fold(0f64, |m, v| m.max(g.w[v]));
+    let max = (0..g.w.len()).filter(|&v| g.member[v]).fold(0f64, |m, v| m.fmax(g.w[v]));
     if max > 0.0 {
         for v in 0..g.w.len() {
             if g.member[v] {
@@ -247,7 +248,7 @@ pub fn normalize_all(mesh: &mut PolyMesh, lock: Option<&str>) -> Result<usize, S
         if reg <= 0.0 {
             continue;
         }
-        let scale = (1.0 - lockw).max(0.0) / reg;
+        let scale = (1.0 - lockw).fmax(0.0) / reg;
         if (scale - 1.0).abs() > 1e-7 {
             changed += 1;
         }
@@ -430,7 +431,7 @@ pub fn flip_name(name: &str) -> Option<String> {
 /// For every vertex, the vertex at its mirror position across `axis` (0 = x) through the origin
 /// (within `tol`), or `None`.
 pub fn mirror_map(mesh: &PolyMesh, axis: usize, tol: f64) -> Vec<Option<usize>> {
-    let cell = tol.max(1e-12) * 2.0;
+    let cell = tol.fmax(1e-12) * 2.0;
     let key = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
     let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
     for (i, p) in mesh.verts.iter().enumerate() {
@@ -473,7 +474,7 @@ pub fn mirror_map(mesh: &PolyMesh, axis: usize, tol: f64) -> Vec<Option<usize>> 
 pub fn mirror(mesh: &mut PolyMesh, name: &str, axis: usize, flip_names: bool, all_groups: bool) -> Result<usize, String> {
     index(mesh, name)?;
     let bb = mesh.aabb();
-    let diag = if bb.is_valid() { bb.size().len().max(1e-9) } else { 1.0 };
+    let diag = if bb.is_valid() { bb.size().len().fmax(1e-9) } else { 1.0 };
     let map = mirror_map(mesh, axis, 1e-5 * diag);
     let names: Vec<String> = if all_groups { group_names(mesh) } else { vec![name.to_string()] };
     let mut gs: Vec<(String, Group)> = Vec::new();

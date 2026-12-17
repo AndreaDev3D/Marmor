@@ -11,6 +11,7 @@
 //!   packaging (`Standalone`, `DataInstance`, `GpuInstance`, or
 //!   `GpuInstanceSpatialCells`) for glTF 2.0 / `EXT_mesh_gpu_instancing` export.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use std::collections::HashMap;
@@ -553,9 +554,9 @@ fn solve_trs_between(
     let diag = proto_frame
         .map(|(_, _, d)| d)
         .unwrap_or_else(|| proto.aabb().size().len())
-        .max(1e-6);
-    let cand_diag = cand.aabb().size().len().max(1e-6);
-    let tol = 1e-4 * diag.max(cand_diag);
+        .fmax(1e-6);
+    let cand_diag = cand.aabb().size().len().fmax(1e-6);
+    let tol = 1e-4 * diag.fmax(cand_diag);
     let tol_sq = tol * tol;
 
     // Fast path 1 & 2: pure translation (including identity)
@@ -890,7 +891,7 @@ const PACK_B2: [i32; 4] = [0, 8, -4, -12];
 pub fn choose_scene_pack_strategy(f: &ClusterPackFeatures) -> ScenePackStrategy {
     let n = f.instance_count;
     let spread = if f.spatial_spread_ratio.is_finite() {
-        f.spatial_spread_ratio.max(0.0)
+        f.spatial_spread_ratio.fmax(0.0)
     } else {
         0.0
     };
@@ -900,7 +901,7 @@ pub fn choose_scene_pack_strategy(f: &ClusterPackFeatures) -> ScenePackStrategy 
         0.0
     };
     let log_n = if n > 1 {
-        ((n as f64).log2() * 2.0).round().clamp(0.0, 16.0) as i32
+        ((n as f64).flog2() * 2.0).round().clamp(0.0, 16.0) as i32
     } else {
         0
     };
@@ -979,8 +980,8 @@ pub fn partition_spatial_cells(positions: &[[f64; 3]], indices: &[usize]) -> Vec
     for &idx in indices {
         let p = positions[idx];
         for k in 0..3 {
-            bmin[k] = bmin[k].min(p[k]);
-            bmax[k] = bmax[k].max(p[k]);
+            bmin[k] = bmin[k].fmin(p[k]);
+            bmax[k] = bmax[k].fmax(p[k]);
         }
     }
     let mid = [

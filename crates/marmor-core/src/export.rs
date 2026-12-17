@@ -1,6 +1,7 @@
 //! Native exporters: Binary glTF 2.0 (.glb), Wavefront (.obj), Binary (.stl),
 //! 3MF (.3mf), faceted STEP (.step/.stp), and Blender (.blend via optional Blender CLI bridge).
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{Material, PolyMesh};
 use crate::units::Unit;
@@ -16,7 +17,7 @@ pub(crate) fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 {
         c / 12.92
     } else {
-        ((c + 0.055) / 1.055).powf(2.4)
+        ((c + 0.055) / 1.055).fpowf(2.4)
     }
 }
 
@@ -27,7 +28,7 @@ pub(crate) fn linear_to_srgb(c: f32) -> f32 {
     if c <= 0.0031308 {
         c * 12.92
     } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
+        1.055 * c.fpowf(1.0 / 2.4) - 0.055
     }
 }
 
@@ -89,7 +90,7 @@ fn build_gltf_material(
             used_extensions.insert("KHR_materials_emissive_strength");
             mat_exts.insert(
                 "KHR_materials_emissive_strength".into(),
-                serde_json::json!({ "emissiveStrength": mat.emissive_strength.max(0.0) }),
+                serde_json::json!({ "emissiveStrength": mat.emissive_strength.fmax(0.0) }),
             );
         }
     }
@@ -370,8 +371,8 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
                 let idx = *grp.cache.entry(key).or_insert_with(|| {
                     let id = grp.positions.len() as u32;
                     for (k, &coord) in p.iter().enumerate() {
-                        grp.bmin[k] = grp.bmin[k].min(coord);
-                        grp.bmax[k] = grp.bmax[k].max(coord);
+                        grp.bmin[k] = grp.bmin[k].fmin(coord);
+                        grp.bmax[k] = grp.bmax[k].fmax(coord);
                     }
                     grp.positions.push(p);
                     grp.normals.push(n);
@@ -462,8 +463,8 @@ fn push_layer_channels(
             let mut hi = vec![f32::NEG_INFINITY; comps];
             for c in data.chunks(comps) {
                 for k in 0..comps {
-                    lo[k] = lo[k].min(c[k]);
-                    hi[k] = hi[k].max(c[k]);
+                    lo[k] = lo[k].fmin(c[k]);
+                    hi[k] = hi[k].fmax(c[k]);
                 }
             }
             acc["min"] = serde_json::json!(lo);
@@ -1123,7 +1124,7 @@ pub fn write_scene_glb_bytes_with_rig(
         let Some(_) = proto_to_gltf_mesh[pi] else { continue };
         let proto = prototypes[pi];
         let proto_bb = proto.aabb();
-        let proto_diag = proto_bb.size().len().max(1e-6);
+        let proto_diag = proto_bb.size().len().fmax(1e-6);
         let proto_center = (proto_bb.min + proto_bb.max) * 0.5;
 
         let mut cmin = [f64::INFINITY; 3];
@@ -1134,12 +1135,12 @@ pub fn write_scene_glb_bytes_with_rig(
         for &ii in idxs {
             let inst = &instances[ii];
             let c = inst.trs.apply_point(proto_center);
-            cmin[0] = cmin[0].min(c.x);
-            cmin[1] = cmin[1].min(c.y);
-            cmin[2] = cmin[2].min(c.z);
-            cmax[0] = cmax[0].max(c.x);
-            cmax[1] = cmax[1].max(c.y);
-            cmax[2] = cmax[2].max(c.z);
+            cmin[0] = cmin[0].fmin(c.x);
+            cmin[1] = cmin[1].fmin(c.y);
+            cmin[2] = cmin[2].fmin(c.z);
+            cmax[0] = cmax[0].fmax(c.x);
+            cmax[1] = cmax[1].fmax(c.y);
+            cmax[2] = cmax[2].fmax(c.z);
             has_rot |= inst.trs.has_rotation();
             has_nonunif |= inst.trs.is_nonuniform_scale();
             *group_counts.entry(inst.group).or_insert(0) += 1;
@@ -2066,7 +2067,7 @@ fn append_step_solid(
         let max_dev = f.verts[1..]
             .iter()
             .map(|&vi| (mesh.verts[vi] - p0).dot(fnrm).abs())
-            .fold(0.0_f64, f64::max);
+            .fold(0.0_f64, f64::fmax);
         if fnrm.len_sq() >= 0.5 && max_dev <= 1e-6 {
             planar_faces.push(f.verts.to_vec());
         } else {

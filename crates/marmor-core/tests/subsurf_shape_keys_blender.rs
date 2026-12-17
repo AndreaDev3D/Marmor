@@ -7,6 +7,7 @@
 
 #![allow(clippy::unreadable_literal, clippy::excessive_precision, reason = "Blender reference data")]
 
+use marmor_core::fmath::Fmath;
 use marmor_core::attributes::{self as at, AttrType, Domain, Role};
 use marmor_core::math::Vec3;
 use marmor_core::subsurf_limit::{subsurf_ex, SubsurfOpts};
@@ -37,8 +38,8 @@ fn corner_of(vs: &[[f64; 3]], q: &[f64; 3]) -> bool {
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for p in vs {
         for k in 0..2 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
+            lo[k] = lo[k].fmin(p[k]);
+            hi[k] = hi[k].fmax(p[k]);
         }
     }
     (0..2).all(|k| q[k] == lo[k] || q[k] == hi[k])
@@ -46,14 +47,14 @@ fn corner_of(vs: &[[f64; 3]], q: &[f64; 3]) -> bool {
 
 /// One-sided: the largest distance from a point of `got` to the nearest point of `want`.
 fn one_dev(got: &[Vec3], want: &[Vec3]) -> f64 {
-    got.iter().map(|p| want.iter().map(|q| (*q - *p).len()).fold(f64::INFINITY, f64::min)).fold(0.0, f64::max)
+    got.iter().map(|p| want.iter().map(|q| (*q - *p).len()).fold(f64::INFINITY, f64::fmin)).fold(0.0, f64::fmax)
 }
 
 fn set_dev(got: &[Vec3], want: &[Vec3]) -> f64 {
-    let near = |p: Vec3, set: &[Vec3]| set.iter().map(|q| (*q - p).len()).fold(f64::INFINITY, f64::min);
-    let a = got.iter().map(|p| near(*p, want)).fold(0.0, f64::max);
-    let b = want.iter().map(|p| near(*p, got)).fold(0.0, f64::max);
-    a.max(b)
+    let near = |p: Vec3, set: &[Vec3]| set.iter().map(|q| (*q - p).len()).fold(f64::INFINITY, f64::fmin);
+    let a = got.iter().map(|p| near(*p, want)).fold(0.0, f64::fmax);
+    let b = want.iter().map(|p| near(*p, got)).fold(0.0, f64::fmax);
+    a.fmax(b)
 }
 
 #[test]
@@ -86,7 +87,7 @@ fn shape_key_offsets_follow_subdivision_as_blender() {
         let dev_all = set_dev(&mixed, &w);
         let m2: Vec<Vec3> = mixed.iter().copied().filter(|p| !corner(p)).collect();
         let w2: Vec<Vec3> = w.iter().copied().filter(|p| !corner(p)).collect();
-        let dev = one_dev(&m2, &w).max(one_dev(&w2, &mixed));
+        let dev = one_dev(&m2, &w).fmax(one_dev(&w2, &mixed));
         report.push(format!("{base} l{levels} limit {limit} value {val}: dev {dev:.2e} (with corner faces {dev_all:.2e})"));
         if dev > 1e-5 || dev_all > 4e-3 {
             bad.push(report.last().cloned().unwrap_or_default());

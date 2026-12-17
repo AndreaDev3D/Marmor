@@ -1,6 +1,7 @@
 //! Pure-Rust mm-scaled Deflate `.3mf` (with Bambu/Orca/Prusa slicer metadata and
 //! 256x256 studio thumbnail) and mm-scaled faceted AP214 `.step` exporter.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::export::{coord, fixed};
 use crate::profiles::{MaterialProfile, PrinterProfile};
 use crate::units::{scale_mesh_to_mm, scale_scene_to_mm};
@@ -1116,11 +1117,11 @@ fn export_3mf_parts(
     let nozzle = options
         .nozzle_mm
         .unwrap_or(printer.default_nozzle_mm)
-        .max(0.01);
+        .fmax(0.01);
     let layer_h = options
         .layer_height_mm
         .unwrap_or(printer.default_layer_height_mm)
-        .max(0.01);
+        .fmax(0.01);
     let nozzle_temp = material
         .nozzle_temp_c
         .map_or(0, |[lo, hi]| ((u32::from(lo) + u32::from(hi)) / 2) as u16);

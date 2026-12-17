@@ -2,6 +2,7 @@
 //! Every result must keep the shape (volume to 1e-9), stay a closed manifold without
 //! self-intersections, and tag exactly the region the curve encloses.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::knife::{imprint_outlines, imprint_solid, knife_plane, projection_frame, ImprintOptions};
@@ -54,7 +55,7 @@ fn poly_area(o: &[(f64, f64)]) -> f64 {
 fn circle(cx: f64, cy: f64, r: f64, n: usize) -> Vec<(f64, f64)> {
     (0..n).map(|i| {
         let a = 2.0 * PI * i as f64 / n as f64 + 0.1;
-        (cx + r * a.cos(), cy + r * a.sin())
+        (cx + r * a.fcos(), cy + r * a.fsin())
     })
     .collect()
 }
@@ -179,7 +180,7 @@ fn hull() -> PolyMesh {
     // A lofted, curved hull lying along X.
     let sections: Vec<(f64, Vec<(f64, f64)>)> = [(0.0, 0.25), (0.8, 0.6), (2.0, 0.75), (3.2, 0.55), (4.0, 0.2)]
         .iter()
-        .map(|&(z, r)| (z, (0..40).map(|i| { let a = 2.0 * PI * i as f64 / 40.0; (r * a.cos(), 0.7 * r * a.sin()) }).collect()))
+        .map(|&(z, r)| (z, (0..40).map(|i| { let a = 2.0 * PI * i as f64 / 40.0; (r * a.fcos(), 0.7 * r * a.fsin()) }).collect()))
         .collect();
     let mut h = make_loft(&sections, 24, 1).expect("loft");
     h.rotate_deg(0.0, 90.0, 0.0);
@@ -301,7 +302,7 @@ fn random_outlines_planes_and_tools() {
             .map(|i| {
                 let a = PI * i as f64 / n as f64 + rng.range(0.0, 0.2);
                 let r = if i % 2 == 0 { r0 } else { r0 * rng.range(0.4, 0.9) };
-                (cx + r * a.cos(), cy + r * a.sin())
+                (cx + r * a.fcos(), cy + r * a.fsin())
             })
             .collect();
         let what = format!("case {case}: {name} dir={d:?} through={through}");

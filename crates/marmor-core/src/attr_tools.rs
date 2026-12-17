@@ -2,6 +2,7 @@
 //! honours per-edge and per-vertex crease weights and carries every layer with Blender's
 //! (bilinear) rule.
 
+use crate::fmath::Fmath;
 use crate::attributes::{self as at, AttrType, Attributes, Domain, Layer, Role, CREASE_EDGE, CREASE_VERT};
 use crate::marks::topo_hash;
 use crate::math::Vec3;
@@ -146,7 +147,7 @@ fn cc_step(mesh: &PolyMesh, crease_cos: Option<f64>, sharp: &HashMap<(usize, usi
     let mut next_sharp: HashMap<(usize, usize), f64> = HashMap::new();
     for (ei, &(u, v)) in edge_keys.iter().enumerate() {
         let s = edge_s[ei];
-        let ns = if s.is_infinite() { f64::INFINITY } else { (s - 1.0).max(0.0) };
+        let ns = if s.is_infinite() { f64::INFINITY } else { (s - 1.0).fmax(0.0) };
         // Boundary and angle creases are found again at the next level; keep only weights.
         if ns > 0.0 && ns.is_finite() {
             next_sharp.insert(edge_key(u, ep_base + ei), ns);
@@ -176,7 +177,7 @@ fn cc_step(mesh: &PolyMesh, crease_cos: Option<f64>, sharp: &HashMap<(usize, usi
     let mut next_v = vec![0f64; out.verts.len()];
     for (vi, nv) in next_v.iter_mut().enumerate().take(n_verts) {
         let vs = vsharp.get(vi).copied().unwrap_or(0.0);
-        *nv = if vs.is_infinite() { vs } else { (vs - 1.0).max(0.0) };
+        *nv = if vs.is_infinite() { vs } else { (vs - 1.0).fmax(0.0) };
     }
     (Step { mesh: out, face_src, edge_keys, n_verts, n_faces }, next_sharp, next_v)
 }
@@ -414,7 +415,7 @@ pub(crate) fn subsurf_state(mesh: &PolyMesh, levels: usize, crease_deg: Option<f
 
 /// Continue subdividing `levels` more times from a given remaining sharpness.
 pub(crate) fn subsurf_continue(mesh: &PolyMesh, levels: usize, crease_deg: Option<f64>, state: Sharpness, op_id: u32) -> (PolyMesh, Sharpness) {
-    let cos = crease_deg.map(|d| d.to_radians().cos());
+    let cos = crease_deg.map(|d| d.to_radians().fcos());
     let (mut sharp, mut vsharp) = state;
     let creased = has_creases(mesh) || !sharp.is_empty() || vsharp.iter().any(|&s| s > 0.0);
     let mut cur = mesh.clone();

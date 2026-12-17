@@ -4,6 +4,7 @@
 //! the "contact" attempt, or the plain one when its tie-breaking happens to be consistent), never
 //! on a shifted tool, and the volume must be the exact one.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{boolean_op, exact_boolean_for_tests, BoolOp};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -42,11 +43,11 @@ fn check_cut(part: &PolyMesh, tool: &PolyMesh, vol: f64, what: &str) -> &'static
     assert_ne!(stage, "moved", "{what}: cut on a moved tool");
     assert_solid(&m, what);
     let v = m.signed_volume();
-    assert!((v - vol).abs() < 1e-9 * vol.abs().max(1.0), "{what}: exact kernel volume {v} vs {vol}");
+    assert!((v - vol).abs() < 1e-9 * vol.abs().fmax(1.0), "{what}: exact kernel volume {v} vs {vol}");
     let full = boolean_op(part, tool, BoolOp::Difference, None, 1).unwrap_or_else(|e| panic!("{what}: {e}"));
     assert_solid(&full, what);
     let v = full.signed_volume();
-    assert!((v - vol).abs() < 1e-9 * vol.abs().max(1.0), "{what}: boolean_op volume {v} vs {vol}");
+    assert!((v - vol).abs() < 1e-9 * vol.abs().fmax(1.0), "{what}: boolean_op volume {v} vs {vol}");
     // Repeated runs are byte-identical.
     let (again, _, _) = exact_boolean_for_tests(part, tool, BoolOp::Difference);
     assert_eq!(format!("{:?}", again.map(|x| (x.verts, x.faces.iter().map(|f| f.verts.clone()).collect::<Vec<_>>()))), format!("{:?}", Some((m.verts.clone(), m.faces.iter().map(|f| f.verts.clone()).collect::<Vec<_>>()))), "{what}: not deterministic");

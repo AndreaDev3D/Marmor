@@ -8,6 +8,7 @@
 //! watertight, manifold, outward-wound and free of self-intersections, or the tool fails with a
 //! clear message. The input is never modified.
 
+use crate::fmath::Fmath;
 use crate::boolean::{check_self_intersections_with_witness, OverlapCheck, SELF_INTERSECTION_BUDGET};
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
@@ -144,7 +145,7 @@ impl Falloff {
         let t = t.clamp(0.0, 1.0);
         match self {
             Self::Smooth => 3.0 * t * t - 2.0 * t * t * t,
-            Self::Sphere => (2.0 * t - t * t).max(0.0).sqrt(),
+            Self::Sphere => (2.0 * t - t * t).fmax(0.0).sqrt(),
             Self::Root => t.sqrt(),
             Self::InverseSquare => t * (2.0 - t),
             Self::Sharp => t * t,
@@ -271,7 +272,7 @@ const IDENTITY: Mat3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 fn axis_angle(m: &Mat3) -> (Vec3, f64) {
     let tr = m[0][0] + m[1][1] + m[2][2];
     let cos = ((tr - 1.0) * 0.5).clamp(-1.0, 1.0);
-    let angle = cos.acos();
+    let angle = cos.facos();
     if angle < 1e-12 {
         return (Vec3::Z, 0.0);
     }
@@ -282,13 +283,13 @@ fn axis_angle(m: &Mat3) -> (Vec3, f64) {
     // angle ~ pi: axis from the largest diagonal entry of (M + I) / 2.
     let d = [(m[0][0] + 1.0) * 0.5, (m[1][1] + 1.0) * 0.5, (m[2][2] + 1.0) * 0.5];
     let axis = if d[0] >= d[1] && d[0] >= d[2] {
-        let x = d[0].max(0.0).sqrt();
+        let x = d[0].fmax(0.0).sqrt();
         Vec3::new(x, m[0][1] / (2.0 * x), m[0][2] / (2.0 * x))
     } else if d[1] >= d[2] {
-        let y = d[1].max(0.0).sqrt();
+        let y = d[1].fmax(0.0).sqrt();
         Vec3::new(m[0][1] / (2.0 * y), y, m[1][2] / (2.0 * y))
     } else {
-        let z = d[2].max(0.0).sqrt();
+        let z = d[2].fmax(0.0).sqrt();
         Vec3::new(m[0][2] / (2.0 * z), m[1][2] / (2.0 * z), z)
     };
     (axis.normalized(), angle)
@@ -299,7 +300,7 @@ fn rot_matrix(axis: Vec3, angle: f64) -> Mat3 {
     if angle.abs() < 1e-15 {
         return IDENTITY;
     }
-    let (s, c) = angle.sin_cos();
+    let (s, c) = angle.fsin_cos();
     let t = 1.0 - c;
     let (x, y, z) = (axis.x, axis.y, axis.z);
     [
@@ -356,7 +357,7 @@ fn vertex_normals(mesh: &PolyMesh, faces: Option<&[usize]>) -> Vec<Vec3> {
             let p = mesh.verts[fv[i]];
             let a = (mesh.verts[fv[(i + k - 1) % k]] - p).normalized();
             let b = (mesh.verts[fv[(i + 1) % k]] - p).normalized();
-            let ang = a.dot(b).clamp(-1.0, 1.0).acos();
+            let ang = a.dot(b).clamp(-1.0, 1.0).facos();
             acc[fv[i]] += n * ang;
         }
     };
@@ -402,7 +403,7 @@ pub(crate) fn falloff_weights(mesh: &PolyMesh, sel: &[usize], prop: &Prop) -> Ve
                     for dz in -1..=1 {
                         if let Some(list) = grid.get(&(kx + dx, ky + dy, kz + dz)) {
                             for &s in list {
-                                best = best.min((proj[s] - *p).len_sq());
+                                best = best.fmin((proj[s] - *p).len_sq());
                             }
                         }
                     }
@@ -535,7 +536,7 @@ fn geo_tri(v0: Vec3, v1: Vec3, v2: Vec3, d1: f64, d2: f64) -> f64 {
             }
         }
     }
-    (d1 + v10.len()).min(d2 + (v0 - v2).len())
+    (d1 + v10.len()).fmin(d2 + (v0 - v2).len())
 }
 
 fn unit_hash(x: u64) -> f64 {
@@ -575,7 +576,7 @@ fn finish_edit(
         return Err(format!("{tool}: the result has non-finite vertex positions"));
     }
     let bb = mesh.aabb();
-    let diag = if bb.is_valid() { bb.size().len().max(1e-12) } else { 1.0 };
+    let diag = if bb.is_valid() { bb.size().len().fmax(1e-12) } else { 1.0 };
     let tol = diag * 1e-9;
 
     // 1. Weld coincident vertices (only needed when a moved vertex lands on another one).
@@ -892,7 +893,7 @@ pub fn transform(mesh: &PolyMesh, sel: &ElemSel, opts: &TransformOpts) -> Result
 /// an enabled plane are kept on it. Returns whether every vertex is still a full-weight one.
 fn mirror_motion(mesh: &PolyMesh, weights: &[f64], new_pos: &mut [Vec3], moved: &mut [bool], mirror: [bool; 3], stats: &mut EditStats) -> bool {
     let bb = mesh.aabb();
-    let tol = bb.size().len().max(1e-12) * 1e-5;
+    let tol = bb.size().len().fmax(1e-12) * 1e-5;
     let cell = tol * 4.0;
     let key = |p: Vec3| ((p.x / cell).round() as i64, (p.y / cell).round() as i64, (p.z / cell).round() as i64);
     let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
@@ -1031,7 +1032,7 @@ pub fn shrink_fatten(
         for fi in face_list {
             let n = mesh.face_normal(fi);
             for &v in &mesh.faces[fi].verts {
-                let c = n.dot(normals[v]).max(0.2);
+                let c = n.dot(normals[v]).fmax(0.2);
                 if c < min_cos[v] {
                     min_cos[v] = c;
                 }

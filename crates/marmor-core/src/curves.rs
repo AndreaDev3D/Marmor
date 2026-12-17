@@ -3,6 +3,7 @@
 //! - 2D polygon extrusion with arbitrary inner holes (mutual-visibility bridge + ear-clipping)
 //! - Variable-scale & twist 3D rail sweep (`make_sweep_advanced`)
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::smallvec;
@@ -88,7 +89,7 @@ pub fn eval_nurbs_3d(ctrl: &[Vec3], weights: Option<&[f64]>, degree: usize, segs
         let mut num = Vec3::ZERO;
         let mut den = 0.0f64;
         for i in 0..n {
-            let w = weights.and_then(|ws| ws.get(i).copied()).unwrap_or(1.0).max(1e-6);
+            let w = weights.and_then(|ws| ws.get(i).copied()).unwrap_or(1.0).fmax(1e-6);
             let bw = basis[i] * w;
             num += ctrl[i] * bw;
             den += bw;
@@ -688,7 +689,7 @@ pub fn make_sweep_advanced(
     let rings = crate::primitives::add_sweep_rings(&mut m, path, closed, Vec3::Z, "sweep", &|i| {
         let u = (i as f64) / ((n - 1).max(1) as f64);
         let sc = 1.0 + (sc_end - 1.0) * u;
-        let (st, ct) = (twist_rad * u).sin_cos();
+        let (st, ct) = (twist_rad * u).fsin_cos();
         prof.iter().map(|&(px, py)| ((px * ct - py * st) * sc, (px * st + py * ct) * sc)).collect()
     })?;
 

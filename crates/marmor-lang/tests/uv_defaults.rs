@@ -2,6 +2,7 @@
 //! same Blender 5.1 operator gives with no options. Anchors are Blender results on the same mesh
 //! (the view-dependent projections from Blender's Front view, the one Marmor takes without a view).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -103,8 +104,8 @@ fn smart_project_and_lightmap_take_blenders_defaults() {
     for f in &b.faces {
         let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
         for p in &f.uvs {
-            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
-            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+            lo = [lo[0].fmin(p[0]), lo[1].fmin(p[1])];
+            hi = [hi[0].fmax(p[0]), hi[1].fmax(p[1])];
         }
         assert!(hi[1] - lo[1] >= hi[0] - lo[0] - 1e-6, "island lies flat: {lo:?}..{hi:?}");
     }

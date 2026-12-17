@@ -1,5 +1,6 @@
 //! Open-surface parts (parity backlog F4): kind, invariants, consumers and surface ops.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
@@ -56,7 +57,7 @@ fn surface_primitives_have_surface_invariants() {
     let n = make_circle(1.0, 32, FillMode::Ngon, 1).unwrap();
     let i = assert_surface(&n, 32, 1);
     assert_eq!(i.faces, 1);
-    let polygon_area = 0.5 * 32.0 * (2.0 * PI / 32.0).sin();
+    let polygon_area = 0.5 * 32.0 * (2.0 * PI / 32.0).fsin();
     assert!((i.surface_area - polygon_area).abs() < 1e-9);
 
     let f = make_circle(1.0, 32, FillMode::Fan, 1).unwrap();
@@ -225,7 +226,7 @@ fn bridge_closes_two_discs_into_a_solid_and_zips_unequal_loops() {
     top.translate(Vec3::new(0.0, 0.0, 2.0));
     // Both discs face +Z: the separate top disc is flipped so the result is a closed cylinder.
     let cyl = bridge_loops(&bottom, Some(&top), None, 0, 2).unwrap();
-    let area24 = 0.5 * 24.0 * (2.0 * PI / 24.0).sin();
+    let area24 = 0.5 * 24.0 * (2.0 * PI / 24.0).fsin();
     assert_solid(&cyl, area24 * 2.0, 1e-9);
     assert_eq!(cyl.faces.iter().filter(|f| f.has_tag("bridge")).count(), 24);
 

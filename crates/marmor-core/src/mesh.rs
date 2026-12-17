@@ -1,6 +1,7 @@
 //! Polyhedral B-Rep mesh with double-precision vertices, half-edge adjacency queries,
 //! persistent topological lineage, and semantic face tags.
 
+use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
@@ -230,9 +231,9 @@ impl PolyMesh {
 
         let cos_thresh = self
             .smooth_angle_deg
-            .map(|deg| deg.clamp(0.0, 180.0).to_radians().cos());
+            .map(|deg| deg.clamp(0.0, 180.0).to_radians().fcos());
         let face_area: Vec<f64> = if self.weighted_normals || any_degen {
-            (0..nf).map(|fi| self.face_area(fi).max(1e-12)).collect()
+            (0..nf).map(|fi| self.face_area(fi).fmax(1e-12)).collect()
         } else {
             vec![1.0; nf]
         };
@@ -281,7 +282,7 @@ impl PolyMesh {
                                     let next = self.verts[nf_verts[(nci + 1) % k]];
                                     let e1 = (prev - p).normalized();
                                     let e2 = (next - p).normalized();
-                                    let ang = e1.dot(e2).clamp(-1.0, 1.0).acos().max(1e-4);
+                                    let ang = e1.dot(e2).clamp(-1.0, 1.0).facos().fmax(1e-4);
                                     w *= ang;
                                 }
                                 acc += fn1 * w;
@@ -489,7 +490,7 @@ impl PolyMesh {
         let n0 = self.face_normal(f0);
         let n1 = self.face_normal(f1);
         let d = n0.dot(n1).clamp(-1.0, 1.0);
-        d.acos()
+        d.facos()
     }
 
     /// Triangulate a single face into vertex-index triples (modelling, booleans, checks, volume;

@@ -18,6 +18,7 @@
 //!
 //! Closed chains are handled exactly as in `exact_imprint`, which is not changed.
 
+use crate::fmath::Fmath;
 use super::{
     build_side, coplanar_tris_overlap, ekey, find, give_up, orient3d, pierces, sgn, subdivide, EdgePoints, Seg, Side,
     TagTable, GRID, Q,
@@ -85,7 +86,7 @@ fn subdivide_open(
     }
     ends.sort_unstable();
     let p2 = |g: u32| project(normal, gpos[g as usize]);
-    let size = boundary.iter().map(|&g| (gpos[g as usize] - gpos[boundary[0] as usize]).len()).fold(0.0, f64::max).max(1e-300);
+    let size = boundary.iter().map(|&g| (gpos[g as usize] - gpos[boundary[0] as usize]).len()).fold(0.0, f64::fmax).fmax(1e-300);
     let mut all: Vec<Seg> = segs.to_vec();
     let mut used: HashSet<u32> = boundary.iter().copied().filter(|g| adj.contains_key(g)).collect();
     let points: Vec<u32> = rim.iter().copied().chain(adj.keys().copied()).collect::<HashSet<u32>>().into_iter().collect();
@@ -94,7 +95,7 @@ fn subdivide_open(
         let prev = adj[&e][0];
         let pp = p2(prev);
         let (dx, dy) = (pe[0] - pp[0], pe[1] - pp[1]);
-        let dl = (dx * dx + dy * dy).sqrt().max(1e-300);
+        let dl = (dx * dx + dy * dy).sqrt().fmax(1e-300);
         let mut best: Option<(f64, u32)> = None;
         'cand: for &c in boundary {
             if used.contains(&c) {
@@ -133,7 +134,7 @@ fn subdivide_open(
             let score = if cl <= SNAP * size {
                 10.0 - cl / size
             } else {
-                (dx * cx + dy * cy) / (dl * cl) - 1e-3 * cl / dl.max(cl)
+                (dx * cx + dy * cy) / (dl * cl) - 1e-3 * cl / dl.fmax(cl)
             };
             if best.is_none_or(|(b, _)| score > b) {
                 best = Some((score, c));
@@ -170,7 +171,7 @@ fn snap_slit_ends(segs_a: &mut HashMap<u32, Vec<Seg>>, idx: &[[u32; 3]], pts_a: 
                 rim.extend(l.iter().map(|&(_, id)| id));
             }
         }
-        let size = (1..3).map(|k| (gpos[t[k] as usize] - gpos[t[0] as usize]).len()).fold(0.0, f64::max);
+        let size = (1..3).map(|k| (gpos[t[k] as usize] - gpos[t[0] as usize]).len()).fold(0.0, f64::fmax);
         let mut adj: HashMap<u32, SmallVec<[u32; 2]>> = HashMap::new();
         let mut seen: HashSet<u64> = HashSet::new();
         for &(p, q, _) in &segs_a[&ti] {
@@ -200,7 +201,7 @@ fn snap_slit_ends(segs_a: &mut HashMap<u32, Vec<Seg>>, idx: &[[u32; 3]], pts_a: 
                 let (lo, hi) = (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3]));
                 let (a, b) = (gpos[lo as usize], gpos[hi as usize]);
                 let ab = b - a;
-                let s = ((pe - a).dot(ab) / ab.len_sq().max(1e-300)).clamp(0.0, 1.0);
+                let s = ((pe - a).dot(ab) / ab.len_sq().fmax(1e-300)).clamp(0.0, 1.0);
                 let d = (a + ab * s - pe).len();
                 if d <= SNAP * size && s > 0.0 && s < 1.0 && on.is_none_or(|o| d < o.0) {
                     on = Some((d, lo, hi, s));
@@ -302,7 +303,7 @@ pub(crate) fn exact_score(
     let hi = bb_a.max.max(bb_b.max);
     let center = (lo + hi) * 0.5;
     let ext = hi - lo;
-    let half = 0.5 * ext.x.max(ext.y).max(ext.z);
+    let half = 0.5 * ext.x.fmax(ext.y).fmax(ext.z);
     if !half.is_finite() || half <= 0.0 {
         return Err(fail("degenerate extent"));
     }
@@ -340,7 +341,7 @@ pub(crate) fn exact_score(
             let qb = [&sb.q[bi[0] as usize], &sb.q[bi[1] as usize], &sb.q[bi[2] as usize]];
             let tb = &sb.tris[ib as usize];
             if ta.normal.dot(tb.normal).abs() > 1.0 - 1e-10
-                && (tb.normal.dot(ta.v[0]) - tb.w).abs() < 1e-7 * half.max(1.0)
+                && (tb.normal.dot(ta.v[0]) - tb.w).abs() < 1e-7 * half.fmax(1.0)
                 && coplanar_tris_overlap(ta, tb)
             {
                 return Err(fail("coplanar: the line runs exactly along a face of the part"));
@@ -541,7 +542,7 @@ pub(crate) fn exact_score(
                 let (p, q) = (pos[r], neg[r]);
                 let c = if p + q <= 1e-300 {
                     0
-                } else if p.min(q) <= 0.05 * p.max(q) {
+                } else if p.fmin(q) <= 0.05 * p.fmax(q) {
                     if p > q { 1 } else { 2 }
                 } else {
                     if next_class > 255 {

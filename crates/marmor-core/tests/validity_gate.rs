@@ -1,6 +1,7 @@
 //! The shared post-check for vertex-moving operations (`marmor_core::validity`): every op that
 //! moves vertices refuses results that fold, collapse faces, stack vertices or pass through
 //! themselves, with the same message shape; valid moves still pass unchanged.
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{check_self_intersections, OverlapCheck};
 use marmor_core::deform::{deform_curve, deform_lattice, deform_simple};
 use marmor_core::math::Vec3;
@@ -71,7 +72,7 @@ fn curve_deform_around_a_hairpin_is_refused() {
     // A gentle arc is fine.
     let arc: Vec<Vec3> = (0..=8).map(|i| {
         let a = i as f64 / 8.0 * std::f64::consts::FRAC_PI_2;
-        Vec3::new(6.0 * a.sin(), 6.0 * (1.0 - a.cos()), 0.0)
+        Vec3::new(6.0 * a.fsin(), 6.0 * (1.0 - a.fcos()), 0.0)
     }).collect();
     deform_curve(&bar, &arc, 'x', 2).expect("gentle arc");
 }

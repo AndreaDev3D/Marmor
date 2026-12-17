@@ -8,6 +8,7 @@
 //! once averaged every new face at the point by area, so the band's middle row tilted towards the
 //! corner patch at its ends (1.42 deg off Blender; QA r4, with `weighted_normal` after it).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::marks::{custom_normals_world, edge_marks, EdgeMark};
 use marmor_core::math::Vec3;
 use marmor_core::Scene;
@@ -84,7 +85,7 @@ fn hardened_band_normals_match_blenders_harden_normals() {
                     Vec3::new(sign(p.x, p.x.abs() > 0.8 + 1e-9), sign(p.y, p.y.abs() > 0.8 + 1e-9), sign(p.z, p.z.abs() > 0.8 + 1e-9))
                 }
                 .normalized();
-                worst = worst.max(cn[fi][ci].dot(want).clamp(-1.0, 1.0).acos().to_degrees());
+                worst = worst.fmax(cn[fi][ci].dot(want).clamp(-1.0, 1.0).facos().to_degrees());
             }
         }
         assert!(worst < 1e-4, "{src}: a corner normal is {worst:.6} deg off Blender's");

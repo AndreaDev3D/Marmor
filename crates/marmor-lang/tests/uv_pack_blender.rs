@@ -6,6 +6,7 @@
 //! the torus, the island bounds of Pack Islands run on Marmor's own UVs written to an OBJ (six
 //! decimals) and read back by Blender.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
 use marmor_core::uv_pack::{MarginMethod, PackOptions, PackShape};
@@ -56,7 +57,7 @@ fn island_bounds(m: &PolyMesh) -> Vec<[f64; 4]> {
         .map(|isl| {
             isl.iter().flat_map(|&f| m.faces[f].uvs.iter()).fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, u| {
                 let (x, y) = (f64::from(u[0]), f64::from(u[1]));
-                [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
+                [b[0].fmin(x), b[1].fmin(y), b[2].fmax(x), b[3].fmax(y)]
             })
         })
         .collect();

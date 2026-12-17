@@ -12,6 +12,7 @@
 //! face order, the corners before and after it, each vertex once. Arithmetic is single precision
 //! like Blender's, in the same order.
 
+use crate::fmath::Fmath;
 use crate::mesh::PolyMesh;
 
 /// The filter types of Blender's Mask Filter.
@@ -128,7 +129,7 @@ pub fn apply(mesh: &PolyMesh, mask: &mut [f32], kind: MaskFilter, iterations: us
                 for (v, nv) in new.iter_mut().enumerate() {
                     let mut m = mask[v];
                     for &nb in &nbs[v] {
-                        m = if grow { mask[nb].max(m) } else { mask[nb].min(m) };
+                        m = if grow { mask[nb].fmax(m) } else { mask[nb].fmin(m) };
                     }
                     *nv = m;
                 }

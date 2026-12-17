@@ -2,6 +2,7 @@
 //! the same vertex loop, cut faces as one polygon per flat piece), keep tags and materials, and
 //! fall back to the kernel's triangles when merging would change the solid.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{boolean_op, has_self_intersections, BoolOp};
 use marmor_core::face_restore::{restore_polygons, FaceSource, KeepTriangles};
 use marmor_core::invariants::MeshInvariants;
@@ -135,7 +136,7 @@ fn restore_cost_on_ten_thousand_faces() {
                 } else {
                     boolean_op(&s, tool, BoolOp::Difference, None, 4).expect("cut")
                 };
-                best = best.min(t0.elapsed().as_secs_f64());
+                best = best.fmin(t0.elapsed().as_secs_f64());
                 faces = out.faces.len();
             }
             (best, faces)

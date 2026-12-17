@@ -12,6 +12,7 @@
 
 #![allow(clippy::unreadable_literal, clippy::excessive_precision, reason = "Blender reference data")]
 
+use marmor_core::fmath::Fmath;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
 
@@ -34,10 +35,10 @@ fn marmor(key: &str) -> Vec<[f64; 3]> {
 /// Largest distance from a point of one set to the nearest of the other, both ways.
 fn set_dev(a: &[[f64; 3]], b: &[[f64; 3]]) -> f64 {
     let d = |p: &[f64; 3], q: &[f64; 3]| ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
-    let near = |p: &[f64; 3], s: &[[f64; 3]]| s.iter().map(|q| d(p, q)).fold(f64::INFINITY, f64::min);
-    let x = a.iter().map(|p| near(p, b)).fold(0.0, f64::max);
-    let y = b.iter().map(|q| near(q, a)).fold(0.0, f64::max);
-    x.max(y)
+    let near = |p: &[f64; 3], s: &[[f64; 3]]| s.iter().map(|q| d(p, q)).fold(f64::INFINITY, f64::fmin);
+    let x = a.iter().map(|p| near(p, b)).fold(0.0, f64::fmax);
+    let y = b.iter().map(|q| near(q, a)).fold(0.0, f64::fmax);
+    x.fmax(y)
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Loop tools (parity backlog E1): loop_cut, subdivide_edge_ring, offset_edge_loops, edge_slide,
 //! vert_slide.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{boolean_op, has_self_intersections, BoolOp};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::ring_interp::RingShape;
@@ -73,7 +74,7 @@ fn loop_cut_on_a_cylinder_rings_and_ngon_caps() {
     // A rim edge: the ring crosses one side quad and stops at the n-gon caps, which get the new
     // points in their outline (Blender behaviour).
     let a = std::f64::consts::PI / 12.0;
-    let rim = esel(&format!("nearest(({}, {}, 1))", a.cos(), a.sin()));
+    let rim = esel(&format!("nearest(({}, {}, 1))", a.fcos(), a.fsin()));
     let (r, st) = loop_cut(&c, &rim, LoopCutOpts::default(), 1).unwrap();
     assert_solid(&r);
     assert_eq!(st.split_faces, 1);

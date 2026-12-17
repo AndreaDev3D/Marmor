@@ -10,6 +10,7 @@
 //! lattice, and the verdict is a bilateral profile tolerance (GD&T "profile of a line" style): every model contour
 //! point must lie within `±tol` of the reference outline and every reference point within `±tol` of the model.
 
+use crate::fmath::Fmath;
 use crate::image::{decode_image, RgbaImage};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -367,7 +368,7 @@ fn parse_view(v: &Value, idx: usize, default_image: Option<&str>) -> Result<RefV
     }
     let parts = obj.get("parts").map(|p| str_list(p, "parts")).transpose()?;
     let grid_px = match obj.get("grid_px") {
-        Some(g) => num(g, "grid_px")?.max(0.0),
+        Some(g) => num(g, "grid_px")?.fmax(0.0),
         None => 50.0,
     };
     let fill_holes = match obj.get("fill_holes") {
@@ -663,7 +664,7 @@ fn fill_polygons(polys: &[Vec<[f64; 2]>], w: usize, h: usize) -> Vec<u8> {
         }
         xs.sort_by(f64::total_cmp);
         for pr in xs.chunks_exact(2) {
-            let xa = (pr[0] - 0.5).ceil().max(0.0) as i64;
+            let xa = (pr[0] - 0.5).ceil().fmax(0.0) as i64;
             let xb = ((pr[1] - 0.5).ceil() as i64).min(w as i64);
             for x in xa..xb {
                 m[y * w + x as usize] = 1;
@@ -1159,8 +1160,8 @@ fn fit_view(
         let segs = if closed { n } else { n - 1 };
         for i in 0..segs {
             let (p, q) = (poly[i], poly[(i + 1) % n]);
-            let len = (q[0] - p[0]).hypot(q[1] - p[1]);
-            let steps = (len / 0.25).ceil().max(1.0) as usize;
+            let len = (q[0] - p[0]).fhypot(q[1] - p[1]);
+            let steps = (len / 0.25).ceil().fmax(1.0) as usize;
             for s in 0..=steps {
                 let t = s as f64 / steps as f64;
                 f(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t);
@@ -1276,7 +1277,7 @@ fn fit_view(
     let (hausdorff_px, mean_px, within_pct) = if samples.is_empty() {
         (None, None, None)
     } else {
-        let hmax = samples.iter().map(|s| s.d.abs()).fold(0.0, f64::max);
+        let hmax = samples.iter().map(|s| s.d.abs()).fold(0.0, f64::fmax);
         let mean = samples.iter().map(|s| s.d.abs()).sum::<f64>() / samples.len() as f64;
         let within = samples.iter().filter(|s| s.d.abs() <= band).count() as f64 / samples.len() as f64;
         (Some(hmax), Some(mean), Some(100.0 * within))
@@ -1447,9 +1448,9 @@ fn dir_stats<'a>(it: impl Iterator<Item = &'a Sample>) -> DirStats {
         n += 1;
         sum += s.d.abs();
         if s.d > 0.0 {
-            mo = mo.max(s.d);
+            mo = mo.fmax(s.d);
         } else {
-            mi = mi.max(-s.d);
+            mi = mi.fmax(-s.d);
         }
     }
     DirStats { samples: n, mean_px: if n > 0 { sum / n as f64 } else { 0.0 }, max_outside_px: mo, max_inside_px: mi }
@@ -1467,7 +1468,7 @@ fn cluster_deviations(
     if samples.is_empty() || opts.max_worst == 0 {
         return Vec::new();
     }
-    let max_abs = samples.iter().map(|s| s.d.abs()).fold(0.0, f64::max);
+    let max_abs = samples.iter().map(|s| s.d.abs()).fold(0.0, f64::fmax);
     if max_abs < 1e-9 {
         return Vec::new();
     }
@@ -1522,11 +1523,11 @@ fn cluster_deviations(
         let (mut x0, mut y0, mut x1, mut y1, mut md) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN, 0.0f64);
         for &i in g {
             let s = cand[i];
-            x0 = x0.min(s.li as f64);
-            x1 = x1.max(s.li as f64);
-            y0 = y0.min(s.lj as f64);
-            y1 = y1.max(s.lj as f64);
-            md = md.max(s.d.abs());
+            x0 = x0.fmin(s.li as f64);
+            x1 = x1.fmax(s.li as f64);
+            y0 = y0.fmin(s.lj as f64);
+            y1 = y1.fmax(s.lj as f64);
+            md = md.fmax(s.d.abs());
         }
         (x0, y0, x1, y1, md, cand[g[0]].d > 0.0)
     };
@@ -1541,9 +1542,9 @@ fn cluster_deviations(
                 if apos != bpos {
                     continue;
                 }
-                let gap_x = (bx0 - ax1).max(ax0 - bx1).max(0.0);
-                let gap_y = (by0 - ay1).max(ay0 - by1).max(0.0);
-                if gap_x.hypot(gap_y) <= (amd.min(bmd) + 1.0) * lat_per_px {
+                let gap_x = (bx0 - ax1).fmax(ax0 - bx1).fmax(0.0);
+                let gap_y = (by0 - ay1).fmax(ay0 - by1).fmax(0.0);
+                if gap_x.fhypot(gap_y) <= (amd.fmin(bmd) + 1.0) * lat_per_px {
                     let mut taken = groups.remove(b);
                     boxes.remove(b);
                     groups[a].append(&mut taken);
@@ -1565,13 +1566,13 @@ fn cluster_deviations(
             let mut ref_n = 0usize;
             for &i in g {
                 let s = cand[i];
-                maxd = maxd.max(s.d.abs());
+                maxd = maxd.fmax(s.d.abs());
                 sum += s.d.abs();
                 let (px, py) = (lat_to_img(s.li, crop[0]), lat_to_img(s.lj, crop[1]));
-                x0 = x0.min(px);
-                x1 = x1.max(px);
-                y0 = y0.min(py);
-                y1 = y1.max(py);
+                x0 = x0.fmin(px);
+                x1 = x1.fmax(px);
+                y0 = y0.fmin(py);
+                y1 = y1.fmax(py);
                 if s.from_model {
                     model_n += 1;
                 } else {
@@ -1581,8 +1582,8 @@ fn cluster_deviations(
             let outside = cand[g[0]].d > 0.0;
             let (a0, b0) = view.px_to_model(x0, y1);
             let (a1, b1) = view.px_to_model(x1, y0);
-            let range_a = [a0.min(a1), a0.max(a1)];
-            let range_b = [b0.min(b1), b0.max(b1)];
+            let range_a = [a0.fmin(a1), a0.fmax(a1)];
+            let range_b = [b0.fmin(b1), b0.fmax(b1)];
             // crack points are 1 grid px of contour each; reference samples are 0.5 lattice apart (~0.125 px at os=2)
             let length_px = if model_n > 0 { model_n as f64 / k } else { ref_n as f64 * 0.25 / k };
             Deviation {
@@ -1741,7 +1742,7 @@ mod tests {
                     for sx in 0..w {
                         if seeds[sy * w + sx] {
                             let d = (x as f64 - sx as f64).powi(2) + (y as f64 - sy as f64).powi(2);
-                            best = best.min(d);
+                            best = best.fmin(d);
                         }
                     }
                 }

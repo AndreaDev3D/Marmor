@@ -1,5 +1,6 @@
 //! `cast(shape, factor=0.5, axis="z", radius=0, subdivs=0)` in Marmor-Pipe.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -25,7 +26,7 @@ fn cast_sphere_cuboid_and_cylinder() {
     assert!(obs.ok, "{}", obs.text);
     let a = s.get_part("a").unwrap();
     let d: Vec<f64> = a.verts.iter().map(|v| v.len()).collect();
-    let (lo, hi) = d.iter().fold((f64::MAX, 0.0f64), |(l, h), x| (l.min(*x), h.max(*x)));
+    let (lo, hi) = d.iter().fold((f64::MAX, 0.0f64), |(l, h), x| (l.fmin(*x), h.fmax(*x)));
     assert!(hi - lo < 1e-12 && lo > 0.5 && hi < 0.75f64.sqrt(), "{lo} {hi}");
     let b = s.get_part("b").unwrap();
     let size = b.aabb().size();

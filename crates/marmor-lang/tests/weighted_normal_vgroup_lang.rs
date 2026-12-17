@@ -2,6 +2,7 @@
 //! normals against Blender 5.1's modifier on the same smooth-shaded L prism. Blender changes only
 //! the group's members (or, inverted, only the others); the rest keep their normals.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
 
@@ -883,7 +884,7 @@ fn weighted_normal_vertex_group_on_a_bevelled_box_matches_blender() {
         let m = s.get_part("a").expect("a");
         let cn = m.compute_corner_normals();
         // Blender's flat normal of a bent corner-patch quad differs by up to 0.03 deg.
-        let tol = 0.05f64.to_radians().cos();
+        let tol = 0.05f64.to_radians().fcos();
         for (i, w) in want.iter().enumerate() {
             // The anchors are rounded to 6 decimals: renormalised before the angle test.
             let len = (w[3] * w[3] + w[4] * w[4] + w[5] * w[5]).sqrt();

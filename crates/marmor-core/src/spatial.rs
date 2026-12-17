@@ -3,6 +3,7 @@
 //! - `section_z(mesh, z)`: exact 2D horizontal cross-section area, perimeter, loop count, and bounds
 //! - `align_mesh` & `place_on_mesh`: relational placement eliminating manual offset arithmetic.
 
+use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
 use serde::{Deserialize, Serialize};
@@ -88,9 +89,9 @@ fn mesh_tris(m: &PolyMesh) -> Vec<FastTri> {
 
 #[inline]
 fn aabb_dist_sq(a: &Aabb, b: &Aabb) -> f64 {
-    let dx = (a.min.x - b.max.x).max(b.min.x - a.max.x).max(0.0);
-    let dy = (a.min.y - b.max.y).max(b.min.y - a.max.y).max(0.0);
-    let dz = (a.min.z - b.max.z).max(b.min.z - a.max.z).max(0.0);
+    let dx = (a.min.x - b.max.x).fmax(b.min.x - a.max.x).fmax(0.0);
+    let dy = (a.min.y - b.max.y).fmax(b.min.y - a.max.y).fmax(0.0);
+    let dz = (a.min.z - b.max.z).fmax(b.min.z - a.max.z).fmax(0.0);
     dx * dx + dy * dy + dz * dz
 }
 
@@ -186,7 +187,7 @@ fn piercing_point(edges: &[Vec3; 3], face: &[Vec3; 3]) -> Option<Vec3> {
     for i in 0..3 {
         let j = (i + 1) % 3;
         let (a, b) = (heights[i], heights[j]);
-        if a == b || a.min(b) > 0.0 || a.max(b) < 0.0 {
+        if a == b || a.fmin(b) > 0.0 || a.fmax(b) < 0.0 {
             continue;
         }
         let p = edges[i].lerp(edges[j], a / (a - b));
@@ -256,7 +257,7 @@ fn point_inside_tris(tris: &[FastTri], p: Vec3) -> bool {
         let lc = c.len();
         let det = a.dot(b.cross(c));
         let denom = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
-        sum += 2.0 * det.atan2(denom);
+        sum += 2.0 * det.fatan2(denom);
     }
     (sum / (4.0 * PI)).abs() > 0.5
 }
@@ -562,15 +563,15 @@ pub fn clearance(a: &PolyMesh, b: &PolyMesh) -> ClearanceReport {
     let bba = a.aabb();
     let bbb = b.aabb();
     let gap = [
-        (bba.min.x - bbb.max.x).max(bbb.min.x - bba.max.x),
-        (bba.min.y - bbb.max.y).max(bbb.min.y - bba.max.y),
-        (bba.min.z - bbb.max.z).max(bbb.min.z - bba.max.z),
+        (bba.min.x - bbb.max.x).fmax(bbb.min.x - bba.max.x),
+        (bba.min.y - bbb.max.y).fmax(bbb.min.y - bba.max.y),
+        (bba.min.z - bbb.max.z).fmax(bbb.min.z - bba.max.z),
     ];
     let tris_a = mesh_tris(a);
     let tris_b = mesh_tris(b);
     let (d2, pa, pb) = closest_surfaces(&tris_a, &tris_b, &bbb);
-    let scale = bba.size().len().max(bbb.size().len()).max(1e-12);
-    let contact_eps = (1e-5 * scale).min(1e-5);
+    let scale = bba.size().len().fmax(bbb.size().len()).fmax(1e-12);
+    let contact_eps = (1e-5 * scale).fmin(1e-5);
     let contact_eps2 = contact_eps * contact_eps;
     let intersecting = d2 < contact_eps2 || (d2.is_finite() && bba.overlaps(&bbb, 0.0)
         && (has_contained_component(a, &tris_b, &bbb) || has_contained_component(b, &tris_a, &bba)));
@@ -633,7 +634,7 @@ fn strict_piercing_witness(edges: &[Vec3; 3], face: &[Vec3; 3], eps: f64, nudge:
     for i in 0..3 {
         let j = (i + 1) % 3;
         let (a, b) = (heights[i], heights[j]);
-        if a.min(b) > -eps || a.max(b) < eps {
+        if a.fmin(b) > -eps || a.fmax(b) < eps {
             continue;
         }
         let p = edges[i].lerp(edges[j], a / (a - b));
@@ -648,7 +649,7 @@ fn strict_piercing_witness(edges: &[Vec3; 3], face: &[Vec3; 3], eps: f64, nudge:
             let dir = inward_end - p;
             let dlen = dir.len();
             if dlen > 1e-12 {
-                let step = nudge.min(0.5 * dlen);
+                let step = nudge.fmin(0.5 * dlen);
                 return Some(p + dir * (step / dlen));
             }
         }
@@ -677,8 +678,8 @@ fn has_deep_penetration(
     bbb: &Aabb,
     scale: f64,
 ) -> Penetration {
-    let eps = (1e-4 * scale).max(1e-9);
-    let nudge = (2e-4 * scale).max(1e-7);
+    let eps = (1e-4 * scale).fmax(1e-9);
+    let nudge = (2e-4 * scale).fmax(1e-7);
     let min_clear_sq = (eps * 0.25) * (eps * 0.25);
     let is_strictly_inside = |p: Vec3, dst: &[FastTri], dst_bvh: &SpatialBvh, dst_bb: &Aabb| -> bool {
         if !dst_bb.overlaps(&Aabb { min: p, max: p }, 0.0) || !point_inside_tris(dst, p) {
@@ -731,7 +732,7 @@ fn has_deep_penetration(
             // (a groove wall's top row meeting a sloped surface), a full step leaves its own part
             // through the neighbouring face and lands in a part that only touches it there.
             let perimeter = (t.v[1] - t.v[0]).len() + (t.v[2] - t.v[1]).len() + (t.v[0] - t.v[2]).len();
-            let p_in = c - n * (nudge.min(0.5 * nl / perimeter) / nl);
+            let p_in = c - n * (nudge.fmin(0.5 * nl / perimeter) / nl);
             if is_strictly_inside(p_in, dst, dst_bvh, dst_bb) {
                 if src_bb.overlaps(&Aabb { min: p_in, max: p_in }, 0.0) && point_inside_tris(src, p_in) {
                     return true;
@@ -784,7 +785,7 @@ pub fn classify_contact_with_slivers(a: &PolyMesh, b: &PolyMesh, grazing_ratio: 
     let mut union_bb = bba;
     union_bb.include(bbb.min);
     union_bb.include(bbb.max);
-    let scale = union_bb.size().len().max(1e-9);
+    let scale = union_bb.size().len().fmax(1e-9);
     let grazing_max = grazing_ratio * scale;
 
     // Fast AABB lower bound reject
@@ -802,8 +803,8 @@ pub fn classify_contact_with_slivers(a: &PolyMesh, b: &PolyMesh, grazing_ratio: 
         None
     };
     let (d2, _, _) = closest_surfaces_with_bvh(&tris_a, &tris_b, bvh_b.as_ref(), &bbb);
-    let cscale = bba.size().len().max(bbb.size().len()).max(1e-12);
-    let contact_eps = (1e-5 * cscale).min(1e-5);
+    let cscale = bba.size().len().fmax(bbb.size().len()).fmax(1e-12);
+    let contact_eps = (1e-5 * cscale).fmin(1e-5);
     let intersecting = d2 < contact_eps * contact_eps
         || (d2.is_finite()
             && bba.overlaps(&bbb, 0.0)
@@ -819,9 +820,9 @@ pub fn classify_contact_with_slivers(a: &PolyMesh, b: &PolyMesh, grazing_ratio: 
 
     // Disambiguate flush mating contact vs volumetric interpenetration:
     // if AABBs overlap by <= 1e-4*scale along any axis, the parts only touch along a plane.
-    let ov_x = bba.max.x.min(bbb.max.x) - bba.min.x.max(bbb.min.x);
-    let ov_y = bba.max.y.min(bbb.max.y) - bba.min.y.max(bbb.min.y);
-    let ov_z = bba.max.z.min(bbb.max.z) - bba.min.z.max(bbb.min.z);
+    let ov_x = bba.max.x.fmin(bbb.max.x) - bba.min.x.fmax(bbb.min.x);
+    let ov_y = bba.max.y.fmin(bbb.max.y) - bba.min.y.fmax(bbb.min.y);
+    let ov_z = bba.max.z.fmin(bbb.max.z) - bba.min.z.fmax(bbb.min.z);
     let flush_eps = 1e-4 * scale;
     if ov_x <= flush_eps || ov_y <= flush_eps || ov_z <= flush_eps {
         return (ContactKind::FlushContact, 0.0, None);
@@ -831,7 +832,7 @@ pub fn classify_contact_with_slivers(a: &PolyMesh, b: &PolyMesh, grazing_ratio: 
     let bvh_a = SpatialBvh::build(&tris_a);
     match has_deep_penetration(&tris_a, &tris_b, &bvh_a, &bvh_b_ref, &bba, &bbb, scale) {
         Penetration::Deep => (ContactKind::Intersecting, 0.0, None),
-        Penetration::Thin(at, in_a) => (ContactKind::FlushContact, 0.0, Some(ContactSliver { in_a, at, depth: (2e-4 * scale).max(1e-7) })),
+        Penetration::Thin(at, in_a) => (ContactKind::FlushContact, 0.0, Some(ContactSliver { in_a, at, depth: (2e-4 * scale).fmax(1e-7) })),
         Penetration::None => (ContactKind::FlushContact, 0.0, None),
     }
 }
@@ -960,7 +961,7 @@ fn projected_tri_overlap(a: &[Vec3; 3], b: &[Vec3; 3], n: Vec3) -> f64 {
         1 => n.y.abs(),
         _ => n.z.abs(),
     };
-    signed(&poly).abs() / dom.max(1e-12)
+    signed(&poly).abs() / dom.fmax(1e-12)
 }
 
 /// Exact 2D horizontal cross-section query at elevation `Z = z`.
@@ -997,7 +998,7 @@ pub fn section_z(mesh: &PolyMesh, z: f64) -> SectionReport {
                 }
             }
             if k == 2 {
-                let len = (pts[1].0 - pts[0].0).hypot(pts[1].1 - pts[0].1);
+                let len = (pts[1].0 - pts[0].0).fhypot(pts[1].1 - pts[0].1);
                 if len > 1e-9 {
                     // Orient segment so interior of solid is to the LEFT (CCW outer, CW hole)
                     let n = (v[1] - v[0]).cross(v[2] - v[0]);
@@ -1010,10 +1011,10 @@ pub fn section_z(mesh: &PolyMesh, z: f64) -> SectionReport {
                         (pts[1], pts[0])
                     };
                     for &(x, y) in &[oriented.0, oriented.1] {
-                        min_x = min_x.min(x);
-                        min_y = min_y.min(y);
-                        max_x = max_x.max(x);
-                        max_y = max_y.max(y);
+                        min_x = min_x.fmin(x);
+                        min_y = min_y.fmin(y);
+                        max_x = max_x.fmax(x);
+                        max_y = max_y.fmax(y);
                     }
                     segs.push(oriented);
                 }
@@ -1037,7 +1038,7 @@ pub fn section_z(mesh: &PolyMesh, z: f64) -> SectionReport {
     let mut perimeter = 0.0f64;
     for &(a, b) in &segs {
         area2 += a.0 * b.1 - b.0 * a.1;
-        perimeter += (b.0 - a.0).hypot(b.1 - a.1);
+        perimeter += (b.0 - a.0).fhypot(b.1 - a.1);
     }
 
     // Count connected closed loops via endpoint adjacency

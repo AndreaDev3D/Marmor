@@ -3,6 +3,7 @@
 //! (fixtures/custom_profile: the presets, a hand-made profile with vector, free and aligned handles,
 //! the three sampling modes, a vertex bevel; and the arc miters, which follow the profile value).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -37,13 +38,13 @@ fn custom_profiles_match_blender() {
         }
     }
     assert_eq!(cases.len(), 14);
-    let one = |x: &[Vec3], y: &[Vec3]| x.iter().map(|p| y.iter().map(|q| (*p - *q).len()).fold(f64::INFINITY, f64::min)).fold(0.0, f64::max);
+    let one = |x: &[Vec3], y: &[Vec3]| x.iter().map(|p| y.iter().map(|q| (*p - *q).len()).fold(f64::INFINITY, f64::fmin)).fold(0.0, f64::fmax);
     for (name, file, call, faces, bl) in &cases {
         let path = dir().join(file).to_string_lossy().replace('\\', "/");
         let src = format!("b = load(\"{path}\", yup=false)\nr = b | {call}\n");
         let s = run(&src).unwrap_or_else(|e| panic!("{name}: {e}"));
         let m = s.get_part("r").expect("part r");
-        let d = one(&m.verts, bl).max(one(bl, &m.verts));
+        let d = one(&m.verts, bl).fmax(one(bl, &m.verts));
         assert!(
             m.verts.len() == bl.len() && m.faces.len() == *faces && d < 2e-6,
             "{name}: V {} / {} F {} / {faces}, {d:.2e} off Blender",

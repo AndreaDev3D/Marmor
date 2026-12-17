@@ -16,6 +16,7 @@
 //! Meshes with attribute layers or stored edge marks are returned unchanged (their data is
 //! indexed by vertex and face).
 
+use crate::fmath::Fmath;
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -45,7 +46,7 @@ pub fn dissolve_flush_seams(m: &PolyMesh) -> PolyMesh {
     if m.surface || m.faces.len() < 2 || !m.attrs.is_empty() || !m.marks.is_empty() {
         return m.clone();
     }
-    let scale = m.aabb().size().len().max(1e-300);
+    let scale = m.aabb().size().len().fmax(1e-300);
     let tol = 1e-9 * scale;
     let nf = m.faces.len();
     let normals: Vec<Option<Vec3>> = (0..nf)
@@ -225,7 +226,7 @@ pub fn dissolve_flush_seams(m: &PolyMesh) -> PolyMesh {
     }
     out.compact_unused_verts();
     let (before, after) = (MeshInvariants::compute(m), MeshInvariants::compute(&out));
-    if after.is_valid() && (after.volume - before.volume).abs() <= 1e-9 * before.volume.abs().max(1e-300) {
+    if after.is_valid() && (after.volume - before.volume).abs() <= 1e-9 * before.volume.abs().fmax(1e-300) {
         out
     } else {
         m.clone()

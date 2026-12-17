@@ -7,6 +7,7 @@
 //! Read back: `Pr` / `Pm` when present (else roughness from `Ns`), `Kd`, `d` (or `Tr = 1 - d`),
 //! `Ke`, `Ni`.
 
+use crate::fmath::Fmath;
 use crate::export::{fixed, linear_to_srgb, srgb_to_linear};
 use crate::mesh::{Material, PolyMesh};
 
@@ -62,7 +63,7 @@ pub fn write_mtl(lib: &[(String, Material)]) -> Vec<u8> {
         let lin = |c: f32| srgb_to_linear(c.clamp(0.0, 1.0));
         let r = m.roughness.clamp(0.0, 1.0);
         let ns = (30.0 * (1.0 - r)).powi(2);
-        let e = m.emissive_strength.max(0.0);
+        let e = m.emissive_strength.fmax(0.0);
         s.push_str(&format!("\nnewmtl {name}\n"));
         s.push_str(&format!("Kd {} {} {}\n", f(lin(m.color[0])), f(lin(m.color[1])), f(lin(m.color[2]))));
         s.push_str("Ks 0.5 0.5 0.5\n");
@@ -113,8 +114,8 @@ pub fn read_mtl(text: &str) -> Vec<Material> {
             }
             "Ke" => {
                 if let Some(c) = rgb(&nums) {
-                    let peak = c.iter().fold(0.0f32, |a, &b| a.max(b));
-                    let s = peak.max(1.0);
+                    let peak = c.iter().fold(0.0f32, |a, &b| a.fmax(b));
+                    let s = peak.fmax(1.0);
                     for (dst, &ci) in m.emissive.iter_mut().zip(&c) {
                         *dst = linear_to_srgb((ci / s).clamp(0.0, 1.0));
                     }
@@ -154,7 +155,7 @@ pub fn read_mtl(text: &str) -> Vec<Material> {
     for (k, m) in out.iter_mut().enumerate() {
         if !pr[k] {
             if let Some(x) = ns[k] {
-                m.roughness = (1.0 - x.max(0.0).sqrt() / 30.0).clamp(0.0, 1.0);
+                m.roughness = (1.0 - x.fmax(0.0).sqrt() / 30.0).clamp(0.0, 1.0);
             }
         }
     }

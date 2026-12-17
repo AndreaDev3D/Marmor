@@ -16,6 +16,7 @@
 //! keep the tags, material and lineage of the largest face they were made from; UVs survive only
 //! on faces that were not merged.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, Face, PolyMesh};
 use smallvec::SmallVec;
@@ -54,7 +55,7 @@ impl DissolveStats {
 
 fn scale_of(m: &PolyMesh) -> f64 {
     let bb = m.aabb();
-    if bb.is_valid() { (bb.max - bb.min).len().max(1e-300) } else { 1.0 }
+    if bb.is_valid() { (bb.max - bb.min).len().fmax(1e-300) } else { 1.0 }
 }
 
 /// Boundary, non-manifold or inconsistently wound edges, or degenerate faces. With `open_ok`
@@ -206,7 +207,7 @@ fn merge_groups(m: &PolyMesh, groups: &[Vec<usize>], op_id: u32) -> (Vec<Face>, 
 /// Remove vertices that lie on exactly two faces, between edges turning by at most `max_deg`
 /// (both faces keep at least 3 vertices). `only` restricts it to some vertices.
 fn dissolve_two_face_verts(m: &mut PolyMesh, max_deg: f64, only: Option<&HashSet<usize>>) -> usize {
-    let cos_lim = max_deg.to_radians().cos();
+    let cos_lim = max_deg.to_radians().fcos();
     let mut total = 0;
     for _pass in 0..16 {
         let mut occ: HashMap<usize, SmallVec<[(usize, usize); 4]>> = HashMap::new();
@@ -321,7 +322,7 @@ fn components(m: &PolyMesh, faces: &[usize], joins: &dyn Fn(usize, usize) -> boo
 /// was. Returns the mesh and the groups that were kept unmerged. (A group's polygons do not depend
 /// on the other groups, so groups can be checked and merged independently.)
 fn merge_checked(m: &PolyMesh, groups: Vec<Vec<usize>>, fold_deg: f64, op_id: u32) -> (PolyMesh, Vec<Vec<usize>>) {
-    let cos = fold_deg.clamp(0.0, 89.0).to_radians().cos();
+    let cos = fold_deg.clamp(0.0, 89.0).to_radians().fcos();
     let mut groups: Vec<Vec<usize>> = groups.into_iter().filter(|g| g.len() >= 2).collect();
     let mut kept = Vec::new();
     for _round in 0..4 {
@@ -424,12 +425,15 @@ pub fn decimate_planar(mesh: &PolyMesh, angle_deg: f64, delimit: Delimit, all_bo
 }
 
 /// Limited Dissolve, as Blender's (`BM_mesh_decimate_dissolve`): edges between two faces of the
-/// same material and tags are dissolved cheapest first, the cost being the angle between the two
-/// faces' normals (each merged face's normal is recomputed, so later costs see the merged face),
-/// while it stays under `angle_deg`; then each vertex left on exactly two edges is removed
-/// cheapest first while its cost stays under `angle_deg`: the turn of its two edges weighted by
-/// the angle between its two faces (Blender's turn × face angle / 90 degrees), so a vertex between
-/// two nearly flush faces goes even where the outline turns. With `angle_deg = 0` only exactly
+/// same material and tags are dissolved cheapest first, the cost being minus the cosine of the
+/// angle between the two faces' normals as a `float`, as Blender's heap holds it (each merged
+/// face's normal is recomputed, so later costs see the merged face), while it stays under the
+/// limit's; then each vertex left on exactly two edges is removed cheapest first while its cost
+/// stays under `angle_deg`: the turn of its two edges weighted by the angle between its two faces
+/// (Blender's turn × face angle / 90 degrees), so a vertex between two nearly flush faces goes even
+/// where the outline turns, unless its removal would flip a neighbouring corner or leave a vertex
+/// inside the corner cut off (Blender's degeneracy check). Equal costs go in edge and vertex
+/// order, the same on every platform; Blender's order among them is its rounding noise. With `angle_deg = 0` only exactly
 /// coplanar faces merge and the shape does not change. A result that would not be a valid solid
 /// (a merged polygon folding through the part) falls back to growing flat regions instead.
 pub fn limited_dissolve(mesh: &PolyMesh, angle_deg: f64, op_id: u32) -> Result<(PolyMesh, DissolveStats), String> {
@@ -466,7 +470,7 @@ fn dissolve_limited(mesh: &PolyMesh, angle_deg: f64, delimit: Delimit, verts: Ve
     let mut level = angle_deg;
     let mut merged_groups = None;
     let kept = loop {
-        let cos = (level.to_radians().cos() - 1e-9).min(1.0 - 1e-9);
+        let cos = (level.to_radians().fcos() - 1e-9).fmin(1.0 - 1e-9);
         let found = grow_regions(mesh, &normals, &tagset, &allowed, cos);
         merged_groups.get_or_insert(found.len());
         let (_, bad) = merge_checked(mesh, found.clone(), level + 1.0, op_id);
@@ -479,16 +483,18 @@ fn dissolve_limited(mesh: &PolyMesh, angle_deg: f64, delimit: Delimit, verts: Ve
         level = if level < 0.25 { 0.0 } else { level * 0.5 };
     };
     let (out, _) = merge_checked(mesh, groups, angle_deg + 1.0, op_id);
-    let out = with_two_face_verts_dissolved(WHAT, out, mesh, angle_deg.max(1e-6), None)?;
+    let out = with_two_face_verts_dissolved(WHAT, out, mesh, angle_deg.fmax(1e-6), None)?;
     let mut st = stats.finish(&out);
     st.targets = merged_groups.unwrap_or(0);
     st.skipped = kept;
     Ok((out, st))
 }
 
-/// Total order on finite heap costs.
+/// A heap cost as Blender's heap stores it (`float`), totally ordered. Rounding to `f32` keeps
+/// the last-bit noise of the angle out of the order: costs that are equal in exact arithmetic
+/// (the symmetric edges of a sphere) compare equal and fall back to the element order.
 #[derive(Clone, Copy, PartialEq)]
-struct Cost(f64);
+struct Cost(f32);
 impl Eq for Cost {}
 impl PartialOrd for Cost {
     fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
@@ -509,7 +515,7 @@ fn unit_normal(m: &PolyMesh, vs: &[usize]) -> Vec3 {
 }
 
 fn angle_between(a: Vec3, b: Vec3) -> f64 {
-    a.dot(b).clamp(-1.0, 1.0).acos()
+    a.dot(b).clamp(-1.0, 1.0).facos()
 }
 
 type Loop = SmallVec<[usize; 8]>;
@@ -559,7 +565,11 @@ fn blender_limited_dissolve(
 ) -> Option<(PolyMesh, usize)> {
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
-    let limit = angle_deg.to_radians();
+    // Blender's heaps hold `float` costs: an edge costs minus the cosine of its face angle (the
+    // dot product of the two normals, no inverse cosine) against minus the `float` cosine of the
+    // limit; a vertex costs an angle against the `float` limit.
+    let limit = angle_deg.to_radians() as f32;
+    let edge_limit = -limit.fcos();
     let seams = if delimit.seam { crate::marks::edge_marks(mesh, crate::marks::EdgeMark::Seam) } else { HashSet::new() };
     let sharp = if delimit.sharp { crate::marks::edge_marks(mesh, crate::marks::EdgeMark::Sharp) } else { HashSet::new() };
     // UV delimiter: the two faces' corners differ at either end of the edge.
@@ -604,7 +614,7 @@ fn blender_limited_dissolve(
         if delimiter(e, a, b) || normal[a].len_sq() < 0.5 || normal[b].len_sq() < 0.5 {
             return None;
         }
-        Some(angle_between(normal[a], normal[b]))
+        Some(-normal[a].dot(normal[b]))
     };
     // Edges, cheapest first (ties in edge order); stale entries carry an old version.
     let mut ver: HashMap<(usize, usize), u32> = HashMap::new();
@@ -613,7 +623,7 @@ fn blender_limited_dissolve(
     keys.sort_unstable();
     for e in keys {
         if let Some(c) = edge_cost(e, &ef, &normal) {
-            heap.push(Reverse((Cost(c), e, 0)));
+            heap.push(Reverse((Cost(c as f32), e, 0)));
         }
     }
     let mut joins = 0usize;
@@ -621,7 +631,7 @@ fn blender_limited_dissolve(
         if ver.get(&e).copied().unwrap_or(0) != v {
             continue;
         }
-        if c >= limit {
+        if c >= edge_limit {
             break;
         }
         let Some(fs) = ef.get(&e).cloned() else { continue };
@@ -660,7 +670,7 @@ fn blender_limited_dissolve(
                 *x
             };
             if let Some(c) = edge_cost(k, &ef, &normal) {
-                heap.push(Reverse((Cost(c), k, nv)));
+                heap.push(Reverse((Cost(c as f32), k, nv)));
             }
         }
     }
@@ -671,7 +681,7 @@ fn blender_limited_dissolve(
             vf[v].push(fi);
         }
     }
-    let vert_cost = |x: usize, loops: &[Option<SmallVec<[usize; 8]>>], vf: &[SmallVec<[usize; 4]>]| -> Option<(f64, usize, usize, usize, usize)> {
+    let vert_cost = |x: usize, loops: &[Option<SmallVec<[usize; 8]>>], vf: &[SmallVec<[usize; 4]>], normal: &[Vec3]| -> Option<(f64, usize, usize, usize, usize)> {
         let fs = &vf[x];
         if vrule.boundary && fs.len() == 1 {
             // An open-boundary vertex on two edges: Blender's cost is its turn alone.
@@ -723,10 +733,13 @@ fn blender_limited_dissolve(
     let mut vver = vec![0u32; mesh.verts.len()];
     let mut vheap: BinaryHeap<Reverse<(Cost, usize, u32)>> = BinaryHeap::new();
     for x in 0..mesh.verts.len() {
-        if let Some((c, ..)) = vert_cost(x, &loops, &vf) {
-            vheap.push(Reverse((Cost(c), x, 0)));
+        if let Some((c, ..)) = vert_cost(x, &loops, &vf, &normal) {
+            vheap.push(Reverse((Cost(c as f32), x, 0)));
         }
     }
+    // Vertices refused for a degenerate face; Blender looks at them again once a face of theirs
+    // loses a vertex.
+    let mut refused = vec![false; mesh.verts.len()];
     let mut removed = 0usize;
     while let Some(Reverse((Cost(c), x, v))) = vheap.pop() {
         if vver[x] != v {
@@ -735,11 +748,16 @@ fn blender_limited_dissolve(
         if c >= limit {
             break;
         }
-        let Some((_, fa, fb, p, q)) = vert_cost(x, &loops, &vf) else { continue };
+        let Some((_, fa, fb, p, q)) = vert_cost(x, &loops, &vf, &normal) else { continue };
         let pair: SmallVec<[usize; 2]> = if fa == fb { SmallVec::from_slice(&[fa]) } else { SmallVec::from_slice(&[fa, fb]) };
-        for f in pair {
+        if !vrule.all && collapse_is_degenerate(mesh, &loops, &vf, &normal, x, p, q, &pair) {
+            refused[x] = true;
+            continue;
+        }
+        for &f in &pair {
             if let Some(l) = loops[f].as_mut() {
                 l.retain(|w| *w != x);
+                normal[f] = unit_normal(mesh, l);
             }
             changed[f] = true;
         }
@@ -748,8 +766,20 @@ fn blender_limited_dissolve(
         removed += 1;
         for n in [p, q] {
             vver[n] += 1;
-            if let Some((c, ..)) = vert_cost(n, &loops, &vf) {
-                vheap.push(Reverse((Cost(c), n, vver[n])));
+            refused[n] = false;
+            if let Some((c, ..)) = vert_cost(n, &loops, &vf, &normal) {
+                vheap.push(Reverse((Cost(c as f32), n, vver[n])));
+            }
+        }
+        for &f in &pair {
+            for &y in loops[f].iter().flatten() {
+                if refused[y] && y != p && y != q {
+                    refused[y] = false;
+                    vver[y] += 1;
+                    if let Some((c, ..)) = vert_cost(y, &loops, &vf, &normal) {
+                        vheap.push(Reverse((Cost(c as f32), y, vver[y])));
+                    }
+                }
             }
         }
     }
@@ -770,6 +800,97 @@ fn blender_limited_dissolve(
         faces.push(f);
     }
     Some((finish_mesh(mesh, faces), joins))
+}
+
+/// Blender's `bm_vert_collapse_is_degenerate`: would joining the two edges at `x` (between `p` and
+/// `q`) flip a neighbouring corner of one of `faces`, or leave another of its vertices inside the
+/// triangle cut off? Computed in each face's plane, around `x`.
+#[expect(clippy::too_many_arguments, reason = "Blender's check reads the dissolve's working state: loops, vertex faces and normals")]
+fn collapse_is_degenerate(
+    mesh: &PolyMesh,
+    loops: &[Option<SmallVec<[usize; 8]>>],
+    vf: &[SmallVec<[usize; 4]>],
+    normal: &[Vec3],
+    x: usize,
+    p: usize,
+    q: usize,
+    faces: &[usize],
+) -> bool {
+    let c = mesh.verts[x];
+    let (a, b) = (mesh.verts[p] - c, mesh.verts[q] - c);
+    let (la, lb) = (a.len(), b.len());
+    if la <= 0.0 || lb <= 0.0 || (a.dot(b) / (la * lb)).abs() >= 1.0 - f64::from(f32::EPSILON) {
+        return false;
+    }
+    // A vertex on exactly two edges.
+    let edge_pair = |v: usize| -> bool {
+        let mut nb: SmallVec<[usize; 4]> = SmallVec::new();
+        for &f in &vf[v] {
+            let Some(l) = loops[f].as_ref() else { continue };
+            let Some(i) = l.iter().position(|&w| w == v) else { continue };
+            for w in [l[(i + l.len() - 1) % l.len()], l[(i + 1) % l.len()]] {
+                if !nb.contains(&w) {
+                    nb.push(w);
+                }
+            }
+        }
+        nb.len() == 2
+    };
+    let cross_tri = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| (a[0] - b[0]) * (b[1] - c[1]) + (a[1] - b[1]) * (c[0] - b[0]);
+    let side = |l1: [f64; 2], l2: [f64; 2], pt: [f64; 2]| (l1[0] - pt[0]) * (l2[1] - pt[1]) - (l2[0] - pt[0]) * (l1[1] - pt[1]);
+    let sign = |v: f64| -> i8 {
+        if v > 0.0 {
+            1
+        } else if v < 0.0 {
+            -1
+        } else {
+            0
+        }
+    };
+    for &f in faces {
+        let Some(l) = loops[f].as_ref() else { continue };
+        let n = l.len();
+        if n <= 3 {
+            continue;
+        }
+        let Some(i) = l.iter().position(|&w| w == x) else { continue };
+        // A right-handed basis of the face's plane (Blender's `axis_dominant_v3_to_m3`).
+        let nz = normal[f];
+        let u = if nz.x * nz.x + nz.y * nz.y > f64::from(f32::EPSILON) {
+            Vec3::new(nz.y, -nz.x, 0.0).normalized()
+        } else {
+            Vec3::new(if nz.z < 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0)
+        };
+        let w = nz.cross(u);
+        let to2 = |v: usize| -> [f64; 2] {
+            let d = mesh.verts[v] - c;
+            [u.dot(d), w.dot(d)]
+        };
+        let (prev, next) = (l[(i + n - 1) % n], l[(i + 1) % n]);
+        let mut tri = [to2(prev), [0.0, 0.0], to2(next)];
+        if !edge_pair(prev) {
+            let adj = to2(l[(i + n - 2) % n]);
+            if sign(cross_tri(adj, tri[0], tri[1])) != sign(cross_tri(adj, tri[0], tri[2])) {
+                return true;
+            }
+        }
+        if !edge_pair(next) {
+            let adj = to2(l[(i + 2) % n]);
+            if sign(cross_tri(adj, tri[2], tri[1])) != sign(cross_tri(adj, tri[2], tri[0])) {
+                return true;
+            }
+        }
+        if cross_tri(tri[0], tri[1], tri[2]) < 0.0 {
+            tri.swap(1, 2);
+        }
+        for k in 2..n - 1 {
+            let pt = to2(l[(i + k) % n]);
+            if side(tri[0], tri[1], pt) >= 0.0 && side(tri[1], tri[2], pt) >= 0.0 && side(tri[2], tri[0], pt) >= 0.0 {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Dissolve Faces: merge each connected group of selected faces into one face.
@@ -909,7 +1030,7 @@ fn planarity_error(m: &PolyMesh, fi: usize) -> f64 {
     }
     let n = m.face_normal(fi);
     let c = m.face_centroid(fi);
-    f.verts.iter().map(|&v| n.dot(m.verts[v] - c).abs()).fold(0.0, f64::max)
+    f.verts.iter().map(|&v| n.dot(m.verts[v] - c).abs()).fold(0.0, f64::fmax)
 }
 
 /// Make Planar Faces: move vertices towards the planes of their polygons (`factor` of the way,
@@ -921,7 +1042,7 @@ pub fn make_planar(mesh: &PolyMesh, factor: f64, iterations: usize) -> Result<(P
         return Err(format!("{WHAT}: factor must be between 0 and 1"));
     }
     let mut stats = DissolveStats::new(mesh);
-    let before = (0..mesh.faces.len()).map(|fi| planarity_error(mesh, fi)).fold(0.0, f64::max);
+    let before = (0..mesh.faces.len()).map(|fi| planarity_error(mesh, fi)).fold(0.0, f64::fmax);
     let mut m = mesh.clone();
     stats.targets = (0..m.faces.len()).filter(|&fi| planarity_error(&m, fi) > 1e-12 * scale_of(&m)).count();
     for _ in 0..iterations.min(1000) {
@@ -945,7 +1066,7 @@ pub fn make_planar(mesh: &PolyMesh, factor: f64, iterations: usize) -> Result<(P
         }
     }
     validate(WHAT, &m, mesh)?;
-    let after = (0..m.faces.len()).map(|fi| planarity_error(&m, fi)).fold(0.0, f64::max);
+    let after = (0..m.faces.len()).map(|fi| planarity_error(&m, fi)).fold(0.0, f64::fmax);
     Ok((m.clone(), stats.finish(&m), before, after))
 }
 
@@ -954,7 +1075,7 @@ pub fn make_planar(mesh: &PolyMesh, factor: f64, iterations: usize) -> Result<(P
 pub fn split_nonplanar(mesh: &PolyMesh, angle_deg: f64, op_id: u32) -> Result<(PolyMesh, DissolveStats), String> {
     const WHAT: &str = "split_nonplanar";
     check_input(WHAT, mesh)?;
-    let cos = angle_deg.clamp(0.0, 180.0).to_radians().cos();
+    let cos = angle_deg.clamp(0.0, 180.0).to_radians().fcos();
     let mut stats = DissolveStats::new(mesh);
     let mut faces = Vec::with_capacity(mesh.faces.len());
     for fi in 0..mesh.faces.len() {
@@ -1036,7 +1157,7 @@ pub fn split_concave(mesh: &PolyMesh, op_id: u32) -> Result<(PolyMesh, DissolveS
 
 fn is_convex(m: &PolyMesh, poly: &[usize], n: Vec3) -> bool {
     let k = poly.len();
-    let span = poly.iter().map(|&v| (m.verts[v] - m.verts[poly[0]]).len()).fold(0.0, f64::max).max(1e-300);
+    let span = poly.iter().map(|&v| (m.verts[v] - m.verts[poly[0]]).len()).fold(0.0, f64::fmax).fmax(1e-300);
     (0..k).all(|i| {
         let (a, b, c) = (m.verts[poly[(i + k - 1) % k]], m.verts[poly[i]], m.verts[poly[(i + 1) % k]]);
         (b - a).cross(c - b).dot(n) >= -1e-12 * span * span
@@ -1055,7 +1176,7 @@ fn is_flat(m: &PolyMesh, poly: &[usize]) -> bool {
     }
     let n = n.normalized();
     let c = c * (1.0 / k as f64);
-    let span = poly.iter().map(|&v| (m.verts[v] - c).len()).fold(0.0, f64::max).max(1e-300);
+    let span = poly.iter().map(|&v| (m.verts[v] - c).len()).fold(0.0, f64::fmax).fmax(1e-300);
     poly.iter().all(|&v| n.dot(m.verts[v] - c).abs() <= 1e-10 * span)
 }
 

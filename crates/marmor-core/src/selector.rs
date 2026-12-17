@@ -4,6 +4,7 @@
 //! semantic tags, creation lineage, surface normals, dihedral angles, or spatial predicates
 //! instead of ephemeral integer indices.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use serde::{Deserialize, Serialize};
@@ -426,7 +427,7 @@ impl FaceSelector {
             Self::Normal { dir, tol_deg } => {
                 let n = mesh.face_normal(fi);
                 let d = dir.normalized();
-                n.dot(d) >= tol_deg.to_radians().cos()
+                n.dot(d) >= tol_deg.to_radians().fcos()
             }
             Self::Tag(t) => mesh.faces[fi].has_tag(t),
             Self::Op(id) => mesh.faces[fi].op_id == *id,

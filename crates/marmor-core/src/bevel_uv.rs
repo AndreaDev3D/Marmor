@@ -15,6 +15,7 @@
 //! whose source face has no UVs (a merged or collapsed face) is left to the generic UV carry, as
 //! today. Only the active map is handled here; the other maps are carried.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use std::collections::{HashMap, HashSet};
@@ -77,8 +78,8 @@ fn center_bounds(mesh: &PolyMesh, f: usize) -> [f32; 3] {
     for &v in &mesh.faces[f].verts {
         let p = mesh.verts[v];
         for (k, c) in [p.x as f32, p.y as f32, p.z as f32].into_iter().enumerate() {
-            lo[k] = lo[k].min(c);
-            hi[k] = hi[k].max(c);
+            lo[k] = lo[k].fmin(c);
+            hi[k] = hi[k].fmax(c);
         }
     }
     [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5]
@@ -114,7 +115,7 @@ fn dist_sq_segment_2d(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
 fn poly_weights(v: &[[f64; 2]], co: [f64; 2]) -> Vec<f64> {
     let n = v.len();
     let mut w = vec![0.0; n];
-    let max_value = v.iter().fold(0.0f64, |m, p| m.max((p[0] - co[0]).abs()).max((p[1] - co[1]).abs()));
+    let max_value = v.iter().fold(0.0f64, |m, p| m.fmax((p[0] - co[0]).abs()).fmax((p[1] - co[1]).abs()));
     let eps = 16.0 * f64::from(f32::EPSILON) * max_value;
     let eps_sq = eps * eps;
     let dir = |p: [f64; 2]| {
@@ -317,7 +318,7 @@ impl Ctx<'_> {
             .collect();
         let c = m[v];
         let o = [c.dot(t), c.dot(b)];
-        pts.sort_by(|p, q| (p[1] - o[1]).atan2(p[0] - o[0]).total_cmp(&(q[1] - o[1]).atan2(q[0] - o[0])));
+        pts.sort_by(|p, q| (p[1] - o[1]).fatan2(p[0] - o[0]).total_cmp(&(q[1] - o[1]).fatan2(q[0] - o[0])));
         let n = pts.len();
         let twice: f64 = pts.iter().enumerate().map(|(i, p)| {
             let q = pts[(i + 1) % n];

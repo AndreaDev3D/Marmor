@@ -11,6 +11,7 @@
 //!
 //! (Blender 5.1's results are below as (V, F, volume, sorted vertices).)
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -303,10 +304,10 @@ fn check(setup: &str, bevel: &str, want: Want, tol: f64) {
     let inv = MeshInvariants::compute(m);
     assert!(inv.is_valid_solid(), "{bevel}: {inv:?}");
     let (v, f, vol, pts) = want;
-    let near = |p: [f64; 3], q: [f64; 3]| (p[0] - q[0]).abs().max((p[1] - q[1]).abs()).max((p[2] - q[2]).abs());
+    let near = |p: [f64; 3], q: [f64; 3]| (p[0] - q[0]).abs().fmax((p[1] - q[1]).abs()).fmax((p[2] - q[2]).abs());
     let ours: Vec<[f64; 3]> = m.verts.iter().map(|p| [p.x, p.y, p.z]).collect();
-    let worst_b = pts.iter().map(|&p| ours.iter().map(|&q| near(p, q)).fold(f64::INFINITY, f64::min)).fold(0.0, f64::max);
-    let worst_f = ours.iter().map(|&q| pts.iter().map(|&p| near(p, q)).fold(f64::INFINITY, f64::min)).fold(0.0, f64::max);
+    let worst_b = pts.iter().map(|&p| ours.iter().map(|&q| near(p, q)).fold(f64::INFINITY, f64::fmin)).fold(0.0, f64::fmax);
+    let worst_f = ours.iter().map(|&q| pts.iter().map(|&p| near(p, q)).fold(f64::INFINITY, f64::fmin)).fold(0.0, f64::fmax);
     eprintln!("{bevel}: V={} F={} vol={:.9} (Blender V={v} F={f} vol={vol:.9}), vertices off by {worst_b:.1e} / {worst_f:.1e}", m.verts.len(), m.faces.len(), inv.signed_volume);
     assert_eq!((m.verts.len(), m.faces.len()), (v, f), "{bevel}: counts");
     assert!(worst_b < tol && worst_f < tol, "{bevel}: vertices {worst_b} / {worst_f} from Blender's");

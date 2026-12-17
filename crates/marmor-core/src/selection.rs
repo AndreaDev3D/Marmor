@@ -14,6 +14,7 @@
 //! Selections containing an [`ExtSel`] are evaluated as masks over all elements (see
 //! [`face_mask`], [`edge_mask`], [`vert_mask`]); plain selectors keep their old per-element path.
 
+use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{edge_key, PolyMesh};
 use crate::selector::{parse_combined, Combinable, EdgeSelector, FaceSelector};
@@ -175,7 +176,7 @@ pub enum CmpOp {
 
 impl CmpOp {
     fn test(self, a: f64, b: f64) -> bool {
-        let e = 1e-9 * b.abs().max(1.0);
+        let e = 1e-9 * b.abs().fmax(1.0);
         match self {
             Self::Eq => (a - b).abs() <= e,
             Self::Gt => a > b,
@@ -537,7 +538,7 @@ impl<'a> Topo<'a> {
                 let p = self.mesh.verts[vi];
                 let a = (self.mesh.verts[fv[(c + k - 1) % k]] - p).normalized();
                 let b = (self.mesh.verts[fv[(c + 1) % k]] - p).normalized();
-                s += self.face_normals[f] * a.dot(b).clamp(-1.0, 1.0).acos();
+                s += self.face_normals[f] * a.dot(b).clamp(-1.0, 1.0).facos();
             }
         }
         s.normalized()
@@ -573,7 +574,7 @@ impl<'a> Topo<'a> {
                 Kind::Face => {
                     let mut d = f64::INFINITY;
                     for [a, b, c] in self.mesh.triangulate_face(i) {
-                        d = d.min(tri_dist_sq(p, self.mesh.verts[a], self.mesh.verts[b], self.mesh.verts[c]));
+                        d = d.fmin(tri_dist_sq(p, self.mesh.verts[a], self.mesh.verts[b], self.mesh.verts[c]));
                     }
                     d
                 }
@@ -654,7 +655,7 @@ fn tri_dist_sq(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> f64 {
             return (p - q).len_sq();
         }
     }
-    seg_dist_sq(p, a, b).min(seg_dist_sq(p, b, c)).min(seg_dist_sq(p, c, a))
+    seg_dist_sq(p, a, b).fmin(seg_dist_sq(p, b, c)).fmin(seg_dist_sq(p, c, a))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -892,7 +893,7 @@ pub fn ext_mask(e: &ExtSel, t: &Topo, kind: Kind) -> Vec<bool> {
             // precision, as Blender does), chosen by a seeded shuffle keyed on position so the
             // pick does not depend on element order.
             let m = convert(t, sel.kind(), &sel.mask(t), kind);
-            let scale = t.bb.size().len().max(1e-12);
+            let scale = t.bb.size().len().fmax(1e-12);
             let mut keyed: Vec<(u64, usize)> = (0..n)
                 .filter(|&i| m[i])
                 .map(|i| {
@@ -1079,7 +1080,7 @@ pub fn ext_mask(e: &ExtSel, t: &Topo, kind: Kind) -> Vec<bool> {
                 .collect()
         }
         ExtSel::Normal { dir, tol_deg } => {
-            let c = tol_deg.to_radians().cos();
+            let c = tol_deg.to_radians().fcos();
             (0..n)
                 .map(|i| {
                     let nrm = match kind {
@@ -1092,7 +1093,7 @@ pub fn ext_mask(e: &ExtSel, t: &Topo, kind: Kind) -> Vec<bool> {
                 .collect()
         }
         ExtSel::Dir { dir, tol_deg } => {
-            let c = tol_deg.to_radians().cos();
+            let c = tol_deg.to_radians().fcos();
             let em: Vec<bool> = t
                 .edges
                 .iter()
@@ -1240,7 +1241,7 @@ fn delimited_edges(t: &Topo, delimit_deg: Option<f64>, delimit_mat: bool, d: &De
     use crate::marks::EdgeMark;
     let seams = if d.seam { edge_flags(t, EdgeMark::Seam) } else { Vec::new() };
     let sharp = if d.sharp { edge_flags(t, EdgeMark::Sharp) } else { Vec::new() };
-    let cos_lim = delimit_deg.map(|d| d.to_radians().cos());
+    let cos_lim = delimit_deg.map(|d| d.to_radians().fcos());
     (0..t.edges.len())
         .map(|e| {
             let fs = &t.edge_faces[e];
@@ -1358,7 +1359,7 @@ fn vert_is_manifold(t: &Topo, v: usize) -> bool {
 /// mirrored centre lands on a selected element's centre).
 fn mirror_mask(t: &Topo, kind: Kind, m: &[bool], axis: char) -> Vec<bool> {
     let n = m.len();
-    let tol = t.bb.size().len().max(1e-12) * 1e-6;
+    let tol = t.bb.size().len().fmax(1e-12) * 1e-6;
     let cell = tol * 4.0;
     let key = |p: Vec3| ((p.x / cell).round() as i64, (p.y / cell).round() as i64, (p.z / cell).round() as i64);
     let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
@@ -1743,7 +1744,7 @@ fn nearest_in(t: &Topo, kind: Kind, p: Vec3, m: &[bool]) -> Option<usize> {
                 .triangulate_face(i)
                 .into_iter()
                 .map(|[a, b, c]| tri_dist_sq(p, t.mesh.verts[a], t.mesh.verts[b], t.mesh.verts[c]))
-                .fold(f64::INFINITY, f64::min),
+                .fold(f64::INFINITY, f64::fmin),
         };
         if best.is_none_or(|(bd, _)| d < bd - 1e-15) {
             best = Some((d, i));
@@ -1772,7 +1773,7 @@ fn similar_mask(t: &Topo, kind: Kind, seed: &[bool], what: Similar, tol: f64, cm
         }
     };
     if matches!(what, Similar::Normal | Similar::Dir) {
-        let c = tol.to_radians().cos();
+        let c = tol.to_radians().fcos();
         let sv: Vec<Vec3> = seeds.iter().filter_map(|&i| vec_of(i)).collect();
         let either_sense = what == Similar::Dir;
         return (0..n)
@@ -1787,8 +1788,8 @@ fn similar_mask(t: &Topo, kind: Kind, seed: &[bool], what: Similar, tol: f64, cm
             .collect();
     }
     if what == Similar::Coplanar {
-        let c = tol.to_radians().cos();
-        let dist_tol = t.bb.size().len().max(1e-12) * 1e-6;
+        let c = tol.to_radians().fcos();
+        let dist_tol = t.bb.size().len().fmax(1e-12) * 1e-6;
         let planes: Vec<(Vec3, Vec3)> = seeds.iter().map(|&i| (t.face_normals[i], t.mesh.face_centroid(i))).collect();
         return (0..n)
             .map(|i| {
@@ -1831,7 +1832,7 @@ fn similar_mask(t: &Topo, kind: Kind, seed: &[bool], what: Similar, tol: f64, cm
             (Similar::Faces, Kind::Edge) => t.edge_faces[i].len() as f64,
             (Similar::Faces, Kind::Vert) => t.vert_faces[i].len() as f64,
             (Similar::FaceAngle, Kind::Edge) => match t.edge_faces[i].as_slice() {
-                [f, g] => t.face_normals[*f].dot(t.face_normals[*g]).clamp(-1.0, 1.0).acos().to_degrees(),
+                [f, g] => t.face_normals[*f].dot(t.face_normals[*g]).clamp(-1.0, 1.0).facos().to_degrees(),
                 _ => f64::NAN,
             },
             (Similar::Crease | Similar::Bevel, _) => layer.as_ref().and_then(|l| l.get(i).copied()).unwrap_or(f64::NAN),
@@ -1843,8 +1844,8 @@ fn similar_mask(t: &Topo, kind: Kind, seed: &[bool], what: Similar, tol: f64, cm
     // faces) strictly greater / less. The seeds themselves always stay selected.
     let whole = matches!(what, Similar::Sides | Similar::Valence | Similar::Faces);
     let sv: Vec<f64> = seeds.iter().map(|&i| val(i)).collect();
-    let (lo, hi) = sv.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
-    let eps = |s: f64| 1e-9 * s.abs().max(1e-12);
+    let (lo, hi) = sv.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.fmin(x), b.fmax(x)));
+    let eps = |s: f64| 1e-9 * s.abs().fmax(1e-12);
     (0..n)
         .map(|i| {
             let x = val(i);

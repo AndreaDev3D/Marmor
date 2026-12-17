@@ -2,6 +2,7 @@
 //! pocket keeps its corners); `segs=` resamples as before. And a linear array refuses a step that
 //! is not finite instead of filling the copies with NaN.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
@@ -23,7 +24,7 @@ fn octagon_loft_keeps_its_corners() {
     for k in 0..8 {
         let a = std::f64::consts::TAU * k as f64 / 8.0 + std::f64::consts::PI / 8.0;
         for z in [0.0, 1.0] {
-            let c = Vec3::new(a.cos(), a.sin(), z);
+            let c = Vec3::new(a.fcos(), a.fsin(), z);
             assert!(m.verts.iter().any(|v| (*v - c).len() < 1e-9), "corner {k} at z={z} missing");
         }
     }

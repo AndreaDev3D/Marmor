@@ -1,5 +1,6 @@
 //! Laplacian and corrective smoothing (D5) and the sculpt mesh filters (S1).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::deformers::{self as df, Filter, Influence, LaplacianSmoothOpts};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -32,7 +33,7 @@ fn laplacian_smooth_keeps_the_volume() {
     // shorter diagonal of each (now bent) quad that is 8.004, Blender's own result 8.004417.
     assert!((keep.signed_volume() - 8.004417).abs() < 1e-3, "volume kept: {}", keep.signed_volume());
     // Rounder: the corners come in.
-    let corner = keep.verts.iter().map(|p| p.len()).fold(0.0, f64::max);
+    let corner = keep.verts.iter().map(|p| p.len()).fold(0.0, f64::fmax);
     assert!(corner < 3f64.sqrt() - 0.05, "{corner}");
     let shrink = df::laplacian_smooth(&c, &LaplacianSmoothOpts { lambda: 1.0, iterations: 5, preserve_volume: false, ..Default::default() }).unwrap();
     assert_solid(&shrink);
@@ -113,7 +114,7 @@ fn filters() {
     }
     let s = df::mesh_filter(&c, Filter::Sharpen { factor: 0.3, iterations: 1 }, &Influence::all()).unwrap();
     assert_solid(&s);
-    assert!(s.verts.iter().map(|p| p.len()).fold(0.0, f64::max) > 3f64.sqrt() + 1e-3, "corners pushed out");
+    assert!(s.verts.iter().map(|p| p.len()).fold(0.0, f64::fmax) > 3f64.sqrt() + 1e-3, "corners pushed out");
     // Smooth on everything is smooth_verts.
     let a = df::mesh_filter(&c, Filter::Smooth { factor: 0.5, iterations: 2 }, &Influence::all()).unwrap();
     let b = smooth_verts(&c, 0.5, 2).unwrap();

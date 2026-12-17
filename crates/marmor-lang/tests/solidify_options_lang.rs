@@ -3,6 +3,7 @@
 //! the same open cup (positions per option are checked against Blender in
 //! marmor-core/tests/solidify_options.rs).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_core::PolyMesh;
 use marmor_lang::pipeline::eval_pipe;
@@ -54,7 +55,7 @@ fn solidify_options_in_scripts() {
     assert_eq!(nonzero(part(&s, "b"), "bevel_weight_edge"), 24);
     // The bottom corners: Angle Clamp lets them go further than the plain clamp (Blender 5.1).
     let (c, d) = (part(&s, "c"), part(&s, "d"));
-    let lowest = |m: &PolyMesh| m.verts.iter().map(|v| v.z).fold(f64::INFINITY, f64::min);
+    let lowest = |m: &PolyMesh| m.verts.iter().map(|v| v.z).fold(f64::INFINITY, f64::fmin);
     assert!((lowest(c) + 1.1306453).abs() < 1e-5, "angle clamp: {}", lowest(c));
     assert!((lowest(d) + 1.0845337).abs() < 1e-5, "clamp: {}", lowest(d));
 }

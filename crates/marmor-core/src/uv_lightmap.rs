@@ -8,6 +8,7 @@
 //! of the map, and the groups are packed by Blender's corner-vertex box packer. The packed area
 //! is stretched to the unit square on each axis, as Blender does.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use std::cmp::Ordering;
@@ -437,8 +438,8 @@ pub(crate) fn box_pack_2d(sizes: &[(f32, f32)], sort_boxes: bool) -> (Vec<(f32, 
                 if v2.free == 0 {
                     return -1;
                 }
-                let a1 = (v1.x + bw).max(v1.y + bh) + v1.bias;
-                let a2 = (v2.x + bw).max(v2.y + bh) + v2.bias;
+                let a1 = (v1.x + bw).fmax(v1.y + bh) + v1.bias;
+                let a2 = (v2.x + bw).fmax(v2.y + bh) + v2.bias;
                 if a1 > a2 {
                     1
                 } else if a1 < a2 {
@@ -494,8 +495,8 @@ pub(crate) fn box_pack_2d(sizes: &[(f32, f32)], sort_boxes: bool) -> (Vec<(f32, 
                         }
                     }
                     if !isect {
-                        tot_x = tot_x.max(pk.xmax(bi));
-                        tot_y = tot_y.max(pk.ymax(bi));
+                        tot_x = tot_x.fmax(pk.xmax(bi));
+                        tot_y = tot_y.fmax(pk.ymax(bi));
                         pk.verts[vert].free &= !(1 << j);
                         match j {
                             TR => {
@@ -934,7 +935,7 @@ fn aabb_fit_hull(hull: &[[f32; 2]]) -> f32 {
     if area_best == f32::MAX {
         0.0
     } else {
-        sc_best[0].atan2(sc_best[1])
+        sc_best[0].fatan2(sc_best[1])
     }
 }
 
@@ -999,12 +1000,12 @@ fn project_to_z(n: [f32; 3], cos: &[[f32; 3]]) -> Vec<[f32; 2]> {
         let dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
         let angle = if dot >= 0.0 {
             let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-            2.0 * ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / 2.0).clamp(-1.0, 1.0).asin()
+            2.0 * ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / 2.0).clamp(-1.0, 1.0).fasin()
         } else {
             let d = [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-            std::f32::consts::PI - 2.0 * ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / 2.0).clamp(-1.0, 1.0).asin()
+            std::f32::consts::PI - 2.0 * ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / 2.0).clamp(-1.0, 1.0).fasin()
         };
-        let (s, c) = (0.5 * angle).sin_cos();
+        let (s, c) = (0.5 * angle).fsin_cos();
         [c, axis[0] * s, axis[1] * s, axis[2] * s]
     } else if a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0.0 {
         [1.0, 0.0, 0.0, 0.0]
@@ -1022,7 +1023,7 @@ fn project_to_z(n: [f32; 3], cos: &[[f32; 3]]) -> Vec<[f32; 2]> {
         if ol == 0.0 {
             [1.0, 0.0, 0.0, 0.0]
         } else {
-            let (s, c) = (0.5 * std::f32::consts::PI).sin_cos();
+            let (s, c) = (0.5 * std::f32::consts::PI).fsin_cos();
             [c, o[0] * s, o[1] * s, o[2] * s]
         }
     };
@@ -1273,7 +1274,7 @@ fn angle3(a: [f32; 3], b: [f32; 3]) -> f64 {
     } else if x >= 1.0 {
         0.0
     } else {
-        x.acos()
+        x.facos()
     }) as f64
 }
 
@@ -1445,14 +1446,14 @@ pub fn lightmap_pack(mesh: &mut PolyMesh, margin: f64, quality: usize, faces: Op
             let n = newell_normal(&c);
             let c2 = project_to_z(n, &c);
             let angle = box_fit_2d(&c2);
-            let (s, cs) = (angle.sin(), angle.cos());
+            let (s, cs) = (angle.fsin(), angle.fcos());
             let r: Vec<[f32; 2]> = c2.iter().map(|p| [cs * p[0] - s * p[1], s * p[0] + cs * p[1]]).collect();
             let (mut x0, mut x1, mut y0, mut y1) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
             for p in &r {
-                x0 = x0.min(p[0] as f64);
-                x1 = x1.max(p[0] as f64);
-                y0 = y0.min(p[1] as f64);
-                y1 = y1.max(p[1] as f64);
+                x0 = x0.fmin(p[0] as f64);
+                x1 = x1.fmax(p[0] as f64);
+                y0 = y0.fmin(p[1] as f64);
+                y1 = y1.fmax(p[1] as f64);
             }
             let (xs, ys) = (x1 - x0, y1 - y0);
             let uv: Vec<[f32; 2]> = if xs < 0.000_000_1 || ys < 0.000_000_1 {
@@ -1521,8 +1522,8 @@ pub fn lightmap_pack(mesh: &mut PolyMesh, margin: f64, quality: usize, faces: Op
     let (mut max_area, mut min_area, mut tot_area) = (0.0f64, 100_000_000.0f64, 0.0f64);
     for &f in &sel {
         let a = mesh.face_area(f);
-        max_area = max_area.max(a);
-        min_area = min_area.min(a);
+        max_area = max_area.fmax(a);
+        min_area = min_area.fmin(a);
         tot_area += a;
     }
     let (max_len, min_len, side_len) = (max_area.sqrt(), min_area.sqrt(), tot_area.sqrt());
@@ -1657,5 +1658,5 @@ pub fn lightmap_pack(mesh: &mut PolyMesh, margin: f64, quality: usize, faces: Op
     for &f in &sel {
         mesh.faces[f].uvs = std::mem::take(&mut uvs[f]);
     }
-    Ok((sel.len(), covered.min(1.0)))
+    Ok((sel.len(), covered.fmin(1.0)))
 }

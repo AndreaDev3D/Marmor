@@ -8,6 +8,7 @@
 //! extent of the two operands together; in model units when that extent is between 0.25 and 8)
 //! are still taken as such.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
 
@@ -30,8 +31,8 @@ fn a_nearly_parallel_tool_face_cuts_its_wedge() {
     for deg in [0.01f64, 0.05, 0.1, 0.3] {
         let m = part(&format!("p = box(10,10,2) | cut(box(4,4,1) | rot(0,{deg},0) | move(0,0,1.5))\n"));
         let a = deg.to_radians();
-        let u0 = (1.0 - a.cos()) / (2.0 * a.sin());
-        let want = 200.0 - 2.0 * a.tan() * (2.0 - u0).powi(2);
+        let u0 = (1.0 - a.fcos()) / (2.0 * a.fsin());
+        let want = 200.0 - 2.0 * a.ftan() * (2.0 - u0).powi(2);
         let got = m.signed_volume();
         assert!((got - want).abs() < 1e-7, "{deg} deg: volume {got}, want {want} (wedge {})", 200.0 - want);
     }

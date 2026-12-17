@@ -4,6 +4,7 @@
 //! are Blender's evaluated vertex positions on the same meshes (`dump_inputs` writes them for
 //! Blender; Blender read them with `from_pydata`).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_core::shrinkwrap_blender::{shrinkwrap_blender, BlenderWrap, WrapMethod};
 use marmor_lang::{eval_script, Dialect};
@@ -57,7 +58,7 @@ fn shrinkwrap_matches_blender() {
         let s = scene(&format!("w = {src}\n"));
         let m = s.get_part("w").expect("part");
         assert_eq!(m.verts.len(), bl.len(), "{what}");
-        let e = m.verts.iter().zip(bl).map(|(v, b)| (v.x - b[0]).abs().max((v.y - b[1]).abs()).max((v.z - b[2]).abs())).fold(0.0f64, f64::max);
+        let e = m.verts.iter().zip(bl).map(|(v, b)| (v.x - b[0]).abs().fmax((v.y - b[1]).abs()).fmax((v.z - b[2]).abs())).fold(0.0f64, f64::fmax);
         println!("{what}: max vertex difference {e:.2e}");
         assert!(e < 2e-5, "{what}: {e}");
     }
@@ -69,7 +70,7 @@ fn shrinkwrap_matches_blender() {
     let o = BlenderWrap { method: WrapMethod::TargetProject, ..Default::default() };
     let (pos, _) = shrinkwrap_blender(c, cap, &o, 0).expect("target project");
     assert_eq!(pos.len(), SW_TARGET_EDGE.len());
-    let e = pos.iter().zip(&SW_TARGET_EDGE).map(|(v, b)| (v.x - b[0]).abs().max((v.y - b[1]).abs()).max((v.z - b[2]).abs())).fold(0.0f64, f64::max);
+    let e = pos.iter().zip(&SW_TARGET_EDGE).map(|(v, b)| (v.x - b[0]).abs().fmax((v.y - b[1]).abs()).fmax((v.z - b[2]).abs())).fold(0.0f64, f64::fmax);
     println!("target_edge: max vertex difference {e:.2e}");
     assert!(e < 2e-5, "target_edge: {e}");
 }

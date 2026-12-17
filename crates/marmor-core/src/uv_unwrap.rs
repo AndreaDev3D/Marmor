@@ -18,6 +18,7 @@
 //! The UV tools that work on existing coordinates (`pack_islands`, `average_island_scale`,
 //! `minimize_stretch`) live here too.
 
+use crate::fmath::Fmath;
 use crate::marks::{self, EdgeMark, UnionFind};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
@@ -314,7 +315,7 @@ pub(crate) fn face_components(faces: &[usize], topo: &Topology, cut: &dyn Fn((us
 /// mean (largest faces seed first), not crossing `cut` edges.
 pub(crate) fn angle_charts(mesh: &PolyMesh, faces: &[usize], topo: &Topology, cut: &dyn Fn((usize, usize), usize, usize) -> bool, angle_deg: f64) -> Vec<Vec<usize>> {
     let nf = mesh.faces.len();
-    let ct = angle_deg.clamp(1.0, 179.0).to_radians().cos();
+    let ct = angle_deg.clamp(1.0, 179.0).to_radians().fcos();
     let normal: Vec<Vec3> = (0..nf).map(|f| mesh.face_normal(f)).collect();
     let area: Vec<f64> = (0..nf).map(|f| mesh.face_area(f)).collect();
     let mut inset = vec![false; nf];
@@ -333,7 +334,7 @@ pub(crate) fn angle_charts(mesh: &PolyMesh, faces: &[usize], topo: &Topology, cu
         let id = out.len();
         chart[s] = id;
         let seed = if normal[s].len_sq() > 1e-18 { normal[s].normalized() } else { Vec3::Z };
-        let mut avg = seed * area[s].max(1e-12);
+        let mut avg = seed * area[s].fmax(1e-12);
         let mut comp = vec![s];
         let mut queue = std::collections::VecDeque::from([s]);
         while let Some(f) = queue.pop_front() {
@@ -353,7 +354,7 @@ pub(crate) fn angle_charts(mesh: &PolyMesh, faces: &[usize], topo: &Topology, cu
                 };
                 if ok {
                     chart[g] = id;
-                    avg += if ng.len_sq() > 1e-18 { ng.normalized() * area[g].max(1e-12) } else { Vec3::ZERO };
+                    avg += if ng.len_sq() > 1e-18 { ng.normalized() * area[g].fmax(1e-12) } else { Vec3::ZERO };
                     comp.push(g);
                     queue.push_back(g);
                 }
@@ -437,9 +438,9 @@ fn ref_tri(p0: Vec3, p1: Vec3, p2: Vec3) -> [[f64; 2]; 3] {
 
 /// Reference triangle with corner angles `a` and first edge length `l`.
 fn ref_tri_from_angles(a: [f64; 3], l: f64) -> [[f64; 2]; 3] {
-    let s2 = a[2].sin().max(1e-12);
-    let side02 = l * a[1].sin() / s2;
-    [[0.0, 0.0], [l, 0.0], [side02 * a[0].cos(), side02 * a[0].sin()]]
+    let s2 = a[2].fsin().fmax(1e-12);
+    let side02 = l * a[1].fsin() / s2;
+    [[0.0, 0.0], [l, 0.0], [side02 * a[0].fcos(), side02 * a[0].fsin()]]
 }
 
 fn tri_angles(q: &[[f64; 2]; 3]) -> [f64; 3] {
@@ -451,7 +452,7 @@ fn tri_angles(q: &[[f64; 2]; 3]) -> [f64; 3] {
         if lu < 1e-15 || lv < 1e-15 {
             return PI / 3.0;
         }
-        ((u[0] * v[0] + u[1] * v[1]) / (lu * lv)).clamp(-1.0, 1.0).acos()
+        ((u[0] * v[0] + u[1] * v[1]) / (lu * lv)).clamp(-1.0, 1.0).facos()
     };
     [ang(q[0], q[1], q[2]), ang(q[1], q[2], q[0]), ang(q[2], q[0], q[1])]
 }
@@ -522,7 +523,7 @@ impl Sparse {
         let mut z: Vec<f64> = (0..n).map(|i| r[i] * diag[i]).collect();
         let mut p = z.clone();
         let mut rz: f64 = r.iter().zip(&z).map(|(a, b)| a * b).sum();
-        let bnorm: f64 = b.iter().map(|v| v * v).sum::<f64>().max(1e-300);
+        let bnorm: f64 = b.iter().map(|v| v * v).sum::<f64>().fmax(1e-300);
         let mut ap = vec![0.0; n];
         for _ in 0..max_iter {
             let rr: f64 = r.iter().map(|v| v * v).sum();
@@ -544,7 +545,7 @@ impl Sparse {
                 z[i] = r[i] * diag[i];
                 rz2 += r[i] * z[i];
             }
-            let beta = rz2 / rz.max(1e-300);
+            let beta = rz2 / rz.fmax(1e-300);
             for i in 0..n {
                 p[i] = z[i] + beta * p[i];
             }
@@ -765,9 +766,9 @@ fn abf_angles(isl: &Island, refs3: &[[[f64; 2]; 3]]) -> Vec<[f64; 3]> {
                 sum += alpha[ti][k];
                 rows_of[3 * ti + k].push((rv, 1.0));
                 let (an, ap) = (alpha[ti][kn], alpha[ti][kp]);
-                wheel += an.sin().max(1e-12).ln() - ap.sin().max(1e-12).ln();
-                rows_of[3 * ti + kn].push((rw, an.cos() / an.sin().max(1e-12)));
-                rows_of[3 * ti + kp].push((rw, -ap.cos() / ap.sin().max(1e-12)));
+                wheel += an.fsin().fmax(1e-12).fln() - ap.fsin().fmax(1e-12).fln();
+                rows_of[3 * ti + kn].push((rw, an.fcos() / an.fsin().fmax(1e-12)));
+                rows_of[3 * ti + kp].push((rw, -ap.fcos() / ap.fsin().fmax(1e-12)));
             }
             rhs[rv] = 2.0 * PI - sum;
             rhs[rw] = -wheel;
@@ -881,8 +882,8 @@ fn arap(isl: &Island, refs: &[[[f64; 2]; 3]], uv: &mut [[f64; 2]], iters: usize,
                 j[1][0] += p[1] * g[k][0];
                 j[1][1] += p[1] * g[k][1];
             }
-            let th = (j[1][0] - j[0][1]).atan2(j[0][0] + j[1][1]);
-            let (c, s) = (th.cos(), th.sin());
+            let th = (j[1][0] - j[0][1]).fatan2(j[0][0] + j[1][1]);
+            let (c, s) = (th.fcos(), th.fsin());
             let r = [[c, -s], [s, c]];
             for k in 0..3 {
                 bu[t[k]] += a * (r[0][0] * g[k][0] + r[0][1] * g[k][1]);
@@ -972,7 +973,7 @@ pub(crate) fn solve_island(isl: &Island, method: UnwrapMethod, iterations: usize
                 .tris
                 .iter()
                 .zip(&ang)
-                .map(|(t, a)| ref_tri_from_angles(*a, (isl.pos[t[1]] - isl.pos[t[0]]).len().max(1e-12)))
+                .map(|(t, a)| ref_tri_from_angles(*a, (isl.pos[t[1]] - isl.pos[t[0]]).len().fmax(1e-12)))
                 .collect();
             let uv_abf = lscm(isl, &refs, lock);
             // Keep the angle-based result unless it flips more than plain LSCM.
@@ -1095,7 +1096,7 @@ impl Distortion {
         let mut area_err = 0.0;
         if tot3 > 0.0 && mean > 0.0 {
             for (a3, a2) in &rows {
-                area_err += a3 * ((a2 / a3).max(1e-12) / mean).ln().abs();
+                area_err += a3 * ((a2 / a3).fmax(1e-12) / mean).fln().abs();
             }
             area_err /= tot3;
         }
@@ -1217,7 +1218,7 @@ pub fn unwrap_islands(mesh: &mut PolyMesh, opts: &UnwrapOptions) -> Result<Unwra
                         .map(|t| {
                             let real: Vec<f64> = t.iter().map(|&i| wv[i]).filter(|x| x.is_finite()).collect();
                             let m = if real.is_empty() { 0.5 } else { real.iter().sum::<f64>() / real.len() as f64 };
-                            base.powf(sign * (2.0 * m - 1.0))
+                            base.fpowf(sign * (2.0 * m - 1.0))
                         })
                         .collect(),
                 )
@@ -1421,7 +1422,7 @@ pub(crate) fn tris_overlap(a: &[[f64; 2]; 3], b: &[[f64; 2]; 3]) -> bool {
             // Unit normal pointing out of `t`: `o` is separated when it lies entirely beyond it.
             let n = [(q[1] - p[1]) * orient.signum() / len, -(q[0] - p[0]) * orient.signum() / len];
             let d0 = n[0] * p[0] + n[1] * p[1];
-            let min_o = o.iter().map(|r| n[0] * r[0] + n[1] * r[1]).fold(f64::INFINITY, f64::min);
+            let min_o = o.iter().map(|r| n[0] * r[0] + n[1] * r[1]).fold(f64::INFINITY, f64::fmin);
             if min_o >= d0 - 1e-7 {
                 return false;
             }
@@ -1435,7 +1436,7 @@ pub(crate) fn overlap_groups(items: &[PackItem]) -> Vec<Vec<usize>> {
     let n = items.len();
     let bb: Vec<[f64; 4]> = items
         .iter()
-        .map(|it| it.pts.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]))
+        .map(|it| it.pts.iter().fold([f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY], |b, p| [b[0].fmin(p[0]), b[1].fmin(p[1]), b[2].fmax(p[0]), b[3].fmax(p[1])]))
         .collect();
     let mut uf = marks::UnionFind::new(n);
     for i in 0..n {
@@ -1502,10 +1503,10 @@ pub fn pack_islands(mesh: &mut PolyMesh, opts: &PackOptions, faces: Option<&[usi
             .collect();
     }
     // Target region, packed at its height with its width / height aspect.
-    let (lo, hi) = items.iter().flat_map(|it| it.pts.iter()).fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]));
+    let (lo, hi) = items.iter().flat_map(|it| it.pts.iter()).fold(([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]), |(lo, hi), p| ([lo[0].fmin(p[0]), lo[1].fmin(p[1])], [hi[0].fmax(p[0]), hi[1].fmax(p[1])]));
     let (origin, size) = match extra.udim {
         UdimSource::ClosestUdim => ([((lo[0] + hi[0]) * 0.5).floor(), ((lo[1] + hi[1]) * 0.5).floor()], [1.0, 1.0]),
-        UdimSource::OriginalAabb => (lo, [(hi[0] - lo[0]).max(1e-12), (hi[1] - lo[1]).max(1e-12)]),
+        UdimSource::OriginalAabb => (lo, [(hi[0] - lo[0]).fmax(1e-12), (hi[1] - lo[1]).fmax(1e-12)]),
         UdimSource::Region(a, b) => {
             if !(b[0] > a[0] && b[1] > a[1]) {
                 return Err("pack_islands: the region must be ((u0, v0), (u1, v1)) with u1 > u0 and v1 > v0".into());
@@ -1566,8 +1567,8 @@ fn bbox_mid(pts: &[[f64; 2]]) -> [f64; 2] {
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for p in pts {
         for k in 0..2 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
+            lo[k] = lo[k].fmin(p[k]);
+            hi[k] = hi[k].fmax(p[k]);
         }
     }
     [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5]

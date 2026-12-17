@@ -9,6 +9,7 @@
 //! Blender's scripted stroke has no spacing: Marmor runs these with `spacing` = 2 (100 %), the
 //! two-dab strokes have their points two radii apart.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::sculpt::{sculpt, Brush, SculptOpts};
 use marmor_core::sculpt_pressure::{CurveMap, Handle};
@@ -102,7 +103,7 @@ fn pressure_curves_match_blender() {
                 // Python's CurveMap evaluate is unclipped; the brushes clip to 0..1.
                 let d = (c.eval(x) - w.as_f64().expect("num").clamp(0.0, 1.0)).abs();
                 assert!(d <= 1e-6, "{name} {ext} at {x}: marmor {} blender {}", c.eval(x), w);
-                worst = worst.max(d);
+                worst = worst.fmax(d);
             }
         }
     }

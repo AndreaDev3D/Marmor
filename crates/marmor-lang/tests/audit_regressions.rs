@@ -1,3 +1,4 @@
+use marmor_core::fmath::Fmath;
 use marmor_core::export::write_glb_bytes_with_unit;
 use marmor_core::import::{read_glb_bytes, read_obj_bytes};
 use marmor_core::invariants::MeshInvariants;
@@ -121,7 +122,7 @@ fn lexer_handles_many_newlines_in_linear_time() {
             let mut s = Scene::new();
             let t0 = Instant::now();
             eval_script(&mut s, Dialect::Pipe, src).expect("linear-time lexing");
-            *best = best.min(t0.elapsed().as_secs_f64());
+            *best = best.fmin(t0.elapsed().as_secs_f64());
         }
     }
     let ratio = t_large / t_small;
@@ -520,8 +521,8 @@ fn issue_116_lattice_mast_crossing_box_and_tube_beams() {
                 fmt(sy * a)
             ));
         }
-        let diag_len = (2.0 * a).hypot(h);
-        let ang = h.atan2(2.0 * a).to_degrees();
+        let diag_len = (2.0 * a).fhypot(h);
+        let ang = h.fatan2(2.0 * a).to_degrees();
         for k in 0..tiers {
             let zc = (k as f64) * h + h / 2.0;
             for face in 0..4 {

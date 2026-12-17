@@ -9,6 +9,7 @@
 //! moves by the weighted mean of the cage vertices' moves. Vertices outside the cage stay.
 //! Blender computes all of this in float (the solve in double); so does this port.
 
+use crate::fmath::Fmath;
 use crate::laplacian_blender::{add3, cross3, dot3, f3, mul3, norm3, sub3, v3, F3};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -130,7 +131,7 @@ fn interp_weights_poly(v: &[F3], co: F3) -> Vec<f32> {
     let mut max_value = 0.0f32;
     for p in v {
         for k in 0..3 {
-            max_value = max_value.max((p[k] - co[k]).abs());
+            max_value = max_value.fmax((p[k] - co[k]).abs());
         }
     }
     let eps = 16.0 * f32::EPSILON * max_value;
@@ -212,8 +213,8 @@ impl Cage {
                 let mut hi = t[0];
                 for p in &t[1..] {
                     for k in 0..3 {
-                        lo[k] = lo[k].min(p[k]);
-                        hi[k] = hi[k].max(p[k]);
+                        lo[k] = lo[k].fmin(p[k]);
+                        hi[k] = hi[k].fmax(p[k]);
                     }
                 }
                 (lo, hi)
@@ -242,8 +243,8 @@ impl Cage {
         let (dir, vec_len) = normalize_len(vec);
         let (mut lo, mut hi) = (a, a);
         for k in 0..3 {
-            lo[k] = lo[k].min(b[k]);
-            hi[k] = hi[k].max(b[k]);
+            lo[k] = lo[k].fmin(b[k]);
+            hi[k] = hi[k].fmax(b[k]);
         }
         let mut best: Option<(f32, usize)> = None;
         for (ti, t) in self.tris.iter().enumerate() {
@@ -264,7 +265,7 @@ impl Cage {
         let face = self.tri_face[ti];
         let facing = dot3(self.normal[face], dir) <= 0.0;
         let co = add3(a, mul3(vec, lambda));
-        let len = len3(sub3(a, co)).max(LEN_THRESHOLD);
+        let len = len3(sub3(a, co)).fmax(LEN_THRESHOLD);
         let poly: Vec<F3> = self.faces[face].iter().map(|&v| self.co[v]).collect();
         Some(Isect { facing, face, len, weights: interp_weights_poly(&poly, co) })
     }
@@ -372,13 +373,13 @@ pub fn mesh_deform_blender(mesh: &PolyMesh, cage: &PolyMesh, moved: &PolyMesh, p
     let mut max = [-f32::MAX; 3];
     for p in &c.co {
         for k in 0..3 {
-            min[k] = min[k].min(p[k]);
-            max[k] = max[k].max(p[k]);
+            min[k] = min[k].fmin(p[k]);
+            max[k] = max[k].fmax(p[k]);
         }
     }
     let mut maxwidth = -1.0f32;
     for k in 0..3 {
-        maxwidth = maxwidth.max(max[k] - min[k]);
+        maxwidth = maxwidth.fmax(max[k] - min[k]);
     }
     let mut width = [0.0f32; 3];
     let mut half = [0.0f32; 3];

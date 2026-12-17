@@ -7,6 +7,7 @@
 //!   surface made of the smooth patches.
 //! - [`unsubdivide`]: the inverse of a quad subdivision (Decimate modifier, Un-Subdivide).
 
+use crate::fmath::Fmath;
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, Face, PolyMesh};
@@ -114,7 +115,7 @@ pub fn poke(mesh: &PolyMesh, faces: &[usize], offset: f64, op_id: u32) -> Result
 // ---------------------------------------------------------------------------------------------
 
 fn corner_angle(a: Vec3, b: Vec3, c: Vec3) -> f64 {
-    (a - b).normalized().dot((c - b).normalized()).clamp(-1.0, 1.0).acos().to_degrees()
+    (a - b).normalized().dot((c - b).normalized()).clamp(-1.0, 1.0).facos().to_degrees()
 }
 
 /// The quad `[a, y, b, x]` from triangles `[a, b, x]` and `[b, a, y]` when it is strictly convex;
@@ -127,7 +128,7 @@ fn quad_shape(m: &PolyMesh, q: [usize; 4], n: Vec3) -> Option<f64> {
         if (b - a).cross(c - b).dot(n) <= 1e-12 * (b - a).len() * (c - b).len() {
             return None;
         }
-        worst = worst.max((corner_angle(a, b, c) - 90.0).abs());
+        worst = worst.fmax((corner_angle(a, b, c) - 90.0).abs());
     }
     Some(worst)
 }
@@ -138,7 +139,7 @@ fn quad_shape(m: &PolyMesh, q: [usize; 4], n: Vec3) -> Option<f64> {
 fn quad_calc_error(v: [Vec3; 4]) -> f64 {
     use std::f64::consts::{FRAC_PI_2, TAU};
     let tri_n = |a: Vec3, b: Vec3, c: Vec3| (b - a).cross(c - a).normalized();
-    let ang = |a: Vec3, b: Vec3| a.dot(b).clamp(-1.0, 1.0).acos();
+    let ang = |a: Vec3, b: Vec3| a.dot(b).clamp(-1.0, 1.0).facos();
     let bend = |n1: Vec3, n2: Vec3| if (n1 - n2).len_sq() <= 1e-14 { 0.0 } else { ang(n1, n2) };
     let angle_a = bend(tri_n(v[0], v[1], v[2]), tri_n(v[0], v[2], v[3]));
     let angle_b = bend(tri_n(v[1], v[2], v[3]), tri_n(v[3], v[0], v[1]));
@@ -148,7 +149,7 @@ fn quad_calc_error(v: [Vec3; 4]) -> f64 {
     let area = |a: Vec3, b: Vec3, c: Vec3| 0.5 * (b - a).cross(c - a).len();
     let area_a = area(v[0], v[1], v[2]) + area(v[0], v[2], v[3]);
     let area_b = area(v[1], v[2], v[3]) + area(v[3], v[0], v[1]);
-    let (lo, hi) = (area_a.min(area_b), area_a.max(area_b));
+    let (lo, hi) = (area_a.fmin(area_b), area_a.fmax(area_b));
     error + if hi > 0.0 { 1.0 - lo / hi } else { 1.0 }
 }
 
@@ -202,7 +203,7 @@ pub fn tris_to_quads(mesh: &PolyMesh, angle_deg: f64, shape_deg: f64, only: Opti
             continue;
         }
         let (n0, n1) = (mesh.face_normal(f0), mesh.face_normal(f1));
-        let fa = n0.dot(n1).clamp(-1.0, 1.0).acos().to_degrees();
+        let fa = n0.dot(n1).clamp(-1.0, 1.0).facos().to_degrees();
         if fa > angle_deg + 1e-9 {
             continue;
         }
@@ -251,7 +252,7 @@ pub fn tris_to_quads(mesh: &PolyMesh, angle_deg: f64, shape_deg: f64, only: Opti
 // ---------------------------------------------------------------------------------------------
 
 fn min_angle(p: [Vec3; 3]) -> f64 {
-    (0..3).map(|i| corner_angle(p[(i + 2) % 3], p[i], p[(i + 1) % 3])).fold(180.0, f64::min)
+    (0..3).map(|i| corner_angle(p[(i + 2) % 3], p[i], p[(i + 1) % 3])).fold(180.0, f64::fmin)
 }
 
 /// `beautify(angle=180)`: flip the shared edge of a triangle pair when the two new triangles have
@@ -284,15 +285,15 @@ pub fn beautify(mesh: &PolyMesh, angle_deg: f64, only: Option<&[usize]>) -> Resu
                 continue;
             }
             let (n0, n1) = (out.face_normal(f0), out.face_normal(f1));
-            if n0.dot(n1).clamp(-1.0, 1.0).acos().to_degrees() > angle_deg + 1e-9 {
+            if n0.dot(n1).clamp(-1.0, 1.0).facos().to_degrees() > angle_deg + 1e-9 {
                 continue;
             }
             if quad_shape(&out, [a, y, b, x], (n0 + n1).normalized()).is_none() {
                 continue;
             }
             let p = |v: usize| out.verts[v];
-            let old = min_angle([p(a), p(b), p(x)]).min(min_angle([p(b), p(a), p(y)]));
-            let new = min_angle([p(x), p(a), p(y)]).min(min_angle([p(y), p(b), p(x)]));
+            let old = min_angle([p(a), p(b), p(x)]).fmin(min_angle([p(b), p(a), p(y)]));
+            let new = min_angle([p(x), p(a), p(y)]).fmin(min_angle([p(y), p(b), p(x)]));
             if new <= old + 1e-6 {
                 continue;
             }
@@ -359,7 +360,7 @@ pub fn edge_split(mesh: &PolyMesh, angle_deg: Option<f64>, extra: &[(usize, usiz
         }
         let (f0, f1) = (fs[0], fs[1]);
         let sharp = marked.contains(&e)
-            || angle_deg.is_some_and(|a| mesh.face_normal(f0).dot(mesh.face_normal(f1)).clamp(-1.0, 1.0).acos().to_degrees() > a + 1e-9);
+            || angle_deg.is_some_and(|a| mesh.face_normal(f0).dot(mesh.face_normal(f1)).clamp(-1.0, 1.0).facos().to_degrees() > a + 1e-9);
         if sharp {
             split_edges += 1;
             continue;

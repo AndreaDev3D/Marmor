@@ -19,6 +19,7 @@
 //!    disagree, triangles overlapping in one plane, or a seam point the chain splitter cannot
 //!    take declines (the caller goes on to the moved tool).
 
+use crate::fmath::Fmath;
 use super::{
     bridge_hole, build_side, ear_clip, ekey, find, finish, give_up, orient3d, point_in_poly, poly_area2, push_kept, Region, Seg, Side, Sub,
     TagTable, GRID, MAX_POLY, Q,
@@ -894,7 +895,7 @@ pub(super) fn contact_attempt(
     let hi = bb_a.max.max(bb_b.max);
     let center = (lo + hi) * 0.5;
     let ext = hi - lo;
-    let half = 0.5 * ext.x.max(ext.y).max(ext.z);
+    let half = 0.5 * ext.x.fmax(ext.y).fmax(ext.z);
     if !half.is_finite() || half <= 0.0 {
         return give_up("degenerate extent");
     }
@@ -902,10 +903,10 @@ pub(super) fn contact_attempt(
     // grid, so `(v - c) * k` is exact in f64 and equal coordinates, half-units and other short
     // binary fractions land on the integer grid unchanged (the plain attempt's scale is not a
     // power of two, which turns a point lying exactly in a slanted face into a near miss).
-    let unit = 2f64.powi(half.log2().ceil() as i32);
+    let unit = 2f64.powi(half.flog2().ceil() as i32);
     let c = Vec3::new((center.x / unit).round() * unit, (center.y / unit).round() * unit, (center.z / unit).round() * unit);
     // |v - c| <= half + unit / 2 <= 1.5 unit; keep it under 2^30 grid steps.
-    let k = 2f64.powi((GRID / (1.5 * unit)).log2().floor() as i32);
+    let k = 2f64.powi((GRID / (1.5 * unit)).flog2().floor() as i32);
     let quant = move |v: Vec3| -> Q { [((v.x - c.x) * k).round() as i64, ((v.y - c.y) * k).round() as i64, ((v.z - c.z) * k).round() as i64] };
     let mut tag_table: TagTable = Vec::with_capacity(16);
     let sa = build_side(a, &quant, None, &[], &mut tag_table, 0);

@@ -10,6 +10,7 @@
 //! own plane, see [`polygon_is_valid`]) is split into triangles of its old layout. Then it runs
 //! the check.
 
+use crate::fmath::Fmath;
 use crate::boolean::{check_self_intersections, OverlapCheck, SELF_INTERSECTION_BUDGET};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
@@ -19,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 fn diag_of(m: &PolyMesh) -> f64 {
     let bb = m.aabb();
     if bb.is_valid() && bb.size().len().is_finite() {
-        bb.size().len().max(1e-12)
+        bb.size().len().fmax(1e-12)
     } else {
         1.0
     }
@@ -39,7 +40,7 @@ fn coincident_pairs(m: &PolyMesh, tol: f64) -> usize {
             }
         }
     }
-    let cell = tol.max(1e-300) * 2.0;
+    let cell = tol.fmax(1e-300) * 2.0;
     let key = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
     let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
     for (i, p) in m.verts.iter().enumerate() {
@@ -179,14 +180,14 @@ pub fn polygon_is_valid(m: &PolyMesh, fi: usize) -> bool {
         return true;
     }
     let nrm = newell(m, fi);
-    let scale = fv.iter().map(|&v| (m.verts[v] - m.verts[fv[0]]).len_sq()).fold(0.0, f64::max);
+    let scale = fv.iter().map(|&v| (m.verts[v] - m.verts[fv[0]]).len_sq()).fold(0.0, f64::fmax);
     if nrm.len_sq() <= 1e-24 * scale * scale {
         // No net area: either collapsed (left to the collapsed-face check) or a polygon whose
         // halves cancel, such as a symmetric bow-tie (invalid).
         let o = m.verts[fv[0]];
         let spread = (1..n - 1)
             .map(|i| (m.verts[fv[i]] - o).cross(m.verts[fv[i + 1]] - o).len_sq())
-            .fold(0.0, f64::max);
+            .fold(0.0, f64::fmax);
         return spread <= 1e-24 * scale * scale;
     }
     for [a, b, c] in m.triangulate_face(fi) {

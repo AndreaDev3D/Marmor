@@ -5,6 +5,7 @@
 //!
 //! None of these tools moves a vertex: the geometry is unchanged.
 
+use crate::fmath::Fmath;
 use crate::marks::{self, EdgeMark, UnionFind};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -18,7 +19,7 @@ pub const ANGLE_TIE_DEG: f64 = 1e-3;
 
 /// Cosine below which two unit face normals meet at more than `angle_deg` (with [`ANGLE_TIE_DEG`]).
 pub(crate) fn sharp_cos(angle_deg: f64) -> f64 {
-    (angle_deg.clamp(0.0, 180.0) + ANGLE_TIE_DEG).min(180.0).to_radians().cos()
+    (angle_deg.clamp(0.0, 180.0) + ANGLE_TIE_DEG).fmin(180.0).to_radians().fcos()
 }
 
 /// Corner normals when the part has custom normals or sharp edge marks; `None` otherwise (the
@@ -76,7 +77,7 @@ fn marked_cone_normals(mesh: &PolyMesh, angle: f64, sharp: &HashSet<(usize, usiz
                 if fan[off[g] + gc] != my_fan || n1.len_sq() <= 1e-18 || n0.dot(n1) < ct {
                     continue;
                 }
-                let area = if mesh.weighted_normals { mesh.face_area(g).max(1e-12) } else { 1.0 };
+                let area = if mesh.weighted_normals { mesh.face_area(g).fmax(1e-12) } else { 1.0 };
                 acc += n1 * (area * corner_angle(mesh, g, gc));
             }
             if acc.len_sq() > 1e-18 {
@@ -116,7 +117,7 @@ pub(crate) fn corner_angle(mesh: &PolyMesh, fi: usize, ci: usize) -> f64 {
     if a.len_sq() <= 1e-24 || b.len_sq() <= 1e-24 {
         return 1e-4;
     }
-    a.normalized().dot(b.normalized()).clamp(-1.0, 1.0).acos().max(1e-4)
+    a.normalized().dot(b.normalized()).clamp(-1.0, 1.0).facos().fmax(1e-4)
 }
 
 /// Smooth fans: corners around a vertex joined across edges that are not sharp (marked, open,
@@ -159,7 +160,7 @@ pub fn fan_normals(mesh: &PolyMesh, angle_deg: Option<f64>, sharp: &HashSet<(usi
             continue;
         }
         let n = n.normalized();
-        let area = mesh.face_area(fi).max(1e-12);
+        let area = mesh.face_area(fi).fmax(1e-12);
         for ci in 0..f.verts.len() {
             let wt = match w {
                 Weighting::Angle => corner_angle(mesh, fi, ci),
@@ -355,12 +356,12 @@ impl LnorSpace {
         let af = f64::from(data[0]) / 32767.0;
         let alpha = (if af > 0.0 { self.ref_alpha } else { pi2 - self.ref_alpha }) * af;
         let bf = f64::from(data[1]) / 32767.0;
-        let mut n = self.lnor * alpha.cos();
+        let mut n = self.lnor * alpha.fcos();
         if bf == 0.0 {
-            n += self.vref * alpha.sin();
+            n += self.vref * alpha.fsin();
         } else {
             let beta = (if bf > 0.0 { self.ref_beta } else { pi2 - self.ref_beta }) * bf;
-            n += self.vref * (alpha.sin() * beta.cos()) + self.vortho * (alpha.sin() * beta.sin());
+            n += self.vref * (alpha.fsin() * beta.fcos()) + self.vortho * (alpha.fsin() * beta.fsin());
         }
         n
     }
@@ -508,11 +509,11 @@ fn finish_exact(mesh: &mut PolyMesh, before: &[Vec<Vec3>], after: Vec<Vec<Vec3>>
     let mut rep = NormalsReport::default();
     for (a, b) in before.iter().zip(&after) {
         for (p, q) in a.iter().zip(b) {
-            let t = p.dot(*q).clamp(-1.0, 1.0).acos().to_degrees();
+            let t = p.dot(*q).clamp(-1.0, 1.0).facos().to_degrees();
             if t > 1e-6 {
                 rep.corners += 1;
             }
-            rep.max_turn_deg = rep.max_turn_deg.max(t);
+            rep.max_turn_deg = rep.max_turn_deg.fmax(t);
         }
     }
     store(mesh, after);
@@ -620,7 +621,7 @@ impl Weigher {
         }
     }
     fn new(mode: AverageMode, weight: f64, threshold: f64) -> Self {
-        Self { mode, factor: blender_weight(weight), threshold: threshold.max(0.0) }
+        Self { mode, factor: blender_weight(weight), threshold: threshold.fmax(0.0) }
     }
     /// Normal of a group of corners `(face, corner, value)`.
     fn normal(&self, mesh: &PolyMesh, mut items: Vec<(usize, usize, f64)>) -> Vec3 {
@@ -660,7 +661,7 @@ pub fn average_normals(mesh: &mut PolyMesh, mode: AverageMode, weight: f64, thre
     let before = mesh.compute_corner_normals();
     let mut after = before.clone();
     let factor = blender_weight(weight);
-    let threshold = threshold.max(0.0);
+    let threshold = threshold.fmax(0.0);
     let sharp = all_sharp(mesh);
     let (fan, off) = corner_fans(mesh, keep_sharp_angle(mesh), &sharp);
     let mut groups: std::collections::BTreeMap<usize, Vec<(f64, usize, usize, f64)>> = std::collections::BTreeMap::new();
@@ -674,7 +675,7 @@ pub fn average_normals(mesh: &mut PolyMesh, mode: AverageMode, weight: f64, thre
                 AverageMode::FaceAreaAngle => mesh.face_area(fi) * corner_angle(mesh, fi, ci),
                 AverageMode::FaceArea | AverageMode::CustomNormal => mesh.face_area(fi),
             }
-            .max(1e-12);
+            .fmax(1e-12);
             groups.entry(fan[off[fi] + ci]).or_default().push((1.0 / value, fi, ci, value));
         }
     }
@@ -957,7 +958,7 @@ impl Default for NormalEditOptions {
 /// Blender's `interp_v3_v3v3_slerp_safe` for unit vectors.
 fn slerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
     let d = a.dot(b).clamp(-1.0, 1.0);
-    let th = d.acos();
+    let th = d.facos();
     if th < 1e-9 {
         return unit_or(a * (1.0 - t) + b * t, a);
     }
@@ -966,10 +967,10 @@ fn slerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
         let k = if a.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
         let perp = (k - a * a.dot(k)).normalized();
         let ang = th * t;
-        return unit_or(a * ang.cos() + perp * ang.sin(), a);
+        return unit_or(a * ang.fcos() + perp * ang.fsin(), a);
     }
-    let s = th.sin();
-    unit_or(a * (((1.0 - t) * th).sin() / s) + b * ((t * th).sin() / s), a)
+    let s = th.fsin();
+    unit_or(a * (((1.0 - t) * th).fsin() / s) + b * ((t * th).fsin() / s), a)
 }
 
 /// Normal Edit modifier (Blender's MOD_normal_edit): radial (normals of an ellipsoid of the
@@ -1005,7 +1006,7 @@ pub fn normal_edit(mesh: &mut PolyMesh, o: &NormalEditOptions) -> Result<Normals
             Vec3::new(1.0, 1.0, 1.0)
         } else {
             let e = f64::from(f32::EPSILON);
-            Vec3::new(s.x.max(e), s.y.max(e), s.z.max(e))
+            Vec3::new(s.x.fmax(e), s.y.fmax(e), s.z.fmax(e))
         }
     };
     let new_of = |p: Vec3, old: Vec3| -> Vec3 {
@@ -1044,8 +1045,8 @@ pub fn normal_edit(mesh: &mut PolyMesh, o: &NormalEditOptions) -> Result<Normals
             let t = if unlimited {
                 fac
             } else {
-                let ang = mixed.dot(old).clamp(-1.0, 1.0).acos();
-                if ang > 0.0 { fac.min(limit / ang) } else { fac }
+                let ang = mixed.dot(old).clamp(-1.0, 1.0).facos();
+                if ang > 0.0 { fac.fmin(limit / ang) } else { fac }
             };
             after[fi][ci] = slerp(old, mixed, t);
         }
@@ -1203,7 +1204,7 @@ pub fn rotate_normals(mesh: &mut PolyMesh, angle_deg: f64, axis: Vec3, verts: Op
         return Err("rotate_normals needs a finite angle and a non-zero axis".into());
     }
     let k = axis.normalized();
-    let (s, c) = angle_deg.to_radians().sin_cos();
+    let (s, c) = angle_deg.to_radians().fsin_cos();
     let sel = sel_mask(mesh, verts);
     let before = mesh.compute_corner_normals();
     let mut after = before.clone();

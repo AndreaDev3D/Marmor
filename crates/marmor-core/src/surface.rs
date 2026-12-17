@@ -13,6 +13,7 @@
 //! or by closing every boundary loop with [`fill_holes`] or [`bridge_loops`]; full solid checks
 //! apply from then on.
 
+use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{edge_key, Material, PolyMesh};
 use crate::selector::FaceSelector;
@@ -56,7 +57,7 @@ pub fn mark_surface(mesh: &mut PolyMesh) {
 
 /// Weld tolerance for seams of mirrored / arrayed / bridged surfaces (scale-relative).
 fn weld_tol(mesh: &PolyMesh) -> f64 {
-    (mesh.aabb().size().len() * 1e-6).max(1e-9)
+    (mesh.aabb().size().len() * 1e-6).fmax(1e-9)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -162,7 +163,7 @@ fn loop_params(mesh: &PolyMesh, lp: &[usize]) -> Vec<f64> {
         acc += (mesh.verts[lp[(i + 1) % n]] - mesh.verts[lp[i]]).len();
         t.push(acc);
     }
-    let total = acc.max(1e-300);
+    let total = acc.fmax(1e-300);
     for x in &mut t {
         *x /= total;
     }
@@ -386,7 +387,7 @@ pub fn make_circle(r: f64, segs: usize, fill: FillMode, op_id: u32) -> Result<Po
     let ring: Vec<usize> = (0..segs)
         .map(|k| {
             let a = std::f64::consts::TAU * (k as f64) / (segs as f64);
-            m.add_vert(Vec3::new(-r * a.sin(), r * a.cos(), 0.0))
+            m.add_vert(Vec3::new(-r * a.fsin(), r * a.fcos(), 0.0))
         })
         .collect();
     let uv = |p: Vec3| [(0.5 + 0.5 * p.x / r) as f32, (0.5 + 0.5 * p.y / r) as f32];
@@ -565,7 +566,7 @@ pub fn extrude_edges(
                         let (e0, e1) = (edge_out[(i + n - 1) % n], edge_out[i]);
                         let dir = (e0 + e1).normalized();
                         let dir = if dir.len_sq() < 1e-18 { e1 } else { dir };
-                        let cos = dir.dot(e1).max(dir.dot(e0)).max(0.35);
+                        let cos = dir.dot(e1).fmax(dir.dot(e0)).fmax(0.35);
                         dir * (d / cos)
                     }
                 };
@@ -913,13 +914,13 @@ pub fn classify_contact_open(a: &PolyMesh, b: &PolyMesh, grazing_ratio: f64) -> 
     let mut u = bba;
     u.include(bbb.min);
     u.include(bbb.max);
-    let scale = u.size().len().max(1e-9);
+    let scale = u.size().len().fmax(1e-9);
     let grazing_max = grazing_ratio * scale;
     if !bba.overlaps(&bbb, grazing_max) {
         return (ContactKind::Disjoint, f64::INFINITY);
     }
     let d = crate::spatial::face_distance(a, b);
-    let contact_eps = (1e-5 * scale).min(1e-5);
+    let contact_eps = (1e-5 * scale).fmin(1e-5);
     if d < contact_eps {
         (ContactKind::FlushContact, 0.0)
     } else if d < grazing_max {

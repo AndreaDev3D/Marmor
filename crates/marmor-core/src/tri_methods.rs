@@ -1,6 +1,7 @@
 //! Blender's Triangulate quad methods (Beauty, Fixed, Fixed Alternate, Shortest Diagonal,
 //! Longest Diagonal); checked against Blender 5.1 on skewed non-planar quads.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::SmallVec;
@@ -128,7 +129,7 @@ pub fn polyfill_beautify(pts: &[(f64, f64)], tris: &mut [[usize; 3]]) {
                 // Quad (a, d, c, b) wound like the triangles (a, c, b) and (c, a, d).
                 let q = [a, d, c, b];
                 if let Some((g, area)) = ngon_gain(q.map(|i| pts[i])) {
-                    if g > 1e-6 * area.max(1.0) && best.is_none_or(|bb| g > bb.0) {
+                    if g > 1e-6 * area.fmax(1.0) && best.is_none_or(|bb| g > bb.0) {
                         best = Some((g, t1, t2, q));
                     }
                 }

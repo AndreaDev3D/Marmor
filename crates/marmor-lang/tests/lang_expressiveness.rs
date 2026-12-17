@@ -1,3 +1,4 @@
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::spatial::clearance;
 use marmor_core::{MeshInvariants, Scene};
@@ -262,7 +263,7 @@ gap = clearance(g1, g2)
     // g2 is rotated by 180/32 = 5.625 deg; its outer diameter in XY is still ~68.0 (within cos(5.625deg))
     let expected_d2 = 68.0;
     assert!(
-        (bb2.size().x - expected_d2 * (5.625_f64.to_radians()).cos()).abs() < 0.25,
+        (bb2.size().x - expected_d2 * (5.625_f64.to_radians()).fcos()).abs() < 0.25,
         "g2 bbox X size={}",
         bb2.size().x
     );
@@ -444,8 +445,8 @@ fn test_scene_hierarchy_instancing_automatic_dedup_and_gpu_instancing() {
     for i in 0..48 {
         let ang = (i as f64) * 360.0 / 48.0;
         let rad = ang.to_radians();
-        let x = 2.0 * rad.cos();
-        let y = 2.0 * rad.sin();
+        let x = 2.0 * rad.fcos();
+        let y = 2.0 * rad.fsin();
         naive_src.push_str(&format!(
             "bar_{i} = cyl(0.05, 1.2, segs=16) | rot(0, 0, {ang:.4}) | move({x:.5}, {y:.5}, 0.6)\n"
         ));

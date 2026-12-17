@@ -3,6 +3,7 @@
 //! Blender 5.1's on the same meshes (every vertex is checked against Blender in
 //! marmor-core/tests/solidify_complex.rs).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_core::PolyMesh;
 use marmor_lang::pipeline::eval_pipe;
@@ -43,7 +44,7 @@ fn fin() -> String {
     for j in 0..4 {
         for i in 0..4 {
             let (x, y) = (-1.0 + 2.0 * f64::from(i) / 3.0, -1.0 + 2.0 * f64::from(j) / 3.0);
-            v.push([x, y, 0.25 * (1.3 * x + 0.4).sin() * (1.1 * y).cos()]);
+            v.push([x, y, 0.25 * (1.3 * x + 0.4).fsin() * (1.1 * y).fcos()]);
         }
     }
     let (a, b) = (v[5], v[6]);
@@ -83,7 +84,7 @@ fn boxes() -> String {
 }
 
 fn z_range(m: &PolyMesh) -> (f64, f64) {
-    m.verts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v.z), hi.max(v.z)))
+    m.verts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.fmin(v.z), hi.fmax(v.z)))
 }
 
 #[test]

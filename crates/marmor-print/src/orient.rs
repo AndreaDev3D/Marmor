@@ -1,6 +1,7 @@
 //! Pure-Rust print orientation solver using canonical axes, spherical-quantized
 //! planar face clusters, 3D incremental convex hull facets, and fast DFM scoring.
 
+use marmor_core::fmath::Fmath;
 use crate::dfm::{audit_mesh, DfmCheckStatus, DfmOptions, DfmReport, FaceSeverity};
 use crate::profiles::{Kinematics, MaterialProfile, PrinterProfile, Tech};
 use crate::PrintError;
@@ -120,15 +121,15 @@ fn rotate_mat_z_deg(r: &[[f64; 3]; 3], yaw_deg: f64) -> [[f64; 3]; 3] {
 /// Extract intrinsic/extrinsic Euler XYZ angles matching `Vec3::rotate_euler_xyz_deg`
 /// (`R = Rz(gamma) * Ry(beta) * Rx(alpha)`).
 fn matrix_to_euler_xyz_deg(r: &[[f64; 3]; 3]) -> [f64; 3] {
-    let beta = (-r[2][0]).clamp(-1.0, 1.0).asin();
-    let cos_b = beta.cos();
+    let beta = (-r[2][0]).clamp(-1.0, 1.0).fasin();
+    let cos_b = beta.fcos();
     let (alpha, gamma) = if cos_b.abs() > 1e-8 {
-        (r[2][1].atan2(r[2][2]), r[1][0].atan2(r[0][0]))
+        (r[2][1].fatan2(r[2][2]), r[1][0].fatan2(r[0][0]))
     } else {
         let a = if r[2][0] < 0.0 {
-            r[0][1].atan2(r[1][1])
+            r[0][1].fatan2(r[1][1])
         } else {
-            (-r[0][1]).atan2(r[1][1])
+            (-r[0][1]).fatan2(r[1][1])
         };
         (a, 0.0)
     };
@@ -210,7 +211,7 @@ fn norm_deg_360(deg: f64) -> f64 {
 #[inline]
 fn angle_diff_mod360(a: f64, b: f64) -> f64 {
     let d = (a - b).abs().rem_euclid(360.0);
-    d.min(360.0 - d)
+    d.fmin(360.0 - d)
 }
 
 /// Compute a Z-yaw rotation (in degrees `[0, 360)`) that aligns an edge of the
@@ -230,18 +231,18 @@ fn mbr_xy_yaw_deg(mesh: &PolyMesh) -> Option<f64> {
     let (mut min_x, mut max_x) = (f64::INFINITY, f64::NEG_INFINITY);
     let (mut min_y, mut max_y) = (f64::INFINITY, f64::NEG_INFINITY);
     for &(x, y) in &pts {
-        min_x = min_x.min(x);
-        max_x = max_x.max(x);
-        min_y = min_y.min(y);
-        max_y = max_y.max(y);
+        min_x = min_x.fmin(x);
+        max_x = max_x.fmax(x);
+        min_y = min_y.fmin(y);
+        max_y = max_y.fmax(y);
     }
-    let diag = (max_x - min_x).hypot(max_y - min_y);
+    let diag = (max_x - min_x).fhypot(max_y - min_y);
     if !diag.is_finite() || diag <= 1e-12 {
         return None;
     }
 
     pts.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
-    let dedup_tol = 1e-8 * diag.max(1.0);
+    let dedup_tol = 1e-8 * diag.fmax(1.0);
     let dedup_tol_sq = dedup_tol * dedup_tol;
     let mut uniq: Vec<(f64, f64)> = Vec::with_capacity(pts.len());
     for p in pts {
@@ -267,7 +268,7 @@ fn mbr_xy_yaw_deg(mesh: &PolyMesh) -> Option<f64> {
     if uniq.len() == 2 {
         let dx = uniq[1].0 - uniq[0].0;
         let dy = uniq[1].1 - uniq[0].1;
-        return Some(norm_deg_360(-dy.atan2(dx).to_degrees()));
+        return Some(norm_deg_360(-dy.fatan2(dx).to_degrees()));
     }
 
     let eps_collinear = 1e-12 * diag * diag;
@@ -300,7 +301,7 @@ fn mbr_xy_yaw_deg(mesh: &PolyMesh) -> Option<f64> {
     if m == 2 {
         let dx = hull[1].0 - hull[0].0;
         let dy = hull[1].1 - hull[0].1;
-        return Some(norm_deg_360(-dy.atan2(dx).to_degrees()));
+        return Some(norm_deg_360(-dy.fatan2(dx).to_degrees()));
     }
 
     let mut best_area = f64::INFINITY;
@@ -312,7 +313,7 @@ fn mbr_xy_yaw_deg(mesh: &PolyMesh) -> Option<f64> {
             let p1 = hull[(i + 1) % m];
             let ex = p1.0 - p0.0;
             let ey = p1.1 - p0.1;
-            let elen = ex.hypot(ey);
+            let elen = ex.fhypot(ey);
             if elen <= 1e-12 * diag {
                 continue;
             }
@@ -325,22 +326,22 @@ fn mbr_xy_yaw_deg(mesh: &PolyMesh) -> Option<f64> {
             for &(px, py) in &hull {
                 let pu = px * ux + py * uy;
                 let pv = px * vx + py * vy;
-                min_u = min_u.min(pu);
-                max_u = max_u.max(pu);
-                min_v = min_v.min(pv);
-                max_v = max_v.max(pv);
+                min_u = min_u.fmin(pu);
+                max_u = max_u.fmax(pu);
+                min_v = min_v.fmin(pv);
+                max_v = max_v.fmax(pv);
             }
             let area = (max_u - min_u) * (max_v - min_v);
             if area.is_finite() && area < best_area {
                 best_area = area;
-                best_yaw = norm_deg_360(-ey.atan2(ex).to_degrees());
+                best_yaw = norm_deg_360(-ey.fatan2(ex).to_degrees());
             }
         }
     } else {
         let dot = |p: (f64, f64), d: (f64, f64)| p.0 * d.0 + p.1 * d.1;
         let e0x = hull[1].0 - hull[0].0;
         let e0y = hull[1].1 - hull[0].1;
-        let e0l = e0x.hypot(e0y).max(1e-15);
+        let e0l = e0x.fhypot(e0y).fmax(1e-15);
         let u0 = (e0x / e0l, e0y / e0l);
         let v0 = (-u0.1, u0.0);
 
@@ -364,7 +365,7 @@ fn mbr_xy_yaw_deg(mesh: &PolyMesh) -> Option<f64> {
             let p1 = hull[(i + 1) % m];
             let ex = p1.0 - p0.0;
             let ey = p1.1 - p0.1;
-            let elen = ex.hypot(ey);
+            let elen = ex.fhypot(ey);
             if elen <= 1e-12 * diag {
                 continue;
             }
@@ -401,7 +402,7 @@ fn mbr_xy_yaw_deg(mesh: &PolyMesh) -> Option<f64> {
             let area = width * height;
             if area.is_finite() && area < best_area {
                 best_area = area;
-                best_yaw = norm_deg_360(-ey.atan2(ex).to_degrees());
+                best_yaw = norm_deg_360(-ey.fatan2(ex).to_degrees());
             }
         }
     }
@@ -458,7 +459,7 @@ fn planar_face_cluster_candidates(mesh: &PolyMesh) -> Vec<(String, Vec3)> {
             .then_with(|| cmp_vec3_desc_normal(a.1, b.1))
     });
 
-    let cos_cluster = 8.0_f64.to_radians().cos();
+    let cos_cluster = 8.0_f64.to_radians().fcos();
     let mut clusters: Vec<(f64, Vec3)> = Vec::new();
     for (area, dir) in cells {
         let mut merged = false;
@@ -526,7 +527,7 @@ fn make_hull_face(pts: &[Vec3], a: usize, b: usize, c: usize, interior: Vec3) ->
 }
 
 fn collect_hull_points(mesh: &PolyMesh, diag: f64) -> Vec<Vec3> {
-    let dedup_tol = (1e-6 * diag.max(1.0)).max(1e-6);
+    let dedup_tol = (1e-6 * diag.fmax(1.0)).fmax(1e-6);
     let dedup_tol_sq = dedup_tol * dedup_tol;
 
     let raw: Vec<Vec3> = if mesh.verts.len() > 512 {
@@ -542,9 +543,9 @@ fn collect_hull_points(mesh: &PolyMesh, diag: f64) -> Vec<Vec3> {
         let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
         for i in 0..n_fib {
             let y = 1.0 - (i as f64 / (n_fib - 1) as f64) * 2.0;
-            let r = (1.0 - y * y).max(0.0).sqrt();
+            let r = (1.0 - y * y).fmax(0.0).sqrt();
             let theta = golden * (i as f64);
-            dirs.push(Vec3::new(theta.cos() * r, y, theta.sin() * r));
+            dirs.push(Vec3::new(theta.fcos() * r, y, theta.fsin() * r));
         }
         let mut chosen = Vec::with_capacity(dirs.len());
         for d in dirs {
@@ -595,7 +596,7 @@ fn collect_hull_points(mesh: &PolyMesh, diag: f64) -> Vec<Vec3> {
 
 fn convex_hull_facet_candidates(mesh: &PolyMesh) -> Vec<(String, Vec3)> {
     let bb = mesh.aabb();
-    let diag = bb.size().len().max(1e-6);
+    let diag = bb.size().len().fmax(1e-6);
     let pts = collect_hull_points(mesh, diag);
     if pts.len() < 3 {
         return Vec::new();
@@ -752,7 +753,7 @@ fn convex_hull_facet_candidates(mesh: &PolyMesh) -> Vec<(String, Vec3)> {
     }
 
     // Group coplanar outward hull facets (within 1 deg) and sum areas.
-    let cos_coplanar = 1.0_f64.to_radians().cos();
+    let cos_coplanar = 1.0_f64.to_radians().fcos();
     let mut grouped: Vec<(f64, Vec3)> = Vec::new();
     for f in faces {
         if f.area <= 1e-9 || !f.normal.is_finite() {
@@ -804,7 +805,7 @@ fn generate_down_directions(mesh: &PolyMesh) -> Vec<(String, Vec3)> {
     raw.extend(planar_face_cluster_candidates(mesh));
     raw.extend(convex_hull_facet_candidates(mesh));
 
-    let cos_dedup = 3.0_f64.to_radians().cos();
+    let cos_dedup = 3.0_f64.to_radians().fcos();
     let mut out: Vec<(String, Vec3)> = Vec::with_capacity(24);
     for (src, dir) in raw {
         let u = dir.normalized();
@@ -831,17 +832,17 @@ fn compute_support_volume_proxy(
 ) -> f64 {
     let limit_deg = options
         .overhang_deg
-        .unwrap_or_else(|| printer.default_overhang_deg.min(material.max_overhang_deg));
+        .unwrap_or_else(|| printer.default_overhang_deg.fmin(material.max_overhang_deg));
     if printer.tech == Tech::Sls || limit_deg >= 89.9 {
         return 0.0;
     }
     let layer_h = options
         .layer_height_mm
         .unwrap_or(printer.default_layer_height_mm)
-        .max(0.01);
-    let nz_warn = -limit_deg.to_radians().sin();
+        .fmax(0.01);
+    let nz_warn = -limit_deg.to_radians().fsin();
     let z_min = report.stats.bbox_min_mm[2];
-    let bed_tol = (layer_h * 0.5).max(0.05);
+    let bed_tol = (layer_h * 0.5).fmax(0.05);
 
     let mut support_vol = 0.0f64;
     for fi in 0..mesh.faces.len() {
@@ -856,14 +857,14 @@ fn compute_support_volume_proxy(
             .verts
             .iter()
             .filter_map(|&vi| mesh.verts.get(vi).map(|p| p.z))
-            .fold(f64::NEG_INFINITY, f64::max);
+            .fold(f64::NEG_INFINITY, f64::fmax);
         if f_z_max <= z_min + bed_tol {
             continue;
         }
         let area = mesh.face_area(fi);
         let centroid = mesh.face_centroid(fi);
         if area.is_finite() && centroid.is_finite() {
-            support_vol += area * (-n.z) * (centroid.z - z_min).max(0.0);
+            support_vol += area * (-n.z) * (centroid.z - z_min).fmax(0.0);
         }
     }
     if support_vol.is_finite() {
@@ -910,7 +911,7 @@ fn score_candidate(
         4.0
     };
     let aspect_excess = if printer.tech == Tech::Fdm {
-        (report.stats.height_to_width_ratio - max_aspect).max(0.0)
+        (report.stats.height_to_width_ratio - max_aspect).fmax(0.0)
     } else {
         0.0
     };
@@ -930,7 +931,7 @@ fn score_candidate(
         + 0.2 * support_vol
         + 500.0 * aspect_excess
         + 200.0 * low_bed_penalty
-        - 0.05 * report.stats.bed_contact_area_mm2.min(10_000.0)
+        - 0.05 * report.stats.bed_contact_area_mm2.fmin(10_000.0)
         + 0.5 * report.stats.size_mm[2]
         + 2.0 * (report.stats.ams_swap_count as f64)
         + 5.0 * report.stats.purge_mass_g;
@@ -1479,7 +1480,7 @@ mod tests {
         let sx = bb.size().x;
         let sy = bb.size().y;
         assert!(
-            (sx.max(sy) - 100.0).abs() < 0.2 && (sx.min(sy) - 40.0).abs() < 0.2,
+            (sx.fmax(sy) - 100.0).abs() < 0.2 && (sx.fmin(sy) - 40.0).abs() < 0.2,
             "expected aligned ellipse ~[100, 40], got [{sx:.3}, {sy:.3}]"
         );
     }

@@ -1,3 +1,4 @@
+use marmor_core::fmath::Fmath;
 use marmor_core::export::write_glb_bytes;
 use marmor_core::import::read_glb_bytes;
 use marmor_core::Scene;
@@ -17,7 +18,7 @@ fn srgb_to_linear_ref(c: f32) -> f32 {
     if c <= 0.04045 {
         c / 12.92
     } else {
-        ((c + 0.055) / 1.055).powf(2.4)
+        ((c + 0.055) / 1.055).fpowf(2.4)
     }
 }
 

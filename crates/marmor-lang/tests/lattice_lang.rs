@@ -1,5 +1,6 @@
 //! `deform("lattice", grid=...)` and Simple Deform `limits=`, `origin=`, `lock=`, `sel=` (D4, D6).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -52,7 +53,7 @@ fn lattice_with_selection_and_bounds() {
     assert_solid(&s, "p");
     let p = s.get_part("p").unwrap();
     // Left of x = 0 nothing moves.
-    let left_max = p.verts.iter().filter(|v| v.x < -1e-9).map(|v| v.z).fold(f64::MIN, f64::max);
+    let left_max = p.verts.iter().filter(|v| v.x < -1e-9).map(|v| v.z).fold(f64::MIN, f64::fmax);
     assert!((left_max - 0.5).abs() < 1e-12, "{left_max}");
     assert!(p.aabb().max.z > 0.6);
 }

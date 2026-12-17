@@ -5,6 +5,7 @@
 //! is read from the vertex positions in the primitive's own frame (before `at=` / `rot=`), so it
 //! does not depend on Marmor's vertex or face order.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use std::f64::consts::{PI, TAU};
@@ -74,13 +75,13 @@ pub fn cone_uvs(m: &mut PolyMesh, r_bot: f64, r_top: f64, segs: usize, capped: b
     let scale_bot = if rb != 0.0 { rad / rb } else { scale_top };
     // Blender's vertex k sits at angle k * 360 / segs clockwise from +Y.
     let index = |p: Vec3| -> usize {
-        let a = p.x.atan2(p.y).rem_euclid(TAU);
+        let a = p.x.fatan2(p.y).rem_euclid(TAU);
         ((a / TAU * segs as f64).round() as usize) % segs
     };
     for fi in 0..m.faces.len() {
         let vs: Vec<Vec3> = m.faces[fi].verts.iter().map(|&v| m.verts[v]).collect();
-        let zmin = vs.iter().map(|p| p.z).fold(f64::INFINITY, f64::min);
-        let zmax = vs.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::max);
+        let zmin = vs.iter().map(|p| p.z).fold(f64::INFINITY, f64::fmin);
+        let zmax = vs.iter().map(|p| p.z).fold(f64::NEG_INFINITY, f64::fmax);
         let side = vs.len() == 4 && rt != 0.0 && rb != 0.0 && zmax - zmin > 1e-12;
         let uvs = if side {
             let ks: Vec<usize> = vs.iter().map(|&p| index(p)).collect();
@@ -125,12 +126,12 @@ pub fn sphere_uvs(m: &mut PolyMesh) {
             .iter()
             .map(|&v| {
                 let p = m.verts[v];
-                let mut theta = if n == 3 && p.x.abs() < 1e-4 && p.y.abs() < 1e-4 { ay.atan2(ax) } else { p.y.atan2(p.x) };
+                let mut theta = if n == 3 && p.x.abs() < 1e-4 && p.y.abs() < 1e-4 { ay.fatan2(ax) } else { p.y.fatan2(p.x) };
                 if (theta - PI).abs() < 1e-4 {
                     theta = -PI;
                 }
                 let len = p.len();
-                let phi = if len > 0.0 { (p.z / len).clamp(-1.0, 1.0).acos() } else { 0.0 };
+                let phi = if len > 0.0 { (p.z / len).clamp(-1.0, 1.0).facos() } else { 0.0 };
                 [0.5 + theta / TAU, 1.0 - phi / PI]
             })
             .collect();
@@ -148,7 +149,7 @@ pub fn sphere_uvs(m: &mut PolyMesh) {
         }
         all.push(uvs);
     }
-    let minx = all.iter().flatten().map(|uv| uv[0]).fold(1.0f64, f64::min);
+    let minx = all.iter().flatten().map(|uv| uv[0]).fold(1.0f64, f64::fmin);
     for (fi, mut uvs) in all.into_iter().enumerate() {
         for uv in &mut uvs {
             uv[0] -= minx;
@@ -277,7 +278,7 @@ pub fn ico_uvs(m: &mut PolyMesh) {
         let vs: Vec<Vec3> = m.faces[fi].verts.iter().map(|&v| m.verts[v]).collect();
         let c = vs.iter().fold(Vec3::ZERO, |s, &p| s + p);
         let Some(bf) = (0..20).max_by(|&a, &b| {
-            let score = |i: usize| bary(&base[i], c).map_or(f64::NEG_INFINITY, |l| l[0].min(l[1]).min(l[2]));
+            let score = |i: usize| bary(&base[i], c).map_or(f64::NEG_INFINITY, |l| l[0].fmin(l[1]).fmin(l[2]));
             score(a).total_cmp(&score(b))
         }) else {
             continue;
@@ -319,7 +320,7 @@ pub fn torus_uvs(m: &mut PolyMesh, major_r: f64, major_segs: usize, minor_segs: 
             .iter()
             .map(|p| {
                 let rho = (p.x * p.x + p.y * p.y).sqrt();
-                (idx(p.y.atan2(p.x), maj), idx(p.z.atan2(rho - major_r), min))
+                (idx(p.y.fatan2(p.x), maj), idx(p.z.fatan2(rho - major_r), min))
             })
             .collect();
         let first = |vals: Vec<usize>, n: usize| -> usize {
@@ -346,7 +347,7 @@ pub fn reorder_like(m: &mut PolyMesh, reference: &[Vec3]) {
     if reference.len() != m.verts.len() {
         return;
     }
-    let scale = m.verts.iter().map(|p| p.x.abs().max(p.y.abs()).max(p.z.abs())).fold(1e-9f64, f64::max);
+    let scale = m.verts.iter().map(|p| p.x.abs().fmax(p.y.abs()).fmax(p.z.abs())).fold(1e-9f64, f64::fmax);
     let tol = 1e-9 * scale;
     let mut new_of = vec![usize::MAX; m.verts.len()];
     for (ni, r) in reference.iter().enumerate() {
@@ -472,7 +473,7 @@ pub fn cone_order(r_bot: f64, r_top: f64, h: f64, segs: usize, fan: bool) -> Opt
     let hz = 0.5 * h;
     let ring = |r: f64, k: usize, z: f64| {
         let a = TAU * k as f64 / segs as f64;
-        Vec3::new(r * a.sin(), r * a.cos(), z)
+        Vec3::new(r * a.fsin(), r * a.fcos(), z)
     };
     let mut out = Vec::new();
     if r_bot <= 1e-9 {

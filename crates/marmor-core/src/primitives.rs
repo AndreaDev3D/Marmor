@@ -1,6 +1,7 @@
 //! Watertight, manifold, semantically tagged primitive & procedural generators.
 //! All primitives follow Z-up right-handed coordinates with exact outward winding.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::{smallvec, SmallVec};
@@ -62,7 +63,7 @@ pub fn make_cone(r_bot: f64, r_top: f64, height: f64, segs: usize, op_id: u32) -
         let mut bot_ring = Vec::with_capacity(segs);
         for i in 0..segs {
             let a = 2.0 * PI * (i as f64) / (segs as f64);
-            bot_ring.push(m.add_vert(Vec3::new(r_bot * a.cos(), r_bot * a.sin(), -hz)));
+            bot_ring.push(m.add_vert(Vec3::new(r_bot * a.fcos(), r_bot * a.fsin(), -hz)));
         }
         for i in 0..segs {
             let j = (i + 1) % segs;
@@ -78,7 +79,7 @@ pub fn make_cone(r_bot: f64, r_top: f64, height: f64, segs: usize, op_id: u32) -
         let mut top_ring = Vec::with_capacity(segs);
         for i in 0..segs {
             let a = 2.0 * PI * (i as f64) / (segs as f64);
-            top_ring.push(m.add_vert(Vec3::new(r_top * a.cos(), r_top * a.sin(), hz)));
+            top_ring.push(m.add_vert(Vec3::new(r_top * a.fcos(), r_top * a.fsin(), hz)));
         }
         for i in 0..segs {
             let j = (i + 1) % segs;
@@ -93,7 +94,7 @@ pub fn make_cone(r_bot: f64, r_top: f64, height: f64, segs: usize, op_id: u32) -
     let mut top_ring = Vec::with_capacity(segs);
     for i in 0..segs {
         let a = 2.0 * PI * (i as f64) / (segs as f64);
-        let (s, c) = a.sin_cos();
+        let (s, c) = a.fsin_cos();
         bot_ring.push(m.add_vert(Vec3::new(r_bot * c, r_bot * s, -hz)));
         top_ring.push(m.add_vert(Vec3::new(r_top * c, r_top * s, hz)));
     }
@@ -125,11 +126,11 @@ pub fn make_sphere(radius: f64, u_segs: usize, v_segs: usize, op_id: u32) -> Pol
     let mut rings = Vec::with_capacity(v_segs - 1);
     for iv in 1..v_segs {
         let phi = -PI * 0.5 + PI * (iv as f64) / (v_segs as f64);
-        let (sp, cp) = phi.sin_cos();
+        let (sp, cp) = phi.fsin_cos();
         let mut ring = Vec::with_capacity(u_segs);
         for iu in 0..u_segs {
             let th = 2.0 * PI * (iu as f64) / (u_segs as f64);
-            let (st, ct) = th.sin_cos();
+            let (st, ct) = th.fsin_cos();
             ring.push(m.add_vert(Vec3::new(radius * cp * ct, radius * cp * st, radius * sp)));
         }
         rings.push(ring);
@@ -277,11 +278,11 @@ pub fn make_torus(major_r: f64, minor_r: f64, major_segs: usize, minor_segs: usi
     let mut rings = Vec::with_capacity(major_segs);
     for i in 0..major_segs {
         let u = 2.0 * PI * (i as f64) / (major_segs as f64);
-        let (su, cu) = u.sin_cos();
+        let (su, cu) = u.fsin_cos();
         let mut ring = Vec::with_capacity(minor_segs);
         for j in 0..minor_segs {
             let v = 2.0 * PI * (j as f64) / (minor_segs as f64);
-            let (sv, cv) = v.sin_cos();
+            let (sv, cv) = v.fsin_cos();
             let r = major_r + minor_r * cv;
             ring.push(m.add_vert(Vec3::new(r * cu, r * su, minor_r * sv)));
         }
@@ -321,7 +322,7 @@ pub fn make_revolve(profile: &[(f64, f64)], segs: usize, op_id: u32) -> Result<P
             let mut ring = Vec::with_capacity(segs);
             for j in 0..segs {
                 let a = 2.0 * PI * (j as f64) / (segs as f64);
-                ring.push(m.add_vert(Vec3::new(r * a.cos(), r * a.sin(), z)));
+                ring.push(m.add_vert(Vec3::new(r * a.fcos(), r * a.fsin(), z)));
             }
             rings.push(Ring::Circle(ring));
         }
@@ -383,14 +384,14 @@ pub fn make_revolve_angle(profile: &[(f64, f64)], segs: usize, angle_deg: f64, o
     }
     let (pts, closed_loop) = revolve_profile_points(profile)?;
     let segs = segs.clamp(6, 128);
-    let steps = ((segs as f64) * angle_deg.abs() / 360.0).ceil().max(1.0) as usize;
+    let steps = ((segs as f64) * angle_deg.abs() / 360.0).ceil().fmax(1.0) as usize;
 
     // The end faces hold the closed profile, so it must be a simple polygon with area.
     let n = pts.len();
     if n < 3 {
         return Err("revolve: a partial turn needs a profile that encloses an area (at least 3 distinct points once closed to the axis)".into());
     }
-    let span = pts.iter().fold(0.0f64, |acc, p| acc.max(p.0.abs()).max(p.1.abs())).max(1e-12);
+    let span = pts.iter().fold(0.0f64, |acc, p| acc.fmax(p.0.abs()).fmax(p.1.abs())).fmax(1e-12);
     let area2: f64 = (0..n).map(|i| {
         let (a, b) = (pts[i], pts[(i + 1) % n]);
         a.0 * b.1 - b.0 * a.1
@@ -426,7 +427,7 @@ pub fn make_revolve_angle(profile: &[(f64, f64)], segs: usize, angle_deg: f64, o
                 Err((0..=steps)
                     .map(|j| {
                         let a = total * (j as f64) / (steps as f64);
-                        m.add_vert(Vec3::new(r * a.cos(), r * a.sin(), z))
+                        m.add_vert(Vec3::new(r * a.fcos(), r * a.fsin(), z))
                     })
                     .collect())
             }
@@ -501,9 +502,9 @@ fn revolve_profile_points(profile: &[(f64, f64)]) -> Result<(Vec<(f64, f64)>, bo
     // Clean consecutive duplicates and build explicit list starting/ending at r=0 if needed
     let mut pts: Vec<(f64, f64)> = Vec::new();
     for &(r, z) in profile {
-        let r = r.max(0.0);
+        let r = r.fmax(0.0);
         if let Some(&(pr, pz)) = pts.last() {
-            if (pr - r).hypot(pz - z) < 1e-9 {
+            if (pr - r).fhypot(pz - z) < 1e-9 {
                 continue;
             }
         }
@@ -513,7 +514,7 @@ fn revolve_profile_points(profile: &[(f64, f64)]) -> Result<(Vec<(f64, f64)>, bo
         return Err("revolve profile collapsed to fewer than 2 distinct points".into());
     }
     let last = *pts.last().expect("revolve profile has at least 2 points");
-    let closed_loop = (pts[0].0 - last.0).hypot(pts[0].1 - last.1) < 1e-7;
+    let closed_loop = (pts[0].0 - last.0).fhypot(pts[0].1 - last.1) < 1e-7;
     if closed_loop {
         pts.pop();
     } else {
@@ -611,7 +612,7 @@ pub(crate) fn add_tube_cap(
             return;
         }
         TubeCap::Round => radius,
-        TubeCap::Fillet(f) => f.min(radius),
+        TubeCap::Fillet(f) => f.fmin(radius),
     };
     let base: Vec<Vec3> = ring.iter().map(|&v| m.verts[v] - center).collect();
     // One step per ring segment's worth of arc keeps the cap as fine as the tube's cross-section.
@@ -621,8 +622,8 @@ pub(crate) fn add_tube_cap(
     let ring_steps = if apex { steps - 1 } else { steps };
     for s in 1..=ring_steps {
         let t = std::f64::consts::FRAC_PI_2 * (s as f64) / (steps as f64);
-        let scale = (radius - fillet + fillet * t.cos()) / radius;
-        let lift = out * (fillet * t.sin());
+        let scale = (radius - fillet + fillet * t.fcos()) / radius;
+        let lift = out * (fillet * t.fsin());
         let next: Vec<usize> = base.iter().map(|&o| m.add_vert(center + o * scale + lift)).collect();
         quad(m, &prev, &next);
         prev = next;
@@ -696,7 +697,7 @@ pub fn make_tube_capped(
     let circle: Vec<(f64, f64)> = (0..ring_segs)
         .map(|j| {
             let a = 2.0 * PI * (j as f64) / (ring_segs as f64);
-            let (s, c) = a.sin_cos();
+            let (s, c) = a.fsin_cos();
             (radius * c, radius * s)
         })
         .collect();
@@ -766,7 +767,7 @@ pub fn make_arc_tube(
     let mut pts = Vec::with_capacity(arc_segs + 1);
     for i in 0..=arc_segs {
         let t = (start_deg + (end_deg - start_deg) * (i as f64) / (arc_segs as f64)).to_radians();
-        pts.push(Vec3::new(center.x + rx * t.cos(), center.y, center.z + rz * t.sin()));
+        pts.push(Vec3::new(center.x + rx * t.fcos(), center.y, center.z + rz * t.fsin()));
     }
     make_tube(&pts, tube_r, ring_segs, false, op_id)
 }
@@ -842,7 +843,7 @@ pub fn make_pipe(r_out: f64, r_in: f64, height: f64, segs: usize, op_id: u32) ->
     let mut it = Vec::with_capacity(segs);
     for i in 0..segs {
         let a = 2.0 * PI * (i as f64) / (segs as f64);
-        let (s, c) = a.sin_cos();
+        let (s, c) = a.fsin_cos();
         ob.push(m.add_vert(Vec3::new(r_out * c, r_out * s, -hz)));
         ot.push(m.add_vert(Vec3::new(r_out * c, r_out * s, hz)));
         ib.push(m.add_vert(Vec3::new(r_in * c, r_in * s, -hz)));
@@ -895,7 +896,7 @@ fn resample_closed_2d(pts_raw: &[(f64, f64)], n: usize) -> Result<Vec<(f64, f64)
     for i in 0..m {
         let a = pts[i];
         let b = pts[(i + 1) % m];
-        total += (b.0 - a.0).hypot(b.1 - a.1);
+        total += (b.0 - a.0).fhypot(b.1 - a.1);
         cum.push(total);
     }
     if total < 1e-9 {
@@ -1020,7 +1021,7 @@ pub fn make_loft_exact(sections: &[(f64, Vec<(f64, f64)>)], op_id: u32) -> Resul
             let (ua, ub, uc, ud) = (uv(s, i), uv(s, i + 1), uv(s + 1, i + 1), uv(s + 1, i));
             let (pa, pb, pc, pd) = (m.verts[a], m.verts[b], m.verts[c], m.verts[d]);
             let nrm = (pb - pa).cross(pc - pa);
-            let scale = (pc - pa).len().max((pd - pb).len()).max(1e-12);
+            let scale = (pc - pa).len().fmax((pd - pb).len()).fmax(1e-12);
             let planar = nrm.len_sq() > 1e-24 && (nrm.normalized().dot(pd - pa)).abs() <= 1e-9 * scale;
             if planar {
                 let fi = m.add_face(smallvec![a, b, c, d], op_id, Some("loft"));
@@ -1401,7 +1402,7 @@ pub fn make_thread(
         // Smooth entry/exit thread fade over first & last 0.35 pitch so end caps stay exact circles
         let fade_lo = (z / (0.35 * pitch)).clamp(0.0, 1.0);
         let fade_hi = ((height - z) / (0.35 * pitch)).clamp(0.0, 1.0);
-        let fade = fade_lo.min(fade_hi);
+        let fade = fade_lo.fmin(fade_hi);
 
         let mut ring = Vec::with_capacity(segs);
         for j in 0..segs {
@@ -1421,7 +1422,7 @@ pub fn make_thread(
                 0.0
             };
             let r = r_minor + depth * wave * fade;
-            let (s, c) = a.sin_cos();
+            let (s, c) = a.fsin_cos();
             ring.push(m.add_vert(Vec3::new(r * c, r * s, z)));
         }
         rings.push(ring);
@@ -1709,9 +1710,9 @@ pub fn make_gear(
     let addendum = module;
     let dedendum = 1.25 * module;
     let ra = rp + addendum;
-    let rf = (rp - dedendum).max(0.1 * rp);
+    let rf = (rp - dedendum).fmax(0.1 * rp);
     let alpha = pressure_angle_deg.to_radians();
-    let rb = rp * alpha.cos();
+    let rb = rp * alpha.fcos();
 
     if bore > 0.0 && bore >= rf - 1e-4 {
         return Err(format!(
@@ -1719,25 +1720,25 @@ pub fn make_gear(
         ));
     }
 
-    let inv_p = alpha.tan() - alpha;
+    let inv_p = alpha.ftan() - alpha;
     // Standard circumferential backlash per gear (~0.04 * module) ensures meshing teeth clear cleanly.
     let backlash_half_ang = (0.04 * module) / (2.0 * rp);
     let half_tooth_ang = (PI / (2.0 * z)) - backlash_half_ang;
     let half_pitch = PI / z;
     let max_half_ang = half_pitch * 0.92;
-    let min_tip_ang = (half_pitch * 0.06).min(0.01);
+    let min_tip_ang = (half_pitch * 0.06).fmin(0.01);
 
     let inv_at_r = |r: f64| -> f64 {
         if r <= rb {
             0.0
         } else {
-            let phi = (rb / r).clamp(-1.0, 1.0).acos();
-            phi.tan() - phi
+            let phi = (rb / r).clamp(-1.0, 1.0).facos();
+            phi.ftan() - phi
         }
     };
     let raw_half_ang = |r: f64| -> f64 { half_tooth_ang + inv_p - inv_at_r(r) };
 
-    let r_start = rb.max(rf);
+    let r_start = rb.fmax(rf);
     // Truncate tip radius if flanks would otherwise cross (extreme low-tooth / high-pressure-angle gears).
     let r_tip = if raw_half_ang(ra) >= min_tip_ang {
         ra
@@ -1779,37 +1780,37 @@ pub fn make_gear(
         let theta_c = 2.0 * PI * (k as f64) / z;
         // Valley midpoint on root circle (when wide enough to avoid near-collinear slivers)
         if emit_valley_mid {
-            let (sv, cv) = (theta_c - half_pitch).sin_cos();
+            let (sv, cv) = (theta_c - half_pitch).fsin_cos();
             profile.push((rf * cv, rf * sv));
         }
 
         // Lower root corner (when root circle lies below base circle)
         if has_root_step {
-            let (sr, cr) = (theta_c - root_ang).sin_cos();
+            let (sr, cr) = (theta_c - root_ang).fsin_cos();
             profile.push((rf * cr, rf * sr));
         }
 
         // Lower involute flank (from r_start up to r_tip)
         for &(r, ang) in &flank_samples {
-            let (s, c) = (theta_c - ang).sin_cos();
+            let (s, c) = (theta_c - ang).fsin_cos();
             profile.push((r * c, r * s));
         }
 
         // Tip midpoint (places tooth 0 tip cleanly at (r_tip, 0) on +X when arc is wide enough)
         if emit_tip_mid {
-            let (st, ct) = theta_c.sin_cos();
+            let (st, ct) = theta_c.fsin_cos();
             profile.push((r_tip * ct, r_tip * st));
         }
 
         // Upper involute flank (from r_tip down to r_start)
         for &(r, ang) in flank_samples.iter().rev() {
-            let (s, c) = (theta_c + ang).sin_cos();
+            let (s, c) = (theta_c + ang).fsin_cos();
             profile.push((r * c, r * s));
         }
 
         // Upper root corner
         if has_root_step {
-            let (sr, cr) = (theta_c + root_ang).sin_cos();
+            let (sr, cr) = (theta_c + root_ang).fsin_cos();
             profile.push((rf * cr, rf * sr));
         }
     }
@@ -1820,7 +1821,7 @@ pub fn make_gear(
         let mut hole = Vec::with_capacity(bore_segs);
         for i in 0..bore_segs {
             let a = 2.0 * PI * (i as f64) / (bore_segs as f64);
-            let (s, c) = a.sin_cos();
+            let (s, c) = a.fsin_cos();
             hole.push((bore * c, bore * s));
         }
         crate::curves::make_extrude_2d_with_holes(&profile, &[hole], -hz, hz, op_id)
@@ -1873,7 +1874,7 @@ pub(crate) fn add_sweep_rings(
     let turn = |normal: Vec3, from: Vec3, to: Vec3| {
         let axis = from.cross(to);
         let sin_a = axis.len();
-        let angle = sin_a.atan2(from.dot(to).clamp(-1.0, 1.0));
+        let angle = sin_a.fatan2(from.dot(to).clamp(-1.0, 1.0));
         (sin_a > 1e-9).then(|| rodrigues(normal, axis / sin_a, angle).normalized())
     };
     // The first frame is built for the direction at point 0 and turned onto the first segment. On a
@@ -1902,7 +1903,7 @@ pub(crate) fn add_sweep_rings(
     if closed && seg_count >= 3 {
         let back = turn(frames[seg_count - 1].0, dirs[seg_count - 1], dirs[0]).unwrap_or(frames[seg_count - 1].0);
         let n0 = frames[0].0;
-        let phi = n0.cross(back).dot(dirs[0]).atan2(n0.dot(back));
+        let phi = n0.cross(back).dot(dirs[0]).fatan2(n0.dot(back));
         if phi.abs() > 1e-9 {
             for (k, f) in frames.iter_mut().enumerate() {
                 let a = -phi * k as f64 / seg_count as f64;
@@ -1964,6 +1965,6 @@ pub(crate) fn add_sweep_rings(
 }
 
 fn rodrigues(v: Vec3, axis: Vec3, angle: f64) -> Vec3 {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = angle.fsin_cos();
     v * c + axis.cross(v) * s + axis * (axis.dot(v) * (1.0 - c))
 }

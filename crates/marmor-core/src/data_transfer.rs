@@ -12,6 +12,7 @@
 //! Blender's island-precision A* correction is not done (its default precision 0 skips it too);
 //! the sphere-swept rays of `ray_radius` place the hit at the sphere centre as Blender does.
 
+use crate::fmath::Fmath;
 use crate::attributes::{self as at, AttrType, Domain, Layer, Role};
 use crate::bvh::TriBvh;
 use crate::marks::{self, EdgeMark};
@@ -317,10 +318,10 @@ impl<'a> Src<'a> {
         for dir in [d, -d] {
             let hit = if radius <= 0.0 {
                 // Start a hair behind the point so a surface through it (t = 0) is not missed.
-                let back = 1e-9 * (1.0 + co.x.abs().max(co.y.abs()).max(co.z.abs()));
+                let back = 1e-9 * (1.0 + co.x.abs().fmax(co.y.abs()).fmax(co.z.abs()));
                 self.bvh
                     .raycast_min_t(co - dir * back, dir, f64::MIN_POSITIVE, None)
-                    .map(|h| (self.bvh_face[h.face_idx], h.point, (h.t - back).max(0.0)))
+                    .map(|h| (self.bvh_face[h.face_idx], h.point, (h.t - back).fmax(0.0)))
             } else {
                 self.spherecast(co, dir, radius, max_d)
             };
@@ -341,7 +342,7 @@ impl<'a> Src<'a> {
         }
         let d = no.normalized();
         let rb = self.bvh.root_aabb();
-        let far = ((rb.max - rb.min).len() + (co - (rb.min + rb.max) * 0.5).len() + radius).min(max_d);
+        let far = ((rb.max - rb.min).len() + (co - (rb.min + rb.max) * 0.5).len() + radius).fmin(max_d);
         let mut best: Option<((usize, usize), f64)> = None;
         for dir in [d, -d] {
             let mut bx = Aabb::empty();
@@ -395,9 +396,9 @@ impl<'a> Src<'a> {
         let rb = self.bvh.root_aabb();
         let far = [rb.min, rb.max].iter().flat_map(|a| [rb.min, rb.max].map(move |b| (*a, b))).fold(0.0f64, |m, (a, b)| {
             let c = Vec3::new(a.x, b.y, if m > 0.0 { a.z } else { b.z });
-            m.max((c - o).len())
+            m.fmax((c - o).len())
         });
-        let far = (far + (rb.max - rb.min).len() + r).min(max_d);
+        let far = (far + (rb.max - rb.min).len() + r).fmin(max_d);
         let mut bx = Aabb::empty();
         bx.include(o);
         bx.include(o + d * far);
@@ -441,7 +442,7 @@ fn sweep_sphere_tri(o: Vec3, d: Vec3, r: f64, a: Vec3, b: Vec3, c: Vec3) -> Opti
             if t >= 0.0 {
                 let q = o + d * t - n * (side * r);
                 if point_in_tri(q, a, b, c, n) {
-                    best = best.min(t);
+                    best = best.fmin(t);
                 }
             } else if s0.abs() <= r {
                 let q = o - n * s0;
@@ -454,7 +455,7 @@ fn sweep_sphere_tri(o: Vec3, d: Vec3, r: f64, a: Vec3, b: Vec3, c: Vec3) -> Opti
     // Vertices.
     for v in [a, b, c] {
         if let Some(t) = ray_sphere(o, d, v, r) {
-            best = best.min(t);
+            best = best.fmin(t);
         }
     }
     // Edges (capsules).
@@ -482,7 +483,7 @@ fn sweep_sphere_tri(o: Vec3, d: Vec3, r: f64, a: Vec3, b: Vec3, c: Vec3) -> Opti
         if t >= 0.0 {
             let s = (me + t * de) / el2;
             if (0.0..=1.0).contains(&s) {
-                best = best.min(t);
+                best = best.fmin(t);
             }
         }
     }
@@ -515,7 +516,7 @@ fn face_interp(m: &PolyMesh, f: usize, co: Vec3) -> Sources {
     let vs = &m.faces[f].verts;
     let n = vs.len();
     let v: SmallVec<[Vec3; 8]> = vs.iter().map(|&i| m.verts[i]).collect();
-    let max_value = v.iter().fold(0.0f64, |a, p| a.max((p.x - co.x).abs()).max((p.y - co.y).abs()).max((p.z - co.z).abs()));
+    let max_value = v.iter().fold(0.0f64, |a, p| a.fmax((p.x - co.x).abs()).fmax((p.y - co.y).abs()).fmax((p.z - co.z).abs()));
     let eps = 16.0 * f32::EPSILON as f64 * max_value;
     let half_tan = |a: (Vec3, f64), b: (Vec3, f64)| -> f64 {
         let area = a.0.cross(b.0).len();
@@ -771,15 +772,15 @@ pub fn map_edges(src_m: &PolyMesh, dst: &PolyMesh, mode: EdgeMap, max_d: f64, ra
 fn slerp(a: Vec3, b: Vec3, t: f64) -> Vec3 {
     let (a, b) = (a.normalized(), b.normalized());
     let c = a.dot(b).clamp(-1.0, 1.0);
-    let th = c.acos();
+    let th = c.facos();
     if th < 1e-6 {
         return (a * (1.0 - t) + b * t).normalized();
     }
-    let s = th.sin();
+    let s = th.fsin();
     if s.abs() < 1e-9 {
         return (a * (1.0 - t) + b * t).normalized();
     }
-    a * (((1.0 - t) * th).sin() / s) + b * ((t * th).sin() / s)
+    a * (((1.0 - t) * th).fsin() / s) + b * ((t * th).fsin() / s)
 }
 
 /// Faces of each UV island of `m` (split by seam marks and open edges), or `None` with no seams.
@@ -965,13 +966,13 @@ pub fn map_faces(src_m: &PolyMesh, dst: &PolyMesh, mode: FaceMap, max_d: f64, ra
                 let vs = &dst.faces[fd].verts;
                 let pts: Vec<Vec3> = vs.iter().map(|&v| dst.verts[v]).collect();
                 let (lo, hi) = pts.iter().fold((Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY), Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY)), |(lo, hi), p| {
-                    (Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)), Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)))
+                    (Vec3::new(lo.x.fmin(p.x), lo.y.fmin(p.y), lo.z.fmin(p.z)), Vec3::new(hi.x.fmax(p.x), hi.y.fmax(p.y), hi.z.fmax(p.z)))
                 });
                 let size = (hi - lo).len();
                 let side = if ray_radius > 0.0 { (((size / ray_radius) + 0.5) as usize).clamp(4, 20) } else { 4 };
                 let total = side * side;
                 let area: Vec<f64> = tris.iter().map(|t| (pts[t[1]] - pts[t[0]]).cross(pts[t[2]] - pts[t[0]]).len() * 0.5).collect();
-                let tot_area: f64 = area.iter().sum::<f64>().max(1e-30);
+                let tot_area: f64 = area.iter().sum::<f64>().fmax(1e-30);
                 let mut acc: HashMap<usize, f64> = HashMap::new();
                 let mut tot = 0.0;
                 let (mut done_area, mut done_rays) = (0.0, 0usize);
@@ -979,7 +980,7 @@ pub fn map_faces(src_m: &PolyMesh, dst: &PolyMesh, mode: FaceMap, max_d: f64, ra
                     done_area += area[ti];
                     let want = ((total as f64 * done_area / tot_area + 0.5) as usize).saturating_sub(done_rays);
                     done_rays += want;
-                    let g = (want as f64).sqrt().ceil().max(1.0) as usize;
+                    let g = (want as f64).sqrt().ceil().fmax(1.0) as usize;
                     let mut k = 0;
                     'samples: for i in 0..g {
                         for j in 0..g {
@@ -1053,7 +1054,7 @@ pub fn mix_color(mode: DtMix, dst: [f64; 4], src: [f64; 4], f: f64) -> [f64; 4] 
                         [mt * s1[0] + s2[0], mt * s1[1] + s2[1], mt * s1[2] + s2[2], mt * s1[3] + s2[3]]
                     }
                     DtMix::Add => [s1[0] + s2[0] * s1[3], s1[1] + s2[1] * s1[3], s1[2] + s2[2] * s1[3], s1[3]],
-                    DtMix::Sub => [(s1[0] - s2[0] * s1[3]).max(0.0), (s1[1] - s2[1] * s1[3]).max(0.0), (s1[2] - s2[2] * s1[3]).max(0.0), s1[3]],
+                    DtMix::Sub => [(s1[0] - s2[0] * s1[3]).fmax(0.0), (s1[1] - s2[1] * s1[3]).fmax(0.0), (s1[2] - s2[2] * s1[3]).fmax(0.0), s1[3]],
                     DtMix::Mul => {
                         let mt = 1.0 - s2[3];
                         [mt * s1[0] + s1[0] * s2[0] * s1[3], mt * s1[1] + s1[1] * s2[1] * s1[3], mt * s1[2] + s1[2] * s2[2] * s1[3], s1[3]]
@@ -1104,7 +1105,7 @@ fn slerp_safe(a: Vec3, b: Vec3, t: f64) -> Vec3 {
         // Opposite: rotate through any perpendicular.
         let p = if a.x.abs() < 0.9 { Vec3::X.cross(a) } else { Vec3::Y.cross(a) }.normalized();
         let th = std::f64::consts::PI * t;
-        return a * th.cos() + p * th.sin();
+        return a * th.fcos() + p * th.fsin();
     }
     slerp(a, b, t)
 }

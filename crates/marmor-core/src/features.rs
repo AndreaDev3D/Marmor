@@ -4,6 +4,7 @@
 //! `.glb`, `.obj`, and `.stl` meshes) so AI agents can query mounting planes, cylindrical
 //! bores/bosses, symmetry, and wall thickness without blind coordinate guesswork.
 
+use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
 use crate::units::Unit;
@@ -389,8 +390,8 @@ fn segment_coplanar_patches(
     let nf = mesh.faces.len();
     let mut patch_of_face: Vec<Option<usize>> = vec![None; nf];
     let mut patches: Vec<CoplanarPatch> = Vec::new();
-    let coplanar_cos = 1.5_f64.to_radians().cos();
-    let plane_tol = (1e-4 * diag).max(1e-6);
+    let coplanar_cos = 1.5_f64.to_radians().fcos();
+    let plane_tol = (1e-4 * diag).fmax(1e-6);
 
     for seed in 0..nf {
         if patch_of_face[seed].is_some() || face_a[seed] <= 1e-12 || face_n[seed].len_sq() < 0.5 {
@@ -487,8 +488,8 @@ fn detect_cylinders(
         nbs.dedup();
     }
 
-    let min_cos = 50.0_f64.to_radians().cos();
-    let max_cos = 1.5_f64.to_radians().cos();
+    let min_cos = 50.0_f64.to_radians().fcos();
+    let max_cos = 1.5_f64.to_radians().fcos();
     let mut claimed = vec![false; np];
     let mut cylinders = Vec::new();
 
@@ -599,8 +600,8 @@ fn detect_cylinders(
             let p = mesh.verts[vi];
             pts_2d.push((p.dot(u), p.dot(v)));
             let t = p.dot(axis);
-            t_min = t_min.min(t);
-            t_max = t_max.max(t);
+            t_min = t_min.fmin(t);
+            t_max = t_max.fmax(t);
         }
         let height = t_max - t_min;
         if !height.is_finite() || height <= 1e-5 * diag {
@@ -615,13 +616,13 @@ fn detect_cylinders(
         }
 
         // Radial fit verification against all cluster vertices.
-        let max_tol = (0.04 * radius).max(1e-4 * diag);
-        let rms_tol = (0.02 * radius).max(5e-5 * diag);
+        let max_tol = (0.04 * radius).fmax(1e-4 * diag);
+        let rms_tol = (0.02 * radius).fmax(5e-5 * diag);
         let mut sum_sq = 0.0;
         let mut max_err = 0.0f64;
         for &(x, y) in &pts_2d {
-            let err = ((x - cx).hypot(y - cy) - radius).abs();
-            max_err = max_err.max(err);
+            let err = ((x - cx).fhypot(y - cy) - radius).abs();
+            max_err = max_err.fmax(err);
             sum_sq += err * err;
         }
         let rms = (sum_sq / (pts_2d.len() as f64)).sqrt();
@@ -634,7 +635,7 @@ fn detect_cylinders(
             .iter()
             .map(|&pid| {
                 let c = patches[pid].centroid;
-                (c.dot(v) - cy).atan2(c.dot(u) - cx)
+                (c.dot(v) - cy).fatan2(c.dot(u) - cx)
             })
             .collect();
         angles.sort_by(|a, b| a.total_cmp(b));
@@ -645,12 +646,12 @@ fn detect_cylinders(
             } else {
                 std::f64::consts::TAU + angles[0] - angles[i]
             };
-            gaps.push(gap.max(0.0));
+            gaps.push(gap.fmax(0.0));
         }
         gaps.sort_by(|a, b| a.total_cmp(b));
         let max_gap = *gaps.last().unwrap_or(&std::f64::consts::TAU);
         let med_gap = gaps[gaps.len() / 2];
-        let is_full_ring = max_gap <= 52.0_f64.to_radians() && max_gap <= (1.6 * med_gap).max(1e-6);
+        let is_full_ring = max_gap <= 52.0_f64.to_radians() && max_gap <= (1.6 * med_gap).fmax(1e-6);
         let arc_deg = if is_full_ring {
             360.0
         } else {
@@ -661,7 +662,7 @@ fn detect_cylinders(
         }
 
         // Guard against equatorial bands on spheres and curved-axis tube slices on tori.
-        let smooth_tilt_cos = 25.0_f64.to_radians().cos();
+        let smooth_tilt_cos = 25.0_f64.to_radians().fcos();
         let mut smooth_tilted_neighbors = 0usize;
         let mut pos_axial_bend = 0usize;
         let mut neg_axial_bend = 0usize;
@@ -740,8 +741,8 @@ fn detect_cylinders(
                     continue;
                 }
                 let center = Vec3::from_array(c.center);
-                let half_h = 0.5 * c.height + (1e-3 * diag).max(1e-5);
-                let r_tol = (0.04 * c.radius).max(1e-4 * diag);
+                let half_h = 0.5 * c.height + (1e-3 * diag).fmax(1e-5);
+                let r_tol = (0.04 * c.radius).fmax(1e-4 * diag);
                 let on_cyl = p.faces.iter().all(|&fi| {
                     mesh.faces[fi].verts.iter().all(|&vi| {
                         let d = mesh.verts[vi] - center;
@@ -793,7 +794,7 @@ fn detect_symmetry(
         return [false; 3];
     }
     let center = bb.center();
-    let tol = (1e-3 * diag).max(1e-5);
+    let tol = (1e-3 * diag).fmax(1e-5);
     let tol2 = tol * tol;
     let inv_cell = 1.0 / tol;
 
@@ -942,20 +943,20 @@ struct RayTri {
 fn ray_hits_aabb(orig: Vec3, inv_dir: Vec3, aabb: &Aabb, t_max: f64) -> bool {
     let tx1 = (aabb.min.x - orig.x) * inv_dir.x;
     let tx2 = (aabb.max.x - orig.x) * inv_dir.x;
-    let mut tmin = tx1.min(tx2);
-    let mut tmax = tx1.max(tx2);
+    let mut tmin = tx1.fmin(tx2);
+    let mut tmax = tx1.fmax(tx2);
 
     let ty1 = (aabb.min.y - orig.y) * inv_dir.y;
     let ty2 = (aabb.max.y - orig.y) * inv_dir.y;
-    tmin = tmin.max(ty1.min(ty2));
-    tmax = tmax.min(ty1.max(ty2));
+    tmin = tmin.fmax(ty1.fmin(ty2));
+    tmax = tmax.fmin(ty1.fmax(ty2));
 
     let tz1 = (aabb.min.z - orig.z) * inv_dir.z;
     let tz2 = (aabb.max.z - orig.z) * inv_dir.z;
-    tmin = tmin.max(tz1.min(tz2));
-    tmax = tmax.min(tz1.max(tz2));
+    tmin = tmin.fmax(tz1.fmin(tz2));
+    tmax = tmax.fmin(tz1.fmax(tz2));
 
-    tmax >= tmin.max(0.0) && tmin <= t_max
+    tmax >= tmin.fmax(0.0) && tmin <= t_max
 }
 
 #[inline]
@@ -1033,7 +1034,7 @@ fn estimate_wall_thickness(
     // Deterministically pick top large faces + evenly strided faces so both major walls
     // and thinner ribs/flanges are sampled. Skip tiny boolean slivers when larger faces exist,
     // falling back to all positive-area faces for finely faceted micro-scale meshes.
-    let area_floor = (total_area * 1e-7).max(1e-12);
+    let area_floor = (total_area * 1e-7).fmax(1e-12);
     let mut valid_faces: Vec<usize> = (0..mesh.faces.len())
         .filter(|&fi| face_a[fi] >= area_floor && face_n[fi].len_sq() > 0.5)
         .collect();
@@ -1062,7 +1063,7 @@ fn estimate_wall_thickness(
         }
     }
 
-    let eps = (1e-5 * diag).max(1e-7);
+    let eps = (1e-5 * diag).fmax(1e-7);
     let mut distances: Vec<f64> = Vec::with_capacity(sample_faces.len());
 
     for fi in sample_faces {
@@ -1166,7 +1167,7 @@ pub fn extract_features(mesh: &PolyMesh) -> MeshFeatures {
     let (patches, patch_of_face) = segment_coplanar_patches(mesh, &face_n, &face_a, &face_c, &face_adj, diag);
     let (cylinders, claimed_by_cyl) = detect_cylinders(mesh, &patches, &patch_of_face, &face_adj, diag);
 
-    let area_floor = (total_area * 1e-5).max(1e-10);
+    let area_floor = (total_area * 1e-5).fmax(1e-10);
     let mut planes: Vec<PlanarRegion> = patches
         .iter()
         .enumerate()

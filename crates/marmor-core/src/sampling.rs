@@ -7,6 +7,7 @@
 //! voxel remesher uses). [`Rng`] is the deterministic generator every seeded operation in the
 //! procedural modules uses: integer-only state, so results are bit-identical on every platform.
 
+use crate::fmath::Fmath;
 use crate::bvh::TriBvh;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
@@ -212,7 +213,7 @@ impl MeshSampler {
     /// Sorted `x` values where the line `(*, y, z)` crosses the surface. `(y, z)` is nudged by a
     /// tiny irrational fraction of the part size so lines never graze edges or vertices.
     pub fn crossings_x(&self, y: f64, z: f64) -> Vec<f64> {
-        let diag = self.bb.size().len().max(1e-9);
+        let diag = self.bb.size().len().fmax(1e-9);
         let (y, z) = (y + 1.137e-9 * diag, z + 2.713e-9 * diag);
         let q = Aabb { min: Vec3::new(self.bb.min.x - 1.0, y, z), max: Vec3::new(self.bb.max.x + 1.0, y, z) };
         let mut cand = Vec::new();
@@ -279,7 +280,7 @@ pub fn centroid(mesh: &PolyMesh) -> Vec3 {
             }
         }
     }
-    if vol.abs() > 1e-12 * mesh.aabb().size().len().powi(3).max(1e-300) {
+    if vol.abs() > 1e-12 * mesh.aabb().size().len().powi(3).fmax(1e-300) {
         return acc / vol;
     }
     let mut a_sum = 0.0;
@@ -345,7 +346,7 @@ pub fn mat_mul(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
 /// Rotation about the unit axis `k` by `deg` degrees (rows).
 pub fn axis_angle(k: Vec3, deg: f64) -> [[f64; 3]; 3] {
     let k = k.normalized();
-    let (s, c) = deg.to_radians().sin_cos();
+    let (s, c) = deg.to_radians().fsin_cos();
     let t = 1.0 - c;
     [
         [t * k.x * k.x + c, t * k.x * k.y - s * k.z, t * k.x * k.z + s * k.y],

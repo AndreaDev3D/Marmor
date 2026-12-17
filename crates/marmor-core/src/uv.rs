@@ -4,6 +4,7 @@
 //! Zero external crates; populates `Face::uvs` directly for non-overlapping `[0, 1]^2`
 //! game-engine / baking-ready `TEXCOORD_0` export in glTF 2.0.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, EdgeAdjacency, PolyMesh};
 use crate::uv_policy::{
@@ -42,7 +43,7 @@ impl UvMeshPrep {
         let mut face_a = Vec::with_capacity(nf);
         let mut total_area = 0.0f64;
         for fi in 0..nf {
-            let a = mesh.face_area(fi).max(0.0);
+            let a = mesh.face_area(fi).fmax(0.0);
             total_area += a;
             face_n.push(mesh.face_normal(fi));
             face_c.push(mesh.face_centroid(fi));
@@ -122,7 +123,7 @@ fn segment_charts(
     absorb_small: bool,
 ) -> Vec<Vec<usize>> {
     let nf = mesh.faces.len();
-    let cos_thresh = angle_deg.clamp(5.0, 179.0).to_radians().cos();
+    let cos_thresh = angle_deg.clamp(5.0, 179.0).to_radians().fcos();
     let face_n = &prep.face_n;
     let face_a = &prep.face_a;
     let face_nbrs = &prep.face_nbrs;
@@ -148,7 +149,7 @@ fn segment_charts(
         let mut avg_n = Vec3::ZERO;
         while let Some(fi) = q.pop_front() {
             chart.push(fi);
-            avg_n += face_n[fi] * face_a[fi].max(1e-12);
+            avg_n += face_n[fi] * face_a[fi].fmax(1e-12);
             let cur_n = if avg_n.len_sq() > 1e-18 { avg_n.normalized() } else { seed_n };
             for &nb in &face_nbrs[fi] {
                 if face_chart[nb] != usize::MAX {
@@ -179,14 +180,14 @@ fn segment_charts(
             let cid = raw_charts.len();
             *slot = cid;
             raw_charts.push(vec![start]);
-            chart_avg_n.push(face_n[start] * face_a[start].max(1e-12));
+            chart_avg_n.push(face_n[start] * face_a[start].fmax(1e-12));
         }
     }
 
     // Fold-free small-island absorption (up to 3 passes): absorb tiny fragmented charts
     // (<= 4 faces or < 1.5% mesh area) into their best normal-aligned neighbor when fold-free.
     let min_absorb_area = prep.total_area * 0.015;
-    let absorb_cos = (seed_dot_min * 0.70).max(0.35);
+    let absorb_cos = (seed_dot_min * 0.70).fmax(0.35);
     for _pass in 0..(if absorb_small { 3 } else { 0 }) {
         let mut merged_any = false;
         let num_c = raw_charts.len();
@@ -370,7 +371,7 @@ fn solve_chart_lscm(mesh: &PolyMesh, faces: &[usize]) -> Chart {
         area_3d += a;
         let fnm = mesh.face_normal(fi);
         if fnm.len_sq() > 1e-18 {
-            avg_n += fnm * a.max(1e-12);
+            avg_n += fnm * a.fmax(1e-12);
         }
         let mut lv = Vec::with_capacity(mesh.faces[fi].verts.len());
         for &gvi in &mesh.faces[fi].verts {
@@ -591,7 +592,7 @@ fn solve_chart_lscm(mesh: &PolyMesh, faces: &[usize]) -> Chart {
             let mut z: Vec<f64> = (0..nf_dof).map(|i| r[i] * inv_diag[i]).collect();
             let mut p = z.clone();
             let mut rz: f64 = r.iter().zip(z.iter()).map(|(a, b)| a * b).sum();
-            let rz_tol = (rz.abs() * 1e-14).max(1e-18);
+            let rz_tol = (rz.abs() * 1e-14).fmax(1e-18);
             let max_iters = (nf_dof * 3).clamp(80, 480);
 
             for _ in 0..max_iters {
@@ -609,7 +610,7 @@ fn solve_chart_lscm(mesh: &PolyMesh, faces: &[usize]) -> Chart {
                     z[i] = r[i] * inv_diag[i];
                     rz_new += r[i] * z[i];
                 }
-                let beta = rz_new / rz.max(1e-24);
+                let beta = rz_new / rz.fmax(1e-24);
                 for i in 0..nf_dof {
                     p[i] = z[i] + beta * p[i];
                 }
@@ -719,8 +720,8 @@ fn solve_chart_lscm(mesh: &PolyMesh, faces: &[usize]) -> Chart {
             for &[u, v] in test_pts {
                 let ru = u * c - v * s;
                 let rv = u * s + v * c;
-                min_u = min_u.min(ru); max_u = max_u.max(ru);
-                min_v = min_v.min(rv); max_v = max_v.max(rv);
+                min_u = min_u.fmin(ru); max_u = max_u.fmax(ru);
+                min_v = min_v.fmin(rv); max_v = max_v.fmax(rv);
             }
             let area = (max_u - min_u) * (max_v - min_v);
             if area < best_bb_area {
@@ -736,8 +737,8 @@ fn solve_chart_lscm(mesh: &PolyMesh, faces: &[usize]) -> Chart {
         let ru = uv[0] * c - uv[1] * s;
         let rv = uv[0] * s + uv[1] * c;
         uv[0] = ru; uv[1] = rv;
-        min_u = min_u.min(ru); max_u = max_u.max(ru);
-        min_v = min_v.min(rv); max_v = max_v.max(rv);
+        min_u = min_u.fmin(ru); max_u = max_u.fmax(ru);
+        min_v = min_v.fmin(rv); max_v = max_v.fmax(rv);
     }
 
     // Normalize chart to uniform texel density: scale UV area to match 3D surface area!
@@ -759,8 +760,8 @@ fn solve_chart_lscm(mesh: &PolyMesh, faces: &[usize]) -> Chart {
         uv[0] = (uv[0] - min_u) * texel_scale;
         uv[1] = (uv[1] - min_v) * texel_scale;
     }
-    let w = ((max_u - min_u) * texel_scale).max(1e-5);
-    let h = ((max_v - min_v) * texel_scale).max(1e-5);
+    let w = ((max_u - min_u) * texel_scale).fmax(1e-5);
+    let h = ((max_v - min_v) * texel_scale).fmax(1e-5);
 
     Chart {
         faces: faces.to_vec(),
@@ -806,14 +807,14 @@ fn chart_uv_distortion(
             let e3_2 = (uc[0] - ub[0]).powi(2) + (uc[1] - ub[1]).powi(2);
             let q3 = (e1_3 + e2_3 + e3_3) / (4.0 * 3.0f64.sqrt() * a3);
             let q2 = (e1_2 + e2_2 + e3_2) / (4.0 * 3.0f64.sqrt() * a2);
-            str_sum += (q2 / q3.max(1e-9)).max(q3 / q2.max(1e-9)).clamp(1.0, 20.0);
+            str_sum += (q2 / q3.fmax(1e-9)).fmax(q3 / q2.fmax(1e-9)).clamp(1.0, 20.0);
             tri_cnt += 1;
         }
     }
     let mean_str = if tri_cnt > 0 { str_sum / (tri_cnt as f64) } else { 1.0 };
     let cv = if w_sum > 1e-12 && rho_sum > 1e-12 {
         let m = rho_sum / w_sum;
-        (rho_sq_sum / w_sum - m * m).max(0.0).sqrt() / m
+        (rho_sq_sum / w_sum - m * m).fmax(0.0).sqrt() / m
     } else {
         0.0
     };
@@ -869,7 +870,7 @@ fn relax_chart_arap(
             weights.push(0.0);
         } else {
             let x2 = e1.dot(e2) / l1;
-            let y2_abs = (2.0 * a3 / l1).max(1e-10);
+            let y2_abs = (2.0 * a3 / l1).fmax(1e-10);
             let y2 = if flip_iso { -y2_abs } else { y2_abs };
             iso_tris.push([[0.0, 0.0], [l1, 0.0], [x2, y2]]);
             weights.push(a3);
@@ -1002,9 +1003,9 @@ fn try_pack_single(
             for &(cand_w, cand_h, rot) in &[(rw, rh, false), (rh, rw, true)] {
                 if cand_w <= fr.w + 1e-9 && cand_h <= fr.h + 1e-9 {
                     let (p1, p2) = match heur {
-                        PackHeuristic::Bssf => ((fr.w - cand_w).min(fr.h - cand_h), (fr.w - cand_w).max(fr.h - cand_h)),
-                        PackHeuristic::Blsf => ((fr.w - cand_w).max(fr.h - cand_h), (fr.w - cand_w).min(fr.h - cand_h)),
-                        PackHeuristic::Baf  => (fr.w * fr.h - cand_w * cand_h, (fr.w - cand_w).min(fr.h - cand_h)),
+                        PackHeuristic::Bssf => ((fr.w - cand_w).fmin(fr.h - cand_h), (fr.w - cand_w).fmax(fr.h - cand_h)),
+                        PackHeuristic::Blsf => ((fr.w - cand_w).fmax(fr.h - cand_h), (fr.w - cand_w).fmin(fr.h - cand_h)),
+                        PackHeuristic::Baf  => (fr.w * fr.h - cand_w * cand_h, (fr.w - cand_w).fmin(fr.h - cand_h)),
                         PackHeuristic::Bl   => (fr.y + cand_h, fr.x),
                         PackHeuristic::Cp   => {
                             let mut contact = 0.0f64;
@@ -1012,15 +1013,15 @@ fn try_pack_single(
                             if fr.y < 1e-6 || (fr.y + cand_h - bin).abs() < 1e-6 { contact += cand_w; }
                             for u in &used {
                                 if (u.x - (fr.x + cand_w)).abs() < 1e-5 || (u.x + u.w - fr.x).abs() < 1e-5 {
-                                    let ov = (u.y + u.h).min(fr.y + cand_h) - u.y.max(fr.y);
+                                    let ov = (u.y + u.h).fmin(fr.y + cand_h) - u.y.fmax(fr.y);
                                     if ov > 0.0 { contact += ov; }
                                 }
                                 if (u.y - (fr.y + cand_h)).abs() < 1e-5 || (u.y + u.h - fr.y).abs() < 1e-5 {
-                                    let ov = (u.x + u.w).min(fr.x + cand_w) - u.x.max(fr.x);
+                                    let ov = (u.x + u.w).fmin(fr.x + cand_w) - u.x.fmax(fr.x);
                                     if ov > 0.0 { contact += ov; }
                                 }
                             }
-                            (-contact, (fr.w - cand_w).min(fr.h - cand_h))
+                            (-contact, (fr.w - cand_w).fmin(fr.h - cand_h))
                         }
                     };
                     if p1 < best_p1 - 1e-9 || ((p1 - best_p1).abs() <= 1e-9 && p2 < best_p2) {
@@ -1087,7 +1088,7 @@ pub(crate) fn try_pack_maxrects(sizes: &[(f64, f64)], bin: f64, pad: f64, policy
     let n = sizes.len();
     let mut ord_max: Vec<usize> = (0..n).collect();
     ord_max.sort_by(|&a, &b| {
-        sizes[b].0.max(sizes[b].1).total_cmp(&sizes[a].0.max(sizes[a].1))
+        sizes[b].0.fmax(sizes[b].1).total_cmp(&sizes[a].0.fmax(sizes[a].1))
             .then_with(|| (sizes[b].0 * sizes[b].1).total_cmp(&(sizes[a].0 * sizes[a].1)))
     });
     let mut ord_area: Vec<usize> = (0..n).collect();
@@ -1102,13 +1103,13 @@ pub(crate) fn try_pack_maxrects(sizes: &[(f64, f64)], bin: f64, pad: f64, policy
     });
     let mut ord_min: Vec<usize> = (0..n).collect();
     ord_min.sort_by(|&a, &b| {
-        sizes[b].0.min(sizes[b].1).total_cmp(&sizes[a].0.min(sizes[a].1))
-            .then_with(|| sizes[b].0.max(sizes[b].1).total_cmp(&sizes[a].0.max(sizes[a].1)))
+        sizes[b].0.fmin(sizes[b].1).total_cmp(&sizes[a].0.fmin(sizes[a].1))
+            .then_with(|| sizes[b].0.fmax(sizes[b].1).total_cmp(&sizes[a].0.fmax(sizes[a].1)))
     });
     let mut ord_ratio: Vec<usize> = (0..n).collect();
     ord_ratio.sort_by(|&a, &b| {
-        let ra = sizes[a].0.max(sizes[a].1) / sizes[a].0.min(sizes[a].1).max(1e-6);
-        let rb = sizes[b].0.max(sizes[b].1) / sizes[b].0.min(sizes[b].1).max(1e-6);
+        let ra = sizes[a].0.fmax(sizes[a].1) / sizes[a].0.fmin(sizes[a].1).fmax(1e-6);
+        let rb = sizes[b].0.fmax(sizes[b].1) / sizes[b].0.fmin(sizes[b].1).fmax(1e-6);
         rb.total_cmp(&ra).then_with(|| (sizes[b].0 * sizes[b].1).total_cmp(&(sizes[a].0 * sizes[a].1)))
     });
 
@@ -1220,8 +1221,8 @@ fn generate_cut_candidates(
     min_child_faces: usize,
 ) -> Vec<CutCandidate> {
     let nf = ch.faces.len();
-    let max_wh = ch.w.max(ch.h).max(1e-9);
-    let area3_safe = area3.max(1e-12);
+    let max_wh = ch.w.fmax(ch.h).fmax(1e-9);
+    let area3_safe = area3.fmax(1e-12);
 
     // Precompute per-face UV centroid and 3D area once
     let mut f_uv_c: Vec<[f64; 2]> = Vec::with_capacity(nf);
@@ -1259,22 +1260,22 @@ fn generate_cut_candidates(
             for &v in &ch.face_local_verts[lfi] {
                 let p = ch.uvs[v][0] * dx + ch.uvs[v][1] * dy;
                 let q = ch.uvs[v][0] * qx + ch.uvs[v][1] * qy;
-                pmn = pmn.min(p);
-                pmx = pmx.max(p);
-                qmn = qmn.min(q);
-                qmx = qmx.max(q);
+                pmn = pmn.fmin(p);
+                pmx = pmx.fmax(p);
+                qmn = qmn.fmin(q);
+                qmx = qmx.fmax(q);
             }
             f_pmin[lfi] = pmn;
             f_pmax[lfi] = pmx;
             f_qmin[lfi] = qmn;
             f_qmax[lfi] = qmx;
-            lo_p = lo_p.min(pmn);
-            hi_p = hi_p.max(pmx);
-            lo_q = lo_q.min(qmn);
-            hi_q = hi_q.max(qmx);
+            lo_p = lo_p.fmin(pmn);
+            hi_p = hi_p.fmax(pmx);
+            lo_q = lo_q.fmin(qmn);
+            hi_q = hi_q.fmax(qmx);
         }
-        let span_p = (hi_p - lo_p).max(1e-9);
-        let span_q = (hi_q - lo_q).max(1e-9);
+        let span_p = (hi_p - lo_p).fmax(1e-9);
+        let span_q = (hi_q - lo_q).fmax(1e-9);
         let slab_half = span_p * 0.055;
 
         for &frac in &SPLIT_FRACS {
@@ -1295,32 +1296,32 @@ fn generate_cut_candidates(
                 if f_p[lfi] <= cut_val {
                     l_cnt += 1;
                     l_area += a;
-                    l_pmn = l_pmn.min(f_pmin[lfi]);
-                    l_pmx = l_pmx.max(f_pmax[lfi]);
-                    l_qmn = l_qmn.min(f_qmin[lfi]);
-                    l_qmx = l_qmx.max(f_qmax[lfi]);
+                    l_pmn = l_pmn.fmin(f_pmin[lfi]);
+                    l_pmx = l_pmx.fmax(f_pmax[lfi]);
+                    l_qmn = l_qmn.fmin(f_qmin[lfi]);
+                    l_qmx = l_qmx.fmax(f_qmax[lfi]);
                 } else {
                     r_cnt += 1;
                     r_area += a;
-                    r_pmn = r_pmn.min(f_pmin[lfi]);
-                    r_pmx = r_pmx.max(f_pmax[lfi]);
-                    r_qmn = r_qmn.min(f_qmin[lfi]);
-                    r_qmx = r_qmx.max(f_qmax[lfi]);
+                    r_pmn = r_pmn.fmin(f_pmin[lfi]);
+                    r_pmx = r_pmx.fmax(f_pmax[lfi]);
+                    r_qmn = r_qmn.fmin(f_qmin[lfi]);
+                    r_qmx = r_qmx.fmax(f_qmax[lfi]);
                 }
                 if (f_p[lfi] - cut_val).abs() <= slab_half {
                     slab_area += a;
                 }
                 if f_pmin[lfi] <= cut_val && f_pmax[lfi] >= cut_val {
                     cross_cnt += 1;
-                    c_qmn = c_qmn.min(f_qmin[lfi]);
-                    c_qmx = c_qmx.max(f_qmax[lfi]);
+                    c_qmn = c_qmn.fmin(f_qmin[lfi]);
+                    c_qmx = c_qmx.fmax(f_qmax[lfi]);
                 }
             }
             if l_cnt < min_child_faces || r_cnt < min_child_faces {
                 continue;
             }
-            let l_bb = ((l_pmx - l_pmn).max(1e-7) * (l_qmx - l_qmn).max(1e-7)).max(1e-9);
-            let r_bb = ((r_pmx - r_pmn).max(1e-7) * (r_qmx - r_qmn).max(1e-7)).max(1e-9);
+            let l_bb = ((l_pmx - l_pmn).fmax(1e-7) * (l_qmx - l_qmn).fmax(1e-7)).fmax(1e-9);
+            let r_bb = ((r_pmx - r_pmn).fmax(1e-7) * (r_qmx - r_qmn).fmax(1e-7)).fmax(1e-9);
             let aabb_gain = ((ch_bb - (l_bb + r_bb)) / ch_bb).clamp(-0.5, 1.0);
             let cross_span_fill = if c_qmn <= c_qmx {
                 ((c_qmx - c_qmn) / span_q).clamp(0.0, 1.0)
@@ -1539,10 +1540,10 @@ fn unwrap_lscm_inner(
         // Priority 2: bisect hollow/concave charts that waste significant atlas area
         // Uses 28-cut (`U / V / +45° / -45° × 7 fracs`) pre-ranking via `score_split_cut`,
         // running exact LSCM only on the Top-3 ranked cuts (3.3× fewer solves than brute-force!).
-        let ch_bb = (ch.w * ch.h).max(1e-9);
+        let ch_bb = (ch.w * ch.h).fmax(1e-9);
         let area3: f64 = ch.faces.iter().map(|&fi| prep.face_a[fi]).sum();
         let fill = area3 / ch_bb;
-        let waste_significant = (ch_bb - area3) > waste_frac * total_mesh_area.max(1e-6);
+        let waste_significant = (ch_bb - area3) > waste_frac * total_mesh_area.fmax(1e-6);
         if depth < split_max_depth && fl.len() >= split_min_faces && fill < split_fill_thresh && waste_significant {
             let mut best_children: Option<(f64, Vec<Vec<usize>>)> = None;
             let split_pad_weight: f64 = 0.0050;
@@ -1571,7 +1572,7 @@ fn unwrap_lscm_inner(
                             any_bad = true;
                             break;
                         }
-                        let p = split_pad_weight * ch.w.max(ch.h);
+                        let p = split_pad_weight * ch.w.fmax(ch.h);
                         sum_bb += (sub.w + p) * (sub.h + p);
                         comps.push(comp);
                     }
@@ -1617,11 +1618,11 @@ fn unwrap_lscm_inner(
 
     // Pass 2: Bisect ultra-elongated multi-face strips whose length forces the square UV atlas
     // to bloat far beyond `sqrt(total_mesh_area)` (e.g., long rails, beams, trim strips).
-    let target_max_side = (total_mesh_area.sqrt() * policy.target_max_side_mult).max(1e-4);
+    let target_max_side = (total_mesh_area.sqrt() * policy.target_max_side_mult).fmax(1e-4);
     let mut final_charts: Vec<Chart> = Vec::with_capacity(charts.len() + 16);
     let mut long_queue: VecDeque<(Chart, usize)> = charts.into_iter().map(|c| (c, 0)).collect();
     while let Some((ch, depth)) = long_queue.pop_front() {
-        let max_side = ch.w.max(ch.h);
+        let max_side = ch.w.fmax(ch.h);
         if depth < policy.strip_max_depth && ch.faces.len() >= 2 && max_side > target_max_side {
             let split_u = ch.w >= ch.h;
             let span = if split_u { ch.w } else { ch.h };
@@ -1656,7 +1657,7 @@ fn unwrap_lscm_inner(
                             ok = false;
                             break;
                         }
-                        worst_side = worst_side.max(sub.w.max(sub.h));
+                        worst_side = worst_side.fmax(sub.w.fmax(sub.h));
                         subs.push(sub);
                     }
                     if !ok {
@@ -1684,7 +1685,7 @@ fn unwrap_lscm_inner(
 
     let sizes: Vec<(f64, f64)> = charts.iter().map(|c| (c.w, c.h)).collect();
     let total_rect_area: f64 = sizes.iter().map(|(w, h)| w * h).sum();
-    let max_dim: f64 = sizes.iter().map(|(w, h)| w.max(*h)).fold(0.0, f64::max);
+    let max_dim: f64 = sizes.iter().map(|(w, h)| w.fmax(*h)).fold(0.0, f64::fmax);
     // Guard NaN/non-finite margins and cap fractional margin so N * m_frac^2 <= 0.45,
     // guaranteeing finite-bin packing feasibility even for >400 charts.
     let mut m_frac = if margin.is_finite() {
@@ -1700,8 +1701,8 @@ fn unwrap_lscm_inner(
     }
 
     // Multi-strategy MaxRects binary search
-    let mut lo = total_rect_area.sqrt().max(max_dim) * 0.96;
-    let mut hi = (total_rect_area.sqrt() * 2.5).max(max_dim * 2.0) + 1e-4;
+    let mut lo = total_rect_area.sqrt().fmax(max_dim) * 0.96;
+    let mut hi = (total_rect_area.sqrt() * 2.5).fmax(max_dim * 2.0) + 1e-4;
     let mut grow_steps = 0usize;
     while try_pack_maxrects(&sizes, hi, hi * m_frac, &policy).is_none() {
         hi *= 1.5;
@@ -1709,7 +1710,7 @@ fn unwrap_lscm_inner(
         if !hi.is_finite() || grow_steps >= 64 {
             // Fall back to zero padding with a guaranteed finite shelf bound
             m_frac = 0.0;
-            hi = (sizes.iter().map(|(w, h)| w.max(*h)).sum::<f64>()).max(1e-3) * 1.1;
+            hi = (sizes.iter().map(|(w, h)| w.fmax(*h)).sum::<f64>()).fmax(1e-3) * 1.1;
             break;
         }
     }
@@ -1718,7 +1719,7 @@ fn unwrap_lscm_inner(
     let mut mr_pack = try_pack_maxrects(&sizes, hi + hi * m_frac, hi * m_frac, &policy)
         .or_else(|| {
             m_frac = 0.0;
-            let safe_hi = (sizes.iter().map(|(w, h)| w.max(*h)).sum::<f64>()).max(1e-3) * 1.1;
+            let safe_hi = (sizes.iter().map(|(w, h)| w.fmax(*h)).sum::<f64>()).fmax(1e-3) * 1.1;
             hi = safe_hi;
             try_pack_maxrects(&sizes, safe_hi, 0.0, &policy)
         })
@@ -1730,7 +1731,7 @@ fn unwrap_lscm_inner(
                 out.push((x, 0.0, false));
                 x += w;
             }
-            hi = x.max(max_dim).max(1e-4);
+            hi = x.fmax(max_dim).fmax(1e-4);
             out
         });
     let mut best_bin = hi;
@@ -1746,7 +1747,7 @@ fn unwrap_lscm_inner(
                 nx >= -1e-9 && ny >= -1e-9 && nx + w <= mid + 1e-6 && ny + h <= mid + 1e-6
             });
             if ok {
-                mr_pack = p.into_iter().map(|(x, y, rot)| ((x - pad * 0.5).max(0.0), (y - pad * 0.5).max(0.0), rot)).collect();
+                mr_pack = p.into_iter().map(|(x, y, rot)| ((x - pad * 0.5).fmax(0.0), (y - pad * 0.5).fmax(0.0), rot)).collect();
                 best_bin = mid;
                 hi = mid;
             } else {
@@ -1761,7 +1762,7 @@ fn unwrap_lscm_inner(
         .map(|(x, y, rot)| (x, y, if rot { 1 } else { 0 }))
         .collect();
 
-    let inv_bin = 1.0 / best_bin.max(1e-9);
+    let inv_bin = 1.0 / best_bin.fmax(1e-9);
     let mut total_uv_area = 0.0f64;
     let mut stretch_sum = 0.0f64;
     let mut max_stretch = 1.0f64;
@@ -1818,9 +1819,9 @@ fn unwrap_lscm_inner(
                     let e3_2 = ((uc[0] - ub[0]) as f64).powi(2) + ((uc[1] - ub[1]) as f64).powi(2);
                     let q3 = (e1_3 + e2_3 + e3_3) / (4.0 * 3.0f64.sqrt() * a3);
                     let q2 = (e1_2 + e2_2 + e3_2) / (4.0 * 3.0f64.sqrt() * uv_a);
-                    let ratio = (q2 / q3.max(1e-9)).max(q3 / q2.max(1e-9)).clamp(1.0, 20.0);
+                    let ratio = (q2 / q3.fmax(1e-9)).fmax(q3 / q2.fmax(1e-9)).clamp(1.0, 20.0);
                     stretch_sum += ratio;
-                    max_stretch = max_stretch.max(ratio);
+                    max_stretch = max_stretch.fmax(ratio);
                     tri_cnt += 1;
                 }
             }
@@ -1830,7 +1831,7 @@ fn unwrap_lscm_inner(
 
     let texel_cv = if density_w_sum > 1e-12 && density_sum > 1e-12 {
         let mean_rho = density_sum / density_w_sum;
-        let var_rho = (density_sq_sum / density_w_sum - mean_rho * mean_rho).max(0.0);
+        let var_rho = (density_sq_sum / density_w_sum - mean_rho * mean_rho).fmax(0.0);
         var_rho.sqrt() / mean_rho
     } else {
         0.0

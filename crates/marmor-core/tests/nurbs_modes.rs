@@ -1,5 +1,6 @@
 //! NURBS knot modes, cyclic curves and surface presets (parity backlog C4).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::curves::eval_nurbs_3d;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -58,8 +59,8 @@ fn cyclic_curve_is_closed_and_symmetric() {
     assert_eq!(a.len(), 33);
     assert!(is_closed(&a));
     // At a knot: (P_{i-1} + 4 P_i + P_{i+1}) / 6 = 2/3 P_i.
-    let r0 = a.iter().take(32).map(|p| p.len()).fold(f64::INFINITY, f64::min);
-    let r1 = a.iter().take(32).map(|p| p.len()).fold(0.0, f64::max);
+    let r0 = a.iter().take(32).map(|p| p.len()).fold(f64::INFINITY, f64::fmin);
+    let r1 = a.iter().take(32).map(|p| p.len()).fold(0.0, f64::fmax);
     assert!((r1 - 2.0 / 3.0).abs() < 1e-12, "max radius {r1}");
     assert!(r0 > 0.5 && r0 < r1);
     for k in 0..32 {
@@ -92,7 +93,7 @@ fn surface_presets_are_exact_and_valid() {
     assert!(i.is_valid_solid(), "{i:?}");
     assert_eq!(i.genus, 1);
     for p in &t.verts {
-        let d = ((p.x * p.x + p.y * p.y).sqrt() - 2.0).hypot(p.z);
+        let d = ((p.x * p.x + p.y * p.y).sqrt() - 2.0).fhypot(p.z);
         assert!((d - 0.5).abs() < 1e-12);
     }
     let torus = 2.0 * PI * PI * 2.0 * 0.25;

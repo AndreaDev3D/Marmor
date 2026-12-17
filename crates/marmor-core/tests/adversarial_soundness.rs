@@ -7,6 +7,7 @@
 //! - Under-fuzzed modeling ops (`remesh_voxel`, `bisect_mesh`, `deform_simple`,
 //!   `deform_lattice`, `eval_nurbs_3d` + `make_sweep` / `make_sweep_advanced`)
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{
     check_overlapping_components, check_self_intersections, OverlapCheck, SELF_INTERSECTION_BUDGET,
 };
@@ -255,7 +256,7 @@ fn bvh_exponentially_skewed_centroids_no_stack_overflow() {
 fn balanced_pm45_fin_mesh(n_per_dir: usize) -> PolyMesh {
     let mut m = PolyMesh::new();
     let l = 10.0;
-    let w = (0.25 * l * 0.5 / n_per_dir as f64).min(0.0005);
+    let w = (0.25 * l * 0.5 / n_per_dir as f64).fmin(0.0005);
     for k in 0..n_per_dir {
         let c = k as f64 * (l * 0.5 / n_per_dir as f64);
         // +45 deg fin in z = 0..w
@@ -295,10 +296,10 @@ fn balanced_pm45_diagonal_fins_clear_and_detect_overlap() {
                 std::hint::black_box(check_overlapping_components(m));
                 t0.elapsed().as_secs_f64()
             })
-            .fold(f64::INFINITY, f64::min)
+            .fold(f64::INFINITY, f64::fmin)
     };
     let (dt_small, dt) = (best(&small), best(&fins));
-    let ratio = dt / dt_small.max(2e-4);
+    let ratio = dt / dt_small.fmax(2e-4);
     assert!(ratio < 10.0, "balanced +/-45 deg fins: 4x the fins took {ratio:.1}x the time ({dt_small:.4}s -> {dt:.4}s)");
 
     // Add one fin that pierces the +45 deg layer -> must return Overlap.

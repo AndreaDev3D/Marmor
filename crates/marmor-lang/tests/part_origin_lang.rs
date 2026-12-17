@@ -5,6 +5,7 @@
 //! Simple Deform, Wave, Cast, Displace (local), Normal Edit and Vertex Weight Proximity work about
 //! it, and say so in a note only when it is not (0,0,0).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -163,7 +164,7 @@ fn modifiers_on_moved_parts_match_blender() {
         }
         for p in pts {
             let p = Vec3::new(p.0, p.1, p.2);
-            let d = m.verts.iter().map(|v| (*v - p).len()).fold(f64::INFINITY, f64::min);
+            let d = m.verts.iter().map(|v| (*v - p).len()).fold(f64::INFINITY, f64::fmin);
             assert!(d < 2e-5, "{src}: Blender's vertex {p:?} is {d} from the nearest Marmor vertex");
         }
     }

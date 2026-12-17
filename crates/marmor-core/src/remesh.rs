@@ -1,6 +1,7 @@
 //! Pure-Rust Surface Nets Voxel Remesher (~15 KB compiled vs Blender's 63 MB OpenVDB)
 //! + Exact Watertight Plane Bisect (`bisect_mesh`).
 
+use crate::fmath::Fmath;
 use crate::boolean::{boolean_op, BoolOp};
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
@@ -11,9 +12,9 @@ use smallvec::smallvec;
 /// / 28): at most 128 cells along the longest side and at most twice the diagonal.
 pub fn voxel_used(mesh: &PolyMesh, voxel_size: f64) -> f64 {
     let sz = mesh.aabb().size();
-    let diag = sz.len().max(1e-4);
+    let diag = sz.len().fmax(1e-4);
     let mut h = if voxel_size.is_finite() && voxel_size > 1e-5 { voxel_size } else { diag / 28.0 };
-    let max_axis = sz.x.max(sz.y).max(sz.z);
+    let max_axis = sz.x.fmax(sz.y).fmax(sz.z);
     if max_axis / h > 128.0 {
         h = max_axis / 128.0;
     }
@@ -73,10 +74,10 @@ pub fn remesh_voxel(mesh: &PolyMesh, voxel_size: f64, op_id: u32) -> Result<Poly
         eps_p: f64, eps_q: f64, h: f64, inv_h: f64,
         mut push_hit: F,
     ) {
-        let min_p = p0.min(p1).min(p2);
-        let max_p = p0.max(p1).max(p2);
-        let min_q = q0.min(q1).min(q2);
-        let max_q = q0.max(q1).max(q2);
+        let min_p = p0.fmin(p1).fmin(p2);
+        let max_p = p0.fmax(p1).fmax(p2);
+        let min_q = q0.fmin(q1).fmin(q2);
+        let max_q = q0.fmax(q1).fmax(q2);
         let p_lo = (((min_p - op) * inv_h).floor() as isize).clamp(0, np as isize - 1) as usize;
         let p_hi = (((max_p - op) * inv_h).ceil() as isize).clamp(0, np as isize - 1) as usize;
         let q_lo = (((min_q - oq) * inv_h).floor() as isize).clamp(0, nq as isize - 1) as usize;
@@ -452,7 +453,7 @@ fn bisect_plane_direct(
         return None;
     }
     let bb = mesh.aabb();
-    let scale = bb.size().len().max(1e-6);
+    let scale = bb.size().len().fmax(1e-6);
     let eps = 1e-9 * scale;
 
     // Signed distance along `dir`: keep `sd <= eps`, cut `sd > eps`.
@@ -654,12 +655,12 @@ fn bisect_plane_direct(
                 let p_cur = proj2d(cur);
                 let in_dx = p_cur.0 - p_prev.0;
                 let in_dy = p_cur.1 - p_prev.1;
-                let in_ang = (-in_dy).atan2(-in_dx);
+                let in_ang = (-in_dy).fatan2(-in_dx);
                 let mut best_i = 0usize;
                 let mut best_ang = f64::INFINITY;
                 for (ci, &nv) in cands.iter().enumerate() {
                     let pn = proj2d(nv);
-                    let ang = (pn.1 - p_cur.1).atan2(pn.0 - p_cur.0);
+                    let ang = (pn.1 - p_cur.1).fatan2(pn.0 - p_cur.0);
                     let mut diff = ang - in_ang;
                     while diff <= 0.0 {
                         diff += std::f64::consts::TAU;
@@ -755,8 +756,8 @@ pub fn bisect_mesh(
     let d_plane = if clear_inner { -offset } else { offset };
     // A plane with the whole part on its cleared side (or on it, as the default z=0 plane on a
     // part standing on z=0) keeps nothing; say so instead of a boolean's "empty result".
-    let reach = mesh.verts.iter().map(|p| p.dot(dir)).fold(f64::INFINITY, f64::min);
-    let tol = 1e-9 * mesh.aabb().size().len().max(1e-9);
+    let reach = mesh.verts.iter().map(|p| p.dot(dir)).fold(f64::INFINITY, f64::fmin);
+    let tol = 1e-9 * mesh.aabb().size().len().fmax(1e-9);
     if mesh.verts.is_empty() || reach >= d_plane - tol {
         let side = if clear_inner { ">=" } else { "<=" };
         return Err(format!(
@@ -775,7 +776,7 @@ pub fn bisect_mesh(
 
     // Fallback to half-space CSG box for non-watertight or unusual inputs.
     let bb = mesh.aabb();
-    let span = bb.size().len().max(1.0) * 4.0;
+    let span = bb.size().len().fmax(1.0) * 4.0;
     let up = if dir.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
     let u = up.cross(dir).normalized();
     let v = dir.cross(u).normalized();

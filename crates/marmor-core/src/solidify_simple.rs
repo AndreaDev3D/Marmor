@@ -21,6 +21,7 @@
 //! with [`SolidifyExtras::apply`] after the caller has carried the part's own layers, since
 //! Blender adds them to the values copied from the original edges.
 
+use crate::fmath::Fmath;
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
@@ -160,7 +161,7 @@ fn corner_angle(m: &PolyMesh, f: &[usize], i: usize) -> f64 {
     let c = m.verts[f[i]];
     let a = (m.verts[f[(i + k - 1) % k]] - c).normalized();
     let b = (m.verts[f[(i + 1) % k]] - c).normalized();
-    a.dot(b).clamp(-1.0, 1.0).acos()
+    a.dot(b).clamp(-1.0, 1.0).facos()
 }
 
 /// The corner weight of Blender's vertex normals (`mesh::normals_calc_verts`): the corner angle
@@ -183,7 +184,7 @@ fn corner_weight_blender(m: &PolyMesh, f: &[usize], i: usize) -> f64 {
 fn angle_signed_on_axis(a: Vec3, b: Vec3, axis: Vec3) -> f64 {
     let pa = a - axis * a.dot(axis);
     let pb = b - axis * b.dot(axis);
-    let ang = pa.normalized().dot(pb.normalized()).clamp(-1.0, 1.0).acos();
+    let ang = pa.normalized().dot(pb.normalized()).clamp(-1.0, 1.0).facos();
     if pa.cross(pb).dot(axis) < 0.0 {
         2.0 * PI - ang
     } else {
@@ -250,7 +251,7 @@ pub fn solidify_ex(mesh: &PolyMesh, o: &SolidifyOpts, op_id: u32) -> Result<(Pol
         }
         let (fab, fba) = (*directed.get(&(a, b))?, *directed.get(&(b, a))?);
         let signed = angle_signed_on_axis(fnrm[fba], fnrm[fab], (mesh.verts[a] - mesh.verts[b]).normalized());
-        Some((signed, PI - fnrm[fba].dot(fnrm[fab]).clamp(-1.0, 1.0).acos()))
+        Some((signed, PI - fnrm[fba].dot(fnrm[fab]).clamp(-1.0, 1.0).facos()))
     };
     let mut sorted_edges: Vec<(usize, usize)> = edge_faces.keys().copied().collect();
     sorted_edges.sort_unstable();
@@ -280,7 +281,7 @@ pub fn solidify_ex(mesh: &PolyMesh, o: &SolidifyOpts, op_id: u32) -> Result<(Pol
                     let s = fnrm[fs[0]] + fnrm[fs[1]];
                     let l = s.len();
                     if l > 0.0 {
-                        s * (std::f64::consts::FRAC_2_PI * 2.0 * (0.5 * l).min(1.0).acos() / l)
+                        s * (std::f64::consts::FRAC_2_PI * 2.0 * (0.5 * l).fmin(1.0).facos() / l)
                     } else {
                         Vec3::ZERO
                     }
@@ -311,7 +312,7 @@ pub fn solidify_ex(mesh: &PolyMesh, o: &SolidifyOpts, op_id: u32) -> Result<(Pol
                 // (a straight corner still counts), and `shell_v3v3_normalized_to_dist` takes
                 // 1 / |dot| (1 when |dot| < 1e-8): a face folded back under the vertex normal
                 // pushes the vertex out like one leaning away by the same angle.
-                let wt = (PI - corner_angle(mesh, &f.verts, i)).max(f64::from(f32::EPSILON));
+                let wt = (PI - corner_angle(mesh, &f.verts, i)).fmax(f64::from(f32::EPSILON));
                 let d = fnrm[fi].dot(vn[v]).abs();
                 s[v] += wt * if d < 1e-8 { 1.0 } else { 1.0 / d };
                 w[v] += wt;
@@ -347,21 +348,21 @@ pub fn solidify_ex(mesh: &PolyMesh, o: &SolidifyOpts, op_id: u32) -> Result<(Pol
         let mut shortest = vec![f64::INFINITY; nv];
         for &(a, b) in &sorted_edges {
             let l = (mesh.verts[a] - mesh.verts[b]).len();
-            shortest[a] = shortest[a].min(l);
-            shortest[b] = shortest[b].min(l);
+            shortest[a] = shortest[a].fmin(l);
+            shortest[b] = shortest[b].fmin(l);
         }
         if o.angle_clamp {
             // Largest angle between the faces at each vertex (pi / 2 when none is larger).
             let mut vang = vec![0.5 * PI; nv];
             for (&(a, b), &(signed, even)) in &edge_angle {
                 let x = if o.even { even } else { signed };
-                vang[a] = vang[a].max(x);
-                vang[b] = vang[b].max(x);
+                vang[a] = vang[a].fmax(x);
+                vang[b] = vang[b].fmax(x);
             }
             // Even Thickness grows the limit with the offset factor.
             let offset = t.abs() * o.clamp * if o.even { 1.0 + o.offset.abs() } else { 1.0 };
             let limit = |s: &mut f64, half: f64, len: f64| {
-                let c = half.cos();
+                let c = half.fcos();
                 if c > 0.0 {
                     let max_off = len * 0.5 / c;
                     if max_off < offset * 0.5 {

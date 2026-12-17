@@ -7,6 +7,7 @@
 //!
 //! Vertex positions, counts and volumes must match.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::bevel::{bevel_edge_list, BevelOptions};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::mesh::{edge_key, PolyMesh};
@@ -158,10 +159,10 @@ fn check(name: &str, out: &PolyMesh, want: (usize, usize, f64, &[[f64; 3]]), tol
     let inv = MeshInvariants::compute(out);
     assert!(inv.is_valid_solid(), "{name}: {inv:?}");
     let (v, f, vol, pts) = want;
-    let near = |p: [f64; 3], q: [f64; 3]| (p[0] - q[0]).abs().max((p[1] - q[1]).abs()).max((p[2] - q[2]).abs());
+    let near = |p: [f64; 3], q: [f64; 3]| (p[0] - q[0]).abs().fmax((p[1] - q[1]).abs()).fmax((p[2] - q[2]).abs());
     let ours: Vec<[f64; 3]> = out.verts.iter().map(|p| [p.x, p.y, p.z]).collect();
-    let worst_b = pts.iter().map(|&p| ours.iter().map(|&q| near(p, q)).fold(f64::INFINITY, f64::min)).fold(0.0, f64::max);
-    let worst_f = ours.iter().map(|&q| pts.iter().map(|&p| near(p, q)).fold(f64::INFINITY, f64::min)).fold(0.0, f64::max);
+    let worst_b = pts.iter().map(|&p| ours.iter().map(|&q| near(p, q)).fold(f64::INFINITY, f64::fmin)).fold(0.0, f64::fmax);
+    let worst_f = ours.iter().map(|&q| pts.iter().map(|&p| near(p, q)).fold(f64::INFINITY, f64::fmin)).fold(0.0, f64::fmax);
     eprintln!(
         "{name}: V={} F={} vol={:.9} (Blender V={v} F={f} vol={vol:.9}), vertices off by {worst_b:.2e} / {worst_f:.2e}",
         out.verts.len(),

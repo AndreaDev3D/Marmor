@@ -1,6 +1,7 @@
 //! E9: sharp marks honoured by smooth shading, custom split normals, Weighted Normal, Normal Edit,
 //! and custom normals in `.glb` / `.obj`.
 
+use marmor_core::fmath::Fmath;
 mod uv_common;
 
 use marmor_core::marks::{self, EdgeMark, FaceStrength};
@@ -192,7 +193,7 @@ fn normal_edit_radial_directional_and_mix() {
     normal_edit(&mut lim, &NormalEditOptions { mix_limit_deg: 10.0, ..base.clone() }).unwrap();
     let after = lim.compute_corner_normals();
     for (a, b) in before.iter().flatten().zip(after.iter().flatten()) {
-        assert!(a.dot(*b).clamp(-1.0, 1.0).acos().to_degrees() < 10.0 + 1e-6);
+        assert!(a.dot(*b).clamp(-1.0, 1.0).facos().to_degrees() < 10.0 + 1e-6);
     }
     assert!(normal_edit(&mut lim, &NormalEditOptions { mode: EditMode::Directional, ..base.clone() }).is_err());
 }

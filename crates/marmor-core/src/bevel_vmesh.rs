@@ -7,6 +7,7 @@
 //! (`make_cube_corner_adj_vmesh`), mapped onto the corner; pipes snap the grid onto the pipe's
 //! profile (`pipe_adj_vmesh`).
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 
 /// One boundary side of the patch (Blender's BoundVert profile): from `start` round `mid` to
@@ -36,7 +37,7 @@ impl SquareMap {
         if va_vmid.len_sq() == 0.0 || vb_vmid.len_sq() == 0.0 {
             return None;
         }
-        let ang = va_vmid.normalized().dot(vb_vmid.normalized()).clamp(-1.0, 1.0).acos();
+        let ang = va_vmid.normalized().dot(vb_vmid.normalized()).clamp(-1.0, 1.0).facos();
         if (ang - std::f64::consts::PI).abs() <= 2f64.to_radians() {
             return None;
         }
@@ -258,11 +259,11 @@ fn sabin_gamma(n: usize) -> f64 {
         5 => 0.401983447,
         6 => 0.523423277,
         _ => {
-            let k = (std::f64::consts::PI / n as f64).cos();
+            let k = (std::f64::consts::PI / n as f64).fcos();
             let k2 = k * k;
             let k4 = k2 * k2;
             let k6 = k4 * k2;
-            let y = (3f64.sqrt() * (64.0 * k6 - 144.0 * k4 + 135.0 * k2 - 27.0).sqrt() + 9.0 * k).powf(1.0 / 3.0);
+            let y = (3f64.sqrt() * (64.0 * k6 - 144.0 * k4 + 135.0 * k2 - 27.0).sqrt() + 9.0 * k).fpowf(1.0 / 3.0);
             let x = 0.480749856769136 * y - (0.231120424783545 * (12.0 * k2 - 9.0)) / y;
             (k * x + 2.0 * k2 - 1.0) / (x * x * (k * x + 1.0))
         }
@@ -528,17 +529,17 @@ fn snap_superellipsoid(co: Vec3, r: f64) -> Vec3 {
     if (r - 2.0).abs() < 1e-12 {
         return co.normalized();
     }
-    let (a, b, c) = (co.x.max(0.0), co.y.max(0.0), co.z.max(0.0));
+    let (a, b, c) = (co.x.fmax(0.0), co.y.fmax(0.0), co.z.fmax(0.0));
     let rinv = 1.0 / r;
     if a == 0.0 {
         if b == 0.0 {
-            Vec3::new(0.0, 0.0, c.powf(rinv))
+            Vec3::new(0.0, 0.0, c.fpowf(rinv))
         } else {
-            let y = (1.0 / (1.0 + (c / b).powf(r))).powf(rinv);
+            let y = (1.0 / (1.0 + (c / b).fpowf(r))).fpowf(rinv);
             Vec3::new(0.0, y, c * y / b)
         }
     } else {
-        let x = (1.0 / (1.0 + (b / a).powf(r) + (c / a).powf(r))).powf(rinv);
+        let x = (1.0 / (1.0 + (b / a).fpowf(r) + (c / a).fpowf(r))).fpowf(rinv);
         Vec3::new(x, b * x / a, c * x / a)
     }
 }

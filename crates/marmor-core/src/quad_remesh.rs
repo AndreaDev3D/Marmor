@@ -25,6 +25,7 @@
 //! part falls back to the plain triangle pairing (computed first) when that has fewer irregular
 //! vertices. The note says which layout each part got.
 
+use crate::fmath::Fmath;
 use crate::bvh::TriBvh;
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
@@ -60,7 +61,7 @@ impl Reference {
         let mut corners: Vec<Vec3> = (0..mesh.verts.len()).filter(|&v| corner[v]).map(|v| mesh.verts[v]).collect();
         corners.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)).then(a.z.total_cmp(&b.z)));
         let segs: Vec<(Vec3, Vec3)> = feats.iter().map(|&(a, b)| (mesh.verts[a], mesh.verts[b])).collect();
-        let diag = mesh.aabb().size().len().max(1e-9);
+        let diag = mesh.aabb().size().len().fmax(1e-9);
         let cell = diag / 32.0;
         let mut r = Self { bvh, segs, corners, cell, grid: HashMap::new() };
         r.index();
@@ -111,7 +112,7 @@ impl Reference {
     /// [`Self::project_feature`] onto segments within 30 degrees of `dir` only (when given): a
     /// vertex sliding along its own feature line does not jump onto a crossing one.
     pub fn project_feature_along(&self, p: Vec3, dir: Option<Vec3>) -> Option<Vec3> {
-        let cos = 30f64.to_radians().cos();
+        let cos = 30f64.to_radians().fcos();
         let along = |a: Vec3, b: Vec3| dir.is_none_or(|d| (b - a).normalized().dot(d).abs() >= cos);
         if self.segs.is_empty() {
             return None;
@@ -175,7 +176,7 @@ fn feature_corners(verts: &[Vec3], feats: &[Edge], sharp_deg: Option<f64>) -> Ve
         nb[a].push(b);
         nb[b].push(a);
     }
-    let cos_t = sharp_deg.unwrap_or(30.0).to_radians().cos();
+    let cos_t = sharp_deg.unwrap_or(30.0).to_radians().fcos();
     nb.iter()
         .enumerate()
         .map(|(v, n)| match n.len() {
@@ -196,7 +197,7 @@ fn feature_corners(verts: &[Vec3], feats: &[Edge], sharp_deg: Option<f64>) -> Ve
 pub fn feature_edges(mesh: &PolyMesh, sharp_deg: Option<f64>, _keep_boundary: bool) -> Vec<Edge> {
     let adj = mesh.build_adjacency();
     let mut out = Vec::new();
-    let cos_t = sharp_deg.map(|a| a.to_radians().cos());
+    let cos_t = sharp_deg.map(|a| a.to_radians().fcos());
     let mut keys: Vec<&Edge> = adj.edge_faces.keys().collect();
     keys.sort_unstable();
     for e in keys {
@@ -322,7 +323,7 @@ impl TriRemesher {
             if corners.len() <= 1 {
                 pts.extend(&corners);
                 let c = pts.iter().fold(Vec3::ZERO, |a, &v| a + self.v[v]) / pts.len() as f64;
-                let r = pts.iter().map(|&v| (self.v[v] - c).len()).fold(0.0, f64::max);
+                let r = pts.iter().map(|&v| (self.v[v] - c).len()).fold(0.0, f64::fmax);
                 self.loops.push((c, r, length / MIN_LOOP as f64));
             }
             self.chain_len.push((members, min));
@@ -443,7 +444,7 @@ impl TriRemesher {
                 arc.push(arc[arc.len() - 1] + (self.v[w[1]] - self.v[w[0]]).len());
             }
             let total = arc[arc.len() - 1];
-            let size = path.iter().map(|&v| self.size_at(self.v[v], l)).fold(l, f64::min);
+            let size = path.iter().map(|&v| self.size_at(self.v[v], l)).fold(l, f64::fmin);
             let mut n = ((total / size).round() as usize).max(1);
             if closed {
                 n = n.max(MIN_LOOP);
@@ -487,7 +488,7 @@ impl TriRemesher {
     /// Target edge length at `p` for the overall length `l`: `l`, smaller near small feature
     /// loops (growing by half the distance from the loop).
     fn size_at(&self, p: Vec3, l: f64) -> f64 {
-        self.loops.iter().fold(l, |acc, &(c, r, sz)| acc.min(sz + 0.5 * ((p - c).len() - r).max(0.0)))
+        self.loops.iter().fold(l, |acc, &(c, r, sz)| acc.fmin(sz + 0.5 * ((p - c).len() - r).fmax(0.0)))
     }
 
     /// Per-vertex target edge length (see [`Self::size_at`]); `None` when it is `l` everywhere.
@@ -511,7 +512,7 @@ impl TriRemesher {
             .keys()
             .filter(|&&(a, b)| self.edge_in_region(a, b))
             .map(|&(a, b)| ((self.v[a] - self.v[b]).len(), (a, b)))
-            .filter(|&(l, (a, b))| l > hi * k(a).min(k(b)))
+            .filter(|&(l, (a, b))| l > hi * k(a).fmin(k(b)))
             .collect();
         long.sort_by(|x, y| y.0.total_cmp(&x.0).then(x.1.cmp(&y.1)));
         let mut touched = vec![false; self.t.len()];
@@ -589,7 +590,7 @@ impl TriRemesher {
             .keys()
             .filter(|&&(a, b)| self.edge_in_region(a, b))
             .map(|&(a, b)| ((self.v[a] - self.v[b]).len(), (a, b)))
-            .filter(|&(l, (a, b))| l < lo * k(a).min(k(b)))
+            .filter(|&(l, (a, b))| l < lo * k(a).fmin(k(b)))
             .collect();
         short.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
         let mut dead_v = vec![false; self.v.len()];
@@ -598,7 +599,7 @@ impl TriRemesher {
             if dead_v[a] || dead_v[b] {
                 continue;
             }
-            let ka = k(a).min(k(b));
+            let ka = k(a).fmin(k(b));
             if (self.v[a] - self.v[b]).len() >= lo * ka {
                 continue;
             }
@@ -951,7 +952,7 @@ impl TriRemesher {
                     self.flip_where(|tr, a, b, c, d| {
                         let cot = |o: usize| {
                             let (u, w) = (tr.v[a] - tr.v[o], tr.v[b] - tr.v[o]);
-                            u.dot(w) / u.cross(w).len().max(1e-300)
+                            u.dot(w) / u.cross(w).len().fmax(1e-300)
                         };
                         cot(c) + cot(d) < 0.0
                     });
@@ -1109,7 +1110,7 @@ const HARD_EDGE_DEG: f64 = 60.0;
 /// Edges between two faces meeting at more than `deg` degrees.
 fn sharp_edge_count(mesh: &PolyMesh, deg: f64) -> usize {
     let adj = mesh.build_adjacency();
-    let c = deg.to_radians().cos();
+    let c = deg.to_radians().fcos();
     adj.edge_faces.values().filter(|fs| fs.len() == 2 && mesh.face_normal(fs[0]).dot(mesh.face_normal(fs[1])) < c).count()
 }
 
@@ -1172,7 +1173,7 @@ fn two_sided(mesh: &PolyMesh, out: &PolyMesh, fwd: f64) -> f64 {
     let mut worst = fwd;
     for p in probes(mesh) {
         if let Some(h) = bvh.closest_point(p) {
-            worst = worst.max(h.dist);
+            worst = worst.fmax(h.dist);
         }
     }
     worst
@@ -1273,9 +1274,9 @@ impl Regions {
                 continue;
             }
             let p = tr.v[v];
-            let d = segs[r as usize].iter().map(|&(a, b)| (closest_on_segment(p, tr.v[a], tr.v[b]) - p).len()).fold(f64::INFINITY, f64::min);
+            let d = segs[r as usize].iter().map(|&(a, b)| (closest_on_segment(p, tr.v[a], tr.v[b]) - p).len()).fold(f64::INFINITY, f64::fmin);
             if d.is_finite() {
-                width[r as usize] = width[r as usize].max(d);
+                width[r as usize] = width[r as usize].fmax(d);
             }
         }
         for (w, h) in width.iter_mut().zip(&has_feat) {
@@ -1451,7 +1452,7 @@ fn structurable(tr: &TriRemesher, loops: &[Vec<usize>]) -> bool {
             }
         }
     };
-    let near = |a: f64, b: f64, k: f64| a.max(b) <= k * a.min(b);
+    let near = |a: f64, b: f64, k: f64| a.fmax(b) <= k * a.fmin(b);
     match loops {
         [a, b] => near(len(a, 0, 0), len(b, 0, 0), 1.3),
         [lp] => {
@@ -1743,7 +1744,7 @@ fn far_regions(job: &Job, out: &PolyMesh, limit: f64, reg: &Regions, dense: &Tri
     let mut far: Vec<Vec3> = Vec::new();
     for &p in &out.verts {
         let d = job.whole.distance(p);
-        worst = worst.max(d);
+        worst = worst.fmax(d);
         if d > limit {
             far.push(p);
         }
@@ -1751,7 +1752,7 @@ fn far_regions(job: &Job, out: &PolyMesh, limit: f64, reg: &Regions, dense: &Tri
     let bvh = TriBvh::build(out);
     for p in probes(job.src) {
         if let Some(h) = bvh.closest_point(p) {
-            worst = worst.max(h.dist);
+            worst = worst.fmax(h.dist);
             if h.dist > limit {
                 far.push(p);
             }
@@ -1846,7 +1847,7 @@ fn hybrid_at(job: &Job, k: f64) -> Result<(PolyMesh, QuadReport), String> {
     // The pairing layout (isotropic triangles paired best right angle first): the fallback.
     // Pairing turns most triangles into quads and the split makes 4 (3) faces of each, so the
     // final count is about 2.1 x the triangle count.
-    let n_tri = (faces as f64 / 2.1).max(4.0);
+    let n_tri = (faces as f64 / 2.1).fmax(4.0);
     let l = k * (4.0 * area / (3f64.sqrt() * n_tri)).sqrt();
     let mut base = TriRemesher::from_mesh(src, sharp, keep_boundary);
     base.remesh(reference, l, 8);
@@ -1944,7 +1945,7 @@ fn hybrid_at(job: &Job, k: f64) -> Result<(PolyMesh, QuadReport), String> {
     // of an edge, and the pairing's own edge sits closer only by chance).
     let floor = FAR_FLOOR * s;
     let limit = match &pairing {
-        Ok((m, r)) => (two_sided(src, m, r.max_dev) * FAR_SLACK).max(floor),
+        Ok((m, r)) => (two_sided(src, m, r.max_dev) * FAR_SLACK).fmax(floor),
         Err(_) => floor,
     };
     // The tries: without features, turns of the cross field's starting frame; with them (the
@@ -2084,7 +2085,7 @@ fn finish_at(mesh: &PolyMesh, mut out: PolyMesh, l: f64, reference: &Reference) 
         return Err((format!("the quad remesh passes through itself{at}; try more faces"), w));
     }
     let quads = out.faces.iter().filter(|f| f.verts.len() == 4).count();
-    let max_dev = out.verts.iter().map(|p| reference.distance(*p)).fold(0.0, f64::max);
+    let max_dev = out.verts.iter().map(|p| reference.distance(*p)).fold(0.0, f64::fmax);
     let adj = out.build_adjacency();
     let mut val: HashMap<usize, usize> = HashMap::new();
     let mut bnd: HashSet<usize> = HashSet::new();
@@ -2119,12 +2120,12 @@ fn pair_and_split(tr: &TriRemesher, surface: bool, op_id: u32, prefer: Option<&d
         for k in 0..4 {
             let (p, a, b) = (pts[k], pts[(k + 3) % 4], pts[(k + 1) % 4]);
             let (u, w) = ((a - p).normalized(), (b - p).normalized());
-            let ang = u.dot(w).clamp(-1.0, 1.0).acos().to_degrees();
-            worst = worst.max((ang - 90.0).abs());
+            let ang = u.dot(w).clamp(-1.0, 1.0).facos().to_degrees();
+            worst = worst.fmax((ang - 90.0).abs());
         }
         let n1 = tr.tri_normal(t1).normalized();
         let n2 = tr.tri_normal(t2).normalized();
-        let bend = n1.dot(n2).clamp(-1.0, 1.0).acos().to_degrees();
+        let bend = n1.dot(n2).clamp(-1.0, 1.0).facos().to_degrees();
         if worst < 60.0 && bend < 40.0 {
             // Preferred diagonals (the lattice's) go first.
             let first = if prefer.is_some_and(|p| p(*e)) { -1000.0 } else { 0.0 };
@@ -2529,7 +2530,7 @@ fn ears(f: &[usize], pts: &[Vec3]) -> Vec<Vec<usize>> {
             if inside {
                 return f64::NEG_INFINITY;
             }
-            t.len() / ((a - b).len_sq() + (c - b).len_sq() + (a - c).len_sq()).max(1e-300)
+            t.len() / ((a - b).len_sq() + (c - b).len_sq() + (a - c).len_sq()).fmax(1e-300)
         };
         let j = (0..m).max_by(|&x, &y| score(x).total_cmp(&score(y)).then(y.cmp(&x))).unwrap_or(0);
         out.push(vec![f[idx[(j + m - 1) % m]], f[idx[j]], f[idx[(j + 1) % m]]]);
@@ -2669,7 +2670,7 @@ fn tr_feature_flags(m: &PolyMesh, sharp: Option<f64>, keep_boundary: bool, r: &R
             2 => 1,
             _ => 2,
         };
-        if flag[v] != 0 && r.corner_near(m.verts[v], 1e-6 * l.max(1e-12)).is_some() {
+        if flag[v] != 0 && r.corner_near(m.verts[v], 1e-6 * l.fmax(1e-12)).is_some() {
             flag[v] = 2;
         }
     }
@@ -2769,7 +2770,7 @@ fn symmetric(mesh: &PolyMesh, o: &QuadOpts, ax: usize, op_id: u32) -> Result<(Po
     let half = crate::remesh::bisect_mesh(mesh, normal, 0.0, true, op_id).map_err(|e| format!("symmetry: {e}"))?;
     // Remove the cap faces lying on the plane: the half becomes a surface with its seam open.
     let comp = |p: Vec3| [p.x, p.y, p.z][ax];
-    let bb = mesh.aabb().size().len().max(1e-9);
+    let bb = mesh.aabb().size().len().fmax(1e-9);
     let mut open = half.clone();
     open.faces.retain(|f| !f.verts.iter().all(|&v| comp(half.verts[v]).abs() < 1e-9 * bb));
     open.compact_unused_verts();
@@ -2827,7 +2828,7 @@ fn mirror_weld(mesh: &PolyMesh, mut q: PolyMesh, ax: usize, bb: f64, l: f64, op_
 /// The part must be mirror-symmetric (within 1e-6 of its size) about the plane `axis = 0`.
 fn check_symmetric(mesh: &PolyMesh, ax: usize) -> Result<(), String> {
     let r = Reference::new(mesh, None, false);
-    let tol = 1e-6 * mesh.aabb().size().len().max(1e-9);
+    let tol = 1e-6 * mesh.aabb().size().len().fmax(1e-9);
     let mirrored = |p: Vec3| match ax {
         0 => Vec3::new(-p.x, p.y, p.z),
         1 => Vec3::new(p.x, -p.y, p.z),

@@ -2,6 +2,7 @@
 //! `bevel_weight`, `bevel(limit=)`, `mask`, `vweight_edit` / `vweight_mix` / `vweight_proximity`
 //! and `data_transfer`.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::attributes as at;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::scene::Scene;
@@ -115,16 +116,16 @@ fn vertex_weight_modifiers() {
         assert!((e2 - if x < 0.6 { 0.0 } else { x }).abs() < 1e-6, "remove below threshold");
         let e3 = w(part(&s, "e3"), "a")[i];
         assert!((e3 - if x <= 0.6 { 0.8 } else { x }).abs() < 1e-6, "removed members come back at default_weight");
-        assert!((w(part(&s, "mx"), "a")[i] - (x + 0.25).min(1.0)).abs() < 1e-6, "mix add");
+        assert!((w(part(&s, "mx"), "a")[i] - (x + 0.25).fmin(1.0)).abs() < 1e-6, "mix add");
         let want = if x > 0.0 { x * 0.25 } else { 0.0 };
         assert!((w(part(&s, "mn"), "a")[i] - want).abs() < 1e-6, "mix mul on and-set");
         // Object mode: one distance between the origins (0 -> (0,0,3) = 3) for every vertex.
         assert!((w(part(&s, "pr"), "p")[i] - 0.5).abs() < 1e-6, "object distance");
         let _ = p;
         // Geometry distance to the box from z = 1.5 to 2.5 (|x|, |y| <= 0.5).
-        let dx = (p.x.abs() - 0.5).max(0.0);
-        let dy = (p.y.abs() - 0.5).max(0.0);
-        let dz = (1.5 - p.z).max(0.0);
+        let dx = (p.x.abs() - 0.5).fmax(0.0);
+        let dy = (p.y.abs() - 0.5).fmax(0.0);
+        let dz = (1.5 - p.z).fmax(0.0);
         let gd = (dx * dx + dy * dy + dz * dz).sqrt();
         assert!((w(part(&s, "pg"), "q")[i] - (gd / 2.0).clamp(0.0, 1.0)).abs() < 1e-6, "geometry distance v{i}");
     }
@@ -150,7 +151,7 @@ fn vertex_weight_defaults_match_blender() {
         assert!((w(part(&s, "po"), "p")[i] - 1.0).abs() < 1e-6, "object distance v{i}");
         // Geometry Distance to the nearest target vertex (corners (+-0.5, +-0.5, 1.5 | 2.5)).
         let d = ((p.x.abs() - 0.5).powi(2) + (p.y.abs() - 0.5).powi(2) + (p.z - 1.5).powi(2)).sqrt();
-        assert!((w(part(&s, "pg"), "p")[i] - d.min(1.0)).abs() < 1e-6, "vertex distance v{i}");
+        assert!((w(part(&s, "pg"), "p")[i] - d.fmin(1.0)).abs() < 1e-6, "vertex distance v{i}");
     }
 }
 
@@ -211,7 +212,7 @@ fn solidify_and_decimate_take_a_vertex_group() {
          e = s | decimate(0.3)",
     );
     let g = part(&s, "g");
-    let depth = |m: &PolyMesh, x: f64, y: f64| m.verts.iter().filter(|q| (q.x - x).abs() < 1e-9 && (q.y - y).abs() < 1e-9).map(|q| q.z).fold(0.0f64, f64::min);
+    let depth = |m: &PolyMesh, x: f64, y: f64| m.verts.iter().filter(|q| (q.x - x).abs() < 1e-9 && (q.y - y).abs() < 1e-9).map(|q| q.z).fold(0.0f64, f64::fmin);
     for p in &g.verts {
         let w = 0.5 * p.x + 0.5;
         assert!((depth(part(&s, "a"), p.x, p.y) + 0.3 * (0.25 + 0.75 * w)).abs() < 1e-6, "factor rule at {p:?}");

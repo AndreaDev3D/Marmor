@@ -10,6 +10,7 @@
 
 #![allow(clippy::unreadable_literal, clippy::excessive_precision, clippy::approx_constant, reason = "Blender reference data")]
 
+use marmor_core::fmath::Fmath;
 use marmor_core::attributes::{self as at, AttrType, Domain, Role};
 use marmor_core::math::Vec3;
 use marmor_core::mesh::Material;
@@ -659,7 +660,7 @@ fn check(c: &Case) -> Result<f64, String> {
     for (&i, w) in idx.iter().zip(c.verts) {
         let v = m.verts[i];
         let d = (v - Vec3::new(w[0], w[1], w[2])).len();
-        worst = worst.max(d);
+        worst = worst.fmax(d);
         if d > 1e-5 {
             return Err(format!("vertex {i} at {v:?}, Blender {w:?} ({d:.2e} off)"));
         }
@@ -763,6 +764,21 @@ fn thickness_clamp_and_angle_clamp_match_blender() {
 #[test]
 fn material_offsets_match_blender() {
     check_group("F_");
+}
+
+/// A flat edge adds nothing to the bevel weight on one side of the shell and Bevel Convex on the
+/// other, as Blender: the edge's `f32` angle there is `acosf(-1)`, which must be the `f32` nearest
+/// pi (inside Blender's pi +/- FLT_EPSILON band), and `2 pi` minus it, one `f32` below the band.
+/// musl's `acosf(-1)` is that lower value, which moves the weight to the mirrored edge.
+#[test]
+fn flat_edge_bevel_weight_uses_the_nearest_f32_to_pi() {
+    assert_eq!((-1.0f32).facos(), std::f32::consts::PI);
+    for name in ["G_lsh_layers_bc", "G_step_layers_bc"] {
+        let c = CASES.iter().find(|c| c.name == name).expect("case");
+        if let Err(e) = check(c) {
+            panic!("{name}: {e}");
+        }
+    }
 }
 
 #[test]

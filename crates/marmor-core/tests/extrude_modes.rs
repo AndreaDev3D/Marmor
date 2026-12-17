@@ -1,6 +1,7 @@
 //! Extrude family (`marmor_core::extrude`): along normals with even thickness on curved regions,
 //! region translation, individual faces, and manifold (inward) extrusion.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::has_self_intersections;
 use marmor_core::extrude::{extrude_selected, ExtrudeMode};
 use marmor_core::invariants::MeshInvariants;
@@ -47,8 +48,8 @@ fn cylinder_side_along_normals_keeps_even_thickness() {
     let out = ext(&c, "side", d, ExtrudeMode::Normals);
     // The moved side is the 32-gon with apothem r cos(pi/n) + d; the caps stay, joined by flat
     // annular walls, so the part is that bigger prism.
-    let apothem = r * (PI / n as f64).cos() + d;
-    let want = n as f64 * apothem * apothem * (PI / n as f64).tan() * h;
+    let apothem = r * (PI / n as f64).fcos() + d;
+    let want = n as f64 * apothem * apothem * (PI / n as f64).ftan() * h;
     assert!((out.signed_volume() - want).abs() < 1e-9, "{} vs {want}", out.signed_volume());
     // Every moved facet lies at distance apothem from the axis.
     for f in out.faces.iter().filter(|f| f.tags.iter().any(|t| t == "cap")) {

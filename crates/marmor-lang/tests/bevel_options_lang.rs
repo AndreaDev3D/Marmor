@@ -11,6 +11,7 @@
 //!   that share of their length) along the face's edges beside the bevelled one, so a chain
 //!   ending on a slanted face tapers as in Blender (vertex for vertex).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::marks::{edge_marks, face_strengths, EdgeMark};
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
@@ -43,8 +44,8 @@ fn part(s: &Scene, name: &str) -> PolyMesh {
 
 /// Largest distance from a point of either set to the nearest point of the other.
 fn hausdorff(a: &[Vec3], b: &[Vec3]) -> f64 {
-    let one = |x: &[Vec3], y: &[Vec3]| x.iter().map(|p| y.iter().map(|q| (*p - *q).len()).fold(f64::INFINITY, f64::min)).fold(0.0, f64::max);
-    one(a, b).max(one(b, a))
+    let one = |x: &[Vec3], y: &[Vec3]| x.iter().map(|p| y.iter().map(|q| (*p - *q).len()).fold(f64::INFINITY, f64::fmin)).fold(0.0, f64::fmax);
+    one(a, b).fmax(one(b, a))
 }
 
 #[test]

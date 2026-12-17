@@ -8,6 +8,7 @@
 //! (faces joined across edges whose UVs agree), in order of their smallest face index, so the
 //! results do not depend on hash order.
 
+use crate::fmath::Fmath;
 use crate::attributes::{self as at, AttrType, Domain, Role};
 use crate::marks;
 use crate::math::Vec3;
@@ -61,10 +62,10 @@ fn bounds(mesh: &PolyMesh, faces: &[usize]) -> [f64; 4] {
     for &f in faces {
         for c in 0..mesh.faces[f].uvs.len() {
             let q = uv(mesh, f, c);
-            b[0] = b[0].min(q[0]);
-            b[1] = b[1].min(q[1]);
-            b[2] = b[2].max(q[0]);
-            b[3] = b[3].max(q[1]);
+            b[0] = b[0].fmin(q[0]);
+            b[1] = b[1].fmin(q[1]);
+            b[2] = b[2].fmax(q[0]);
+            b[3] = b[3].fmax(q[1]);
         }
     }
     b
@@ -90,7 +91,7 @@ pub fn reset(mesh: &mut PolyMesh, faces: Option<&[usize]>) -> usize {
             _ => (0..n)
                 .map(|k| {
                     let a = std::f64::consts::TAU * k as f64 / n as f64;
-                    [(0.5 + 0.5 * a.sin()) as f32, (0.5 + 0.5 * a.cos()) as f32]
+                    [(0.5 + 0.5 * a.fsin()) as f32, (0.5 + 0.5 * a.fcos()) as f32]
                 })
                 .collect(),
         };
@@ -152,7 +153,7 @@ impl AlignRotation {
 fn rotate_island(mesh: &mut PolyMesh, faces: &[usize], angle: f64, aspect_y: f64) {
     let b = bounds(mesh, faces);
     let (mu, mv) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
-    let (c, s) = (angle.cos(), angle.sin());
+    let (c, s) = (angle.fcos(), angle.fsin());
     let du = mu - c * mu + s / aspect_y * mv;
     let dv = mv - s * aspect_y * mu - c * mv;
     for &f in faces {
@@ -187,13 +188,13 @@ pub fn align_rotation(
                     let mut prev = uv(mesh, f, n - 1);
                     for k in 0..n {
                         let q = uv(mesh, f, k);
-                        let a = 4.0 * (q[1] - prev[1]).atan2((q[0] - prev[0]) * aspect_y);
-                        su += a.cos();
-                        sv += a.sin();
+                        let a = 4.0 * (q[1] - prev[1]).fatan2((q[0] - prev[0]) * aspect_y);
+                        su += a.fcos();
+                        sv += a.fsin();
                         prev = q;
                     }
                 }
-                -sv.atan2(su) / 4.0
+                -sv.fatan2(su) / 4.0
             }
             AlignRotation::Edge => {
                 let Some(edges) = edges else { return Err("align_rotation(method=\"edge\") needs edges=".into()) };
@@ -207,12 +208,12 @@ pub fn align_rotation(
                             continue;
                         }
                         let (p, q) = (uv(mesh, f, (k + n - 1) % n), uv(mesh, f, k));
-                        let ang = 2.0 * (q[1] - p[1]).atan2((q[0] - p[0]) * aspect_y);
-                        su += ang.cos();
-                        sv += ang.sin();
+                        let ang = 2.0 * (q[1] - p[1]).fatan2((q[0] - p[0]) * aspect_y);
+                        su += ang.fcos();
+                        sv += ang.fsin();
                     }
                 }
-                -(-sv).atan2(-su) / 2.0
+                -(-sv).fatan2(-su) / 2.0
             }
             AlignRotation::Geometry => {
                 let (mut cu, mut cv) = (Vec3::ZERO, Vec3::ZERO);
@@ -237,7 +238,7 @@ pub fn align_rotation(
                     }
                 }
                 let (a, b) = (cu.to_array()[axis], cv.to_array()[axis]);
-                a.atan2(b)
+                a.fatan2(b)
             }
         };
         if angle == 0.0 {
@@ -386,7 +387,7 @@ pub fn randomize(mesh: &mut PolyMesh, o: &RandomizeOptions, faces: Option<&[usiz
         if o.scale_even {
             sv = su;
         }
-        let t = [[su * ang.cos(), -sv * ang.sin(), ou], [su * ang.sin(), sv * ang.cos(), ov]];
+        let t = [[su * ang.fcos(), -sv * ang.fsin(), ou], [su * ang.fsin(), sv * ang.fcos(), ov]];
         let b = bounds(mesh, isl);
         let (mu, mv) = ((b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0);
         let du = t[0][2] + mu - t[0][0] * mu - t[0][1] * mv;
@@ -1080,7 +1081,7 @@ pub fn transform_islands(mesh: &mut PolyMesh, rotate_deg: f64, mirror: [bool; 2]
         }
         Pivot::Point(p) => Some(p),
     };
-    let (sn, cs) = rotate_deg.to_radians().sin_cos();
+    let (sn, cs) = rotate_deg.to_radians().fsin_cos();
     let sx = scale[0] * if mirror[0] { -1.0 } else { 1.0 };
     let sy = scale[1] * if mirror[1] { -1.0 } else { 1.0 };
     for isl in &islands {
@@ -1122,7 +1123,7 @@ pub fn overlaps(mesh: &PolyMesh, faces: Option<&[usize]>) -> (Vec<usize>, Vec<(u
         })
         .map(|(f, t)| {
             let p = [uv(mesh, f, t[0]), uv(mesh, f, t[1]), uv(mesh, f, t[2])];
-            let b = [p[0][0].min(p[1][0]).min(p[2][0]), p[0][1].min(p[1][1]).min(p[2][1]), p[0][0].max(p[1][0]).max(p[2][0]), p[0][1].max(p[1][1]).max(p[2][1])];
+            let b = [p[0][0].fmin(p[1][0]).fmin(p[2][0]), p[0][1].fmin(p[1][1]).fmin(p[2][1]), p[0][0].fmax(p[1][0]).fmax(p[2][0]), p[0][1].fmax(p[1][1]).fmax(p[2][1])];
             (f, p, b)
         })
         .collect();
@@ -1347,7 +1348,7 @@ pub fn stitch(mesh: &mut PolyMesh, o: &StitchOptions, faces: Option<&[usize]>) -
             let [u1, u2] = s.edges[e].uv;
             let a = normalized2([s.uvs[u2].uv[0] - s.uvs[u1].uv[0], s.uvs[u2].uv[1] - s.uvs[u1].uv[1]]);
             let b = normalized2([fin[u2].0[0] - fin[u1].0[0], fin[u2].0[1] - fin[u1].0[1]]);
-            let ang = (a[0] * b[0] + a[1] * b[1]).clamp(-1.0, 1.0).acos();
+            let ang = (a[0] * b[0] + a[1] * b[1]).clamp(-1.0, 1.0).facos();
             let d = &mut sd[s.uvs[u1].island];
             if a[0] * b[1] - a[1] * b[0] > 0.0 {
                 d.n_rot += 1;
@@ -1376,7 +1377,7 @@ pub fn stitch(mesh: &mut PolyMesh, o: &StitchOptions, faces: Option<&[usize]>) -
                     }
                     let na = [-s.normal[a][0], -s.normal[a][1]];
                     let nb = s.normal[b];
-                    let ang = (na[0] * nb[0] + na[1] * nb[1]).clamp(-1.0, 1.0).acos();
+                    let ang = (na[0] * nb[0] + na[1] * nb[1]).clamp(-1.0, 1.0).facos();
                     if na[0] * nb[1] - na[1] * nb[0] > 0.0 {
                         r += ang;
                         k += 1;
@@ -1422,7 +1423,7 @@ pub fn stitch(mesh: &mut PolyMesh, o: &StitchOptions, faces: Option<&[usize]>) -
             } else {
                 (d.rot * d.n_rot as f64 + (std::f64::consts::TAU - d.rot_neg) * d.n_rot_neg as f64) / tot
             };
-            let (sn, cs) = rotation.sin_cos();
+            let (sn, cs) = rotation.fsin_cos();
             for a in (0..n).filter(|&a| s.uvs[a].island == isl && !stitchable[a]) {
                 let p = [s.uvs[a].uv[0] - d.median[0], s.uvs[a].uv[1] - d.median[1]];
                 fin[a].0 = [cs * p[0] - sn * p[1] + d.median[0] + d.translation[0], sn * p[0] + cs * p[1] + d.median[1] + d.translation[1]];
@@ -1456,7 +1457,7 @@ pub fn stitch(mesh: &mut PolyMesh, o: &StitchOptions, faces: Option<&[usize]>) -
 }
 
 fn normalized2(v: [f64; 2]) -> [f64; 2] {
-    let l = v[0].hypot(v[1]);
+    let l = v[0].fhypot(v[1]);
     if l > 0.0 { [v[0] / l, v[1] / l] } else { v }
 }
 

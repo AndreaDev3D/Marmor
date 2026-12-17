@@ -1,5 +1,6 @@
 //! Bezier splines with handles (parity backlog C1): handle types, cyclic splines, evaluation.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::curves::eval_bezier_3d;
 use marmor_core::math::Vec3;
 use marmor_core::path::{bezier_handles, eval_bezier_spline, is_closed, path_length, BezierKnot, HandleType};
@@ -40,7 +41,7 @@ fn auto_handles_make_a_near_circle_and_close_cyclic_splines() {
     let knots: Vec<BezierKnot> = (0..4)
         .map(|i| {
             let a = std::f64::consts::FRAC_PI_2 * i as f64;
-            BezierKnot::auto(v(2.0 * a.cos(), 2.0 * a.sin(), 0.0))
+            BezierKnot::auto(v(2.0 * a.fcos(), 2.0 * a.fsin(), 0.0))
         })
         .collect();
     let path = eval_bezier_spline(&knots, true, 24).expect("spline");

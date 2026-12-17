@@ -1,5 +1,6 @@
 //! Automatic post-operation topological & geometric invariant checker.
 
+use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
 use serde::{Deserialize, Serialize};
@@ -388,7 +389,7 @@ impl MeshInvariants {
     /// about `thickness / (2.8 * width)` for a sheet. It does not change when the part is scaled, until a
     /// face area stops fitting in an f64 at sizes around 1e77.
     pub(crate) fn compactness(&self) -> f64 {
-        self.signed_volume / self.surface_area.powf(1.5)
+        self.signed_volume / self.surface_area.fpowf(1.5)
     }
 
     /// True for a part with negligible solid volume: empty, inverted, or a sheet thinner than

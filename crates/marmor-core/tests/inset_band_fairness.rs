@@ -2,6 +2,7 @@
 //! spanning the border and the inner curve, each facing like the ideal ruled band at its centre,
 //! no thin slivers, and a gentle turn between neighbouring faces along the band.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::bevel::inset_region;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::knife::{imprint_outlines, ImprintOptions};
@@ -91,10 +92,10 @@ fn fairness(out: &PolyMesh, surface_normal: &dyn Fn(Vec3) -> Vec3) -> Fairness {
     };
     // Turn between neighbours, beyond the turn of the ideal band there (corners of a square
     // panel are creases of the ideal band too).
-    let ang = |a: Vec3, b: Vec3| a.normalized().dot(b.normalized()).clamp(-1.0, 1.0).acos().to_degrees();
+    let ang = |a: Vec3, b: Vec3| a.normalized().dot(b.normalized()).clamp(-1.0, 1.0).facos().to_degrees();
     for &(f, g) in &pairs {
         let excess = ang(out.face_normal(f), out.face_normal(g)) - ang(ideal_at(f), ideal_at(g));
-        dihedral = dihedral.max(excess);
+        dihedral = dihedral.fmax(excess);
     }
     for &fi in &rim {
         let f = &out.faces[fi];
@@ -103,12 +104,12 @@ fn fairness(out: &PolyMesh, surface_normal: &dyn Fn(Vec3) -> Vec3) -> Fairness {
         }
         let ideal = ideal_at(fi);
         let n = out.face_normal(fi).normalized();
-        let dev = n.dot(ideal).clamp(-1.0, 1.0).acos().to_degrees();
-        normal_dev = normal_dev.max(dev);
+        let dev = n.dot(ideal).clamp(-1.0, 1.0).facos().to_degrees();
+        normal_dev = normal_dev.fmax(dev);
         let k = f.verts.len();
-        let longest = (0..k).map(|i| (out.verts[f.verts[(i + 1) % k]] - out.verts[f.verts[i]]).len()).fold(0.0, f64::max);
+        let longest = (0..k).map(|i| (out.verts[f.verts[(i + 1) % k]] - out.verts[f.verts[i]]).len()).fold(0.0, f64::fmax);
         let asp = longest * longest / (2.0 * out.face_area(fi));
-        aspect = aspect.max(asp);
+        aspect = aspect.fmax(asp);
     }
     Fairness { normal_dev, aspect, dihedral, not_spanning }
 }
@@ -133,7 +134,7 @@ fn check(name: &str, p: &PolyMesh, sel: &[usize], amt: f64, depth: f64, surface_
 }
 
 fn circle(n: usize, r: f64, cx: f64, cy: f64) -> Vec<(f64, f64)> {
-    (0..n).map(|i| { let a = 2.0 * PI * i as f64 / n as f64; (r * a.cos() + cx, r * a.sin() + cy) }).collect()
+    (0..n).map(|i| { let a = 2.0 * PI * i as f64 / n as f64; (r * a.fcos() + cx, r * a.fsin() + cy) }).collect()
 }
 
 #[test]
@@ -154,8 +155,8 @@ fn hull_panel_rims_are_fair_bands() {
     let mut secs = Vec::new();
     for i in 0..=16 {
         let z = -2.0 + 0.25 * i as f64;
-        let (rx, ry) = (0.8 + 0.3 * (z * 0.7).cos(), 0.6 + 0.2 * (z * 0.7).cos());
-        secs.push((z, (0..48).map(|k| { let a = 2.0 * PI * k as f64 / 48.0; (rx * a.cos(), ry * a.sin()) }).collect::<Vec<_>>()));
+        let (rx, ry) = (0.8 + 0.3 * (z * 0.7).fcos(), 0.6 + 0.2 * (z * 0.7).fcos());
+        secs.push((z, (0..48).map(|k| { let a = 2.0 * PI * k as f64 / 48.0; (rx * a.fcos(), ry * a.fsin()) }).collect::<Vec<_>>()));
     }
     let hull = make_loft(&secs, 48, 1).expect("loft");
     let (p, sel) = panel(&hull, circle(64, 0.35, 0.0, 0.1).into_iter().map(|(y, z)| (y, 2.0 * (z - 0.1) + 0.1)).collect(), Vec3::new(1.0, 0.0, 0.0));

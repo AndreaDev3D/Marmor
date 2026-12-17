@@ -5,6 +5,7 @@
 //! for two boxes equal the inclusion-exclusion values. Both the full boolean and the exact kernel
 //! alone are checked, and every result is repeated byte-identically.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{boolean_op, exact_boolean_for_tests, BoolOp};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -191,7 +192,7 @@ fn box_overlap(a: Shape, b: Shape) -> Option<f64> {
     let (Shape::Box(al, ah), Shape::Box(bl, bh)) = (a, b) else { return None };
     let mut v = 1.0;
     for k in 0..3 {
-        v *= (h(ah[k].min(bh[k])) - h(al[k].max(bl[k]))).max(0.0);
+        v *= (h(ah[k].min(bh[k])) - h(al[k].max(bl[k]))).fmax(0.0);
     }
     Some(v)
 }

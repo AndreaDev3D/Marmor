@@ -3,6 +3,7 @@
 //! same mesh with the anchors in a vertex group, then the anchor vertices were moved to the targets
 //! (`dump_inputs` writes them); the constants are Blender's evaluated positions.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::scene::Scene;
 use marmor_core::selection::VertSelector;
@@ -67,7 +68,7 @@ fn laplacian_deform_matches_blender() {
         let s = scene(&src(c));
         let m = s.get_part("w").expect("part");
         assert_eq!(m.verts.len(), bl.len(), "{wn}");
-        let e = m.verts.iter().zip(bl).map(|(v, b)| (v.x - b[0]).abs().max((v.y - b[1]).abs()).max((v.z - b[2]).abs())).fold(0.0f64, f64::max);
+        let e = m.verts.iter().zip(bl).map(|(v, b)| (v.x - b[0]).abs().fmax((v.y - b[1]).abs()).fmax((v.z - b[2]).abs())).fold(0.0f64, f64::fmax);
         println!("{wn}: max vertex difference {e:.2e}");
         assert!(e < 1e-6, "{wn}: {e}");
     }

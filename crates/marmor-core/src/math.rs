@@ -1,5 +1,6 @@
 //! Minimal f64 3D vector & transform math (zero external dependencies, deterministic).
 
+use crate::fmath::Fmath;
 use serde::{Deserialize, Serialize};
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
@@ -73,12 +74,12 @@ impl Vec3 {
 
     #[inline]
     pub fn min(self, o: Self) -> Self {
-        Self::new(self.x.min(o.x), self.y.min(o.y), self.z.min(o.z))
+        Self::new(self.x.fmin(o.x), self.y.fmin(o.y), self.z.fmin(o.z))
     }
 
     #[inline]
     pub fn max(self, o: Self) -> Self {
-        Self::new(self.x.max(o.x), self.y.max(o.y), self.z.max(o.z))
+        Self::new(self.x.fmax(o.x), self.y.fmax(o.y), self.z.fmax(o.z))
     }
 
     #[inline]
@@ -88,19 +89,19 @@ impl Vec3 {
 
     #[inline]
     pub fn rotate_x(self, rad: f64) -> Self {
-        let (s, c) = rad.sin_cos();
+        let (s, c) = rad.fsin_cos();
         Self::new(self.x, self.y * c - self.z * s, self.y * s + self.z * c)
     }
 
     #[inline]
     pub fn rotate_y(self, rad: f64) -> Self {
-        let (s, c) = rad.sin_cos();
+        let (s, c) = rad.fsin_cos();
         Self::new(self.x * c + self.z * s, self.y, -self.x * s + self.z * c)
     }
 
     #[inline]
     pub fn rotate_z(self, rad: f64) -> Self {
-        let (s, c) = rad.sin_cos();
+        let (s, c) = rad.fsin_cos();
         Self::new(self.x * c - self.y * s, self.x * s + self.y * c, self.z)
     }
 
@@ -120,9 +121,9 @@ impl Vec3 {
     /// so bulk vertex transforms compute `sin_cos()` 3 times total instead of 3 times per vertex.
     #[inline]
     pub fn euler_xyz_deg_matrix(rx: f64, ry: f64, rz: f64) -> [[f64; 3]; 3] {
-        let (sx, cx) = rx.to_radians().sin_cos();
-        let (sy, cy) = ry.to_radians().sin_cos();
-        let (sz, cz) = rz.to_radians().sin_cos();
+        let (sx, cx) = rx.to_radians().fsin_cos();
+        let (sy, cy) = ry.to_radians().fsin_cos();
+        let (sz, cz) = rz.to_radians().fsin_cos();
         [
             [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
             [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],

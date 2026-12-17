@@ -21,6 +21,7 @@
 //! every sheet swept from a path. Blender's facing follows its internal loop order there (its
 //! closed chain of three circles faces in, its pairs face out). `flip=true` reverses a sheet.
 
+use crate::fmath::Fmath;
 use crate::loop_tools::subdivide_ring_edges;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -145,7 +146,7 @@ fn params(pts: &[Vec3], closed: bool) -> Vec<f64> {
         s += (pts[(i + 1) % n] - pts[i]).len();
         t.push(s);
     }
-    let total = s.max(1e-300);
+    let total = s.fmax(1e-300);
     t.iter().map(|x| x / total).collect()
 }
 

@@ -1,6 +1,7 @@
 //! Shared checks for the UV tool tests.
 #![allow(dead_code, reason = "each test crate uses a different subset of these helpers")]
 
+use marmor_core::fmath::Fmath;
 use marmor_core::marks;
 use marmor_core::PolyMesh;
 
@@ -33,7 +34,7 @@ fn overlap_area_positive(a: &[[f64; 2]; 3], b: &[[f64; 2]; 3], eps: f64) -> bool
                 let p = t[i];
                 let q = t[(i + 1) % 3];
                 let n = [-(q[1] - p[1]), q[0] - p[0]];
-                let l = (n[0] * n[0] + n[1] * n[1]).sqrt().max(1e-300);
+                let l = (n[0] * n[0] + n[1] * n[1]).sqrt().fmax(1e-300);
                 [n[0] / l, n[1] / l]
             })
             .collect()
@@ -41,7 +42,7 @@ fn overlap_area_positive(a: &[[f64; 2]; 3], b: &[[f64; 2]; 3], eps: f64) -> bool
     for ax in axes(a).into_iter().chain(axes(b)) {
         let pr = |t: &[[f64; 2]; 3]| {
             let v: Vec<f64> = t.iter().map(|p| p[0] * ax[0] + p[1] * ax[1]).collect();
-            (v.iter().cloned().fold(f64::INFINITY, f64::min), v.iter().cloned().fold(f64::NEG_INFINITY, f64::max))
+            (v.iter().cloned().fold(f64::INFINITY, f64::fmin), v.iter().cloned().fold(f64::NEG_INFINITY, f64::fmax))
         };
         let (a0, a1) = pr(a);
         let (b0, b1) = pr(b);

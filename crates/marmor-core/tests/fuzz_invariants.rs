@@ -8,6 +8,7 @@
 //! 3. 100% deterministic byte-identical `.glb` export on repeated replays.
 //! 4. <50 ms typical script evaluation + export latency proof.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::BoolOp;
 use marmor_core::export::write_glb;
 use marmor_core::invariants::MeshInvariants;
@@ -362,7 +363,7 @@ fn chain_primitive(s: &mut Scene, name: &str, rng: &mut Rng) -> Result<MeshInvar
                 let ring: Vec<(f64, f64)> = (0..n)
                     .map(|i| {
                         let a = i as f64 / n as f64 * std::f64::consts::TAU;
-                        (rad * a.cos(), rad * a.sin())
+                        (rad * a.fcos(), rad * a.fsin())
                     })
                     .collect();
                 sections.push((if rng.usize(8) == 0 { extreme(rng) } else { k as f64 * 0.5 }, ring));
@@ -384,7 +385,7 @@ fn chain_primitive(s: &mut Scene, name: &str, rng: &mut Rng) -> Result<MeshInvar
                 .map(|i| {
                     let a = i as f64 / n as f64 * std::f64::consts::TAU;
                     let rad = val(rng, 0.4, 1.0);
-                    (rad * a.cos(), rad * a.sin())
+                    (rad * a.fcos(), rad * a.fsin())
                 })
                 .collect();
             s.add_extrude_2d(name, &pts, val(rng, -0.5, 0.0), val(rng, 0.2, 1.0))
@@ -580,7 +581,7 @@ fn test_seeded_extreme_argument_chains_end_valid_or_in_a_clean_error() {
     // If the ratio is over the limit, a load spike during the slow chain is ruled out by timing
     // it again, interleaved with a sample of the other chains, fastest of three each.
     const MAX_SHARE: f64 = 1.5;
-    let others_s = (total_s - slowest.0).max(1e-9);
+    let others_s = (total_s - slowest.0).fmax(1e-9);
     let mut share = slowest.0 / others_s;
     if share >= MAX_SHARE && chains > 10 {
         let sample: Vec<u64> = (first..first + chains).filter(|&s| s != slowest.1).step_by(5).collect();
@@ -594,10 +595,10 @@ fn test_seeded_extreme_argument_chains_end_valid_or_in_a_clean_error() {
         };
         let (mut slow_min, mut sample_min) = (f64::INFINITY, f64::INFINITY);
         for _ in 0..3 {
-            slow_min = slow_min.min(time(&[slowest.1]));
-            sample_min = sample_min.min(time(&sample));
+            slow_min = slow_min.fmin(time(&[slowest.1]));
+            sample_min = sample_min.fmin(time(&sample));
         }
-        share = slow_min / (sample_min * scale).max(1e-9);
+        share = slow_min / (sample_min * scale).fmax(1e-9);
     }
     // Put the previous hook back before the asserts, so a failure prints its message.
     drop(hook_guard);

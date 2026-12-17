@@ -6,6 +6,7 @@
 //! unless its ends lie on the axis and it makes a full turn (then it is closed and a solid, like
 //! `revolve`).
 
+use crate::fmath::Fmath;
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -67,7 +68,7 @@ pub fn default_steps(angle_deg: f64) -> usize {
 }
 
 fn rotate(v: Vec3, k: Vec3, theta: f64) -> Vec3 {
-    let (s, c) = theta.sin_cos();
+    let (s, c) = theta.fsin_cos();
     v * c + k.cross(v) * s + k * (k.dot(v) * (1.0 - c))
 }
 
@@ -115,7 +116,7 @@ fn screw_with(profile: &[Vec3], o: &ScrewOpts, by_path: bool, op_id: u32) -> Res
             bb.include(p);
         }
         bb.include(o.origin);
-        bb.size().len().max(1e-9)
+        bb.size().len().fmax(1e-9)
     };
     let tol = scale * 1e-9;
     pts.dedup_by(|a, b| (*a - *b).len() <= tol);
@@ -191,7 +192,7 @@ fn screw_with(profile: &[Vec3], o: &ScrewOpts, by_path: bool, op_id: u32) -> Res
     let u_scale = if o.stretch_u { 1.0 / o.steps as f64 } else { total_angle / 360.0 / total_steps as f64 };
     let mut height: Vec<f64> = pts.iter().map(|p| p.dot(k)).collect();
     if o.stretch_v {
-        let (lo, hi) = height.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| (l.min(v), h.max(v)));
+        let (lo, hi) = height.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| (l.fmin(v), h.fmax(v)));
         let inv = if hi > lo { 1.0 / (hi - lo) } else { 0.0 };
         for v in &mut height {
             *v = (*v - lo) * inv;
@@ -239,7 +240,7 @@ fn screw_with(profile: &[Vec3], o: &ScrewOpts, by_path: bool, op_id: u32) -> Res
         }
     }
     // Points on the axis coincide on every ring: weld them (faces collapse to triangles).
-    m.weld_and_clean(tol.max(1e-12));
+    m.weld_and_clean(tol.fmax(1e-12));
     if m.faces.is_empty() {
         return Err("screw: the profile lies on the axis; nothing to sweep".into());
     }

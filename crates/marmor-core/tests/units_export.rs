@@ -1,3 +1,4 @@
+use marmor_core::fmath::Fmath;
 use marmor_core::export::{
     export_mesh_bytes, export_mesh_bytes_with_unit, write_3mf_bytes, write_3mf_bytes_with_unit, write_step_bytes,
     write_step_bytes_with_unit,
@@ -24,7 +25,7 @@ fn max_3mf_coord(xml: &str, axis: char) -> f64 {
             let end = start + v[start..].find('"').expect("closing quote");
             v[start..end].parse::<f64>().expect("valid vertex coord")
         })
-        .fold(f64::NEG_INFINITY, f64::max)
+        .fold(f64::NEG_INFINITY, f64::fmax)
 }
 
 #[test]

@@ -4,6 +4,7 @@
 //! plate. Inputs are auto-smooth shaded (the default). The round follows the whole seam: no
 //! clamp, no bead ends, no slivers, the same mesh on every run.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::Scene;
@@ -22,14 +23,14 @@ fn quality(m: &PolyMesh) -> (f64, f64) {
     let mut min_area = f64::INFINITY;
     let mut min_ang = 180.0f64;
     for (fi, f) in m.faces.iter().enumerate() {
-        min_area = min_area.min(m.face_area(fi));
+        min_area = min_area.fmin(m.face_area(fi));
         let k = f.verts.len();
         for i in 0..k {
             let p = m.verts[f.verts[i]];
             let a = m.verts[f.verts[(i + k - 1) % k]] - p;
             let b = m.verts[f.verts[(i + 1) % k]] - p;
             let c = (a.dot(b) / (a.len() * b.len())).clamp(-1.0, 1.0);
-            min_ang = min_ang.min(c.acos().to_degrees());
+            min_ang = min_ang.fmin(c.facos().to_degrees());
         }
     }
     (min_area, min_ang)
@@ -51,7 +52,7 @@ fn check(name: &str, src: &str, min_angle: f64) -> PolyMesh {
 }
 
 fn near(m: &PolyMesh, p: Vec3) -> f64 {
-    m.verts.iter().map(|&v| (v - p).len()).fold(f64::INFINITY, f64::min)
+    m.verts.iter().map(|&v| (v - p).len()).fold(f64::INFINITY, f64::fmin)
 }
 
 #[test]

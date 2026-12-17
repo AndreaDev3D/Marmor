@@ -10,6 +10,7 @@
 //!
 //! Options equal to Marmor's per-deform defaults are left unset, so the defaults are checked too.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::sculpt::{sculpt, Brush, Falloff, SculptOpts};
 use marmor_core::sculpt_cloth::{essentials_strength, ClothArea, ClothDeform, ClothForceFalloff, ClothOpts};
@@ -111,7 +112,7 @@ fn cloth_brush_matches_blender() {
         let (mut err, mut at_v, mut max_move) = (0.0f64, 0, 0.0f64);
         for (i, p) in out.verts.iter().enumerate() {
             let want = moved.get(&i.to_string()).map(v3).unwrap_or(m.verts[i]);
-            max_move = max_move.max((want - m.verts[i]).len());
+            max_move = max_move.fmax((want - m.verts[i]).len());
             let d = (*p - want).len();
             if d > err {
                 err = d;

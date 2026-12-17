@@ -13,6 +13,7 @@
 //! recursion steps, snapping to face sets, moving the origin, texture distortion, the brush curve
 //! gradient) have no script form.
 
+use crate::fmath::Fmath;
 use crate::mask_filter::vert_neighbors;
 use crate::mesh::PolyMesh;
 use std::collections::VecDeque;
@@ -196,7 +197,7 @@ pub fn face_at(mesh: &PolyMesh, p: crate::math::Vec3) -> Option<usize> {
         let mut d = f64::MAX;
         for i in 1..f.verts.len().saturating_sub(1) {
             let q = crate::bvh::closest_pt_on_tri(p, a, mesh.verts[f.verts[i]], mesh.verts[f.verts[i + 1]]);
-            d = d.min((q - p).len_sq());
+            d = d.fmin((q - p).len_sq());
         }
         let c = f.verts.iter().fold(crate::math::Vec3::ZERO, |s, &v| s + mesh.verts[v]) * (1.0 / f.verts.len() as f64);
         // Distances within a rounding error of each other are a tie.
@@ -361,7 +362,7 @@ fn propagate_across_triangle(v0: [f32; 3], v1: [f32; 3], v2: [f32; 3], dist1: f3
         }
     }
     let v20 = sub(v0, v2);
-    (dist1 + dot(v10, v10).sqrt()).min(dist2 + dot(v20, v20).sqrt())
+    (dist1 + dot(v10, v10).sqrt()).fmin(dist2 + dot(v20, v20).sqrt())
 }
 
 /// Breadth-first hops (Blender's flood fill with `add_and_skip_initial`).
@@ -427,7 +428,7 @@ fn vert_normals(mesh: &PolyMesh) -> Vec<[f32; 3]> {
             let p = mesh.verts[f.verts[i]];
             let a = (mesh.verts[f.verts[(i + k - 1) % k]] - p).normalized();
             let b = (mesh.verts[f.verts[(i + 1) % k]] - p).normalized();
-            let ang = a.dot(b).clamp(-1.0, 1.0).acos();
+            let ang = a.dot(b).clamp(-1.0, 1.0).facos();
             acc[f.verts[i]] += fn_ * ang;
         }
     }
@@ -455,7 +456,7 @@ fn normals_falloff(mesh: &PolyMesh, t: &Topo, v: usize, sym: [bool; 3], blur: us
             }
             seen[to] = true;
             let fe = ef[from];
-            let dist = dot(orig, nor[to]) * fe.powf(NORMALS_EDGE_SENSITIVITY);
+            let dist = dot(orig, nor[to]) * fe.fpowf(NORMALS_EDGE_SENSITIVITY);
             ef[to] = dot(nor[to], nor[from]) * fe;
             d[to] = dist.clamp(0.0, 1.0);
             q.push_back(to);
@@ -480,7 +481,7 @@ fn normals_falloff(mesh: &PolyMesh, t: &Topo, v: usize, sym: [bool; 3], blur: us
 
 fn spherical(mesh: &PolyMesh, initial: &[usize]) -> Vec<f32> {
     let locs: Vec<[f32; 3]> = initial.iter().map(|&v| p32(mesh, v)).collect();
-    (0..mesh.verts.len()).map(|v| locs.iter().fold(f32::MAX, |m, &l| m.min(dist32(p32(mesh, v), l)))).collect()
+    (0..mesh.verts.len()).map(|v| locs.iter().fold(f32::MAX, |m, &l| m.fmin(dist32(p32(mesh, v), l)))).collect()
 }
 
 /// Blender's `is_vert_in_editable_boundary_mesh`.
@@ -610,7 +611,7 @@ pub fn expand(
     let checks = falloff.checks_islands();
     let active_comp = |v: usize| !checks || in_active(v);
     // Blender's islands are always checked for the max and the states (is_vert_in_active_component).
-    let max_vert = (0..n).filter(|&v| vf[v] != f32::MAX && in_active(v)).fold(f32::MIN, |m, v| m.max(vf[v]));
+    let max_vert = (0..n).filter(|&v| vf[v] != f32::MAX && in_active(v)).fold(f32::MIN, |m, v| m.fmax(vf[v]));
     let all_enabled = end.is_none();
     let active = match end {
         Some(e) => vf[e],
@@ -652,7 +653,7 @@ pub fn expand(
                     0.0
                 };
                 if o.preserve {
-                    m = if o.invert { m.min(original_mask[v]) } else { m.max(original_mask[v]) };
+                    m = if o.invert { m.fmin(original_mask[v]) } else { m.fmax(original_mask[v]) };
                 }
                 mask[v] = m.clamp(0.0, 1.0);
                 if enabled[v] {
@@ -674,7 +675,7 @@ pub fn expand(
                 })
                 .collect();
             let face_active = |f: usize| in_active(mesh.faces[f].verts[0]);
-            let max_face = (0..nf).filter(|&f| ff[f] != f32::MAX && face_active(f)).fold(f32::MIN, |m, f| m.max(ff[f]));
+            let max_face = (0..nf).filter(|&f| ff[f] != f32::MAX && face_active(f)).fold(f32::MIN, |m, f| m.fmax(ff[f]));
             let loop_len = max_face + LOOP_THRESHOLD;
             let act = active % loop_len;
             // face_sets_restore then face_sets_update.
@@ -718,7 +719,7 @@ fn face_set_boundary(mesh: &PolyMesh, t: &Topo, sets: &[i32], active: i32, inter
                 *x *= -1.0;
             }
         }
-        let min = d.iter().fold(f32::MAX, |m, &x| m.min(x));
+        let min = d.iter().fold(f32::MAX, |m, &x| m.fmin(x));
         let add = min.abs();
         for x in d.iter_mut() {
             *x += add;

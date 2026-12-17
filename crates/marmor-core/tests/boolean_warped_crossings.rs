@@ -8,6 +8,7 @@
 //! set the crossing, up to 4e-6 off the wall, and the clean-up then kept or dropped rim points by
 //! that accident: 100 rim points on Windows, 99 on Linux, against 96 true ones.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{boolean_op, BoolOp};
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
@@ -20,12 +21,12 @@ fn hull() -> PolyMesh {
     let mut secs = Vec::new();
     for i in 0..=8 {
         let z = -2.0 + 0.5 * i as f64;
-        let rx = 0.8 + 0.35 * (z * PI / 4.0).cos();
-        let ry = 0.6 + 0.25 * (z * PI / 4.0).cos();
+        let rx = 0.8 + 0.35 * (z * PI / 4.0).fcos();
+        let ry = 0.6 + 0.25 * (z * PI / 4.0).fcos();
         let ring: Vec<(f64, f64)> = (0..48)
             .map(|k| {
                 let a = 2.0 * PI * k as f64 / 48.0;
-                (rx * a.cos(), ry * a.sin())
+                (rx * a.fcos(), ry * a.fsin())
             })
             .collect();
         secs.push((z, ring));
@@ -112,8 +113,8 @@ fn every_rim_point_of_a_hole_through_a_lofted_wall_is_on_both_surfaces() {
         .collect();
     for &v in &pts {
         let p = cut.verts[v];
-        let off_wall = wall.iter().map(|&t| dist_to_tri(p, t)).fold(f64::INFINITY, f64::min);
-        let off_hole = sides.iter().map(|&(n, w)| (n.dot(p) - w).abs()).fold(f64::INFINITY, f64::min);
+        let off_wall = wall.iter().map(|&t| dist_to_tri(p, t)).fold(f64::INFINITY, f64::fmin);
+        let off_hole = sides.iter().map(|&(n, w)| (n.dot(p) - w).abs()).fold(f64::INFINITY, f64::fmin);
         assert!(off_wall < 1e-12 && off_hole < 1e-12, "rim point {p:?}: {off_wall:e} off the wall, {off_hole:e} off the hole");
     }
     let want: Vec<Vec3> = include_str!("fixtures/lofted_hole_rim/rim_points.txt")
@@ -126,7 +127,7 @@ fn every_rim_point_of_a_hole_through_a_lofted_wall_is_on_both_surfaces() {
         .collect();
     assert_eq!(want.len(), 96);
     let got: Vec<Vec3> = pts.iter().map(|&v| cut.verts[v]).collect();
-    let nearest = |p: Vec3, set: &[Vec3]| set.iter().map(|&q| (q - p).len()).fold(f64::INFINITY, f64::min);
+    let nearest = |p: Vec3, set: &[Vec3]| set.iter().map(|&q| (q - p).len()).fold(f64::INFINITY, f64::fmin);
     let missing: Vec<Vec3> = want.iter().copied().filter(|&p| nearest(p, &got) > 1e-9).collect();
     let extra: Vec<Vec3> = got.iter().copied().filter(|&p| nearest(p, &want) > 1e-9).collect();
     assert!(missing.is_empty() && extra.is_empty(), "rim points missing: {missing:?}\nnot on the true rim: {extra:?}");
@@ -152,10 +153,10 @@ fn a_crossing_beside_a_warped_quads_diagonal_is_on_the_triangle_it_pierces() {
     let (n013, w013) = plane(q[0], q[1], q[3]);
     let (n123, w123) = plane(q[1], q[2], q[3]);
     // C: the cylinder edge (y, z) = 0.25 (cos, sin) 22.5 deg, along x, on triangle 1-2-3's plane.
-    let (y, z) = (0.25 * (PI / 8.0).cos(), 0.25 * (PI / 8.0).sin());
+    let (y, z) = (0.25 * (PI / 8.0).fcos(), 0.25 * (PI / 8.0).fsin());
     let cx = (w123 - n123.y * y - n123.z * z) / n123.x;
     let want_c = Vec3::new(cx, y, z);
-    let near = |p: Vec3| cut.verts.iter().map(|&v| (v - p).len()).fold(f64::INFINITY, f64::min);
+    let near = |p: Vec3| cut.verts.iter().map(|&v| (v - p).len()).fold(f64::INFINITY, f64::fmin);
     assert!(near(want_c) < 1e-12, "C missing: nearest point {:e} away", near(want_c));
     // Not on the other triangle's plane, 7.6e-8 away along the edge (Windows put it there).
     let wrong_c = Vec3::new((w013 - n013.y * y - n013.z * z) / n013.x, y, z);

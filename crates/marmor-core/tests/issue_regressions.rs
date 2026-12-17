@@ -1,5 +1,6 @@
 //! Kernel invariant tests for multi-shell overlap checks, extreme-ratio CSG,
 //! self-intersection guards, exact inset geometry, text3d glyph validation, and revolve bounds.
+use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{check_overlapping_components, has_overlapping_components, OverlapCheck};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -26,7 +27,7 @@ fn add_tet(m: &mut PolyMesh, a: Vec3, b: Vec3, c: Vec3, d: Vec3) {
 fn sliver_mesh(n: usize) -> PolyMesh {
     let mut m = PolyMesh::new();
     let l = 10.0;
-    let w = (0.25 * l * 0.5 / n as f64).min(0.001);
+    let w = (0.25 * l * 0.5 / n as f64).fmin(0.001);
     for k in 0..n {
         let c = k as f64 * (l * 0.5 / n as f64);
         add_tet(
@@ -43,7 +44,7 @@ fn sliver_mesh(n: usize) -> PolyMesh {
 /// Thousands of small loose shells, as in an import made of many separate pieces: a jittered grid of tets.
 fn loose_shell_mesh(n: usize) -> PolyMesh {
     let mut m = PolyMesh::new();
-    let side = (n as f64).cbrt().ceil() as usize;
+    let side = (n as f64).fcbrt().ceil() as usize;
     let mut s: u64 = 0x9E3779B97F4A7C15;
     let mut rnd = move || {
         s ^= s << 13;
@@ -74,14 +75,14 @@ fn best_time<T>(runs: usize, mut f: impl FnMut() -> T) -> f64 {
             std::hint::black_box(f());
             t.elapsed().as_secs_f64()
         })
-        .fold(f64::INFINITY, f64::min)
+        .fold(f64::INFINITY, f64::fmin)
 }
 
 /// Growth check instead of a wall-clock limit: four times the input may cost at most `max_ratio`
 /// times as much (near-linear work gives ~4-6x; quadratic work gives ~16x).
 fn assert_scales(what: &str, small: f64, large: f64, max_ratio: f64) {
     // Floor the small time so timer resolution cannot blow the ratio up.
-    let ratio = large / small.max(2e-4);
+    let ratio = large / small.fmax(2e-4);
     println!("{what}: 1x {small:.4}s, 4x {large:.4}s, ratio {ratio:.1}");
     assert!(ratio < max_ratio, "{what}: 4x the input took {ratio:.1}x the time ({small:.4}s -> {large:.4}s); quadratic growth?");
 }
@@ -169,7 +170,7 @@ fn overlap_check_detects_crossing_contained_and_coplanar_shells() {
 fn cut_resolves_small_cutter_in_large_part() {
     use marmor_core::boolean::BoolOp;
     // 32-gon prism area for r = 1.
-    let ngon_area = 0.5 * 32.0 * (2.0 * std::f64::consts::PI / 32.0).sin();
+    let ngon_area = 0.5 * 32.0 * (2.0 * std::f64::consts::PI / 32.0).fsin();
     for size in [1.0e3, 1.0e4, 1.0e5, 1.0e6] {
         let mut s = Scene::new();
         s.strict_manifold = true;
@@ -420,7 +421,7 @@ fn straight_paths_keep_their_rings_and_frame_orientation() {
     let sweeps = both_sweeps(&bar, &line, false);
     for (i, p) in line.iter().enumerate() {
         for j in 0..12 {
-            let (s, c) = (2.0 * PI * j as f64 / 12.0).sin_cos();
+            let (s, c) = (2.0 * PI * j as f64 / 12.0).fsin_cos();
             let v = tube.verts[i * 12 + j];
             assert!((v - xyz(p.x, -0.2 * s, 0.2 * c)).len() < 1e-12, "tube ring {i} vertex {j}: {v:?}");
         }
@@ -452,7 +453,7 @@ fn closed_vertical_loops_keep_their_profile_roll() {
     for (loop_path, wall_normal) in walls {
         for sweep in both_sweeps(&bar, &loop_path, true) {
             let off_wall: Vec<f64> = sweep.verts.iter().map(|v| v.dot(wall_normal)).collect();
-            let (lo, hi) = off_wall.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &d| (lo.min(d), hi.max(d)));
+            let (lo, hi) = off_wall.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &d| (lo.fmin(d), hi.fmax(d)));
             assert_near(lo, -0.3, "wide side behind the wall");
             assert_near(hi, 0.3, "wide side in front of the wall");
         }
@@ -468,11 +469,11 @@ fn a_finely_segmented_arc_keeps_its_section() {
     let arc: Vec<Vec3> = (0..=16)
         .map(|i| {
             let a = PI / 2.0 * i as f64 / 16.0;
-            xyz(2.0 * a.cos(), 2.0 * a.sin(), 0.0)
+            xyz(2.0 * a.fcos(), 2.0 * a.fsin(), 0.0)
         })
         .collect();
     let tube = make_tube(&arc, 0.1, 12, false, 1).unwrap();
-    let chords = 16.0 * 4.0 * (PI / 64.0).sin(); // 16 chords of length 2 * 2 * sin(pi / 64)
+    let chords = 16.0 * 4.0 * (PI / 64.0).fsin(); // 16 chords of length 2 * 2 * sin(pi / 64)
     let area = section_z(&tube, 0.0).area;
     assert_near(area, 0.2 * chords, "arc section"); // 0.628066
     assert!((area / (0.2 * PI) - 1.0).abs() < 5e-4, "arc section {area} drifts from the true 0.2 * pi");
@@ -602,7 +603,7 @@ fn inset_border_is_exactly_amount_wide_on_every_side() {
     // Small positive inset amounts are preserved verbatim without silent clamping.
     let b = marmor_core::primitives::make_box(2.0, 2.0, 2.0, 1);
     let tiny = marmor_core::ops::inset_faces(&b, &FaceSelector::Top, 1e-4, 0.0, 2).unwrap();
-    let max_x = tiny.faces.iter().filter(|f| f.has_tag("inner")).flat_map(|f| f.verts.iter().map(|&v| tiny.verts[v].x)).fold(0.0, f64::max);
+    let max_x = tiny.faces.iter().filter(|f| f.has_tag("inner")).flat_map(|f| f.verts.iter().map(|&v| tiny.verts[v].x)).fold(0.0, f64::fmax);
     assert!((max_x - (1.0 - 1e-4)).abs() < 1e-12, "inner corner x {max_x}");
 }
 

@@ -1,5 +1,6 @@
 //! Cage deformation (D9: `mesh_deform`, `surface_deform`) and `laplacian_deform` (D10).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::deformers::{self as df, Anchor, Influence};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
@@ -77,7 +78,7 @@ fn surface_deform_follows_rigid_and_bent_targets() {
     let part = mapped(&cube(1.0, 1), |p| Vec3::new(p.x, p.y, 0.2 * p.z + 0.5));
     let same = df::surface_deform(&part, &target, &target, 4.0, 0, &Influence::all(), BUDGET, 2).unwrap();
     close(&same, &part, 1e-9);
-    let (s, c) = (30f64.to_radians().sin(), 30f64.to_radians().cos());
+    let (s, c) = (30f64.to_radians().fsin(), 30f64.to_radians().fcos());
     let rigid = |p: Vec3| Vec3::new(c * p.x - s * p.y + 1.0, s * p.x + c * p.y, p.z - 0.5);
     let out = df::surface_deform(&part, &target, &mapped(&target, rigid), 4.0, 0, &Influence::all(), BUDGET, 2).unwrap();
     close(&out, &mapped(&part, rigid), 1e-9);

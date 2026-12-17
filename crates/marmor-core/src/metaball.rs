@@ -7,6 +7,7 @@
 //! polygonised with marching tetrahedra on a regular grid (six tetrahedra per cube along one
 //! diagonal everywhere), which gives a closed, manifold triangle mesh without ambiguous cases.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use std::collections::HashMap;
@@ -100,12 +101,12 @@ impl Prepared {
         let ext = match self.e.shape {
             MetaShape::Ball => 0.0,
             MetaShape::Capsule => s.x,
-            MetaShape::Plane => s.x.hypot(s.y),
+            MetaShape::Plane => s.x.fhypot(s.y),
             MetaShape::Cube => s.len(),
             MetaShape::Ellipsoid => 0.0,
         };
         let r = match self.e.shape {
-            MetaShape::Ellipsoid => self.e.radius * s.x.max(s.y).max(s.z),
+            MetaShape::Ellipsoid => self.e.radius * s.x.fmax(s.y).fmax(s.z),
             _ => self.e.radius + ext,
         };
         let h = Vec3::new(r, r, r);
@@ -141,7 +142,7 @@ pub fn make_metaball(elems: &[MetaElem], threshold: f64, cell: f64, op_id: u32) 
         if !finite || e.radius <= 0.0 || e.stiffness <= 0.0 {
             return Err(format!("metaball: element {i} needs a finite position, radius > 0 and stiffness > 0"));
         }
-        if e.size.x < 0.0 || e.size.y < 0.0 || e.size.z < 0.0 || (e.shape == MetaShape::Ellipsoid && e.size.x.min(e.size.y).min(e.size.z) <= 0.0) {
+        if e.size.x < 0.0 || e.size.y < 0.0 || e.size.z < 0.0 || (e.shape == MetaShape::Ellipsoid && e.size.x.fmin(e.size.y).fmin(e.size.z) <= 0.0) {
             return Err(format!("metaball: element {i} has a negative size (ellipsoid scales must be > 0)"));
         }
         let rot = Vec3::euler_xyz_deg_matrix(e.rot_deg.x, e.rot_deg.y, e.rot_deg.z);
@@ -159,15 +160,15 @@ pub fn make_metaball(elems: &[MetaElem], threshold: f64, cell: f64, op_id: u32) 
         return Err("metaball: only negative elements; nothing to show".into());
     }
     let span = hi - lo;
-    let longest = span.x.max(span.y).max(span.z);
-    let min_r = prep.iter().filter(|p| !p.e.negative).map(|p| p.e.radius).fold(f64::INFINITY, f64::min);
-    let h = if cell.is_finite() && cell > 0.0 { cell } else { (min_r / 8.0).max(longest / 1024.0) };
+    let longest = span.x.fmax(span.y).fmax(span.z);
+    let min_r = prep.iter().filter(|p| !p.e.negative).map(|p| p.e.radius).fold(f64::INFINITY, f64::fmin);
+    let h = if cell.is_finite() && cell > 0.0 { cell } else { (min_r / 8.0).fmax(longest / 1024.0) };
     // One empty cell of margin all round keeps the surface closed.
     let origin = lo - Vec3::new(h, h, h);
     let dims = |s: f64| (s / h).ceil() as usize + 2;
     let (nx, ny, nz) = (dims(span.x), dims(span.y), dims(span.z));
     if nx * ny * nz > MAX_CELLS {
-        let h2 = h * ((nx * ny * nz) as f64 / MAX_CELLS as f64).cbrt() * 1.01;
+        let h2 = h * ((nx * ny * nz) as f64 / MAX_CELLS as f64).fcbrt() * 1.01;
         return make_metaball(elems, threshold, h2, op_id);
     }
     let (px, py) = (nx + 1, ny + 1);
@@ -175,7 +176,7 @@ pub fn make_metaball(elems: &[MetaElem], threshold: f64, cell: f64, op_id: u32) 
     let gpos = |x: usize, y: usize, z: usize| origin + Vec3::new(x as f64 * h, y as f64 * h, z as f64 * h);
     let mut field = vec![-threshold; px * py * (nz + 1)];
     // Each element only adds inside its reach box.
-    let cell_of = |v: f64, o: f64, n: usize| -> usize { (((v - o) / h).floor().max(0.0) as usize).min(n) };
+    let cell_of = |v: f64, o: f64, n: usize| -> usize { (((v - o) / h).floor().fmax(0.0) as usize).min(n) };
     for e in &prep {
         let (a, b) = e.reach();
         let (x0, x1) = (cell_of(a.x, origin.x, nx), (cell_of(b.x, origin.x, nx) + 1).min(nx));

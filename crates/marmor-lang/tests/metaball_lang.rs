@@ -1,5 +1,6 @@
 //! Metaballs in Marmor-Pipe (parity backlog C6).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -34,7 +35,7 @@ dent = metaball([("ball", (0,0,0), 2), ("ball", (0,0,1.2), 1, 2, true)], resolut
 "#);
     let i = solid(&s, "blob");
     assert_eq!(i.components, 1);
-    let r = 2.0 * (1.0 - (0.3f64).cbrt()).sqrt();
+    let r = 2.0 * (1.0 - (0.3f64).fcbrt()).sqrt();
     let v = solid(&s, "one").volume;
     let want = 4.0 / 3.0 * PI * r.powi(3);
     assert!((v - want).abs() < 0.01 * want, "{v} vs {want}");

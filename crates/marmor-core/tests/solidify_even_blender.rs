@@ -8,6 +8,7 @@
 
 #![allow(clippy::unreadable_literal, clippy::excessive_precision, reason = "Blender reference data")]
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::solidify_simple::{solidify, SolidifyOpts};
 use marmor_core::boolean::{check_self_intersections, OverlapCheck, SELF_INTERSECTION_BUDGET};
@@ -43,10 +44,10 @@ fn opts(opt: &str) -> SolidifyOpts {
 
 /// Largest distance from a Marmor vertex to the nearest Blender vertex and back.
 fn set_dev(got: &[Vec3], want: &[Vec3]) -> f64 {
-    let near = |p: Vec3, set: &[Vec3]| set.iter().map(|q| (*q - p).len()).fold(f64::INFINITY, f64::min);
-    let a = got.iter().map(|p| near(*p, want)).fold(0.0, f64::max);
-    let b = want.iter().map(|p| near(*p, got)).fold(0.0, f64::max);
-    a.max(b)
+    let near = |p: Vec3, set: &[Vec3]| set.iter().map(|q| (*q - p).len()).fold(f64::INFINITY, f64::fmin);
+    let a = got.iter().map(|p| near(*p, want)).fold(0.0, f64::fmax);
+    let b = want.iter().map(|p| near(*p, got)).fold(0.0, f64::fmax);
+    a.fmax(b)
 }
 
 /// A face as the cycle of its Blender vertex indices, started at the smallest.

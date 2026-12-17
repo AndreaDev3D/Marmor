@@ -8,6 +8,7 @@
 //! `call` runs before the built-in function table and returns `None` for names that are not ours,
 //! so existing scripts take their original code paths.
 
+use marmor_core::fmath::Fmath;
 use super::{check_allowed_kwargs, check_positional_count, whole_count, ArgNames, Parser, Tok, Val};
 use marmor_core::math::Vec3;
 use marmor_core::sampling::{self as smp, MeshSampler};
@@ -348,24 +349,24 @@ pub(super) fn call(
 fn maths(name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
     let x = || num(arg(pos, kw, 0, &["x"]), f64::NAN, "x", ctx).map_err(|_| format!("{ctx}: needs a number"));
     let out = match name {
-        "exp" => x()?.exp(),
+        "exp" => x()?.fexp(),
         "log" => {
             let v = x()?;
             if v <= 0.0 {
                 return Err(format!("{ctx}: log needs a number > 0 (got {v})"));
             }
-            v.ln()
+            v.fln()
         }
         "floor" => x()?.floor(),
         "ceil" => x()?.ceil(),
         "pow" => {
             let b = num(arg(pos, kw, 1, &["y"]), f64::NAN, "y", ctx).map_err(|_| format!("{ctx}: pow(x, y) needs two numbers"))?;
-            x()?.powf(b)
+            x()?.fpowf(b)
         }
         "clamp" => {
             let lo = num(arg(pos, kw, 1, &["lo"]), 0.0, "lo", ctx)?;
             let hi = num(arg(pos, kw, 2, &["hi"]), 1.0, "hi", ctx)?;
-            x()?.max(lo).min(hi)
+            x()?.fmax(lo).fmin(hi)
         }
         _ => {
             // min / max of numbers or of one list of numbers.
@@ -379,7 +380,7 @@ fn maths(name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Resul
             let mut acc = items[0].as_num(ctx)?;
             for it in &items[1..] {
                 let v = it.as_num(ctx)?;
-                acc = if name == "min" { acc.min(v) } else { acc.max(v) };
+                acc = if name == "min" { acc.fmin(v) } else { acc.fmax(v) };
             }
             acc
         }

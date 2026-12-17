@@ -5,6 +5,7 @@
 //! `dispatch` runs before the surface and built-in op tables; it handles a call only when it uses
 //! an option the original op does not have, so existing scripts take the original code path.
 
+use marmor_core::fmath::Fmath;
 use super::{whole_count, Parser, Val};
 use marmor_core::math::Vec3;
 use marmor_core::modifiers::{self as md, MirrorPlane};
@@ -554,7 +555,7 @@ pub(super) fn swap_mirrored_groups(out: &mut PolyMesh, input: &PolyMesh, planes:
     if pairs.is_empty() {
         return;
     }
-    let tol = 1e-6 * input.aabb().size().len().max(1e-9);
+    let tol = 1e-6 * input.aabb().size().len().fmax(1e-9);
     let cell = tol * 4.0;
     let key = |p: Vec3| ((p.x / cell).round() as i64, (p.y / cell).round() as i64, (p.z / cell).round() as i64);
     let mut grid: HashMap<(i64, i64, i64), Vec<Vec3>> = HashMap::new();
