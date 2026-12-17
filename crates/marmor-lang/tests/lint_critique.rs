@@ -158,3 +158,26 @@ fn layer_a_lint_detects_all_failure_modes() {
     let critique = r_raw.critique_text().expect("expected critique lines");
     assert!(critique.contains("lint[INFO|RAW_BOX]: b:"), "{critique}");
 }
+
+/// A real overlap shallower than the centroid probe's step (2e-4 of the pair's size, 0.0056
+/// here) is still reported: the second box sits 0.004 down into the first, turned 30 degrees, so
+/// the first box's top edges cross the second's side walls inside it.
+#[test]
+fn a_shallow_real_overlap_is_still_an_intersection() {
+    let s = eval_clean_scene("a = box(10, 10, 10)\nb = box(10, 10, 10) | rot(0, 0, 30) | move(0, 0, 9.996)");
+    let r = s.lint(LintOptions::default());
+    assert!(r.findings.iter().any(|f| f.code == "PART_INTERSECTION" && f.part == "a<->b"), "{:?}", r.findings);
+}
+
+/// The motocross chain band cut by its rear sprocket keeps, where a tooth tip crosses the band's
+/// outer face at 3.4 degrees, a wedge of band 0 to 0.15 mm thick against the tooth. The probe
+/// stepped 0.19 mm in from that face left the band and landed in the sprocket, which was reported
+/// as the two parts interpenetrating. It is a thin wall of the band, and is reported as one.
+#[test]
+fn a_sliver_left_against_a_tooth_is_a_thin_wall_not_an_overlap() {
+    let s = eval_clean_scene(include_str!("fixtures/chain_sprocket_sliver.marmor"));
+    let r = s.lint(LintOptions::default());
+    assert!(!r.findings.iter().any(|f| f.code == "PART_INTERSECTION"), "{:?}", r.findings);
+    let thin = r.findings.iter().find(|f| f.code == "THIN_WALL" && f.part == "c1<->sr").unwrap_or_else(|| panic!("{:?}", r.findings));
+    assert!(thin.message.contains("a sliver of c1 thinner than"), "{}", thin.message);
+}

@@ -656,6 +656,18 @@ fn strict_piercing_witness(edges: &[Vec3; 3], face: &[Vec3; 3], eps: f64, nudge:
     None
 }
 
+/// What [`has_deep_penetration`] found between two parts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Penetration {
+    None,
+    Deep,
+    /// No point inside both parts, but a face of one part (`true`: of `a`) stepped inward by the
+    /// probe depth left that part and landed inside the other: that part is a sliver thinner
+    /// than the step where it lies against the other (a cut leaving a wedge of a few hundredths
+    /// of a millimetre). Point: the face's centroid.
+    Thin(Vec3, bool),
+}
+
 fn has_deep_penetration(
     tris_a: &[FastTri],
     tris_b: &[FastTri],
@@ -664,7 +676,7 @@ fn has_deep_penetration(
     bba: &Aabb,
     bbb: &Aabb,
     scale: f64,
-) -> bool {
+) -> Penetration {
     let eps = (1e-4 * scale).max(1e-9);
     let nudge = (2e-4 * scale).max(1e-7);
     let min_clear_sq = (eps * 0.25) * (eps * 0.25);
@@ -689,18 +701,22 @@ fn has_deep_penetration(
             }
             if let Some(q) = strict_piercing_witness(&ta.v, &tb.v, eps, nudge) {
                 if is_strictly_inside(q, tris_b, bvh_b, bbb) {
-                    return true;
+                    return Penetration::Deep;
                 }
             }
             if let Some(q) = strict_piercing_witness(&tb.v, &ta.v, eps, nudge) {
                 if is_strictly_inside(q, tris_a, bvh_a, bba) {
-                    return true;
+                    return Penetration::Deep;
                 }
             }
         }
     }
-    // 2. Check whether any inward-nudged face centroid of A is strictly inside B (catches full containment).
-    let check_centroids = |src: &[FastTri], dst: &[FastTri], dst_bvh: &SpatialBvh, dst_bb: &Aabb| -> bool {
+    // 2. Check whether any inward-nudged face centroid of A is strictly inside B (catches full
+    // containment). The stepped point must still be inside its own part: where the part is thinner
+    // than the step, the point has left it through the opposite face, and landing in the other part
+    // says only that a sliver of this one lies against it (reported as thin, not as overlap).
+    let mut thin: Option<(Vec3, bool)> = None;
+    let mut check_centroids = |src: &[FastTri], src_bb: &Aabb, dst: &[FastTri], dst_bvh: &SpatialBvh, dst_bb: &Aabb, src_is_a: bool| -> bool {
         for t in src {
             if aabb_dist_sq(&t.aabb, dst_bb) > 0.0 {
                 continue;
@@ -717,21 +733,53 @@ fn has_deep_penetration(
             let perimeter = (t.v[1] - t.v[0]).len() + (t.v[2] - t.v[1]).len() + (t.v[0] - t.v[2]).len();
             let p_in = c - n * (nudge.min(0.5 * nl / perimeter) / nl);
             if is_strictly_inside(p_in, dst, dst_bvh, dst_bb) {
-                return true;
+                if src_bb.overlaps(&Aabb { min: p_in, max: p_in }, 0.0) && point_inside_tris(src, p_in) {
+                    return true;
+                }
+                if thin.is_none() {
+                    thin = Some((c, src_is_a));
+                }
             }
         }
         false
     };
-    check_centroids(tris_a, tris_b, bvh_b, bbb) || check_centroids(tris_b, tris_a, bvh_a, bba)
+    if check_centroids(tris_a, bba, tris_b, bvh_b, bbb, true) || check_centroids(tris_b, bbb, tris_a, bvh_a, bba, false) {
+        return Penetration::Deep;
+    }
+    match thin {
+        Some((p, is_a)) => Penetration::Thin(p, is_a),
+        None => Penetration::None,
+    }
 }
 
 /// Classify pairwise contact between `a` and `b` using scale-invariant grazing ratio
 /// (`0 < min_dist < grazing_ratio * pair_diag`) and deep-penetration vs flush-contact disambiguation.
 pub fn classify_contact(a: &PolyMesh, b: &PolyMesh, grazing_ratio: f64) -> (ContactKind, f64) {
+    let (kind, d, _) = classify_contact_with_slivers(a, b, grazing_ratio);
+    (kind, d)
+}
+
+/// A sliver of one part, thinner than the probe step `depth`, lying against another part (see
+/// [`classify_contact_with_slivers`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContactSliver {
+    /// `true`: the sliver is part of `a`; `false`: of `b`.
+    pub in_a: bool,
+    /// The centroid of the sliver face the probe started from.
+    pub at: Vec3,
+    /// The probe step (2e-4 of the pair's size): the sliver is thinner than this there.
+    pub depth: f64,
+}
+
+/// [`classify_contact`], plus a sliver one part leaves against the other: two parts in contact
+/// where a face of one, stepped inward, leaves its own part and lands inside the other. That is
+/// a wall thinner than the step (a cut that leaves a wedge 0.15 mm thick against the tool's
+/// neighbour), not an overlap; the contact is then `FlushContact`.
+pub fn classify_contact_with_slivers(a: &PolyMesh, b: &PolyMesh, grazing_ratio: f64) -> (ContactKind, f64, Option<ContactSliver>) {
     let bba = a.aabb();
     let bbb = b.aabb();
     if !bba.is_valid() || !bbb.is_valid() {
-        return (ContactKind::Disjoint, f64::INFINITY);
+        return (ContactKind::Disjoint, f64::INFINITY, None);
     }
     let mut union_bb = bba;
     union_bb.include(bbb.min);
@@ -742,7 +790,7 @@ pub fn classify_contact(a: &PolyMesh, b: &PolyMesh, grazing_ratio: f64) -> (Cont
     // Fast AABB lower bound reject
     let bb_d2 = aabb_dist_sq(&bba, &bbb);
     if bb_d2 > grazing_max * grazing_max {
-        return (ContactKind::Disjoint, bb_d2.sqrt());
+        return (ContactKind::Disjoint, bb_d2.sqrt(), None);
     }
 
     // Build triangles and BVH once and reuse across clearance + deep-penetration checks
@@ -764,9 +812,9 @@ pub fn classify_contact(a: &PolyMesh, b: &PolyMesh, grazing_ratio: f64) -> (Cont
     if !intersecting {
         let min_dist = d2.sqrt();
         if min_dist > 0.0 && min_dist < grazing_max {
-            return (ContactKind::NearGap, min_dist);
+            return (ContactKind::NearGap, min_dist, None);
         }
-        return (ContactKind::Disjoint, min_dist);
+        return (ContactKind::Disjoint, min_dist, None);
     }
 
     // Disambiguate flush mating contact vs volumetric interpenetration:
@@ -776,15 +824,15 @@ pub fn classify_contact(a: &PolyMesh, b: &PolyMesh, grazing_ratio: f64) -> (Cont
     let ov_z = bba.max.z.min(bbb.max.z) - bba.min.z.max(bbb.min.z);
     let flush_eps = 1e-4 * scale;
     if ov_x <= flush_eps || ov_y <= flush_eps || ov_z <= flush_eps {
-        return (ContactKind::FlushContact, 0.0);
+        return (ContactKind::FlushContact, 0.0, None);
     }
 
     let bvh_b_ref = bvh_b.unwrap_or_else(|| SpatialBvh::build(&tris_b));
     let bvh_a = SpatialBvh::build(&tris_a);
-    if has_deep_penetration(&tris_a, &tris_b, &bvh_a, &bvh_b_ref, &bba, &bbb, scale) {
-        (ContactKind::Intersecting, 0.0)
-    } else {
-        (ContactKind::FlushContact, 0.0)
+    match has_deep_penetration(&tris_a, &tris_b, &bvh_a, &bvh_b_ref, &bba, &bbb, scale) {
+        Penetration::Deep => (ContactKind::Intersecting, 0.0, None),
+        Penetration::Thin(at, in_a) => (ContactKind::FlushContact, 0.0, Some(ContactSliver { in_a, at, depth: (2e-4 * scale).max(1e-7) })),
+        Penetration::None => (ContactKind::FlushContact, 0.0, None),
     }
 }
 

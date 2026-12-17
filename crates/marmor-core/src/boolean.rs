@@ -35,6 +35,12 @@ pub use exact::{exact_boolean_for_tests, restore_exact_contact, take_exact_conta
 pub(crate) use exact::exact_score;
 
 const PLANE_EPS: f64 = 1e-7;
+/// How far a nearly parallel triangle's corners may lie off the other's plane for the pair to be
+/// taken as coplanar: the distance `classify_point_vs_mesh` takes as on the plane. In the kernel's
+/// space: 1e-5 of the largest extent of the two operands together (of the thinnest operand
+/// dimension times `BOOL_FEATURE_RATIO` when the operands' sizes are far apart), or 1e-5 model
+/// units when that extent lies between 0.25 and 8 and the operands are near the origin.
+const COPLANAR_DIST: f64 = 1e-5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoolOp {
@@ -670,7 +676,11 @@ fn subdivide_tri_local(
             continue;
         }
         let dot_n = ta.normal.dot(tb.normal).abs();
-        if dot_n > 1.0 - 1e-6 {
+        // Coplanar only when each triangle also lies on the other's plane: a nearly parallel
+        // pair that crosses (a tooth's tip land 0.2 mm off a chain band's face, tilted by
+        // 0.05 degrees) is cut along its crossing line below, not along the other's edges.
+        let near = |t: &Tri, o: &Tri| o.v.iter().all(|&p| (t.normal.dot(p) - t.w).abs() <= COPLANAR_DIST);
+        if dot_n > 1.0 - 1e-6 && near(ta, tb) && near(tb, ta) {
             if !coplanar_tris_overlap(ta, tb) {
                 continue;
             }
@@ -838,7 +848,7 @@ fn classify_point_vs_mesh(
         let tb = &other_tris[ci as usize];
         let dn = n_p.dot(tb.normal);
         if dn.abs() > 1.0 - 1e-6
-            && (tb.normal.dot(p) - tb.w).abs() < 1e-5
+            && (tb.normal.dot(p) - tb.w).abs() < COPLANAR_DIST
             && point_in_tri_3d(p, tb)
         {
             return if dn > 0.0 {

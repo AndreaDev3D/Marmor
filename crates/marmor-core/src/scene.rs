@@ -1780,7 +1780,7 @@ impl Scene {
     /// Run deterministic Layer A geometric craftsmanship lint & pairwise assembly contact graph.
     pub fn lint(&self, opts: crate::invariants::LintOptions) -> crate::invariants::LintReport {
         use crate::invariants::{lint_part_invariants, LintFinding, LintReport, LintSeverity};
-        use crate::spatial::{classify_contact, ContactKind, PartContact};
+        use crate::spatial::{classify_contact_with_slivers, ContactKind, PartContact};
 
         let mut findings: Vec<LintFinding> = Vec::new();
         // Every placed solid: the parts, then each copy of each `inst()` set, transformed to where
@@ -1827,10 +1827,11 @@ impl Scene {
                     let (na, sa, ma) = (&items[i].0, items[i].1, items[i].2.as_ref());
                     let (nb, sb, mb) = (&items[j].0, items[j].1, items[j].2.as_ref());
                     let (ba, bbx) = (&boxes[i], &boxes[j]);
-                    let (kind, dist) = if ma.surface || mb.surface {
-                        crate::surface::classify_contact_open(ma, mb, opts.grazing_ratio)
+                    let (kind, dist, sliver) = if ma.surface || mb.surface {
+                        let (k, d) = crate::surface::classify_contact_open(ma, mb, opts.grazing_ratio);
+                        (k, d, None)
                     } else {
-                        classify_contact(ma, mb, opts.grazing_ratio)
+                        classify_contact_with_slivers(ma, mb, opts.grazing_ratio)
                     };
                     if kind != ContactKind::Disjoint {
                         contacts.push(PartContact {
@@ -1858,6 +1859,21 @@ impl Scene {
                             format!("unintended micro-gap (min_dist={dist:.5}); seat flush with on()/align() or widen clearance"),
                         ),
                         ContactKind::FlushContact | ContactKind::Disjoint => {}
+                    }
+                    if let Some(sl) = sliver {
+                        // Not an overlap, but a wall of one part thinner than the probe step where
+                        // it lies against the other (a cut leaving a wedge against a tooth).
+                        let (thin, other) = if sl.in_a { (na, nb) } else { (nb, na) };
+                        push_pair(
+                            "THIN_WALL",
+                            la,
+                            lb,
+                            pair.clone(),
+                            format!(
+                                "a sliver of {thin} thinner than {:.4} lies against {other} near ({:.3}, {:.3}, {:.3}); widen the gap or cut the sliver away",
+                                sl.depth, sl.at.x, sl.at.y, sl.at.z
+                            ),
+                        );
                     }
                     if kind != ContactKind::Disjoint {
                         // Coincident same-facing faces of two parts flicker in any renderer.
