@@ -3,7 +3,7 @@
 This page compares Marmor's modelling features with Blender's, feature by feature, and lists the work needed to close each gap. The goal is that anything a modeller builds in Blender with primitives, edit-mode tools, modifiers, curves and UV tools can be built in Marmor by script.
 
 - **Blender side:** Blender 5.1.0. The modifier and operator lists were read from the program itself (`bpy.types.Modifier`, `bpy.ops.mesh`, `bpy.ops.curve`, `bpy.ops.uv`, `bpy.ops.transform`, `bpy.ops.object`), with add-on operators left out.
-- **Marmor side:** `v0.4.5` working tree, checked against `marmor spec`, the argument tables in `crates/marmor-lang/src/pipeline.rs`, and a smoke run of each operation.
+- **Marmor side:** `v0.5.0`, checked against `marmor spec`, the argument tables in `crates/marmor-lang/src/pipeline.rs`, and a smoke run of each operation.
 - **Last full review:** 2026-12-11.
 
 ## How to read the tables
@@ -33,7 +33,7 @@ Keep this file current: when a feature lands, update its row and the backlog in 
 | UV | 13 | 0 | 0 | 100% |
 | Geometry Nodes | 13 | 0 | 0 | 100% |
 | Sculpting | 6 | 1 | 0 | 93% |
-| **All areas** | **204** | **2** | **0** | **100%** |
+| **All areas** | **204** | **2** | **0** | **99%** |
 
 206 Blender features are compared. "Covered" counts a full feature as 1 and a partial one as one half.
 <!-- scoreboard:end -->

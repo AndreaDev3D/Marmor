@@ -36,7 +36,8 @@ def scoreboard(src: str) -> str:
         counts[section][cells[2]] += 1
 
     def covered(c):
-        return f"{round(100 * (c['Full'] + 0.5 * c['Partial']) / sum(c.values()))}%"
+        share = 100 * (c['Full'] + 0.5 * c['Partial']) / sum(c.values())
+        return f"{min(99, round(share)) if share < 100 else 100}%"
 
     rows = ["| Area | Full | Partial | Missing | Covered |", "| --- | --- | --- | --- | --- |"]
     total = dict.fromkeys(STATUSES, 0)

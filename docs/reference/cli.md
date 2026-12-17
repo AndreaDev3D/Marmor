@@ -1,6 +1,6 @@
 # CLI reference (marmor and marmor-3d)
 
-Marmor ships two command-line executables backed by the same `marmor-lang` and `marmor-core` crates (`v0.4.5`):
+Marmor ships two command-line executables backed by the same `marmor-lang` and `marmor-core` crates (`v0.5.0`):
 
 - `marmor`: native Rust binary compiled from `crates/marmor-cli/src/main.rs`.
 - `marmor-3d` (alias `marmor` inside the npm package): Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/marmor.mjs`.
@@ -15,7 +15,7 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 | `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
 | `spec` | Yes | Yes | Print the compiled `Marmor-Pipe` or `Marmor-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
 | `mcp` | Separate binary (`marmor-mcp`) | Yes (`marmor-3d mcp` / `marmor-3d-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
-| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`marmor 0.4.5`). |
+| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`marmor 0.5.0`). |
 | `help` / `--help` / `-h` | Yes | Yes | Print usage summary. |
 
 ## `eval` options

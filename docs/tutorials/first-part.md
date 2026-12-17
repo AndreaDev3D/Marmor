@@ -19,7 +19,7 @@ Check that `npx marmor-3d` runs cleanly:
 npx -y marmor-3d --version
 ```
 
-You should see `marmor 0.4.5`.
+You should see `marmor 0.5.0`.
 
 ## Step 1: Create and verify a base plate
 

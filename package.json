@@ -1,6 +1,6 @@
 {
   "name": "marmor-3d",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "description": "Lightweight pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, ~5.5 MB WASM library, and MCP server.",
   "license": "GPL-3.0-or-later",
   "author": "AndreaDev3D",
@@ -55,6 +55,7 @@
     "llms.txt",
     "README.md",
     "NOTICE",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
