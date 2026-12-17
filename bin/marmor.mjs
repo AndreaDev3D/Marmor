@@ -263,8 +263,8 @@ async function main() {
       process.stdout.write(JSON.stringify(payload) + "\n");
     } else {
       process.stdout.write(obs.text + "\n");
-      if (lintRep && lintRep.critique_text) {
-        process.stdout.write(lintRep.critique_text + "\n");
+      if (lintRep && lintRep.critique) {
+        process.stdout.write(lintRep.critique + "\n");
       } else if (lintRep && lintRep.issues?.length > 0 && lintRep.text) {
         process.stdout.write(lintRep.text + "\n");
       }

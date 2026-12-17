@@ -288,6 +288,12 @@ section(flange, 0.0)
   const topViewBytes = await renderPng(twoPartCode, 128, { scene: true, view: "top", strict: true });
   assert.equal(topViewBytes[0], 0x89);
   assert.equal(topViewBytes[1], 0x50);
+  // --critique prints the findings after the report, and prints nothing for a clean scene.
+  const overlapping = "a = box(1,1,1)\nb = box(1,1,1) | move(0.5,0,0)\n";
+  const critiqueOut = execFileSync(process.execPath, [cli, "eval", "--scene", "--critique"], { input: overlapping, encoding: "utf-8" });
+  assert.ok(critiqueOut.includes("PART_INTERSECTION"), `eval --critique must print its findings, got:\n${critiqueOut}`);
+  const cleanOut = execFileSync(process.execPath, [cli, "eval", "--scene", "--critique"], { input: twoPartCode, encoding: "utf-8" });
+  assert.ok(!cleanOut.includes("lint["), `eval --critique must stay silent on a clean scene, got:\n${cleanOut}`);
   console.log("PASS 3/5: CLI bin/marmor.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg)");
 
   // 3. Test every recipe inside SKILL.md via npm WASM CLI + verify packaged docs/llms.txt links (#102, #103)
