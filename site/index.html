@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Marmor: solid modelling for AI agents</title>
+  <meta name="description" content="Marmor is an open-source, headless 3D solid-modelling engine in pure Rust. An AI agent writes a short script; Marmor builds a watertight solid, reports on it, renders a preview and exports .glb, .step, .3mf, .stl, .obj and .svg.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#F4F1EC" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1E2328" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Marmor">
+  <meta property="og:title" content="Marmor: solid modelling for AI agents">
+  <meta property="og:description" content="An open-source, headless 3D solid-modelling engine in pure Rust, made so AI agents can build watertight models from a short script.">
+  <meta property="og:url" content="https://andreadev3d.github.io/Marmor/">
+  <meta property="og:image" content="https://andreadev3d.github.io/Marmor/assets/img/marmor-banner.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="320">
+  <meta property="og:image:alt" content="The Marmor logo with the line: Solid modelling for AI agents">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Marmor: solid modelling for AI agents">
+  <meta name="twitter:description" content="An open-source, headless 3D solid-modelling engine in pure Rust, made so AI agents can build watertight models from a short script.">
+  <meta name="twitter:image" content="https://andreadev3d.github.io/Marmor/assets/img/marmor-banner.png">
+
+  <link rel="preload" href="assets/fonts/inter-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script src="copy.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="nav">
+    <div class="container nav-inner">
+      <a class="logo" href="#top" aria-label="Marmor, back to the top">
+        <picture>
+          <source srcset="assets/img/mark-on-dark.svg" media="(prefers-color-scheme: dark)">
+          <img src="assets/img/mark.svg" alt="" width="32" height="32">
+        </picture>
+        <span>Marmor</span>
+      </a>
+      <nav class="nav-links" aria-label="Sections">
+        <a href="#showcase">Showcase</a>
+        <a href="#how-it-works">How it works</a>
+        <a href="#capabilities">Capabilities</a>
+      </nav>
+      <a class="button button-outline button-small" href="https://github.com/AndreaDev3D/Marmor">GitHub</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Hero -->
+    <section class="band hero" id="top" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <div class="hero-text">
+          <p class="eyebrow-dot">Open source <span aria-hidden="true">·</span> Pure Rust <span class="hide-small"><span aria-hidden="true">·</span> CLI, MCP server and WebAssembly</span></p>
+          <h1 id="hero-title">Solid modelling for AI&nbsp;agents</h1>
+          <p class="lead">Marmor is a headless 3D modelling engine. Your agent writes a short script; Marmor builds a watertight solid, reports what it made, renders a preview and exports files for Blender, CAD and 3D printing.</p>
+          <div class="actions">
+            <a class="button button-primary" href="#get-started">Get started</a>
+            <a class="button button-outline" href="https://github.com/AndreaDev3D/Marmor">View on GitHub</a>
+          </div>
+        </div>
+        <figure class="hero-figure">
+          <div class="hero-built tile tile-render">
+            <img src="assets/img/motocross-built.webp" width="1400" height="910"
+                 alt="The motocross bike built with Marmor: grey frame and bodywork with orange accents, spoked wheels, seen from the side">
+            <span class="tag tag-right">Built with Marmor</span>
+          </div>
+          <div class="hero-ref tile tile-ref">
+            <img src="assets/img/motocross-reference.webp" width="1000" height="1000"
+                 alt="The reference sheet the agent worked from: front, side, top and isometric drawings of the motocross bike">
+            <span class="tag">Reference</span>
+          </div>
+          <figcaption>Motocross bike, 115 parts, built by an AI coding agent from one reference sheet.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Showcase -->
+    <section class="band band-alt" id="showcase" aria-labelledby="showcase-title">
+      <div class="container">
+        <p class="eyebrow">Showcase</p>
+        <h2 id="showcase-title">Five models, one reference sheet each</h2>
+        <p class="intro">An AI coding agent built each of these with Marmor scripts, working from a single reference drawing. Left: the drawing it was given. Right: the result, exported as .glb and rendered in Blender.</p>
+
+        <figure class="model model-featured">
+          <div class="model-labels" aria-hidden="true"><span>Reference</span><span>Built with Marmor</span></div>
+          <div class="model-pair">
+            <div class="tile tile-ref"><img src="assets/img/motocross-reference.webp" width="1000" height="1000" loading="lazy"
+                 alt="Motocross bike reference sheet: front, side, top and isometric drawings"></div>
+            <div class="tile tile-render"><img src="assets/img/motocross-built.webp" width="1400" height="910" loading="lazy"
+                 alt="Motocross bike built with Marmor, side view"></div>
+          </div>
+          <figcaption><strong>Motocross bike</strong> 115 parts</figcaption>
+        </figure>
+
+        <div class="model-grid">
+          <figure class="model">
+            <div class="model-pair">
+              <div class="tile tile-ref"><img src="assets/img/dispenser-reference.webp" width="760" height="760" loading="lazy"
+                   alt="Dispenser reference sheet: front, side, top and isometric drawings"></div>
+              <div class="tile tile-render"><img src="assets/img/dispenser-built.webp" width="900" height="867" loading="lazy"
+                   alt="Dispenser built with Marmor: an octagonal grey housing with orange trim and a drip tray"></div>
+            </div>
+            <figcaption><strong>Dispenser</strong> 45 parts</figcaption>
+          </figure>
+          <figure class="model">
+            <div class="model-pair">
+              <div class="tile tile-ref"><img src="assets/img/tent-reference.webp" width="760" height="760" loading="lazy"
+                   alt="Tent reference sheet: front, side, top and isometric drawings"></div>
+              <div class="tile tile-render"><img src="assets/img/tent-built.webp" width="900" height="593" loading="lazy"
+                   alt="Tent built with Marmor: a faceted grey dome on an exoskeleton of black poles, with orange edging"></div>
+            </div>
+            <figcaption><strong>Tent</strong> 29 parts</figcaption>
+          </figure>
+          <figure class="model">
+            <div class="model-pair">
+              <div class="tile tile-ref"><img src="assets/img/gpu-reference.webp" width="760" height="760" loading="lazy"
+                   alt="Graphics card reference sheet: front, side, top and isometric drawings"></div>
+              <div class="tile tile-render"><img src="assets/img/gpu-built.webp" width="900" height="650" loading="lazy"
+                   alt="Graphics card built with Marmor: twin fans in a grey shroud with orange corners and a metal bracket"></div>
+            </div>
+            <figcaption><strong>Graphics card</strong> 49 parts</figcaption>
+          </figure>
+          <figure class="model">
+            <div class="model-pair">
+              <div class="tile tile-ref"><img src="assets/img/rifle-reference.webp" width="760" height="424" loading="lazy"
+                   alt="Rifle reference sheet: side, top, bottom and end views"></div>
+              <div class="tile tile-render"><img src="assets/img/rifle-built.webp" width="900" height="409" loading="lazy"
+                   alt="Rifle built with Marmor, side view, grey with an orange band"></div>
+            </div>
+            <figcaption><strong>Rifle</strong> 31 parts</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- How it works -->
+    <section class="band" id="how-it-works" aria-labelledby="how-title">
+      <div class="container">
+        <p class="eyebrow">How it works</p>
+        <h2 id="how-title">Three steps to your first model</h2>
+
+        <ol class="steps">
+          <li class="step" id="get-started">
+            <div class="step-text">
+              <span class="badge" aria-hidden="true">1</span>
+              <h3>Get it</h3>
+              <p>Clone the repository and build it with cargo. You get two programs in <code>target/release</code>: <code>marmor</code>, the command line, and <code>marmor-mcp</code>, the MCP server.</p>
+              <p class="note">Needs the Rust toolchain (<a href="https://rustup.rs">rustup.rs</a>). On Windows the programs are <code>marmor.exe</code> and <code>marmor-mcp.exe</code>.</p>
+            </div>
+            <div class="step-code">
+              <div class="code">
+                <div class="code-head"><span>Terminal</span><button class="copy" type="button" hidden>Copy</button></div>
+<pre tabindex="0"><code>git clone https://github.com/AndreaDev3D/Marmor.git
+cd Marmor
+cargo build --release</code></pre>
+              </div>
+            </div>
+          </li>
+
+          <li class="step">
+            <div class="step-text">
+              <span class="badge" aria-hidden="true">2</span>
+              <h3>Connect your agent</h3>
+              <p>Point your MCP client (for example Claude Code or Cursor) at <code>marmor-mcp</code> and the agent gets four tools: <code>eval</code>, <code>inspect</code>, <code>tx</code> and <code>export</code>. An agent with a shell can pipe a script into <code>marmor eval</code> instead.</p>
+            </div>
+            <div class="step-code">
+              <div class="code">
+                <div class="code-head"><span>MCP client configuration</span><button class="copy" type="button" hidden>Copy</button></div>
+<pre tabindex="0"><code>{
+  "mcpServers": {
+    "marmor": {
+      "command": "/path/to/Marmor/target/release/marmor-mcp"
+    }
+  }
+}</code></pre>
+              </div>
+              <div class="code">
+                <div class="code-head"><span>Or from a shell</span><button class="copy" type="button" hidden>Copy</button></div>
+<pre tabindex="0"><code>marmor eval --scene --out part.glb --render preview.png &lt; part.marmor</code></pre>
+              </div>
+            </div>
+          </li>
+
+          <li class="step">
+            <div class="step-text">
+              <span class="badge" aria-hidden="true">3</span>
+              <h3>Ask for a model</h3>
+              <p>Describe the part. The agent writes a short Marmor-Pipe script like this one, reads the report to check the solid is watertight and the right size, and looks at the preview before it exports.</p>
+            </div>
+            <div class="step-code">
+              <div class="code">
+                <div class="code-head"><span>bracket.marmor</span><button class="copy" type="button" hidden>Copy</button></div>
+<pre tabindex="0"><code>plate = box(4, 2.4, 0.3)
+  | bevel(vertical, 0.3, segs=4)
+  | cut(cyl(0.18, 1), at=[(-1.6, -0.8, 0), (-1.6, 0.8, 0),
+                          (1.6, -0.8, 0), (1.6, 0.8, 0)])
+  | mat("steel", color=(0.55, 0.58, 0.62), metallic=0.8, roughness=0.3)
+boss = cyl(0.7, 1.2, segs=64, z0=0.15)
+  | bevel(top_rim, 0.08, segs=3)
+  | cut(cyl(0.4, 3, segs=64))
+  | mat("orange", color=(0.93, 0.42, 0.09))</code></pre>
+              </div>
+              <div class="code">
+                <div class="code-head"><span>Shell</span><button class="copy" type="button" hidden>Copy</button></div>
+<pre tabindex="0"><code>marmor eval --scene --view iso --size 768 \
+  --out bracket.glb --render bracket.png bracket.marmor</code></pre>
+              </div>
+              <div class="result">
+                <figure class="preview tile">
+                  <img src="assets/img/bracket-preview.webp" width="768" height="768" loading="lazy"
+                       alt="The preview the command rendered: a grey mounting plate with four holes and an orange bored boss, isometric view">
+                  <figcaption class="visually-hidden">bracket.png, written by the command above</figcaption>
+                </figure>
+                <div class="code report">
+                  <div class="code-head"><span>Report (shortened)</span></div>
+<pre tabindex="0"><code>OK [...] parts=2
+- boss:  ... WT=ok NM=0 B=0 vol=1.235
+         size=[1.40,1.40,1.20]
+- plate: ... WT=ok NM=0 B=0 vol=2.733
+         size=[4.00,2.40,0.30]</code></pre>
+                  <dl class="legend">
+                    <div><dt>WT=ok</dt><dd>the solid is watertight</dd></div>
+                    <div><dt>NM=0</dt><dd>no non-manifold edges</dd></div>
+                    <div><dt>vol, size</dt><dd>volume and size in model units</dd></div>
+                  </dl>
+                  <p class="legend-note">Picture: the bracket.png this command wrote.</p>
+                </div>
+              </div>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Capabilities -->
+    <section class="band band-alt" id="capabilities" aria-labelledby="caps-title">
+      <div class="container">
+        <p class="eyebrow">Capabilities</p>
+        <h2 id="caps-title">What it can do</h2>
+        <p class="intro">Marmor covers 203 of the 206 Blender modelling features in the project's comparison matrix.</p>
+        <p><a class="text-link" href="https://github.com/AndreaDev3D/Marmor/blob/main/docs/reference/blender-parity.md">Read the comparison matrix <span aria-hidden="true">→</span></a></p>
+        <ul class="caps">
+          <li><code>add  cut  intersect</code><h3>Booleans</h3><p>Join, cut and intersect solids. Strict mode rejects any result that is not watertight.</p></li>
+          <li><code>bevel  fillet</code><h3>Bevels and fillets</h3><p>Round or chamfer edges picked by name: vertical, top_rim, sharp.</p></li>
+          <li><code>array  mirror  screw</code><h3>Modifiers</h3><p>Blender's modifier stack: array, mirror, solidify, screw, wireframe and more.</p></li>
+          <li><code>bezier  sweep  text3d</code><h3>Curves and text</h3><p>Bezier and NURBS paths, sweeps, lofts and extruded 3D text.</p></li>
+          <li><code>unwrap  seam</code><h3>UV</h3><p>Unwrap with seams or projections; the UVs travel into the .glb.</p></li>
+          <li><code>remesh  decimate</code><h3>Remesh</h3><p>Remesh, decimate, bisect, knife and convex hull.</p></li>
+          <li><code>sculpt  multires</code><h3>Sculpt</h3><p>Blender's sculpt brushes and multiresolution levels, driven by stroke points.</p></li>
+          <li><code>.glb .step .3mf</code><h3>Exports</h3><p>.glb, .step, .3mf, .stl, .obj and dimensioned .svg blueprints.</p></li>
+          <li><code>marmor fit</code><h3>Reference fitting</h3><p>Overlay the model on an orthographic drawing; get a pass or fail per view.</p></li>
+          <li><code>marmor lint</code><h3>Lint</h3><p>Flags floating parts, paper-thin walls, near gaps and parts that intersect.</p></li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-about">
+        <p class="logo logo-footer"><img src="assets/img/mark-on-dark.svg" alt="" width="32" height="32"><span>Marmor</span></p>
+        <p>Free software under the GPL-3.0-or-later licence. Marmor is a modified version of Forma by <span class="nowrap">wrong-nebula</span>; the upstream project is now called Sculta.</p>
+        <p class="footer-small">github.com/AndreaDev3D/Marmor</p>
+      </div>
+      <ul class="footer-links">
+        <li><a href="https://github.com/AndreaDev3D/Marmor">Repository on GitHub</a></li>
+        <li><a href="https://github.com/AndreaDev3D/Marmor/blob/main/LICENSE">Licence (GPL-3.0-or-later)</a></li>
+        <li><a href="https://github.com/wrong-nebula/sculta">Sculta, the upstream project</a></li>
+      </ul>
+    </div>
+  </footer>
+</body>
+</html>

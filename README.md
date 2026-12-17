@@ -65,7 +65,7 @@ EOF
 
 ```bash
 git clone https://github.com/AndreaDev3D/Marmor.git
-cd marmor
+cd Marmor
 cargo build --release
 ./target/release/marmor eval --strict --out flange.glb --render flange.png --draw flange.svg <<'EOF'
 flange = box(4, 2, 0.4)
