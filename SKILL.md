@@ -1,11 +1,11 @@
 ---
 name: marmor
-description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Marmor (a ~8.7 MB native / ~5.5 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
+description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Marmor (a 9–15 MB native / ~5.5 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
 ---
 
 # Marmor — Headless 3D Modeling Skill
 
-Marmor is a lightweight pure-Rust headless 3D modeling engine (~8.7 MB native / ~5.5 MB WASM) built for AI agents. It evaluates a compact declarative pipe language (`Marmor-Pipe`) into strict, watertight polyhedral solid geometry in ~5–17 ms with zero GPU required.
+Marmor is a lightweight pure-Rust headless 3D modeling engine (9–15 MB native / ~5.5 MB WASM) built for AI agents. It evaluates a compact declarative pipe language (`Marmor-Pipe`) into strict, watertight polyhedral solid geometry, in milliseconds for small parts, with zero GPU required.
 
 ## 1. Choose Your Interface
 
@@ -25,7 +25,7 @@ Exposed tools (4 tools, ~1,700 `o200k` tokens total, Native = WASM parity; optio
 - `eval` — Run transactional `Marmor-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
 - `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "bevel"|"deform"|"curves"|"uv"|"remesh"|"scene"|"surface"|"fit"|"edit"|"modifiers"|"topo"|"procedural"|"sculpt"|"attributes"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
-- `export` — Export to `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (~2.8 ms studio render), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`.
+- `export` — Export to `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (studio render), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`.
 
 ### Option B — CLI (single-shot Unix pipes)
 Use either the compiled native binary (`marmor`) or the cross-platform npm CLI (`npx -y marmor-3d`):

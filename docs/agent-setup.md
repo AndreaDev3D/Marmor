@@ -1,6 +1,6 @@
 # Set up Marmor for the person you work with
 
-You are a coding agent with a shell, and the person is in this chat. Marmor is a pure-Rust (~8.7 MB native / ~5.5 MB WASM) headless 3D polyhedral modeling engine with strict watertightness verification, a minimal 4-tool MCP server (~1,700 `o200k` tokens), and a zero-GPU studio preview renderer. Follow these steps in order, and run each **Check** before moving on.
+You are a coding agent with a shell, and the person is in this chat. Marmor is a pure-Rust (9–15 MB native / ~5.5 MB WASM) headless 3D polyhedral modeling engine with strict watertightness verification, a minimal 4-tool MCP server (~1,700 `o200k` tokens), and a zero-GPU studio preview renderer. Follow these steps in order, and run each **Check** before moving on.
 
 **Check you have all of it.** This file has six numbered steps, and its last line is `End of setup file.` If you see fewer steps or no such line, you were given a summary or a truncated copy. Do not start. Fetch the exact file with `curl -fsSL https://raw.githubusercontent.com/AndreaDev3D/Marmor/main/docs/agent-setup.md` and read all of it.
 
@@ -19,7 +19,7 @@ You are a coding agent with a shell, and the person is in this chat. Marmor is a
 
 Ask these four questions together (some chat UIs cap multi-question prompts at four):
 
-1. **Install mode:** Zero-install npm WASM (`npx -y marmor-3d`, ~5.5 MB, works immediately with Node 18+) or native Rust release build (~8.7 MB binary with `--profile static-release`, ~4 ms studio renders, supports local filesystem `load()` and `marmor inspect`)?
+1. **Install mode:** Zero-install npm WASM (`npx -y marmor-3d`, ~5.5 MB, works immediately with Node 18+) or native Rust release build (9–15 MB binary with `--profile static-release`, supports local filesystem `load()` and `marmor inspect`)?
 2. **Integration:** MCP server (`marmor-mcp` / `marmor-3d-mcp`), shell CLI (`marmor` / `marmor-3d`), or both?
 3. **Client configuration** (if using MCP or Agent Skills): Which client should be configured — Claude Code, Cursor, Codex, Antigravity, or print the config snippet only without editing files?
 4. **Default model unit:** `mm` (recommended for 3D printing and mechanical CAD) or `m` (default for glTF / web / game engines)?

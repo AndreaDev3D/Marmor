@@ -2,7 +2,7 @@
 
 > Marmor is a modified version of [Forma](https://github.com/wrong-nebula/sculta) by wrong-nebula (upstream is now called Sculta), under the same GPL-3.0-or-later licence. See [NOTICE](NOTICE) for what changed.
 
-**A ~8.7 MB native / ~5.5 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
+**A 9–15 MB native / ~5.5 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
 
 <p align="center">
   <picture>
@@ -13,16 +13,18 @@
 
 <p align="center"><em>Solid modelling for AI agents</em></p>
 
-Marmor replaces headless Blender's 3D mesh modeling, boolean, and studio-preview workflow for AI agents with a single pure-Rust binary—trading the 953 MB desktop stack and brittle `bpy` scripting for a compact declarative pipe language (`Marmor-Pipe`), semantic edge/face selectors, strict-by-default manifold CSG booleans, transactional snapshots, and a built-in zero-GPU studio renderer.
+Marmor replaces headless Blender's 3D mesh modeling, boolean, and studio-preview workflow for AI agents with a single pure-Rust binary—trading the 1 GB desktop stack and brittle `bpy` scripting for a compact declarative pipe language (`Marmor-Pipe`), semantic edge/face selectors, strict-by-default manifold CSG booleans, transactional snapshots, and a built-in zero-GPU studio renderer.
 
-| Metric | Stock Headless Blender 5.3 (`bpy`) | **Marmor** | Improvement |
+| Metric | Headless Blender 5.1 (`bpy`) | **Marmor** | Difference |
 |---|---:|---:|---:|
-| **Cold-Start Eval + GLB Export** | 1,306.8 ms | **15.3 ms** 8-model suite (`3.9 ms` batch flange) | **~77×–89× faster** |
-| **Completion Tokens (12-model avg)** | 294,661 total | **84,551 total** | **3.49× fewer** (up to **15.5×**) |
-| **Pass Rate (12 models / 9 labs)** | 79.1% (`bpy`) | **95.5% – 100%** | **+16.4 pp** |
-| **Binary / Install Footprint** | 953 MB | **~8.7 MB** native (**~5.5 MB** WASM) | **~110× smaller** |
-| **Peak Memory RSS** | 223 MB | **~6–14 MB** (`6.1 MB` macOS / `13.5 MB` Linux) | **~16×–36× less RAM** |
-| **MCP Tool Schema Budget** | — | **~1,700 `o200k` tokens** (4 tools, Native = WASM) | Fused 1-turn `eval+out[]` |
+| **Start, build a part, export `.glb`** (median of 12 parts) | 1,886 ms | **26 ms** | **72× faster** (33× to 96× by part) |
+| **Install size** | 1,020 MB | **9–15 MB** native (**~5.5 MB** WASM) | **68× smaller** on Windows |
+| **Peak memory, one part** | 189 MiB | **8 MiB** | **24× less** |
+| **MCP tool listing** | — | **~1,700 `o200k` tokens** (4 tools, Native = WASM) | |
+
+<sub>Measured on 17 December 2026 with Marmor 0.4.5 and Blender 5.1.0 on one Windows 11 PC (Intel i7-8700) that was also compiling other code, so absolute times are on the slow side. Every run is a fresh process on both sides; the two programs ran alternately, 24 runs per part each. Native sizes are the release builds of `marmor`: 9.5 MB (macOS, Apple silicon), 11.5 MB (macOS, Intel), 12.5 MB (Linux x86_64), 15.1 MB (Windows).</sub>
+
+The original author also compared how well language models use each tool. Those runs were made on Forma 0.4 and have not been repeated on Marmor: 79.1% of tasks passed with `bpy` against 95.5% with the pipe language, using 3.49× fewer completion tokens. Details are in [Benchmarks](#benchmarks).
 
 ---
 
@@ -41,7 +43,7 @@ Five models an AI coding agent built with Marmor scripts, each from one referenc
 - **Declarative `Marmor-Pipe` Language:** Chain primitives and ops cleanly (`box | bevel | shell | cut`) with semantic selectors (`vertical`, `top_rim`, `bottom_rim`, `outer_rim`, `top`, `sides`)—zero fragile integer vertex indices.
 - **Fast, Watertight Pure-Rust Kernel:** Double-precision polyhedral mesh kernel (watertight manifold polygons/triangles), BVH-localized booleans with automatic batch chunking & fallback for multi-hole patterns, Link-Condition coplanar mesh simplification, ring-preserving bevels, shell/solidify, crease-aware Catmull-Clark subsurf, `pipe`, `loft` (`segs` 8..128), helical `thread`, `sweep`, `text3d`, and `pattern_linear`/`pattern_radial`.
 - **Spatial Constraints, Feature Queries & Deterministic Craftsmanship Lint:** Relational placement (`| on(base)`, `| align(axis, min|center|max, val)`), BVH-accelerated 3D `clearance(a, b)`, 2D `section(part, z)` loop/area queries, deterministic `features(part)` geometric fact extraction (planes, bores/bosses, symmetry, `min`/`p01`/`med` wall thickness — cached lazily per part and available via `marmor inspect <mesh>` or MCP `inspect(part=...)`), Euler genus (`g`) diagnostics, and `marmor lint` / `--critique` / MCP `inspect({ lint: true })` (zero-ML-weight craftsmanship checks + pairwise assembly contact graph: `INTERSECTING`, `CONTACT`, `NEAR_GAP`, `DISJOINT`; emits 0 extra tokens on clean builds).
-- **Zero-GPU Rendering & Blueprints:** Built-in 4-view (`quad`) or single-view (`front|back|right|left|top|iso`) studio PNG renderer with branchless SSAO-lite + depth silhouettes + L1-streaming pure-Rust Deflate compression (`~20–75 KB` PNG in ~2.8 ms), plus dimensioned 1200×900 vector SVG technical blueprints (`marmor draw`).
+- **Zero-GPU Rendering & Blueprints:** Built-in 4-view (`quad`) or single-view (`front|back|right|left|top|iso`) studio PNG renderer with branchless SSAO-lite + depth silhouettes + L1-streaming pure-Rust Deflate compression (`16–170 KB` PNG in about 12 ms at 512 px), plus dimensioned 1200×900 vector SVG technical blueprints (`marmor draw`).
 - **Universal Import, Decimation & Export:** Pure-Rust `.glb` (glTF 2.0 Y-up), `.obj`, and `.stl` importers (`load("item.glb")`), topology-preserving QEM mesh decimation (`| decimate(0.5)`), native `.glb` (PBR, plus LSCM/triplanar UVs after a UV op), faceted ISO 10303-21 `.step` (watertight planar-face solid; no analytic cylinders/NURBS), `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, and `.blend` (via optional Blender bridge). Declare your model unit with `units("mm")` (or `marmor eval --unit mm`; default metres) and `.3mf`/`.step` carry it, `.glb` is scaled to metres.
 - **Optional Headless Server (`marmor-server`):** Separate opt-in HTTP/1.1 worker crate (`cargo build --release -p marmor-server`, compact static binary, ~17 MB `FROM scratch` `Dockerfile` image holding `marmor-server` and `marmor`) with zero impact on the core `marmor` CLI, `marmor-mcp`, or `marmor-3d` npm/WASM bundle.
 
@@ -61,7 +63,7 @@ section(flange, 0.0)
 EOF
 ```
 
-### Option 2 — Build Native Rust Binary (~8.7 MB with `--profile static-release`)
+### Option 2 — Build Native Rust Binary (9–15 MB with `--profile static-release`)
 
 ```bash
 git clone https://github.com/AndreaDev3D/Marmor.git
@@ -117,7 +119,7 @@ marmor spec                                                # ~1,150-token langua
 marmor eval --strict --critique --out out.glb script.marmor # transactional eval + 0-tok clean critique
 marmor inspect part.stl                                    # invariants + compiled CAD facts (planes, bores, wall thickness)
 marmor lint --json script.marmor                            # Layer A geometric lint + contact graph
-marmor render --out preview.png script.marmor               # 4-view studio PNG (~2.8 ms, zero GPU)
+marmor render --out preview.png script.marmor               # 4-view studio PNG (zero GPU)
 marmor draw --out blueprint.svg script.marmor               # dimensioned vector engineering blueprint
 ```
 
@@ -147,7 +149,7 @@ const png = await renderPng(`flange = box(4, 2, 0.4) | cut(cyl(0.5, 1))`, 512);
 
 ## Where Marmor Runs (Edge, Cloud, Agent VMs & Air-Gapped Sandboxes)
 
-Because `wasm/marmor.wasm` is a **~5.5 MB zero-import WebAssembly module** (zero WASI, zero top-level `node:*` imports) and the static builds are single LTO binaries (**~8.7 MB** `marmor` measured on Windows `static-release`, Linux `musl` builds not re-measured; no GPU, ~6–14 MB RAM), Marmor runs almost anywhere:
+Because `wasm/marmor.wasm` is a **~5.5 MB zero-import WebAssembly module** (zero WASI, zero top-level `node:*` imports) and the static builds are single LTO binaries (**9–15 MB** depending on the platform; no GPU, about 8 MB RAM for a small part), Marmor runs almost anywhere:
 
 | Environment | Providers / Runtimes | How to Run |
 |---|---|---|
@@ -224,7 +226,7 @@ Start from the [**Documentation Hub (`docs/README.md`)**](docs/README.md) or jum
 
 All models were evaluated head-to-head on stock headless **Blender 5.3.0 (`bpy`)** vs **Marmor (`Marmor-Pipe`)** across 6 cross-category exact-dimension tasks (`flange_plate`, `pipe_tee`, `beveled_enclosure`, `hex_nut`, `subdiv_mug`, `pedestal_bowl`), verified independently with `trimesh` + `scipy` (Chamfer distance, Hausdorff-99, Generalized Winding Number Volumetric IoU, watertight/0-non-manifold checks, and 16-layer planar sliceability).
 
-> **Where these numbers come from:** the benchmark runs in this section were made by the upstream project on Forma 0.4 (the version Marmor is derived from) and have not been repeated since the Blender-parity work, which enlarged the binary and the tool listing. Size and token figures elsewhere in this README are current; treat the speed, token and pass-rate comparisons below as upstream's results.
+> **Where these numbers come from:** the benchmark runs in this section were made by the upstream project on Forma 0.4 (the version Marmor is derived from) and have not been repeated since the Blender-parity work, which enlarged the binary and slowed the kernel. Treat the speed, token and pass-rate figures below as upstream's results. The table at the top of this README holds what has been measured again on Marmor.
 
 ### 1. Cross-Lab Results — 12 Models Across 9 Labs (`low` reasoning)
 
