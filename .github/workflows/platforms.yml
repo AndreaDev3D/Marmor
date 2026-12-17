@@ -1,7 +1,8 @@
-name: Tests on Windows and macOS
+name: Tests on Linux, Windows and macOS
 
-# The full suite on the platforms the release binaries are built for. CI (ci.yml)
-# covers Linux on every push; this one is started by hand and before a release.
+# The full suite on every platform the release binaries are built for. CI (ci.yml)
+# covers Linux on every push; this one is started by hand. All three must be green
+# on the same commit before a release.
 on:
   workflow_dispatch:
 
@@ -12,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest, macos-15-intel]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -23,3 +24,35 @@ jobs:
           cargo test --locked --release --no-fail-fast
           -p marmor-core -p marmor-lang -p marmor-cli -p marmor-mcp -p marmor-server
           -- --skip test_10000_fuzzed_modeling_operations_zero_crashes_zero_nans
+      # The same scripts must give the same bytes on every platform.
+      - name: Hash the geometry of the fixture scripts
+        shell: bash
+        run: |
+          cargo build --locked --release -p marmor-cli
+          bin=target/release/marmor; [ -f "$bin.exe" ] && bin="$bin.exe"
+          mkdir -p hashes
+          for f in crates/marmor-lang/tests/fixtures/*.marmor tests/e2e/fixtures/*.marmor; do
+            n=$(basename "$f" .marmor)
+            "$bin" eval --scene "$f" --out "$n.obj" > /dev/null 2>&1 || true
+            if [ -f "$n.obj" ]; then python3 -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest(), sys.argv[2])" "$n.obj" "$n"; fi
+          done | sort -k2 | tee "hashes/${{ matrix.os }}.txt"
+          test "$(wc -l < "hashes/${{ matrix.os }}.txt")" -ge 10
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hashes-${{ matrix.os }}
+          path: hashes/
+
+  same-bytes:
+    name: Same bytes on every platform
+    needs: test
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hashes-*
+          merge-multiple: true
+      - run: |
+          ls -l; wc -l *.txt; ok=1; tr -d '\r' < ubuntu-latest.txt > ubuntu-latest.txt.n
+          for f in *.txt; do tr -d '\r' < "$f" > "$f.n"; cmp ubuntu-latest.txt.n "$f.n" && echo "$f: same as Linux" || { echo "$f: DIFFERENT"; diff ubuntu-latest.txt.n "$f.n" || true; ok=0; }; done
+          test $ok = 1

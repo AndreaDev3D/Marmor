@@ -1,0 +1,15 @@
+# Text files are checked out with LF on every platform. Tests and scripts read
+# fixtures byte for byte; CRLF checkouts on Windows made results depend on the
+# machine (a test that removes a line from a fixture script found nothing).
+* text=auto eol=lf
+
+*.glb binary
+*.stl binary
+*.3mf binary
+*.wasm binary
+*.ttf binary
+*.woff2 binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.sqlite binary
