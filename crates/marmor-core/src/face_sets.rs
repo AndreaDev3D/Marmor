@@ -245,6 +245,26 @@ pub fn delete_geometry(mesh: &PolyMesh, sets: &[i32], id: i32) -> (PolyMesh, usi
     (out, removed)
 }
 
+/// Blender's Create Face Set, Face Set from Masked: every face with a vertex whose mask is above
+/// 0.5 goes into a new set, one above the largest. `sets` `None` is Blender's missing layer
+/// (every face in set 1). Returns the sets and the number of faces moved.
+pub fn create_masked(mesh: &PolyMesh, sets: Option<&[i32]>, mask: &[f32]) -> (Vec<i32>, usize) {
+    let mut out: Vec<i32> = match sets {
+        Some(s) => s.to_vec(),
+        None => vec![1; mesh.faces.len()],
+    };
+    // find_next_available_id: the reduction starts at 1.
+    let next = out.iter().fold(1i32, |m, &s| if s > m { s } else { m }) + 1;
+    let mut n = 0usize;
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        if f.verts.iter().any(|&v| mask.get(v).is_some_and(|&m| m > 0.5)) {
+            out[fi] = next;
+            n += 1;
+        }
+    }
+    (out, n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

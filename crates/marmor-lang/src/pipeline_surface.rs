@@ -26,7 +26,7 @@ fn operand_needs_solid(op: &str) -> bool {
 
 /// Ops that decide the part kind themselves (they may open or close the part).
 fn sets_kind(op: &str) -> bool {
-    matches!(op, "solidify" | "thicken" | "fill" | "bridge" | "delete" | "extrude_edges" | "merge" | "merge_by_distance" | "wireframe" | "grid_fill" | "face_from" | "spin")
+    matches!(op, "solidify" | "thicken" | "fill" | "bridge" | "delete" | "extrude_edges" | "merge" | "merge_by_distance" | "wireframe" | "grid_fill" | "face_from" | "spin" | "mask_extract" | "face_set_extract" | "mask_slice")
 }
 
 /// What a solid-only op relies on that an open surface does not have (for the refusal).

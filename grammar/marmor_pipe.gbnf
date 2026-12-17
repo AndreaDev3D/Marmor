@@ -62,7 +62,7 @@ pipe-op    ::= "add" | "union" | "cut" | "sub" | "diff" | "intersect"
              | "multires" | "multires_level" | "apply_base" | "rebuild_subdiv" | "unsubdivide" | "multires_apply" | "sculpt" | "detail_flood_fill" | "sculpt_expand"
              | "attr" | "attr_remove" | "vgroup" | "vgroup_remove" | "vgroup_normalize" | "vgroup_invert" | "vgroup_smooth" | "vgroup_levels" | "vgroup_clean" | "vgroup_quantize" | "vgroup_mirror" | "vgroup_limit" | "vgroup_lock" | "vgroup_sort" | "vgroup_copy"
              | "crease" | "bevel_weight" | "mask" | "vweight_edit" | "vweight_mix" | "vweight_proximity" | "data_transfer"
-             | "vcolor" | "face_set" | "face_set_edit" | "sculpt_mask" | "mask_filter" | "mask_from_cavity" | "mask_from_boundary" | "shape_key" | "shape_mix" | "shape_blend" | "shape_propagate" | "shape_key_mirror" | "shape_key_move" | "vcolor_rotate" | "vcolor_reverse" | "vcolor_convert" | "armature" | "pose" | "bone" | "pose_bone"
+             | "vcolor" | "face_set" | "face_set_edit" | "sculpt_mask" | "mask_filter" | "mask_from_cavity" | "mask_from_boundary" | "mask_by_color" | "mask_init" | "mask_extract" | "face_set_extract" | "mask_slice" | "shape_key" | "shape_mix" | "shape_blend" | "shape_propagate" | "shape_key_mirror" | "shape_key_move" | "vcolor_rotate" | "vcolor_reverse" | "vcolor_convert" | "armature" | "pose" | "bone" | "pose_bone"
 
 ident      ::= [a-zA-Z_] [a-zA-Z0-9_]*
 number     ::= ([0-9]+ ("." [0-9]*)? | "." [0-9]+) ([eE] [+-]? [0-9]+)?

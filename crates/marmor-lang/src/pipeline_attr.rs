@@ -17,7 +17,8 @@ use std::collections::HashMap;
 pub(super) const OPS: &[&str] = &[
     "attr", "attr_remove", "vgroup", "vgroup_remove", "vgroup_normalize", "vgroup_invert", "vgroup_smooth", "vgroup_levels",
     "vgroup_clean", "vgroup_quantize", "vgroup_mirror", "vgroup_limit", "crease", "bevel_weight", "mask", "vweight_edit",
-    "vweight_mix", "vweight_proximity", "data_transfer", "vcolor", "face_set", "face_set_edit", "sculpt_mask", "mask_filter", "mask_from_cavity", "mask_from_boundary", "shape_key", "shape_mix", "armature", "pose",
+    "vweight_mix", "vweight_proximity", "data_transfer", "vcolor", "face_set", "face_set_edit", "sculpt_mask", "mask_filter", "mask_from_cavity", "mask_from_boundary",
+    "mask_by_color", "mask_init", "mask_extract", "face_set_extract", "mask_slice", "shape_key", "shape_mix", "armature", "pose",
     "bone", "pose_bone",
     "shape_blend", "shape_propagate", "shape_key_mirror", "shape_key_move", "vcolor_rotate", "vcolor_reverse", "vcolor_convert",
     "vgroup_lock", "vgroup_sort", "vgroup_copy",
@@ -66,10 +67,15 @@ pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
         ],
         "data_transfer" => &["source", "data", "mapping", "vert_mapping", "edge_mapping", "loop_mapping", "corner_mapping", "face_mapping", "poly_mapping", "mix_mode", "mix_factor", "max_distance", "ray_radius", "vgroup", "invert_vgroup"],
         "vcolor" => &["name", "color", "value", "expr", "sel", "domain"],
-        "face_set" => &["faces", "id", "by", "mode", "threshold"],
+        "face_set" => &["faces", "id", "by", "mode", "threshold", "masked"],
         "face_set_edit" => &["mode", "active_face_set", "id"],
         "mask_from_cavity" => &["mix_mode", "mix_factor", "factor", "blur_steps", "invert", "use_curve", "curve", "curve_extend"],
         "mask_from_boundary" => &["mix_mode", "mix_factor", "boundary_mode", "propagation_steps"],
+        "mask_by_color" => &["vertex", "threshold", "contiguous", "invert", "preserve_previous_mask", "layer"],
+        "mask_init" => &["mode", "seed"],
+        "mask_extract" => &["threshold", "mask_threshold", "add_boundary_loop", "smooth_iterations", "apply_shrinkwrap", "add_solidify", "thickness", "offset"],
+        "face_set_extract" => &["id", "active_face_set", "add_boundary_loop", "smooth_iterations", "apply_shrinkwrap", "add_solidify", "thickness", "offset"],
+        "mask_slice" => &["threshold", "mask_threshold", "fill_holes", "side"],
         "sculpt_mask" => &["sel", "value", "falloff", "falloff_type", "connected"],
         "mask_filter" => &["type", "filter_type", "iterations", "auto_iteration_count"],
         "shape_key" => &[
@@ -108,7 +114,8 @@ pub(super) fn max_positional(op: &str) -> Option<usize> {
         "crease" | "bevel_weight" | "vweight_mix" | "vweight_proximity" => 2,
         "mask" | "vweight_edit" | "data_transfer" => 1,
         "vcolor" | "face_set" | "sculpt_mask" | "shape_key" | "mask_filter" | "face_set_edit" => 2,
-        "mask_from_cavity" | "mask_from_boundary" => 0,
+        "mask_from_cavity" | "mask_from_boundary" | "mask_extract" | "mask_slice" => 0,
+        "mask_by_color" | "mask_init" | "face_set_extract" => 1,
         "shape_mix" | "pose" => 64,
         "shape_blend" | "shape_key_move" => 2,
         "shape_propagate" | "shape_key_mirror" | "vcolor_rotate" | "vcolor_reverse" => 1,
@@ -143,10 +150,15 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "vweight_mix" => "vweight_mix(\"a\", \"b\", mix_mode=\"set\"|\"add\"|\"sub\"|\"mul\"|\"div\"|\"diff\"|\"avg\"|\"min\"|\"max\", mix_set=\"and\"|\"all\"|\"a\"|\"b\"|\"or\", default_a=0, default_b=0, invert_a=, invert_b=, factor=1, mask_vgroup=, normalize=)",
         "vweight_proximity" => "vweight_proximity(\"group\", target=part | (x,y,z), mode=\"object\"|\"geometry\", proximity=[\"vertex\"]|[\"edge\"]|[\"face\"], min=0, max=1, falloff_type=, factor=, mask_vgroup=)",
         "vcolor" => "vcolor(\"name\", (r, g, b[, a]) | expr=\"(x, y, z)\", sel=\"selector\", domain=\"point\"|\"corner\")",
-        "face_set" => "face_set(\"face sel\", id) or face_set(by=\"loose_parts\"|\"materials\"|\"normals\"|\"uv_seams\"|\"creases\"|\"sharp_edges\"|\"bevel_weight\"|\"face_set_boundaries\", threshold=0.5) (Init Face Sets)",
+        "face_set" => "face_set(\"face sel\", id) or face_set(by=\"loose_parts\"|\"materials\"|\"normals\"|\"uv_seams\"|\"creases\"|\"sharp_edges\"|\"bevel_weight\"|\"face_set_boundaries\", threshold=0.5) (Init Face Sets) or face_set(masked=true) (Face Set from Masked)",
         "face_set_edit" => "face_set_edit(\"grow\"|\"shrink\"|\"delete_geometry\", active_face_set=1) (Face Set Edit)",
         "mask_from_cavity" => "mask_from_cavity(mix_mode=\"mix\"|\"multiply\"|\"divide\"|\"add\"|\"subtract\", mix_factor=1, factor=0.5, blur_steps=2, invert=false, use_curve=false, curve=[(x, y[, \"vector\"|\"auto_clamped\"]), ...], curve_extend=\"horizontal\"|\"extrapolated\")",
         "mask_from_boundary" => "mask_from_boundary(mix_mode=\"mix\"|\"multiply\"|\"divide\"|\"add\"|\"subtract\", mix_factor=1, boundary_mode=\"mesh\"|\"face_sets\", propagation_steps=1)",
+        "mask_by_color" => "mask_by_color(vertex=(x, y, z) | index, threshold=0.35, contiguous=false, invert=false, preserve_previous_mask=false, layer=\"colour layer\") (Mask by Color)",
+        "mask_init" => "mask_init(mode=\"random_per_vertex\"|\"random_per_face_set\"|\"random_per_loose_part\", seed=0) (Init Mask)",
+        "mask_extract" => "mask_extract(threshold=0.5, add_boundary_loop=true, smooth_iterations=4, apply_shrinkwrap=true, add_solidify=true, thickness=0.01, offset=-1) -> the extracted part (Mask Extract)",
+        "face_set_extract" => "face_set_extract(id, add_solidify=true, apply_shrinkwrap=true, thickness=0.01, offset=-1, add_boundary_loop=false, smooth_iterations=0) -> the extracted part (Face Set Extract)",
+        "mask_slice" => "mask_slice(threshold=0.5, fill_holes=true, side=\"unmasked\"|\"masked\") (Mask Slice; side=\"masked\" is Slice to New Object's part)",
         "sculpt_mask" => "sculpt_mask(\"selector\", value=1, falloff=r)",
         "mask_filter" => "mask_filter(\"smooth\"|\"sharpen\"|\"grow\"|\"shrink\"|\"contrast_increase\"|\"contrast_decrease\", iterations=1, auto_iteration_count=true) (Blender's Mask Filter on the sculpt_mask layer; auto: vertices/50000 + 1 iterations, iterations= ignored)",
         "shape_key" => "shape_key(\"name\", from=part[, key=\"k\"] | expr=\"(x, y, z)\" | offset=\"(dx, dy, dz)\" | mix=[(\"k\", value), ...], sel=\"selector\", relative_to=\"key\", frame=f, vgroup=\"g\", slider_min=0, slider_max=1, mute=false, interpolation=\"linear\"|\"cardinal\"|\"catmull_rom\"|\"bspline\"); without a shape it changes an existing key's settings",
@@ -201,6 +213,9 @@ pub(super) fn dispatch(
             "face_set" => face_set(p, mesh, pos, kw, ctx),
             "face_set_edit" => face_set_edit(p, mesh, pos, kw, ctx),
             "mask_from_cavity" | "mask_from_boundary" => mask_from_op(p, mesh, op, kw, ctx),
+            "mask_by_color" => mask_by_color_op(p, mesh, pos, kw, ctx),
+            "mask_init" => mask_init_op(p, mesh, pos, kw, ctx),
+            "mask_extract" | "face_set_extract" | "mask_slice" => mask_geometry_op(p, mesh, op, kw, pos, ctx, op_id),
             "sculpt_mask" => sculpt_mask(p, mesh, pos, kw, ctx),
             "mask_filter" => mask_filter_op(p, mesh, pos, kw, ctx),
             "shape_key" => shape_key(p, mesh, pos, kw, ctx),
@@ -1542,6 +1557,25 @@ fn face_set(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, V
     if kw.contains_key("by") && kw.contains_key("mode") {
         return Err(format!("{ctx}: by= and mode= are the same setting; give one"));
     }
+    if let Some(v) = kw.get("masked") {
+        if !v.as_bool(ctx)? {
+            return Err(format!("{ctx}: masked= is true or left out"));
+        }
+        if !pos.is_empty() || ["faces", "id", "by", "mode", "threshold"].iter().any(|k| kw.contains_key(*k)) {
+            return Err(format!("{ctx}: face_set(masked=true) takes no other argument (the new set is one above the largest)"));
+        }
+        let Some(mask) = read_mask(mesh) else {
+            p.scene.push_note("face_set: masked: the part has no mask, nothing changed (Blender does nothing)".to_string());
+            return Ok(mesh.clone());
+        };
+        let sets = fs::read(mesh);
+        let (ids, n) = fs::create_masked(mesh, sets.as_deref(), &mask);
+        out.attrs.layers[li].data = ids.iter().map(|&i| i as f32).collect();
+        let next = ids.iter().copied().max().unwrap_or(0);
+        let missing = if sets.is_none() { "; the part had no face sets, so the other faces are in set 1 (Blender's default)" } else { "" };
+        p.scene.push_note(format!("face_set: {n} faces with a vertex masked above 0.5 -> set {next}{missing}"));
+        return Ok(out);
+    }
     if let Some(by) = kw.get("by").or_else(|| kw.get("mode")) {
         let mode = InitMode::parse(by.as_str(ctx)?).map_err(|e| format!("{ctx}: {e}"))?;
         let threshold = match kw.get("threshold") {
@@ -1718,6 +1752,222 @@ fn mask_from_op(p: &mut Parser, mesh: &PolyMesh, op: &str, kw: &HashMap<String, 
         note.push_str("; the part had no mask, so it started at 0");
     }
     p.scene.push_note(note);
+    Ok(out)
+}
+
+/// The `sculpt_mask` layer, one value per vertex (`None`: the part has no mask).
+fn read_mask(mesh: &PolyMesh) -> Option<Vec<f32>> {
+    let l = at::layer(mesh, marmor_core::shape_keys::SCULPT_MASK)?;
+    (l.domain == Domain::Point && l.data.len() == mesh.verts.len()).then(|| l.data.clone())
+}
+
+/// A 0..1 setting that Blender also calls `mask_threshold`.
+fn threshold_kw(kw: &HashMap<String, Val>, def: f64, ctx: &str) -> Result<f32, String> {
+    if kw.contains_key("threshold") && kw.contains_key("mask_threshold") {
+        return Err(format!("{ctx}: threshold= and mask_threshold= are the same setting; give one"));
+    }
+    match kw.get("threshold").or_else(|| kw.get("mask_threshold")) {
+        Some(v) => {
+            let t = v.as_num(ctx)?;
+            if !(0.0..=1.0).contains(&t) {
+                return Err(format!("{ctx}: threshold is in 0..1 (Blender's range)"));
+            }
+            Ok(t as f32)
+        }
+        None => Ok(def as f32),
+    }
+}
+
+/// `mask_by_color(vertex=(x, y, z), threshold=0.35, contiguous=, invert=, preserve_previous_mask=)`:
+/// Blender's Mask by Color from the active colour layer (or `layer=`), read in scene linear.
+fn mask_by_color_op(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<PolyMesh, String> {
+    use marmor_core::mask_gen::{self as mg, ColorOpts};
+    let n = mesh.verts.len();
+    let v = match arg(pos, kw, 0, &["vertex"]) {
+        Some(Val::Num(i)) => {
+            if i.fract() != 0.0 || *i < 0.0 || *i as usize >= n {
+                return Err(format!("{ctx}: vertex index {i} is not a vertex of the part (0..{})", n.saturating_sub(1)));
+            }
+            *i as usize
+        }
+        Some(x) => {
+            let q = x.as_vec3(ctx)?;
+            (0..n).min_by(|&a, &b| (mesh.verts[a] - q).len_sq().total_cmp(&(mesh.verts[b] - q).len_sq())).ok_or(format!("{ctx}: the part has no vertices"))?
+        }
+        None => return Err(format!("{ctx}: give the vertex whose colour is picked: vertex=(x, y, z) (the nearest vertex) or vertex=index")),
+    };
+    let o = ColorOpts {
+        threshold: threshold_kw(kw, 0.35, ctx)?,
+        contiguous: bool_kw(kw, "contiguous", false, ctx)?,
+        invert: bool_kw(kw, "invert", false, ctx)?,
+        preserve_previous_mask: bool_kw(kw, "preserve_previous_mask", false, ctx)?,
+    };
+    let layer = match kw.get("layer") {
+        Some(name) => {
+            let name = name.as_str(ctx)?;
+            Some(at::layer(mesh, name).filter(|l| l.ty == AttrType::Color).ok_or(format!("{ctx}: the part has no colour layer '{name}'"))?)
+        }
+        None => marmor_core::shape_keys::active_color(mesh),
+    };
+    // Marmor stores display sRGB; Blender reads scene linear (converted once here).
+    let (colors, from) = match layer {
+        Some(l) => (mg::linear_point_colors(mesh, &l.data, l.domain == Domain::Corner), format!("'{}'", l.name)),
+        None => (vec![[1.0f32; 3]; n], "no colour layer (Blender's new layer: white)".to_string()),
+    };
+    let mut out = mesh.clone();
+    let had = read_mask(mesh).is_some();
+    let li = marmor_core::shape_keys::ensure_mask(&mut out).map_err(|e| format!("{ctx}: {e}"))?;
+    let mut m = out.attrs.layers[li].data.clone();
+    mg::mask_by_color(mesh, &mut m, &colors, v, &o);
+    out.attrs.layers[li].data = m;
+    let mut note = format!("mask_by_color: vertex {v} of {from}, threshold {}{}{}{}", o.threshold, if o.contiguous { ", contiguous" } else { "" }, if o.invert { ", inverted" } else { "" }, if o.preserve_previous_mask { ", kept the previous mask" } else { "" });
+    if !had {
+        note.push_str("; the part had no mask, so it started at 0");
+    }
+    p.scene.push_note(note);
+    Ok(out)
+}
+
+/// `mask_init(mode="random_per_vertex"|"random_per_face_set"|"random_per_loose_part", seed=0)`:
+/// Blender's Init Mask. Blender seeds with its clock; here the seed is given.
+fn mask_init_op(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<PolyMesh, String> {
+    use marmor_core::face_sets as fs;
+    use marmor_core::mask_gen::{self as mg, InitMode};
+    let mode = match arg(pos, kw, 0, &["mode"]) {
+        Some(v) => InitMode::parse(v.as_str(ctx)?).map_err(|e| format!("{ctx}: {e}"))?,
+        None => InitMode::RandomPerVertex,
+    };
+    let seed = match kw.get("seed") {
+        Some(v) => {
+            let s = v.as_num(ctx)?;
+            if s.fract() != 0.0 || !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&s) {
+                return Err(format!("{ctx}: seed is a whole number"));
+            }
+            s as i32
+        }
+        None => 0,
+    };
+    let sets = fs::read(mesh);
+    let vals = mg::mask_init(mesh, mode, seed, sets.as_deref());
+    let mut out = mesh.clone();
+    let li = marmor_core::shape_keys::ensure_mask(&mut out).map_err(|e| format!("{ctx}: {e}"))?;
+    out.attrs.layers[li].data = vals;
+    let extra = if mode == InitMode::RandomPerFaceSet && sets.is_none() { "; the part has no face sets, so every face is in set 1 (Blender's default)" } else { "" };
+    p.scene.push_note(format!("mask_init: {} seed {seed}{extra}", mode.name()));
+    Ok(out)
+}
+
+/// Carry the layers of `src` (less `drop`) onto `out`, the result of a topology change built in
+/// place of `src`, and stamp them, so the script carry keeps what is written here.
+fn carry_onto(p: &mut Parser, src: &PolyMesh, mut out: PolyMesh, drop: &[&str]) -> PolyMesh {
+    let mut s = src.clone();
+    for name in drop {
+        at::remove(&mut s, name);
+    }
+    match AttrCarry::prepare(&mut s, &mut []) {
+        Some(c) => {
+            if let Some(note) = c.finish(&mut out) {
+                p.scene.push_note(note);
+            }
+        }
+        None => out.attrs = Default::default(),
+    }
+    out.attrs.topo = marmor_core::marks::topo_hash(&out);
+    out
+}
+
+/// `mask_extract(...)`, `face_set_extract(id, ...)`, `mask_slice(...)`: Blender's Mask Extract,
+/// Face Set Extract and Mask Slice (`marmor_core::mask_extract`).
+fn mask_geometry_op(p: &mut Parser, mesh: &PolyMesh, op: &str, kw: &HashMap<String, Val>, pos: &[Val], ctx: &str, op_id: u32) -> Result<PolyMesh, String> {
+    use marmor_core::face_sets as fs;
+    use marmor_core::mask_extract::{self as mx, ExtractOpts};
+    use marmor_core::shape_keys::{FACE_SET, SCULPT_MASK};
+    let no_mask = || format!("{ctx}: the part has no mask; paint one first (sculpt_mask(...), mask_init(...), mask_by_color(...)); Blender cancels too");
+    if op == "mask_slice" {
+        let th = threshold_kw(kw, 0.5, ctx)?;
+        let fill = bool_kw(kw, "fill_holes", true, ctx)?;
+        let masked = match kw.get("side") {
+            None => false,
+            Some(v) => match v.as_str(ctx)?.trim().to_ascii_lowercase().as_str() {
+                "unmasked" => false,
+                "masked" => true,
+                o => return Err(format!("{ctx}: side is \"unmasked\" (the part Blender keeps) or \"masked\" (Slice to New Object's part) (got '{o}')")),
+            },
+        };
+        let mask = read_mask(mesh).ok_or_else(no_mask)?;
+        let s = mx::mask_slice(mesh, &mask, th, fill, masked, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+        let fills = s.old_faces.iter().filter(|o| o.is_none()).count();
+        let removed = mesh.faces.len() + fills - s.mesh.faces.len();
+        let mut out = carry_onto(p, mesh, s.mesh, if masked { &[SCULPT_MASK] } else { &[] });
+        if let Some(sets) = fs::read(mesh) {
+            let mut vals: Vec<i32> = s.old_faces.iter().map(|o| o.map_or(0, |f| sets[f])).collect();
+            if !masked {
+                // Sculpt Mode gives the fill its own set (one above the largest left).
+                let next = vals.iter().fold(1, |m, &v| m.max(v)) + 1;
+                for (v, o) in vals.iter_mut().zip(&s.old_faces) {
+                    if o.is_none() {
+                        *v = next;
+                    }
+                }
+            }
+            let li = at::ensure_layer(&mut out, FACE_SET, Domain::Face, AttrType::Int, Role::Generic).map_err(|e| format!("{ctx}: {e}"))?;
+            out.attrs.layers[li].data = vals.iter().map(|&i| i as f32).collect();
+        }
+        if !masked {
+            let li = marmor_core::shape_keys::ensure_mask(&mut out).map_err(|e| format!("{ctx}: {e}"))?;
+            out.attrs.layers[li].data = s.old_verts.iter().map(|&v| mask[v]).collect();
+        }
+        p.scene.push_note(format!(
+            "mask_slice: {} side, {removed} faces removed{}",
+            if masked { "masked" } else { "unmasked" },
+            if fill { format!(", {fills} fill triangles") } else { String::new() }
+        ));
+        return Ok(out);
+    }
+    let fs_mode = op == "face_set_extract";
+    let num_kw = |k: &str, def: f64| -> Result<f64, String> { kw.get(k).map(|v| v.as_num(ctx)).transpose().map(|o| o.unwrap_or(def)) };
+    let smooth = num_kw("smooth_iterations", if fs_mode { 0.0 } else { 4.0 })?;
+    if smooth.fract() != 0.0 || !(0.0..=1000.0).contains(&smooth) {
+        return Err(format!("{ctx}: smooth_iterations is a whole number >= 0"));
+    }
+    let o = ExtractOpts {
+        add_boundary_loop: bool_kw(kw, "add_boundary_loop", !fs_mode, ctx)?,
+        smooth_iterations: smooth as usize,
+        apply_shrinkwrap: bool_kw(kw, "apply_shrinkwrap", true, ctx)?,
+        add_solidify: bool_kw(kw, "add_solidify", true, ctx)?,
+        thickness: num_kw("thickness", 0.01)?,
+        offset: num_kw("offset", -1.0)?,
+    };
+    if !o.add_solidify && (kw.contains_key("thickness") || kw.contains_key("offset")) {
+        return Err(format!("{ctx}: thickness= and offset= set the solidify; they need add_solidify=true"));
+    }
+    let res = if fs_mode {
+        if kw.contains_key("id") && kw.contains_key("active_face_set") {
+            return Err(format!("{ctx}: id= and active_face_set= are the same setting; give one"));
+        }
+        let id = match arg(pos, kw, 0, &["id", "active_face_set"]) {
+            Some(v) => {
+                let x = v.as_num(ctx)?;
+                if x.fract() != 0.0 || !(1.0..=f64::from(i32::MAX)).contains(&x) {
+                    return Err(format!("{ctx}: the face set id is a whole number >= 1 (0 is Blender's none)"));
+                }
+                x as i32
+            }
+            None => return Err(format!("{ctx}: give the face set to extract: face_set_extract(2)")),
+        };
+        let sets = fs::read(mesh).ok_or(format!("{ctx}: the part has no face sets; make them with face_set(...)"))?;
+        mx::face_set_extract(mesh, &sets, id, &o, op_id)
+    } else {
+        let mask = read_mask(mesh).ok_or_else(no_mask)?;
+        mx::mask_extract(mesh, &mask, threshold_kw(kw, 0.5, ctx)?, &o, op_id)
+    }
+    .map_err(|e| format!("{ctx}: {e}"))?;
+    let (nv, nf) = (res.verts.len(), res.faces.len());
+    let out = carry_onto(p, mesh, res, &[SCULPT_MASK, FACE_SET]);
+    p.scene.push_note(format!(
+        "{op}: {nv} vertices, {nf} faces{}",
+        if o.add_solidify { format!(" (solidified: thickness {}, offset {})", o.thickness, o.offset) } else { " (open surface)".to_string() }
+    ));
     Ok(out)
 }
 
