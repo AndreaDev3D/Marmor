@@ -1144,8 +1144,9 @@ const FIELD_WORK: usize = 2_500;
 /// ([`structure_region`]) and the triangle pairing otherwise, since a lattice cell does not fit.
 const FIELD_WIDTH: f64 = 1.0;
 
-/// Rounds that hand the regions where the lattice failed (a fold, a deviation) back to pairing.
-const MAX_REPAIRS: usize = 3 + PATCH_ROUNDS;
+/// Rounds that hand the regions where the lattice failed (a fold, a deviation) back to pairing,
+/// after the local patches (folds and strays get [`PATCH_ROUNDS`] each).
+const MAX_REPAIRS: usize = 3 + 2 * PATCH_ROUNDS;
 
 /// Shifts of the lattice's start (in lattice spacings along the cross) tried on parts with
 /// features.
@@ -1734,9 +1735,10 @@ fn folds(m: &PolyMesh, r: &Reference) -> Vec<Vec3> {
     out
 }
 
-/// The regions (not yet paired) where the result strays from the input by more than `limit`:
-/// result vertices off the input, and input points the result misses.
-fn far_regions(job: &Job, out: &PolyMesh, limit: f64, reg: &Regions, dense: &TriRemesher, paired: &[bool]) -> (Vec<usize>, f64) {
+/// The regions (not yet paired) where the result strays from the input by more than `limit`
+/// (result vertices off the input, and input points the result misses), the largest distance,
+/// and the far points in those regions (on `src`'s side).
+fn far_regions(job: &Job, out: &PolyMesh, limit: f64, reg: &Regions, dense: &TriRemesher, paired: &[bool]) -> (Vec<usize>, f64, Vec<Vec3>) {
     let mut worst = 0.0f64;
     let mut far: Vec<Vec3> = Vec::new();
     for &p in &out.verts {
@@ -1755,10 +1757,15 @@ fn far_regions(job: &Job, out: &PolyMesh, limit: f64, reg: &Regions, dense: &Tri
             }
         }
     }
-    let mut bad: Vec<usize> = far.into_iter().take(512).filter_map(|p| reg.at(dense, (job.side)(p))).filter(|&r| !paired[r]).collect();
+    // Only the lattice's own strays count (the structured grids and the pairing are the fallback).
+    let far: Vec<(Vec3, usize)> = far.into_iter().take(512).filter_map(|p| {
+        let p = (job.side)(p);
+        reg.at(dense, p).filter(|&r| !paired[r]).map(|r| (p, r))
+    }).collect();
+    let mut bad: Vec<usize> = far.iter().map(|&(_, r)| r).collect();
     bad.sort_unstable();
     bad.dedup();
-    (bad, worst)
+    (bad, worst, far.into_iter().map(|(p, _)| p).collect())
 }
 
 /// One remesh: the surface to remesh and how to finish the result.
@@ -1818,8 +1825,8 @@ const FAR_FLOOR: f64 = 0.03;
 /// a lattice cut across a thin feature strays by the feature's size, far more).
 const FAR_SLACK: f64 = 1.25;
 
-/// Rounds that remesh and pair the surroundings of a fold left in the lattice, before the whole
-/// region is handed back to pairing.
+/// Rounds that remesh and pair the surroundings of a fold left in the lattice (or of the points
+/// where it strays from the input), before the whole region is handed back to pairing.
 const PATCH_ROUNDS: usize = 2;
 
 /// A try's spacing scale and how far its face count missed.
@@ -1958,6 +1965,7 @@ fn hybrid_at(job: &Job, k: f64) -> Result<(PolyMesh, QuadReport), String> {
         let mut paired = paired0.clone();
         let mut patches: Vec<Vec3> = Vec::new();
         let mut patched = 0;
+        let mut strayed = 0;
         for repair in 0..=MAX_REPAIRS {
             // Every region a structured grid or paired from the start: the grids are still laid
             // out (once); after a repair has given up every field region, the pairing stands.
@@ -1976,6 +1984,15 @@ fn hybrid_at(job: &Job, k: f64) -> Result<(PolyMesh, QuadReport), String> {
             let res = if fr.is_empty() {
                 finalize(relaxed, s).or_else(|_| finalize(raw, s))
             } else if fw.is_empty() {
+                // Only the relaxation folded: those surroundings are patched as a fold in the
+                // lattice is; after that the unrelaxed layout stands (its split points lie on
+                // chords, inside a curved surface, and may stray).
+                if patched < PATCH_ROUNDS {
+                    why = format!("the relaxed field layout folded ({} faces turned over)", fr.len());
+                    patched += 1;
+                    patches.extend(fr.iter().map(|&c| (job.side)(c)));
+                    continue;
+                }
                 finalize(raw, s)
             } else {
                 let mut bad: Vec<usize> = fr.iter().filter_map(|&c| reg.at(&dense, (job.side)(c))).filter(|&r| !paired[r]).collect();
@@ -1998,7 +2015,7 @@ fn hybrid_at(job: &Job, k: f64) -> Result<(PolyMesh, QuadReport), String> {
             };
             match res {
                 Ok((m, mut rep)) => {
-                    let (bad, worst) = far_regions(job, &m, limit, &reg, &dense, &paired);
+                    let (bad, worst, far) = far_regions(job, &m, limit, &reg, &dense, &paired);
                     if bad.is_empty() {
                         rep.field_regions = paired.iter().filter(|&&p| !p).count();
                         rep.regions = paired.len();
@@ -2008,6 +2025,15 @@ fn hybrid_at(job: &Job, k: f64) -> Result<(PolyMesh, QuadReport), String> {
                         break;
                     }
                     why = format!("the field layout strayed {worst:.2e} from the input, more than {limit:.2e} (the triangle pairing's distance, times {FAR_SLACK}, or {FAR_FLOOR} lattice spacings)");
+                    // Where it strays (a shallow feature corner the lattice line cut; which one
+                    // depends on the lattice's phase): those surroundings are remeshed and paired
+                    // and the rest of the region keeps the lattice; a region that still strays
+                    // after that goes back to pairing.
+                    if strayed < PATCH_ROUNDS {
+                        strayed += 1;
+                        patches.extend(far);
+                        continue;
+                    }
                     for r in bad {
                         paired[r] = true;
                     }

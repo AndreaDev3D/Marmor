@@ -156,6 +156,29 @@ fn smooth_parts_use_the_cross_field_from_1000_to_8000_faces() {
     }
 }
 
+/// A last-bit change of the input (another platform's sin and cos round differently) keeps the
+/// field layout: sphere(1) at 4,000 faces and the 20-tooth gear at the defaults, scaled by
+/// 1 + k ulp for k = 0..7. Before the local patches for a relaxation fold and for a stray, 4 of
+/// 40 such spheres and 14 of 40 such gears fell back to the triangle pairing (k = 3 and k = 1
+/// here, with the libm maths).
+#[test]
+fn a_last_bit_change_keeps_the_field_layout() {
+    let mut src = String::new();
+    for k in 0..8 {
+        let f = 1.0 + k as f64 * f64::EPSILON;
+        src.push_str(&format!("s{k} = sphere(1) | scale({f:?}) | remesh(mode=\"quad\", faces=4000)\n"));
+        src.push_str(&format!("g{k} = gear(20, module=0.2, h=0.6, bore=0.5) | scale({f:?}) | remesh(mode=\"quad\")\n"));
+    }
+    let s = run(&src);
+    let notes = note_layouts(&s);
+    assert_eq!(notes.len(), 16, "{:?}", s.query_notes);
+    for (i, (_, layout)) in notes.iter().enumerate() {
+        let name = format!("{}{}", if i % 2 == 0 { "s" } else { "g" }, i / 2);
+        assert!(layout.starts_with("cross field"), "{name}: layout {layout}");
+        assert!(MeshInvariants::compute(s.get_part(&name).unwrap()).is_valid_solid(), "{name}");
+    }
+}
+
 /// Gears at the defaults (preserve_sharp off): their hard edges are kept as layout lines (a smooth
 /// field folds over a 90-degree edge), the layout is the field and structured grids, not the
 /// triangle pairing, and the note names preserve_sharp=true. Blender 5.1's QuadriFlow on the same
