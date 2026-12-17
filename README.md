@@ -77,7 +77,7 @@ EOF
 ```
 
 <p align="center">
-  <img src="assets/readme_quad_views.png" alt="Built-In Pure-Rust 4-View Studio Renders" width="100%" />
+  <img src="assets/brand/marmor-one-call.png" alt="One call returns a four-view preview, a compact report and the exported files; selectors pick edges and faces by name; a step that cannot give a closed solid fails with the reason" width="100%" />
 </p>
 
 ---

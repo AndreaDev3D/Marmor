@@ -77,4 +77,4 @@ Historical phase reports and verification records remain at their original paths
 - [Phase 1.2: Headless Blender Baseline Report](PHASE1_BASELINE_REPORT.md)
 - [Phase 2.4: Command Language Ablation](PHASE2_LANGUAGE_ABLATION.md)
 - [Autoresearch Hill-Climb Log](AUTORESEARCH_HILLCLIMB.md)
-- [Interactive HTML Showcase (`docs/showcase.html`)](showcase.html)
+- [Examples: six small parts with their scripts and previews](examples.md)
