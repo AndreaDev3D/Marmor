@@ -73,10 +73,25 @@ fn every_grammar_pipe_op_dispatches() {
     }
 }
 
+/// The font name documented examples use for "a font file of your own".
+const EXAMPLE_FONT: &str = "path/to/your-font.ttf";
+
+/// Evaluates in a fresh scene. The repository's font (Roboto Regular, tests/fonts) is attached as
+/// the asset `path/to/your-font.ttf`, so font examples run for real on every system: a font
+/// name is looked up among the attached assets before the file system.
 fn eval_fresh(src: &str) -> Result<(), String> {
     let mut s = Scene::new();
     s.strict_manifold = true;
+    s.insert_asset(EXAMPLE_FONT, repository_font().to_vec());
     eval_script(&mut s, Dialect::Pipe, src).map(|_| ())
+}
+
+fn repository_font() -> &'static [u8] {
+    static FONT: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fonts/Roboto-Regular.ttf");
+        std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    })
 }
 
 /// Fenced example blocks of the language reference. A block preceded by `<!-- fragment -->`

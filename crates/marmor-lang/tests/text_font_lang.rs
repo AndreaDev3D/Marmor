@@ -1,19 +1,15 @@
-//! Text from font files in Marmor-Pipe (parity backlog C5).
+//! Text from font files in Marmor-Pipe (parity backlog C5). Uses the repository's font, Roboto
+//! Regular 2.137 (tests/fonts, Apache-2.0), so every system checks the same glyphs.
 
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
 
-const FONTS: &[&str] = &[
-    "C:/Windows/Fonts/arial.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    "/System/Library/Fonts/Supplemental/Arial.ttf",
-];
-
-fn font_path() -> Option<&'static str> {
-    FONTS.iter().copied().find(|p| std::path::Path::new(p).exists())
+/// With forward slashes, so the path can sit inside a script string on every system.
+fn font_path() -> String {
+    let p = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fonts/Roboto-Regular.ttf").replace('\\', "/");
+    assert!(std::path::Path::new(&p).is_file(), "repository font missing: {p}");
+    p
 }
 
 fn run(src: &str) -> Scene {
@@ -38,7 +34,7 @@ fn solid(s: &Scene, name: &str) -> MeshInvariants {
 
 #[test]
 fn text_with_a_font_file() {
-    let Some(f) = font_path() else { return };
+    let f = font_path();
     let s = run(&format!(
         r#"
 sign = text3d("Hello\nworld", 1, 0.2, font="{f}", align="left")
@@ -67,13 +63,13 @@ fn text_font_errors_and_sandbox() {
     assert!(e.contains("needs a font file"), "{e}");
     let e = err("x = text3d(\"HI\", font=\"no/such/font.ttf\")\n");
     assert!(e.contains("cannot"), "{e}");
-    let Some(f) = font_path() else { return };
+    let f = font_path();
     let mut s = Scene::new();
     s.allow_fs_import = false;
     let e = eval_script(&mut s, Dialect::Pipe, &format!("x = text3d(\"HI\", font=\"{f}\")\n")).expect_err("sandboxed");
     assert!(e.contains("disabled"), "{e}");
     // An attached asset works in the sandbox.
-    s.insert_asset("sans.ttf", std::fs::read(f).expect("font"));
+    s.insert_asset("sans.ttf", std::fs::read(&f).expect("font"));
     eval_script(&mut s, Dialect::Pipe, "x = text3d(\"HI\", font=\"sans.ttf\")\n").expect("asset font");
     assert!(MeshInvariants::compute(s.get_part("x").expect("x")).is_valid_solid());
 }

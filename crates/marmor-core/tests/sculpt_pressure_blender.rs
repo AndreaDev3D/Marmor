@@ -53,7 +53,7 @@ fn curve(v: &Value, extrapolate: bool) -> CurveMap {
 
 fn opts(c: &Value) -> SculptOpts {
     let brush = Brush::parse(c["marmor_brush"].as_str().expect("brush")).expect("brush name");
-    let mut o = SculptOpts { brush, radius: c["radius"].as_f64().expect("radius"), spacing: Some(2.0), ..SculptOpts::default() };
+    let mut o = SculptOpts { brush, radius: c["radius"].as_f64().expect("radius"), spacing: Some(0.0), ..SculptOpts::default() };
     o.strength = c["strength"].as_f64();
     let pr: Vec<f64> = c["pressure"].as_array().expect("pressure").iter().map(|x| x.as_f64().expect("num")).collect();
     o.pressure.values = vec![pr];
@@ -76,12 +76,7 @@ fn opts(c: &Value) -> SculptOpts {
 
 /// Cases where the older brush itself (not the pressure) still differs from Blender, with the
 /// bound measured on 2026-12-16 and why.
-const KNOWN: &[(&str, f64, &str)] = &[
-    ("smooth_", 2.5e-2, "the older smooth brush moves about half as far as Blender's"),
-    ("draw_two", 3.5e-4, "second dab: the older draw brush's dab differs from Blender's by about 1.4 %"),
-    ("draw_size_two", 1e-3, "as draw_two"),
-    ("layer_two", 8e-4, "second dab: layer height differs by about 2 %"),
-];
+const KNOWN: &[(&str, f64, &str)] = &[];
 
 fn known(name: &str) -> Option<(f64, &'static str)> {
     KNOWN.iter().filter(|(p, _, _)| name.starts_with(p)).max_by_key(|(p, _, _)| p.len()).map(|(_, t, why)| (*t, *why))

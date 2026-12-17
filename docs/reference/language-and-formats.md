@@ -433,7 +433,7 @@ A font is read like `load()`: an attached asset first, otherwise a file, which n
 <!-- fragment: needs the font files -->
 
 ```marmor
-sign  = text3d("Hello\nworld", 1, 0.2, font="C:/Windows/Fonts/arial.ttf", align="left")
+sign  = text3d("Hello\nworld", 1, 0.2, font="fonts/Inter.otf", align="left")
 para  = text3d("The quick brown fox jumps over the lazy dog", 0.3, font="fonts/Inter.otf", extrude=0.02, box=(0, 0, 2, 1), align="justify", overflow="scale")
 title = text3d("Bold title", 0.5, font="fonts/Inter.otf", bold=[(0, 4)], bold_font="fonts/Inter-Bold.otf", underline=true)
 label = text3d("Marmor", 0.5, 0.05, font="fonts/Inter.otf", bevel=0.004, bevel_segs=2)
@@ -1182,7 +1182,7 @@ cage = chin | apply_base() | multires_level(0)
 
 ## Sculpting
 
-`sculpt(strokes, brush=, ...)` (also `sculpt(part, strokes, ...)`) applies Blender 5.1's sculpt brushes as a scripted operation, with the formulas of Blender's own brush code and the settings of its Essentials brushes. `strokes` is a list of points `[(x,y,z), ...]` (one stroke) or a list of strokes `[[...], [...]]`. Each stroke point is snapped to the closest point of the surface as it is when the stroke starts; dabs are laid every `spacing * radius` along the stroke and applied in order, each one reading the surface the previous dab left. The result must stay a valid solid (or surface): a stroke that makes the part intersect itself fails.
+`sculpt(strokes, brush=, ...)` (also `sculpt(part, strokes, ...)`) applies Blender 5.1's sculpt brushes as a scripted operation, with the formulas of Blender's own brush code and the settings of its Essentials brushes. `strokes` is a list of points `[(x,y,z), ...]` (one stroke) or a list of strokes `[[...], [...]]`. Each stroke point is snapped to the closest point of the surface as it is when the stroke starts (on Blender's triangles: a non-planar quad is split along the diagonal Blender uses); dabs are laid every `spacing * radius` along the stroke and applied in order, each one reading the surface the previous dab left. `spacing=0` places one dab on every stroke point instead, with no spacing attenuation: Blender's scripted stroke (one step per stroke item), the form to use when replaying a stroke recorded in Blender. The result must stay a valid solid (or surface): a stroke that makes the part intersect itself fails.
 
 What follows Blender:
 
@@ -1191,6 +1191,7 @@ What follows Blender:
 - Area normal and centre: the falloff-weighted average of the normals and positions under `normal_radius * radius` (front-facing vertices first), taken from the stroke-start surface for brushes that do not accumulate; mirrored dabs reuse the main dab's normal and centre mirrored.
 - Brushes that need the stroke direction skip the first dab, as Blender does, so they need at least two points `spacing * radius` apart.
 - Grab, thumb, elastic deform and rotate move the stroke-start surface by the whole drag (Blender restores the mesh every step for them), with the falloff measured on the stroke-start positions. A grab or thumb drag that folds the surface back on itself (two faces turned to meet at more than 135 degrees) fails with what to change: a drag along the surface longer than about `radius / 1.5` (smooth falloff) makes the middle of the brush overtake the surface ahead of it, so the error names the radius that works; on a mesh too coarse under the brush it suggests `dyntopo=`; a drag that pushes the surface through the part asks for a shorter drag.
+- On a plain mesh (no `dyntopo=`, no multires level) every brush reads the vertex normals of the stroke start (Blender's corner-angle weighted normals; Blender does not refresh them during a stroke), and the smooth brush's first dab reads the stroke-start positions in all its iterations, as Blender's first step does; later dabs and the mirrored passes read the current surface.
 - Auto-smooth where Blender's brush has it (clay 0.25 times `1 - pressure`, so none at pressure 1; simplify 0.1) runs Blender's smooth after each dab.
 - Clay thumb follows Blender's pressure stabilizer: the mean of the last 10 dabs' pressures, cleared at the stroke start, scales its strength and (Size Pressure, on by default) its radius, so its first dab does nothing and it reaches full size at the eleventh.
 

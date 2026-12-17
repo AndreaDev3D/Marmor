@@ -575,6 +575,10 @@ struct Surf {
     alive: Vec<bool>,
     fsrc: Vec<usize>,
     vf: Vec<SmallVec<[usize; 8]>>,
+    /// Blender's Mesh sculpt (no dynamic topology, no multires): vertex normals are not refreshed
+    /// during a scripted stroke (the stroke-start normals serve), and the first pass of a stroke
+    /// reads the stroke-start positions in all its smoothing iterations (see `smooth_dab`).
+    mesh_mode: bool,
 }
 
 impl Surf {
@@ -609,6 +613,7 @@ impl Surf {
             alive,
             fsrc,
             vf,
+            mesh_mode: !tri,
         };
         s.snapshot();
         s
@@ -628,7 +633,22 @@ impl Surf {
 
     fn snapshot(&mut self) {
         self.orig = self.v.clone();
-        self.orig_n = (0..self.v.len()).map(|i| self.vnormal(i)).collect();
+        self.orig_n = if self.mesh_mode {
+            // Blender's vertex normals (corner-angle weighted).
+            crate::sculpt_boundary::blender_vertex_normals(&self.v, &self.faces)
+        } else {
+            (0..self.v.len()).map(|i| self.vnormal(i)).collect()
+        };
+    }
+
+    /// The vertex normal a brush reads: on a mesh the stroke-start one (Blender does not refresh
+    /// normals within a scripted stroke), with dynamic topology the current one.
+    fn normal(&self, v: usize) -> Vec3 {
+        if self.mesh_mode {
+            self.orig_n[v]
+        } else {
+            self.vnormal(v)
+        }
     }
 
     fn live(&self, v: usize) -> bool {
@@ -1052,7 +1072,7 @@ fn area(sf: &Surf, c: Vec3, vn: Vec3, nrad: f64, prad: f64, orig: bool) -> (Vec3
     let mut cos = [Vec3::ZERO; 2];
     let mut cnt = [0usize; 2];
     for (v, d) in sf.near(c, nrad.max(prad), orig) {
-        let (p, n) = if orig { (sf.orig[v], sf.orig_n[v]) } else { (sf.v[v], sf.vnormal(v)) };
+        let (p, n) = if orig { (sf.orig[v], sf.orig_n[v]) } else { (sf.v[v], sf.normal(v)) };
         let k = usize::from(vn.dot(n) <= 0.0);
         if d <= prad {
             let q = 1.0 - d / prad;
@@ -1082,14 +1102,31 @@ fn area(sf: &Surf, c: Vec3, vn: Vec3, nrad: f64, prad: f64, orig: bool) -> (Vec3
     (no, co)
 }
 
+/// What a smoothing pass moves the vertices toward and which positions it reads.
+#[derive(Clone, Copy)]
+enum SmoothFrom<'a> {
+    /// The neighbours' average of the current positions, each iteration reading the last.
+    Live,
+    /// The neighbours' average, every iteration reading the positions the pass started from and
+    /// adding its moves. Blender does this in the first pass of a stroke's first step on a mesh:
+    /// the mesh shares its positions with the evaluated mesh until that pass's first write copies
+    /// them, so the pass keeps reading the old copy; later passes and steps read the current ones.
+    Frozen,
+    /// Given target positions (the displacement eraser: the multires level's smooth shape).
+    Toward(&'a [Vec3]),
+}
+
 /// One application of a smoothing pass (Blender's `do_smooth_brush`): every vertex within the
-/// radius moves `strength * factor` of the way to the average of its neighbours, repeated per
-/// `iteration_strengths`.
-fn smooth_dab(sf: &mut Surf, c: Vec3, r: f64, strength: f64, falloff: Falloff, hard: f64, toward: Option<&[Vec3]>) {
+/// radius moves `strength * factor` of the way to the average of its neighbours (or its target),
+/// repeated per `iteration_strengths`.
+fn smooth_dab(sf: &mut Surf, c: Vec3, r: f64, strength: f64, falloff: Falloff, hard: f64, from: SmoothFrom) {
+    let toward = if let SmoothFrom::Toward(t) = from { Some(t) } else { None };
+    let start = if matches!(from, SmoothFrom::Frozen) { Some(sf.v.clone()) } else { None };
     for it in iteration_strengths(strength.abs()) {
         if it <= 0.0 {
             continue;
         }
+        let live = start.as_ref().map(|s| std::mem::replace(&mut sf.v, s.clone()));
         let near = sf.near(c, r, false);
         let moves: Vec<(usize, Vec3)> = near
             .iter()
@@ -1112,10 +1149,37 @@ fn smooth_dab(sf: &mut Surf, c: Vec3, r: f64, strength: f64, falloff: Falloff, h
                 Some((v, if strength < 0.0 { -d * f } else { d * f }))
             })
             .collect();
+        if let Some(l) = live {
+            sf.v = l;
+        }
         for (v, m) in moves {
             sf.v[v] += m;
         }
     }
+}
+
+/// The part as Blender's triangles (`corner_tris`): a quad is split along its 0-2 diagonal
+/// unless that folds it (`is_quad_flip_v3_first_third_fast`), then along 1-3; other polygons as
+/// Marmor triangulates them.
+fn blender_triangles(m: &PolyMesh) -> PolyMesh {
+    let mut out = PolyMesh::new();
+    out.verts = m.verts.clone();
+    for (fi, f) in m.faces.iter().enumerate() {
+        let v = &f.verts;
+        if v.len() == 4 {
+            let p = |i: usize| m.verts[v[i]];
+            let flip = (p(1) - p(0)).cross(p(2) - p(0)).dot((p(3) - p(0)).cross(p(2) - p(0))) > 0.0;
+            let tris = if flip { [[0, 1, 3], [1, 2, 3]] } else { [[0, 1, 2], [0, 2, 3]] };
+            for t in tris {
+                out.add_face(t.iter().map(|&i| v[i]).collect::<Vec<usize>>(), 0, None);
+            }
+        } else {
+            for t in m.triangulate_face(fi) {
+                out.add_face(t.to_vec(), 0, None);
+            }
+        }
+    }
+    out
 }
 
 /// Blender's active vertex: of the hit triangle's corners, the one nearest the hit point.
@@ -1252,8 +1316,9 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
         return Err(format!("strength must be 0..1 (got {s})"));
     }
     let spacing = o.spacing.unwrap_or(def.spacing_pct / 50.0);
-    if !(spacing.is_finite() && (0.01..=4.0).contains(&spacing)) {
-        return Err(format!("spacing must be 0.01..4 (a fraction of the radius; got {spacing})"));
+    // spacing 0: a dab on every stroke point (Blender's scripted stroke, overlap factor 1).
+    if !(spacing == 0.0 || (spacing.is_finite() && (0.01..=4.0).contains(&spacing))) {
+        return Err(format!("spacing must be 0.01..4 (a fraction of the radius) or 0 (a dab per stroke point; got {spacing})"));
     }
     let height = o.height.unwrap_or(0.05);
     if !height.is_finite() {
@@ -1337,12 +1402,17 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
     let press = crate::sculpt_pressure::Pressure::new(brush, o.cloth.deform == crate::sculpt_cloth::ClothDeform::Grab, &o.pressure);
     let falloff = o.falloff.unwrap_or(def.falloff);
     let flip = (if o.add { 1.0 } else { -1.0 }) * if def.dir_in { -1.0 } else { 1.0 };
-    let ov = if def.atten { overlap(falloff, spacing) } else { 1.0 };
+    let ov = if def.atten && spacing > 0.0 { overlap(falloff, spacing) } else { 1.0 };
     let bs = brush.dab_strength(s, ov, flip);
     let hard = def.hardness;
     let weight = |t: f64| falloff.weight(hardness(t, hard));
 
     let mut sf = Surf::new(mesh, dyntopo.is_some(), o.mask.as_deref());
+    if smooth_shown.is_some() {
+        // A multires level: Blender sculpts its grids, where normals and positions are live.
+        sf.mesh_mode = false;
+        sf.snapshot();
+    }
     // Longest drag along the surface (for the fold hint): per dab for snake hook.
     let mut max_drag: (f64, f64) = (0.0, 0.0);
     let start = sf.v.clone();
@@ -1360,8 +1430,12 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
         sf.snapshot();
         // Stroke points snap to the surface as it is when the stroke starts (Blender raycasts
         // the current surface).
-        let bvh = if si == 0 { TriBvh::build(mesh) } else { TriBvh::build(&sf.current()) };
-        let hit = |p: Vec3| bvh.closest_point(p).map(|h| (h.point, h.normal.normalized())).unwrap_or((p, Vec3::Z));
+        let cur = if si == 0 { mesh.clone() } else { sf.current() };
+        let bvh = TriBvh::build(&cur);
+        // Stroke points land on Blender's triangles of the surface (a non-planar quad is split as
+        // Blender splits it), where Blender's ray hits them.
+        let snap = TriBvh::build(&blender_triangles(&cur));
+        let hit = |p: Vec3| snap.closest_point(p).map(|h| (h.point, h.normal.normalized())).unwrap_or((p, Vec3::Z));
         let (p0, n0) = hit(stroke[0]);
         if am.any() {
             let starts: Vec<Vec3> = passes.iter().map(|m| mirror(p0, *m)).collect();
@@ -1506,7 +1580,7 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
         } else {
             stroke.iter().map(|p| hit(*p).0).collect()
         };
-        let centres = resample(&pts, &sp, spacing * r);
+        let centres = if spacing == 0.0 { pts.iter().copied().zip(sp.iter().copied()).collect() } else { resample(&pts, &sp, spacing * r) };
         if (brush.needs_direction() || brush == Brush::SnakeHook) && centres.len() < 2 {
             return Err(format!(
                 "the {} brush follows the stroke direction, so it needs a stroke of at least two points at least spacing * radius ({:.4}) apart",
@@ -1553,7 +1627,7 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
                     }
                 }
                 if brush == Brush::Simplify {
-                    smooth_dab(&mut sf, c, r, def.autosmooth, falloff, hard, None);
+                    smooth_dab(&mut sf, c, r, def.autosmooth, falloff, hard, SmoothFrom::Live);
                     continue;
                 }
                 let skip = brush.needs_direction() && gd.len() <= 1e-12;
@@ -1579,9 +1653,12 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
                     }
                     continue;
                 }
-                dab(&mut sf, brush, &DabCtx { c, gd, an, ac, r, bs, flip, s, falloff, hard, def, height, plane_angle: o.plane_angle }, &mut layer, smooth_shown);
+                // Blender's first pass of a stroke's first step on a mesh reads the stroke-start
+                // positions in all its smoothing iterations (see `smooth_dab`).
+                let frozen = i == 0 && sf.mesh_mode && std::ptr::eq(m, &stroke_passes[0]);
+                dab(&mut sf, brush, &DabCtx { c, gd, an, ac, r, bs, flip, s, falloff, hard, def, height, plane_angle: o.plane_angle, frozen }, &mut layer, smooth_shown);
                 if autosmooth > 0.0 {
-                    smooth_dab(&mut sf, c, r, autosmooth, falloff, hard, None);
+                    smooth_dab(&mut sf, c, r, autosmooth, falloff, hard, SmoothFrom::Live);
                 }
             }
             dabs += 1;
@@ -1706,15 +1783,17 @@ struct DabCtx {
     def: Def,
     height: f64,
     plane_angle: f64,
+    /// First pass of a stroke's first step on a mesh (see `smooth_dab`).
+    frozen: bool,
 }
 
 /// One dab of a per-dab brush.
 fn dab(sf: &mut Surf, brush: Brush, x: &DabCtx, layer: &mut [f64], smooth_shown: Option<&[Vec3]>) {
-    let DabCtx { c, gd, an, ac, r, bs, flip, s, falloff, hard, def, height, plane_angle } = *x;
+    let DabCtx { c, gd, an, ac, r, bs, flip, s, falloff, hard, def, height, plane_angle, frozen } = *x;
     let w = |t: f64| falloff.weight(hardness(t, hard));
     match brush {
-        Brush::Smooth => smooth_dab(sf, c, r, bs, falloff, hard, None),
-        Brush::DisplacementEraser => smooth_dab(sf, c, r, bs, falloff, hard, smooth_shown),
+        Brush::Smooth => smooth_dab(sf, c, r, bs, falloff, hard, if frozen { SmoothFrom::Frozen } else { SmoothFrom::Live }),
+        Brush::DisplacementEraser => smooth_dab(sf, c, r, bs, falloff, hard, smooth_shown.map_or(SmoothFrom::Live, SmoothFrom::Toward)),
         Brush::ClayStrips => {
             // Square-tip strip below a plane just above the surface (Blender's clay strips).
             let pc = ac + an * (r * def.plane_offset * flip.signum());
@@ -1829,7 +1908,7 @@ fn dab(sf: &mut Surf, brush: Brush, x: &DabCtx, layer: &mut [f64], smooth_shown:
                 0.0
             };
             let near = sf.near(c, r, orig);
-            let normals: Vec<Vec3> = if matches!(brush, Brush::Inflate | Brush::SlideRelax) { near.iter().map(|&(v, _)| sf.vnormal(v)).collect() } else { Vec::new() };
+            let normals: Vec<Vec3> = if matches!(brush, Brush::Inflate | Brush::SlideRelax) { near.iter().map(|&(v, _)| sf.normal(v)).collect() } else { Vec::new() };
             let avgs: Vec<Vec3> = if brush == Brush::SlideRelax {
                 near.iter().map(|&(v, _)| {
                     let nb = sf.nbrs(v);

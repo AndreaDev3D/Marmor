@@ -31,3 +31,10 @@ Modified by AndreaDev3D, 2026-12-05 to 2026-12-16:
 Parts of the bevel, remesh, sculpt, UV and modifier code are ports of
 algorithms from Blender (https://www.blender.org), which is licensed
 under the GNU General Public License, version 2 or later.
+
+Third-party files
+-----------------
+
+- tests/fonts/Roboto-Regular.ttf: Roboto Regular 2.137, Copyright 2011
+  Google Inc., Apache License 2.0, unmodified. The licence text is in
+  tests/fonts/LICENSE.txt. The tests use it as their font file.

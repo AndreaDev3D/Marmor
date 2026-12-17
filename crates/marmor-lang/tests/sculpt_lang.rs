@@ -28,6 +28,22 @@ fn top(m: &marmor_core::PolyMesh) -> f64 {
     m.verts.iter().map(|p| p.z).fold(f64::MIN, f64::max)
 }
 
+/// `spacing=0`: a dab on every stroke point and no spacing attenuation, as Blender's scripted
+/// stroke (one step per stroke item, overlap factor 1).
+#[test]
+fn spacing_zero_places_a_dab_per_point() {
+    let s = run("base = box(2, 2, 1) | subdivide(4)\n\
+                 a = base | sculpt([(0, 0, 0.5)], brush=\"draw\", radius=0.4, strength=0.8, spacing=0)\n\
+                 b = base | sculpt([(-0.4, 0, 0.5), (0.4, 0, 0.5)], brush=\"draw\", radius=0.4, strength=0.8, spacing=0)\n\
+                 c = base | sculpt([(-0.4, 0, 0.5), (0.4, 0, 0.5)], brush=\"draw\", radius=0.4, strength=0.8)");
+    // One full dab: radius * strength^2.
+    assert!((top(part(&s, "a")) - (0.5 + 0.4 * 0.64)).abs() < 1e-12);
+    // Two dabs a radius from the middle leave it in place; the spaced stroke raises it.
+    let mid = |k: &str| part(&s, k).verts.iter().filter(|p| p.x.abs() < 1e-9 && p.y.abs() < 1e-9 && p.z > 0.0).map(|p| p.z).fold(f64::MIN, f64::max);
+    assert!((mid("b") - 0.5).abs() < 1e-12, "{}", mid("b"));
+    assert!(mid("c") > 0.5 + 0.05, "{}", mid("c"));
+}
+
 #[test]
 fn draw_dab_height_strokes_and_function_form() {
     let s = run("base = box(2, 2, 1) | subdivide(4)\n\
@@ -124,7 +140,8 @@ fn sculpt_usage_errors() {
     assert!(err("a = sphere(1) | sculpt([(1,0,0)], falloff=\"bumpy\")").contains("falloff"));
     assert!(err("a = sphere(1) | sculpt([(1,0,0), (-1.5,0,0)], brush=\"grab\", radius=0.5, strength=1)").contains("sculpt"));
     assert!(err("a = sphere(1) | sculpt([(1,0,0)], brush=\"clay_strips\")").contains("two points"));
-    assert!(err("a = sphere(1) | sculpt([(1,0,0)], spacing=0)").contains("spacing"));
+    assert!(err("a = sphere(1) | sculpt([(1,0,0)], spacing=0.005)").contains("or 0 (a dab per stroke point"));
+    assert!(err("a = sphere(1) | sculpt([(1,0,0)], spacing=-1)").contains("spacing"));
     // A level-0 multires snapshot must not leak into a plain copy of the same base.
     assert!(err("ball = sphere(1)\nm = ball | multires(2) | multires_level(0)\nq = ball | multires_level(1)").contains("no multires stack"));
 }

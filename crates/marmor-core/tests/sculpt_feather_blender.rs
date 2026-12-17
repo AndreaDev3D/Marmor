@@ -36,7 +36,7 @@ fn v3(v: &Value) -> Vec3 {
 
 fn opts(c: &Value) -> SculptOpts {
     let brush = Brush::parse(c["marmor_brush"].as_str().expect("brush")).expect("brush name");
-    let mut o = SculptOpts { brush, radius: c["radius"].as_f64().expect("radius"), spacing: Some(2.0), ..SculptOpts::default() };
+    let mut o = SculptOpts { brush, radius: c["radius"].as_f64().expect("radius"), spacing: Some(0.0), ..SculptOpts::default() };
     if let Some(s) = c["symmetry"].as_str() {
         o.symmetry = [s.contains('x'), s.contains('y'), s.contains('z')];
     }
@@ -46,15 +46,7 @@ fn opts(c: &Value) -> SculptOpts {
 /// Cases where the older brush itself (not the feather) still differs from Blender, with the
 /// bound measured on 2026-12-16 (the same with and without symmetry) and why. The symmetric cases
 /// of these brushes moved from 1.2e-2..4.3e-2 (no feather) to within these bounds.
-const KNOWN: &[(&str, f64, &str)] = &[
-    ("draw_path_", 7.5e-4, "second dab: the older draw brush's dab differs from Blender's by about 1.4 %"),
-    ("layer_path_", 8.0e-4, "second dab: layer height differs by about 2 %"),
-    ("inflate_path_", 2.0e-4, "second dab differs by about 1.5 %"),
-    ("inflate_near", 2.0e-3, "inflate's mirrored pass uses normals of the first pass's result (Blender: stroke-start normals)"),
-    ("inflate_path_near", 2.0e-3, "as inflate_near"),
-    ("inflate_mid", 2.0e-4, "as inflate_near"),
-    ("smooth_", 2.5e-2, "the older smooth brush moves about half as far as Blender's"),
-];
+const KNOWN: &[(&str, f64, &str)] = &[];
 
 fn known(name: &str) -> Option<(f64, &'static str)> {
     // The longest matching prefix wins.

@@ -68,23 +68,10 @@ section(flange, 0.0)
   }
   assert.equal(noFont.ok, false);
   assert.ok(noFont.text.includes("insertAsset"), `font error names the asset route: ${noFont.text}`);
-  const sysFont = [
-    "C:/Windows/Fonts/arial.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/System/Library/Fonts/Supplemental/Arial.ttf",
-  ].find((p) => {
-    try {
-      return statSync(p).isFile();
-    } catch {
-      return false;
-    }
-  });
-  if (sysFont) {
-    fs2.insertAsset(sysFont, readFileSync(sysFont));
-    const withFont = fs2.eval(`t = text3d("Hi", size=1, font="${sysFont}", extrude=0.1)`, { strict: true });
-    assert.equal(withFont.ok, true, withFont.text);
-  }
+  // The repository's font (Roboto Regular, tests/fonts, Apache-2.0), attached as an asset.
+  fs2.insertAsset("Roboto-Regular.ttf", readFileSync(join(ROOT, "tests", "fonts", "Roboto-Regular.ttf")));
+  const withFont = fs2.eval(`t = text3d("Hi", size=1, font="Roboto-Regular.ttf", extrude=0.1)`, { strict: true });
+  assert.equal(withFont.ok, true, withFont.text);
   fs2.free();
   console.log("PASS 1/5: JS/WASM ESM API (GLB/STEP/3MF/STL/OBJ/PNG/SVG + stateful tx)");
 

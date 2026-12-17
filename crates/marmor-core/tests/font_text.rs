@@ -1,21 +1,18 @@
-//! Text from font files (parity backlog C5). Uses a system TrueType font when one is present
-//! (Windows Arial, or DejaVu Sans / Liberation Sans on Linux); the tests skip otherwise.
+//! Text from font files (parity backlog C5). Uses the repository's font, Roboto Regular 2.137
+//! (tests/fonts, Apache-2.0), so every system checks the same glyphs.
 
 use marmor_core::font::{layout, make_text_font, read_font_bytes, Align, TextOptions};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::math::Vec3;
 use marmor_core::scene::Scene;
 
-const CANDIDATES: &[&str] = &[
-    "C:/Windows/Fonts/arial.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    "/usr/share/fonts/TTF/DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    "/System/Library/Fonts/Supplemental/Arial.ttf",
-];
+const FONT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fonts/Roboto-Regular.ttf");
 
-fn font() -> Option<Vec<u8>> {
-    CANDIDATES.iter().find_map(|p| std::fs::read(p).ok())
+/// Roboto's `head` box runs from -555 to 2163 font units: 2718 units are one Blender size.
+const UNITS_PER_SIZE: f64 = 2718.0;
+
+fn font() -> Vec<u8> {
+    std::fs::read(FONT).unwrap_or_else(|e| panic!("repository font {FONT}: {e}"))
 }
 
 fn area(c: &[(f64, f64)]) -> f64 {
@@ -29,7 +26,7 @@ fn opts(size: f64, depth: f64) -> TextOptions {
 
 #[test]
 fn glyph_holes_and_volume_match_the_outline_area() {
-    let Some(f) = font() else { return };
+    let f = font();
     let o = opts(1.0, 0.2);
     let m = make_text_font(&f, "Ob8", &o, None, 1).expect("text");
     let i = MeshInvariants::compute(&m);
@@ -42,14 +39,15 @@ fn glyph_holes_and_volume_match_the_outline_area() {
     let filled: f64 = g.iter().map(|g| g.contours.iter().map(|c| area(c)).sum::<f64>().abs()).sum();
     assert!((i.volume - filled * 0.2).abs() < 1e-9 * filled, "volume {} vs {}", i.volume, filled * 0.2);
     // Size is Blender's: the font's bounding box is `size` tall, so capitals are about half of it.
+    // The top is the flat ascender of 'b', 1536 font units in Roboto's glyf table.
     let bb = m.aabb();
-    assert!(bb.max.y > 0.45 && bb.max.y < 0.65, "{bb:?}");
+    assert!((bb.max.y - 1536.0 / UNITS_PER_SIZE).abs() < 1e-9, "{bb:?}");
     assert!(bb.min.z.abs() < 1e-12 && (bb.max.z - 0.2).abs() < 1e-12);
 }
 
 #[test]
 fn lowercase_dots_lines_and_alignment() {
-    let Some(f) = font() else { return };
+    let f = font();
     let m = make_text_font(&f, "ij", &opts(1.0, 0.1), None, 1).expect("text");
     let i = MeshInvariants::compute(&m);
     assert!(i.is_valid_solid(), "{i:?}");
@@ -69,8 +67,11 @@ fn lowercase_dots_lines_and_alignment() {
     // The default is Blender's: left.
     let default = make_text_font(&f, "HH", &opts(1.0, 0.1), None, 1).expect("text");
     assert_eq!(default.aabb().min.x, left.aabb().min.x);
-    assert!(left.aabb().min.x > 0.0 && left.aabb().min.x < 0.2);
-    assert!(right.aabb().max.x < 0.0 && right.aabb().max.x > -0.2);
+    // Left aligned, the first H starts at its left side bearing (169 font units); right aligned,
+    // the line ends at the last advance, so the second H stops its right bearing (1460 - 1288)
+    // short of x = 0.
+    assert!((left.aabb().min.x - 169.0 / UNITS_PER_SIZE).abs() < 1e-9, "{:?}", left.aabb());
+    assert!((right.aabb().max.x + (1460.0 - 1288.0) / UNITS_PER_SIZE).abs() < 1e-9, "{:?}", right.aabb());
     let c = centre.aabb();
     assert!((c.min.x + c.max.x).abs() < 0.05, "{c:?}");
     // Wider spacing spreads the glyphs.
@@ -80,7 +81,7 @@ fn lowercase_dots_lines_and_alignment() {
 
 #[test]
 fn kerning_tightens_pairs() {
-    let Some(f) = font() else { return };
+    let f = font();
     let face_has_kern = {
         let k = make_text_font(&f, "AV", &opts(1.0, 0.1), None, 1).expect("text");
         let n = make_text_font(&f, "AV", &TextOptions { kerning: false, ..opts(1.0, 0.1) }, None, 1).expect("text");
@@ -92,7 +93,7 @@ fn kerning_tightens_pairs() {
 
 #[test]
 fn text_along_a_path_and_bevel() {
-    let Some(f) = font() else { return };
+    let f = font();
     let arc: Vec<Vec3> = (0..=64).map(|i| {
         let a = std::f64::consts::PI * (1.0 - i as f64 / 64.0);
         Vec3::new(3.0 * a.cos(), 3.0 * a.sin(), 0.0)
@@ -113,7 +114,7 @@ fn text_along_a_path_and_bevel() {
 
 #[test]
 fn font_errors_and_file_access() {
-    let Some(f) = font() else { return };
+    let f = font();
     let e = make_text_font(&f, "A\u{10FFFD}", &opts(1.0, 0.1), None, 1).expect_err("no glyph");
     assert!(e.contains("no glyph"), "{e}");
     assert!(make_text_font(&f, "A", &opts(1.0, 0.0), None, 1).is_err());
@@ -126,7 +127,7 @@ fn font_errors_and_file_access() {
     assert!(e.contains("half the depth"), "{e}");
     let mut s = Scene::new();
     s.allow_fs_import = false;
-    let e = read_font_bytes(&s, CANDIDATES[0]).expect_err("sandboxed");
+    let e = read_font_bytes(&s, FONT).expect_err("sandboxed");
     assert!(e.contains("disabled"), "{e}");
     s.insert_asset("font.ttf", f.clone());
     assert_eq!(read_font_bytes(&s, "font.ttf").expect("asset").len(), f.len());

@@ -9,6 +9,16 @@ use marmor_lang::{eval_script, Dialect};
 
 const ARIAL: &str = "C:/Windows/Fonts/arial.ttf";
 
+/// False (with a message on stderr) where Windows Arial, the font of the Blender references, is
+/// missing. Arial cannot be shipped, so its tests are also ignored off Windows.
+fn have_arial() -> bool {
+    let ok = std::path::Path::new(ARIAL).is_file();
+    if !ok {
+        eprintln!("SKIPPED: {ARIAL} not found; the Blender reference numbers were measured with Windows Arial");
+    }
+    ok
+}
+
 fn part(src: &str) -> marmor_core::PolyMesh {
     let mut s = Scene::new();
     s.strict_manifold = true;
@@ -102,8 +112,9 @@ fn bevelled_tubes_follow_blenders_rules() {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "needs Windows Arial (C:/Windows/Fonts/arial.ttf), the font of the Blender references")]
 fn text_fill_modes_bevel_and_offset_like_blender() {
-    if !std::path::Path::new(ARIAL).exists() {
+    if !have_arial() {
         return;
     }
     let t = |kw: &str| format!(r#"t = text3d("{}", 1, font="ARIAL", resolution=12, {kw})"#, if kw.contains("Hi") { "Hi" } else { "O" });
@@ -131,8 +142,9 @@ fn text_fill_modes_bevel_and_offset_like_blender() {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "needs Windows Arial (C:/Windows/Fonts/arial.ttf), the font of the Blender references")]
 fn defaults_follow_a_blender_text_object() {
-    if !std::path::Path::new(ARIAL).exists() {
+    if !have_arial() {
         return;
     }
     // Align X Left, Align Y Top Base-Line: "Hello" starts at its left side bearing.

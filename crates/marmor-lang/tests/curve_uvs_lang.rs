@@ -19,11 +19,14 @@ fn eval_ok(src: &str) -> (Scene, String) {
     (s, obs.text)
 }
 
-/// Windows' Arial, for the outline-font cases (`font="ARIAL"` in a source names it).
-const ARIAL: &str = "C:/Windows/Fonts/arial.ttf";
+/// The repository's font (Roboto Regular, tests/fonts) for the outline-font cases (`font="FONT"`
+/// in a source names it). These cases check the map's structure, not Blender's numbers.
+fn font_path() -> String {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fonts/Roboto-Regular.ttf").replace('\\', "/")
+}
 
 fn part(src: &str) -> PolyMesh {
-    let (s, _) = eval_ok(&format!("p = {}", src.replace("\"ARIAL\"", &format!("\"{ARIAL}\""))));
+    let (s, _) = eval_ok(&format!("p = {}", src.replace("\"FONT\"", &format!("\"{}\"", font_path()))));
     s.get_part("p").unwrap_or_else(|e| panic!("{e}")).as_ref().clone()
 }
 
@@ -152,10 +155,7 @@ fn loft_uvs_run_round_and_along() {
 
 #[test]
 fn text_has_blenders_text_map() {
-    for src in ["text3d(\"HI 42\", 1, 0.2)", "text3d(\"Ag\", 1, font=\"ARIAL\", extrude=0.05)", "text3d(\"Wo\", 1, font=\"ARIAL\", depth=0.1)"] {
-        if src.contains("ARIAL") && !std::path::Path::new(ARIAL).exists() {
-            continue;
-        }
+    for src in ["text3d(\"HI 42\", 1, 0.2)", "text3d(\"Ag\", 1, font=\"FONT\", extrude=0.05)", "text3d(\"Wo\", 1, font=\"FONT\", depth=0.1)"] {
         let m = part(src);
         assert!(has_full_map(&m), "{src}");
         for f in &m.faces {
@@ -180,12 +180,9 @@ fn calc_uvs_false_builds_the_same_part_without_a_map() {
         format!("extrude2d({SQ}, 0, 1, holes=[[(0.25,0.25), (0.75,0.25), (0.75,0.75), (0.25,0.75)]])"),
         "revolve([(0,0), (1,0), (1,1), (0,1.5)], segs=12, angle=120)".to_string(),
         "loft([(0, [(-1,-1), (1,-1), (1,1), (-1,1)]), (2, [(-0.5,-0.5), (0.5,-0.5), (0.5,0.5), (-0.5,0.5)])])".to_string(),
-        "text3d(\"Hi\", 1, font=\"ARIAL\", depth=0.1, bevel=0.01)".to_string(),
+        "text3d(\"Hi\", 1, font=\"FONT\", depth=0.1, bevel=0.01)".to_string(),
         "text3d(\"HI\", 1, 0.2)".to_string(),
     ] {
-        if src.contains("ARIAL") && !std::path::Path::new(ARIAL).exists() {
-            continue;
-        }
         let with = part(&src);
         let off = part(&format!("{}, calc_uvs=false)", &src[..src.len() - 1]));
         assert!(has_full_map(&with), "{src}");
