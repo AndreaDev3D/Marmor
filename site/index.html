@@ -150,12 +150,17 @@
             <div class="step-text">
               <span class="badge" aria-hidden="true">1</span>
               <h3>Get it</h3>
-              <p>Clone the repository and build it with cargo. You get two programs in <code>target/release</code>: <code>marmor</code>, the command line, and <code>marmor-mcp</code>, the MCP server.</p>
-              <p class="note">Needs the Rust toolchain (<a href="https://rustup.rs">rustup.rs</a>). On Windows the programs are <code>marmor.exe</code> and <code>marmor-mcp.exe</code>.</p>
+              <p>With Node.js 18 or newer there is nothing to install: <code>npx</code> fetches Marmor and runs it.</p>
+              <p>Or <a href="https://github.com/AndreaDev3D/Marmor/releases/latest">download the programs</a> for Windows, macOS or Linux. They start faster and need no Node.js. You get <code>marmor</code>, the command line, and <code>marmor-mcp</code>, the MCP server.</p>
+              <p class="note">The programs are not code-signed, so Windows and macOS may ask you to confirm the first start. Building from source needs the Rust toolchain (<a href="https://rustup.rs">rustup.rs</a>).</p>
             </div>
             <div class="step-code">
               <div class="code">
                 <div class="code-head"><span>Terminal</span><button class="copy" type="button" hidden>Copy</button></div>
+<pre tabindex="0"><code>npx -y marmor-3d --version</code></pre>
+              </div>
+              <div class="code">
+                <div class="code-head"><span>Or build it from source</span><button class="copy" type="button" hidden>Copy</button></div>
 <pre tabindex="0"><code>git clone https://github.com/AndreaDev3D/Marmor.git
 cd Marmor
 cargo build --release</code></pre>
@@ -167,7 +172,7 @@ cargo build --release</code></pre>
             <div class="step-text">
               <span class="badge" aria-hidden="true">2</span>
               <h3>Connect your agent</h3>
-              <p>Point your MCP client (for example Claude Code or Cursor) at <code>marmor-mcp</code> and the agent gets four tools: <code>eval</code>, <code>inspect</code>, <code>tx</code> and <code>export</code>. An agent with a shell can pipe a script into <code>marmor eval</code> instead.</p>
+              <p>Point your MCP client (for example Claude Code or Cursor) at <code>marmor-mcp</code> and the agent gets four tools: <code>eval</code>, <code>inspect</code>, <code>tx</code> and <code>export</code>. If you downloaded the programs, use the path to <code>marmor-mcp</code> as the command. An agent with a shell can run <code>marmor eval</code> on a script file instead.</p>
             </div>
             <div class="step-code">
               <div class="code">
@@ -175,14 +180,15 @@ cargo build --release</code></pre>
 <pre tabindex="0"><code>{
   "mcpServers": {
     "marmor": {
-      "command": "/path/to/Marmor/target/release/marmor-mcp"
+      "command": "npx",
+      "args": ["-y", "-p", "marmor-3d", "marmor-3d-mcp"]
     }
   }
 }</code></pre>
               </div>
               <div class="code">
                 <div class="code-head"><span>Or from a shell</span><button class="copy" type="button" hidden>Copy</button></div>
-<pre tabindex="0"><code>marmor eval --scene --out part.glb --render preview.png &lt; part.marmor</code></pre>
+<pre tabindex="0"><code>npx -y marmor-3d eval --scene --out part.glb --render preview.png part.marmor</code></pre>
               </div>
             </div>
           </li>
@@ -208,7 +214,7 @@ boss = cyl(0.7, 1.2, segs=64, z0=0.15)
               </div>
               <div class="code">
                 <div class="code-head"><span>Shell</span><button class="copy" type="button" hidden>Copy</button></div>
-<pre tabindex="0"><code>marmor eval --scene --view iso --size 768 \
+<pre tabindex="0"><code>npx -y marmor-3d eval --scene --view iso --size 768 \
   --out bracket.glb --render bracket.png bracket.marmor</code></pre>
               </div>
               <div class="result">
