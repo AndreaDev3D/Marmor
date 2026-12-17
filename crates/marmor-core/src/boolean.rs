@@ -1219,22 +1219,59 @@ fn snap_to_source_planes(m: &mut PolyMesh, src: &SrcPlanes) -> (usize, f64, usiz
         let k = k.borrow();
         m.verts.iter().map(|p| !k.is_empty() && k.contains(&vert_bits(*p))).collect()
     });
-    // Only flat source faces give a plane: a warped face's triangles are on different planes, and
-    // which of them a result face lies on is not known closely enough to move a point onto it.
+    // A flat source face gives its plane. A warped face (a lofted or subdivided quad) gives the
+    // plane of the kernel triangle the result face lies in (the one nearest its centroid), and only
+    // to points that also lie on a face of the other operand: a crossing of a tool edge with the
+    // warped surface. The kernel splits by each triangle's whole plane, so such a crossing can come
+    // out on the plane of the neighbouring triangle of the same quad (1e-4 rad apart on a fine
+    // loft), whichever came first in the cut order, which follows the last bits of the input.
     let mut lineages: Vec<LineageId> = m.faces.iter().map(|f| f.lineage).collect();
     lineages.sort_unstable();
     lineages.dedup();
     let planes: Vec<Option<Plane>> = lineages.iter().map(|&l| src.flat_plane(l, 1e-10)).collect();
+    let sides: Vec<Option<usize>> = lineages.iter().map(|&l| src.side_of(l)).collect();
     let mut vpl: Vec<SmallVec<[Plane; 4]>> = vec![SmallVec::new(); m.verts.len()];
-    for f in &m.faces {
-        if f.verts.len() != 3 {
+    let mut warped: Vec<SmallVec<[Plane; 2]>> = vec![SmallVec::new(); m.verts.len()];
+    let mut on_side = vec![[false; 2]; m.verts.len()];
+    let push = |list: &mut SmallVec<[Plane; 4]>, (n, d): Plane| {
+        if !list.iter().any(|&(n2, d2)| n2.dot(n) > 1.0 - 1e-12 && (d2 - d).abs() <= 1e-12) {
+            list.push((n, d));
+        }
+    };
+    let face_li: Vec<Option<usize>> = m
+        .faces
+        .iter()
+        .map(|f| if f.verts.len() == 3 { lineages.binary_search(&f.lineage).ok() } else { None })
+        .collect();
+    for (f, li) in m.faces.iter().zip(&face_li) {
+        let Some(side) = li.and_then(|li| sides[li]) else { continue };
+        for &v in &f.verts {
+            on_side[v][side] = true;
+        }
+    }
+    for (f, li) in m.faces.iter().zip(&face_li) {
+        let Some(li) = *li else { continue };
+        if sides[li].is_none() {
             continue;
         }
-        let Ok(li) = lineages.binary_search(&f.lineage) else { continue };
-        let Some((n, d)) = planes[li] else { continue };
-        for &v in &f.verts {
-            if !vpl[v].iter().any(|&(n2, d2)| n2.dot(n) > 1.0 - 1e-12 && (d2 - d).abs() <= 1e-12) {
-                vpl[v].push((n, d));
+        if let Some(pl) = planes[li] {
+            for &v in &f.verts {
+                push(&mut vpl[v], pl);
+            }
+        } else if f.verts.iter().any(|&v| on_side[v][0] && on_side[v][1]) {
+            let c = (m.verts[f.verts[0]] + m.verts[f.verts[1]] + m.verts[f.verts[2]]) * (1.0 / 3.0);
+            let Some((n, d)) = src.containing_plane(f.lineage, c) else { continue };
+            for &v in &f.verts {
+                if !warped[v].iter().any(|&(n2, d2)| n2.dot(n) > 1.0 - 1e-12 && (d2 - d).abs() <= 1e-12) {
+                    warped[v].push((n, d));
+                }
+            }
+        }
+    }
+    for (v, w) in warped.into_iter().enumerate() {
+        if on_side[v][0] && on_side[v][1] {
+            for pl in w {
+                push(&mut vpl[v], pl);
             }
         }
     }
@@ -1243,10 +1280,12 @@ fn snap_to_source_planes(m: &mut PolyMesh, src: &SrcPlanes) -> (usize, f64, usiz
 
 /// Moves each point not in `keep` that has two or more planes in `vpl` to the nearest point on all
 /// of them, when that is at most `max_d` away. All moves are made together; then a triangle turned
-/// over by them is put back (its moved points return), unless it ends flat: a sliver whose points
-/// all lie on one line in the true geometry (a crossing beside a rim corner and the corner) may
-/// come out with either sign before the move and flat after it. Flat triangles are then flipped
-/// away ([`flip_flat_slivers`]). Returns how many points moved, the largest move and how many
+/// over by them is put back (its moved points return), unless it ends flat (a sliver whose points
+/// all lie on one line in the true geometry: a crossing beside a rim corner and the corner may
+/// come out with either sign before the move and flat after it) or is a sliver no higher than the
+/// moves (a rim that bends by 0.006 degrees at a warped quad's diagonal, put back on its true
+/// side). Flat and turned-over slivers are then flipped away ([`flip_flat_slivers`]); one that
+/// cannot be puts its points back. Returns how many points moved, the largest move and how many
 /// moves were put back.
 fn snap_points_to_planes(m: &mut PolyMesh, vpl: &[SmallVec<[Plane; 4]>], keep: &[bool], max_d: f64) -> (usize, f64, usize) {
     let old = m.verts.clone();
@@ -1270,37 +1309,79 @@ fn snap_points_to_planes(m: &mut PolyMesh, vpl: &[SmallVec<[Plane; 4]>], keep: &
         return (0, 0.0, 0);
     }
     let mut refused = 0usize;
+    let mut flipped = 0usize;
     // A turned-over triangle puts its moved points back, which can turn a neighbour over: repeat.
-    for _ in 0..8 {
-        let mut back = false;
-        for f in &m.faces {
-            if f.verts.len() != 3 || !f.verts.iter().any(|&v| moved_v[v]) {
-                continue;
-            }
-            let [a, b, c] = [f.verts[0], f.verts[1], f.verts[2]];
-            let n0 = (old[b] - old[a]).cross(old[c] - old[a]);
-            let (pa, pb, pc) = (m.verts[a], m.verts[b], m.verts[c]);
-            let n1 = (pb - pa).cross(pc - pa);
-            let longest = (pb - pa).len_sq().max((pc - pb).len_sq()).max((pa - pc).len_sq()).sqrt();
-            let flat = n1.len() <= 1e-12 * longest;
-            if n1.dot(n0) < 0.0 && !flat {
-                for &v in &f.verts {
-                    if moved_v[v] {
-                        moved_v[v] = false;
-                        refused += 1;
-                        back = true;
+    // A first round lets turned-over slivers stand for the flip; when one cannot be flipped away,
+    // a second round starts again from the moves, with none allowed to stand. The faces are kept
+    // for it only once a sliver is let stand (they change only in the flip).
+    let start = (m.verts.clone(), moved_v.clone());
+    let mut start_faces: Option<Vec<Face>> = None;
+    for round in 0..2 {
+        let sliver_ok = round == 0;
+        if round == 1 {
+            let Some(faces) = start_faces.take() else { break };
+            m.faces = faces;
+            (m.verts, moved_v) = start.clone();
+            (refused, flipped) = (0, 0);
+        }
+        for _ in 0..8 {
+            let mut back = false;
+            for f in &m.faces {
+                if f.verts.len() != 3 || !f.verts.iter().any(|&v| moved_v[v]) {
+                    continue;
+                }
+                let [a, b, c] = [f.verts[0], f.verts[1], f.verts[2]];
+                let n0 = (old[b] - old[a]).cross(old[c] - old[a]);
+                let (pa, pb, pc) = (m.verts[a], m.verts[b], m.verts[c]);
+                let n1 = (pb - pa).cross(pc - pa);
+                let longest = (pb - pa).len_sq().max((pc - pb).len_sq()).max((pa - pc).len_sq()).sqrt();
+                let flat = n1.len() <= 1e-12 * longest;
+                // A sliver no higher than the moves that turned it over (a crossing put back across
+                // the chord of two rim points beside it) is flipped away below instead.
+                let shift = f.verts.iter().filter(|&&v| moved_v[v]).map(|&v| (m.verts[v] - old[v]).len()).fold(0.0, f64::max);
+                let sliver = sliver_ok && longest > 0.0 && n1.len() / longest <= 2.0 * shift;
+                if n1.dot(n0) < 0.0 && !flat && sliver && start_faces.is_none() {
+                    start_faces = Some(m.faces.clone());
+                }
+                if n1.dot(n0) < 0.0 && !flat && !sliver {
+                    for &v in &f.verts {
+                        if moved_v[v] {
+                            moved_v[v] = false;
+                            refused += 1;
+                            back = true;
+                        }
                     }
                 }
             }
-        }
-        if !back {
-            break;
-        }
-        for (v, &mv) in moved_v.iter().enumerate() {
-            if !mv {
-                m.verts[v] = old[v];
+            if !back {
+                break;
+            }
+            for (v, &mv) in moved_v.iter().enumerate() {
+                if !mv {
+                    m.verts[v] = old[v];
+                }
             }
         }
+        flipped += flip_flat_slivers(m, &moved_v, &old);
+        let turned = m.faces.iter().any(|f| {
+            f.verts.len() == 3 && f.verts.iter().any(|&v| moved_v[v]) && {
+                let [a, b, c] = [f.verts[0], f.verts[1], f.verts[2]];
+                let n0 = (old[b] - old[a]).cross(old[c] - old[a]);
+                let (pa, pb, pc) = (m.verts[a], m.verts[b], m.verts[c]);
+                let n1 = (pb - pa).cross(pc - pa);
+                let longest = (pb - pa).len_sq().max((pc - pb).len_sq()).max((pa - pc).len_sq()).sqrt();
+                n1.dot(n0) < 0.0 && n1.len() > 1e-12 * longest
+            }
+        });
+        if !turned {
+            break;
+        }
+        if round == 0 && std::env::var_os("MARMOR_BOOL_TRACE").is_some() {
+            eprintln!("boolean: a turned-over sliver could not be flipped away, its moves put back");
+        }
+    }
+    if flipped > 0 && std::env::var_os("MARMOR_BOOL_TRACE").is_some() {
+        eprintln!("boolean: {flipped} flat or turned-over slivers flipped away");
     }
     let (mut moved, mut largest) = (0usize, 0.0f64);
     for (v, &mv) in moved_v.iter().enumerate() {
@@ -1309,19 +1390,21 @@ fn snap_points_to_planes(m: &mut PolyMesh, vpl: &[SmallVec<[Plane; 4]>], keep: &
             largest = largest.max((m.verts[v] - old[v]).len());
         }
     }
-    flip_flat_slivers(m, &moved_v);
     (moved, largest, refused)
 }
 
-/// Removes the triangles the snap left flat (a point put on the line between two others): each
-/// is flipped with its neighbour across its long edge `a-c`, `(a, b, c) + (a, c, d)` becoming
-/// `(a, b, d) + (b, c, d)`. With `b` on `a-c` the two new triangles cover exactly the neighbour,
-/// so both take its source, tags and material, and the surface does not change.
-fn flip_flat_slivers(m: &mut PolyMesh, moved: &[bool]) {
+/// Removes the triangles the snap left flat (a point put on the line between two others) or
+/// turned over (a point put just past that line, against its corners before the snap, `old`):
+/// each is flipped with its neighbour across its long edge `a-c`, `(a, b, c) + (a, c, d)` becoming
+/// `(a, b, d) + (b, c, d)`. With `b` on `a-c` (or just inside the neighbour) the two new triangles
+/// cover the neighbour, so both take its source, tags and material. Returns how many it flipped.
+fn flip_flat_slivers(m: &mut PolyMesh, moved: &[bool], old: &[Vec3]) -> usize {
     let is_flat = |m: &PolyMesh, f: &[usize]| {
         let (pa, pb, pc) = (m.verts[f[0]], m.verts[f[1]], m.verts[f[2]]);
         let longest = (pb - pa).len_sq().max((pc - pb).len_sq()).max((pa - pc).len_sq()).sqrt();
-        longest > 0.0 && (pb - pa).cross(pc - pa).len() <= 1e-12 * longest
+        let n1 = (pb - pa).cross(pc - pa);
+        let n0 = (old[f[1]] - old[f[0]]).cross(old[f[2]] - old[f[0]]);
+        longest > 0.0 && (n1.len() <= 1e-12 * longest || n1.dot(n0) < 0.0)
     };
     let flats: Vec<usize> = (0..m.faces.len())
         .filter(|&fi| {
@@ -1330,8 +1413,9 @@ fn flip_flat_slivers(m: &mut PolyMesh, moved: &[bool]) {
         })
         .collect();
     if flats.is_empty() {
-        return;
+        return 0;
     }
+    let mut flipped = 0usize;
     // Directed edge -> face, for the faces' neighbours.
     let mut half: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::with_capacity(m.faces.len() * 3);
     for (fi, f) in m.faces.iter().enumerate() {
@@ -1389,7 +1473,9 @@ fn flip_flat_slivers(m: &mut PolyMesh, moved: &[bool]) {
         }
         m.faces[fi] = f1;
         m.faces[ni] = f2;
+        flipped += 1;
     }
+    flipped
 }
 
 fn assemble_clean_mesh(
@@ -1784,6 +1870,39 @@ impl<'a> SrcPlanes<'a> {
             let lo = side.partition_point(|t| t.lineage < lineage);
             for t in side[lo..].iter().take_while(|t| t.lineage == lineage) {
                 let d = dev(t);
+                if best.is_none_or(|(_, bd)| d < bd) {
+                    best = Some((t, d));
+                }
+            }
+        }
+        best.map(|(t, _)| (t.normal, t.w))
+    }
+
+    /// Which operand (0: A, 1: B) the source face with this stamp belongs to.
+    fn side_of(&self, lineage: LineageId) -> Option<usize> {
+        if !crate::face_restore::is_source_stamp(lineage) {
+            return None;
+        }
+        (0..2).find(|&s| {
+            let side = self.sides[s];
+            let lo = side.partition_point(|t| t.lineage < lineage);
+            side.get(lo).is_some_and(|t| t.lineage == lineage)
+        })
+    }
+
+    /// The plane of the triangle of this source face nearest `p` (a result face's centroid, which
+    /// lies inside the triangle it was cut from). Nearer than the face's other triangles by at
+    /// least its distance from their common edge; where that is too small to tell, both planes
+    /// give the same point to within the snap's tolerance. Equal distances keep the first.
+    fn containing_plane(&self, lineage: LineageId, p: Vec3) -> Option<Plane> {
+        if !crate::face_restore::is_source_stamp(lineage) {
+            return None;
+        }
+        let mut best: Option<(&Tri, f64)> = None;
+        for side in self.sides {
+            let lo = side.partition_point(|t| t.lineage < lineage);
+            for t in side[lo..].iter().take_while(|t| t.lineage == lineage) {
+                let d = (crate::spatial::closest_pt_on_tri(p, t.v[0], t.v[1], t.v[2]) - p).len_sq();
                 if best.is_none_or(|(_, bd)| d < bd) {
                     best = Some((t, d));
                 }

@@ -169,10 +169,13 @@ fn hole_rims_through_a_curved_lofted_wall() {
     let cut = hull_with_hole();
     let v0 = cut.signed_volume();
     let both = hole_rims(-3.0, 3.0);
-    // 64 rim points where the hole's edges cross the wall, the rest where the wall's edges and the
+    // 64 rim points where the hole's edges cross the wall, 32 where the wall's edges and the
     // diagonals of its warped quads cross the hole (the boolean's clean-up keeps the points on
-    // those diagonals, so the rim stays on the loft).
-    assert_eq!(both.select(&cut).len(), 100);
+    // those diagonals, so the rim stays on the loft): the exact rim of
+    // fixtures/lofted_hole_rim (truth.py, checked point by point in boolean_warped_crossings.rs).
+    // It was 100 on Windows and 99 on Linux, both wrong: crossings put on the plane of the wrong
+    // triangle of a warped quad, depending on the last bits of the input.
+    assert_eq!(both.select(&cut).len(), 96);
     let mut removed = Vec::new();
     for segs in [1, 3, 8] {
         let res = bevel(&cut, &both, &opts(0.05, segs), 3).unwrap_or_else(|e| panic!("segs {segs}: {e}"));
