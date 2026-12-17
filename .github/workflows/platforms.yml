@@ -1,0 +1,25 @@
+name: Tests on Windows and macOS
+
+# The full suite on the platforms the release binaries are built for. CI (ci.yml)
+# covers Linux on every push; this one is started by hand and before a release.
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run Rust workspace test suite
+        shell: bash
+        run: >
+          cargo test --locked --release --no-fail-fast
+          -p marmor-core -p marmor-lang -p marmor-cli -p marmor-mcp -p marmor-server
+          -- --skip test_10000_fuzzed_modeling_operations_zero_crashes_zero_nans
