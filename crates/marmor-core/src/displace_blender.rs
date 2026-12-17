@@ -76,10 +76,16 @@ fn mix<F: Fn(usize, usize) -> F3>(mesh: &PolyMesh, p: &[F3], corner_normal: F) -
     acc.iter().zip(p).zip(&used).map(|((&a, &q), &u)| if u { normalize(a) } else { normalize(q) }).collect()
 }
 
+/// Blender's `Mesh::face_normals_true` in float: Newell's method for every face.
+pub(crate) fn face_normals_true(mesh: &PolyMesh) -> Vec<F3> {
+    let p: Vec<F3> = mesh.verts.iter().map(|&v| f3(v)).collect();
+    mesh.faces.iter().map(|f| if f.verts.len() >= 3 { face_normal(&p, &f.verts) } else { [0.0, 0.0, 1.0] }).collect()
+}
+
 /// Blender's `Mesh::vert_normals_true`: face normals weighted by corner angle.
 pub fn vert_normals_true(mesh: &PolyMesh) -> Vec<Vec3> {
     let p: Vec<F3> = mesh.verts.iter().map(|&v| f3(v)).collect();
-    let fnor: Vec<F3> = mesh.faces.iter().map(|f| if f.verts.len() >= 3 { face_normal(&p, &f.verts) } else { [0.0, 0.0, 1.0] }).collect();
+    let fnor = face_normals_true(mesh);
     mix(mesh, &p, |fi, _| fnor[fi]).into_iter().map(v3).collect()
 }
 

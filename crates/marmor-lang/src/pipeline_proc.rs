@@ -27,6 +27,7 @@ mod mesh_ops;
 mod multires_ops;
 #[path = "pipeline_sculpt.rs"]
 mod sculpt_ops;
+pub(super) use sculpt_ops::curve_arg;
 
 /// Functions defined here with names no script could mean otherwise (for hints and `def` checks).
 pub(super) const FUNCS: &[&str] =

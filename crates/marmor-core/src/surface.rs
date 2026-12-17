@@ -284,7 +284,7 @@ fn boundary_verts(mesh: &PolyMesh) -> Vec<usize> {
     (0..mesh.verts.len()).filter(|&v| on[v]).collect()
 }
 
-fn count_boundary_edges(mesh: &PolyMesh) -> usize {
+pub(crate) fn count_boundary_edges(mesh: &PolyMesh) -> usize {
     mesh.build_adjacency().edge_faces.values().filter(|f| f.len() == 1).count()
 }
 

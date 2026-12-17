@@ -46,6 +46,8 @@ pub mod knife;
 pub mod marks;
 pub mod marks_layers;
 pub mod mask_filter;
+pub mod mask_from;
+pub mod face_sets;
 pub mod normals;
 pub mod shading;
 pub mod dissolve;

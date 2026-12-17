@@ -65,7 +65,7 @@ fn strokes_arg(v: &Val, ctx: &str) -> Result<Strokes, String> {
 }
 
 /// A pressure curve: `[(x, y), (x, y, "vector"), ...]`.
-fn curve_arg(v: &Val, extend: Option<&Val>, key: &str, ctx: &str) -> Result<marmor_core::sculpt_pressure::CurveMap, String> {
+pub(crate) fn curve_arg(v: &Val, extend: Option<&Val>, key: &str, ctx: &str) -> Result<marmor_core::sculpt_pressure::CurveMap, String> {
     use marmor_core::sculpt_pressure::{CurveMap, Handle};
     let usage = format!("{ctx}: {key}= takes points [(x, y), (x, y, \"vector\"|\"auto\"|\"auto_clamped\"), ...] with x and y in 0..1");
     let Val::List(items) = v else { return Err(usage) };
