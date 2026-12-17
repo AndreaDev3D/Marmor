@@ -149,6 +149,64 @@ fn subdivide_open(
     subdivide(boundary, &all, normal, gpos, out)
 }
 
+/// A slit end that lands on a rim point of its triangle is that rim point: the line ends on a
+/// vertex of the part or on one of its edges, and only the tool's tie-breaking shift (a few grid
+/// steps) put the end inside the triangle. Renaming it there lets the chain run rim to rim; joining
+/// it by a connector instead would need an edge of zero length. Of rim points equally near, the one
+/// the end is already joined to wins (the segment between them then has no length and goes), then
+/// the lowest id.
+fn snap_slit_ends(segs_a: &mut HashMap<u32, Vec<Seg>>, idx: &[[u32; 3]], pts_a: &EdgePoints, gpos: &[Vec3]) {
+    let mut tris: Vec<u32> = segs_a.keys().copied().collect();
+    tris.sort_unstable();
+    let mut ren: HashMap<u32, u32> = HashMap::new();
+    for ti in tris {
+        let t = idx[ti as usize];
+        let mut rim: SmallVec<[u32; 8]> = SmallVec::new();
+        for k in 0..3 {
+            let (i, j) = (t[k], t[(k + 1) % 3]);
+            rim.push(i);
+            if let Some(l) = pts_a.on_edge.get(&ekey(i, j)) {
+                rim.extend(l.iter().map(|&(_, id)| id));
+            }
+        }
+        let size = (1..3).map(|k| (gpos[t[k] as usize] - gpos[t[0] as usize]).len()).fold(0.0, f64::max);
+        let mut adj: HashMap<u32, SmallVec<[u32; 2]>> = HashMap::new();
+        let mut seen: HashSet<u64> = HashSet::new();
+        for &(p, q, _) in &segs_a[&ti] {
+            if p == q || !seen.insert(ekey(p, q)) {
+                continue;
+            }
+            adj.entry(p).or_default().push(q);
+            adj.entry(q).or_default().push(p);
+        }
+        let mut ends: Vec<u32> = adj.iter().filter(|(g, a)| a.len() == 1 && !rim.contains(g)).map(|(&g, _)| g).collect();
+        ends.sort_unstable();
+        for e in ends {
+            let pe = gpos[e as usize];
+            let best = rim
+                .iter()
+                .map(|&c| ((gpos[c as usize] - pe).len(), !adj[&e].contains(&c), c))
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+            if let Some((d, _, c)) = best {
+                if d <= SNAP * size {
+                    ren.insert(e, c);
+                }
+            }
+        }
+    }
+    if ren.is_empty() {
+        return;
+    }
+    for segs in segs_a.values_mut() {
+        for s in segs.iter_mut() {
+            s.0 = ren.get(&s.0).copied().unwrap_or(s.0);
+            s.1 = ren.get(&s.1).copied().unwrap_or(s.1);
+        }
+        segs.retain(|s| s.0 != s.1);
+    }
+    segs_a.retain(|_, s| !s.is_empty());
+}
+
 /// Scored line: cut `a`'s surface along its crossing with the open ribbon `b`, keeping only the
 /// crossings on triangles for which `keep(source face, triangle normal, point on the seam)` holds.
 /// Ribbon triangles must face the *right* side of the line: fragments behind them (opposite their
@@ -294,6 +352,7 @@ pub(crate) fn exact_score(
     if segs_a.is_empty() {
         return Err(fail("nothing to cut: the line misses the part"));
     }
+    snap_slit_ends(&mut segs_a, &sa.idx, &pts_a, &gpos);
     let tri_split: Vec<bool> = sa
         .idx
         .iter()
