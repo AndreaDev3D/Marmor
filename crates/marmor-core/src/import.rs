@@ -880,6 +880,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                         ior,
                         double_sided,
                         maps: maps.map(|(m, _)| Arc::new(m)),
+                        paint: None,
                     });
                     mat_map.insert(mi, slot);
                     Some(slot)

@@ -121,7 +121,7 @@ bevel(edges,w,segs=1,profile=.5) [vertical|top_rim|bottom_rim|outer_rim|sharp|al
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) transform(sel,move=,rot=,scale=,falloff=)=edit faces/edges/verts (also shear,push_pull,shrink_fatten,to_sphere,merge,hook,snap) align(x|y|z,min|center|max,val) on(base) align_z0(z) conform(part,dir=-z,gap=0)
 shrinkwrap(part,mode=nearest|project|nearest_vertex|target_project|drape,snap=,dir=,offset=0,subdivs=0,falloff=0) Blender's Shrinkwrap onto part; falloff=d fades the wrap over height d so the top stays flat
 mat(name,color=(r,g,b[,a]),metallic=0,roughness=0.5,alpha=1,emissive=(r,g,b),transmission=0,double_sided=false,faces=sel) color(r,g,b[,a],faces=sel) smooth()|smooth(angle=30) flat() group(path) pivot(at) joint(parent,type,axis,limits) inst(p,at=,rot=,group=) units("mm") [m|cm|mm|um|in|ft] clearance(a,b) section(part,z) features(part)
-Topics (inspect): bevel(bevel,fillet,extrude,inset) deform(solidify,deform,cast,smooth_verts,laplacian_smooth,corrective_smooth,inflate,relax,sharpen,displace,set_position,warp,vertex_warp,wave,mesh_deform,surface_deform,laplacian_deform,shrinkwrap,weld) curves(bezier,spline,circle_path,fillet_path,nurbs,nurbs_surface,sweep) uv(unwrap,seam,uv_project,smart_project,uv_map,weighted_normal,decimate) remesh(remesh,bisect,knife,imprint,dissolve,triangulate,subdivide,convex_hull,load) scene(group,inst,pivot,joint,separate) edit(transform,shear,merge,snap,tag,selectors) surface(plane,circle,grid,delete,fill,extrude_edges,bridge,thicken) modifiers(merge,mirror,symmetrize,array,wireframe,screw,skin,poke,build,tris_to_quads,beautify,edge_split,decimate,remesh) topo(loop_cut,edge_slide,vert_slide,offset_edge_loops,subdivide_edge_ring,spin,connect,groove,split,rip,rip_edge,join,face_from,grid_fill,collapse,delete_edge_loop,snap_to_symmetry,box_trim,lasso_trim,line_project) procedural(scatter,points_of,raycast,dist_to,bbox,volume,sdf,to_mesh,offset) sculpt(sculpt,multires,multires_level) attributes(attr,vgroup,crease,bevel_weight,mask,vweight_edit,data_transfer,vcolor,shape_key,shape_blend,armature,bone,pose_bone,pose,"vg:g") materials(mat image textures: color_map,normal_map,orm_map,uv_scale)"#;
+Topics (inspect): bevel(bevel,fillet,extrude,inset) deform(solidify,deform,cast,smooth_verts,laplacian_smooth,corrective_smooth,inflate,relax,sharpen,displace,set_position,warp,vertex_warp,wave,mesh_deform,surface_deform,laplacian_deform,shrinkwrap,weld) curves(bezier,spline,circle_path,fillet_path,nurbs,nurbs_surface,sweep) uv(unwrap,seam,uv_project,smart_project,uv_map,weighted_normal,decimate) remesh(remesh,bisect,knife,imprint,dissolve,triangulate,subdivide,convex_hull,load) scene(group,inst,pivot,joint,separate) edit(transform,shear,merge,snap,tag,selectors) surface(plane,circle,grid,delete,fill,extrude_edges,bridge,thicken) modifiers(merge,mirror,symmetrize,array,wireframe,screw,skin,poke,build,tris_to_quads,beautify,edge_split,decimate,remesh) topo(loop_cut,edge_slide,vert_slide,offset_edge_loops,subdivide_edge_ring,spin,connect,groove,split,rip,rip_edge,join,face_from,grid_fill,collapse,delete_edge_loop,snap_to_symmetry,box_trim,lasso_trim,line_project) procedural(scatter,points_of,raycast,dist_to,bbox,volume,sdf,to_mesh,offset) sculpt(sculpt,multires,multires_level) attributes(attr,vgroup,crease,bevel_weight,mask,vweight_edit,data_transfer,vcolor,shape_key,shape_blend,armature,bone,pose_bone,pose,"vg:g") materials(mat image textures: color_map,normal_map,orm_map,uv_scale) painting(smart_mat,paint,edge_wear,dirt,dust,rust,scratches,decal,text_decal) baking(bake,mesh_maps,game_ready)"#;
 
 /// Compact 1-line usage signature for progressive-topic ops, attached inline on errors to save an `inspect(topic=...)` turn.
 pub fn op_usage_hint(name: &str) -> Option<&'static str> {
@@ -265,6 +265,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "box_trim" => Some("box_trim((x0,y0), (x1,y1), mode=\"difference\"|\"union\"|\"join\", dir=\"top\", depth=)"),
         "line_project" => Some("line_project((x0,y0), (x1,y1), dir=\"top\", flip=false) (cut along the line, keep the left side, capped)"),
         "transform" => Some("transform(\"top\" | faces=|edges=|verts=\"sel\", move=(x,y,z), rot=(rx,ry,rz), scale=s|(sx,sy,sz), pivot=\"median\"|\"center\"|(x,y,z), falloff=r, falloff_type=\"smooth\", connected=, projected=(x,y,z), along=\"normal\", axes=((x),(y),(z)), mirror=\"x\")"),
+        "smart_mat" | "paint" | "edge_wear" | "dirt" | "dust" | "rust" | "scratches" | "decal" | "text_decal" | "serial" | "mesh_maps" | "bake" | "game_ready" => pipeline::paint_usage(name),
         _ => None,
     }
 }
@@ -272,7 +273,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
 /// Every `spec_topic` name (one per topic; aliases such as `normals` are accepted too). Every
 /// place that lists the topics (CLI help, MCP schema, bindings, docs) lists exactly these.
 pub const SPEC_TOPICS: &[&str] =
-    &["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials"];
+    &["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking"];
 
 /// `inspect(topic="materials")`.
 const SPEC_TOPIC_MATERIALS: &str = "Marmor-Pipe // Materials & Image Textures:\n\
@@ -284,7 +285,31 @@ const SPEC_TOPIC_MATERIALS: &str = "Marmor-Pipe // Materials & Image Textures:\n
 - Placement: `uv_scale=n|(u,v)` (2 = twice as many repeats), `uv_offset=(u,v)`, `uv_rotate=degrees` (counter-clockwise), the same for all images of the material; images repeat.\n\
 - Images need UVs: primitives have them, else add `unwrap()`, `smart_project()` or `uv_project()` (before or after `mat`; topic uv). `mat` warns when faces have none.\n\
 - Example: `crate = box(1,1,1) | mat(\"steel\", color_map=\"steel.png\", normal_map=\"steel_n.png\", orm_map=\"steel_orm.png\", uv_scale=2)`\n\
-- Output: `.glb` / `.blend` embed the images (each once per file; separate roughness, metallic and AO are packed into one); `load(\"x.glb\")` reads them and their UVs back. The PNG preview shows colour, opacity, normal, AO and emissive. `.obj`, `.stl`, `.3mf` and `.step` carry no images.";
+- Output: `.glb` / `.blend` embed the images (each once per file; separate roughness, metallic and AO are packed into one); `load(\"x.glb\")` reads them and their UVs back. The PNG preview shows colour, opacity, normal, AO, emissive, and metal and gloss as highlights. Marmor makes images too: topics painting and baking. `.obj`, `.stl`, `.3mf` and `.step` carry no images.";
+
+/// `inspect(topic="painting")`.
+const SPEC_TOPIC_PAINTING: &str = "Marmor-Pipe // Painting (procedural materials, weathering, decals):\n\
+- Paint is a stack of layers on the part, computed in 3D: no UVs, no seams, nothing to unwrap. It follows later moves, cuts and booleans, and becomes images only at `bake()` or `game_ready()` (topic baking). Without a bake, previews and exports show plain colours; the log says so.\n\
+- `smart_mat(\"painted_steel\", color=, wear=0..1, rust=, dirt=, scratches=, dust=, seed=0, scale=part diagonal, faces=)` — a finished material. Metals: painted_steel, brushed_aluminium, galvanized_steel, rusted_iron, blackened_steel, oxidized_copper, worn_brass, chrome. Stone and ground: granite, sandstone, concrete, brick, mossy_rock, cracked_stone, copper_ore. Others: weathered_wood, rubber, hard_plastic, soft_plastic, leather, fabric, glass, ceramic, carbon_fiber.\n\
+- Weathering, on any material: `edge_wear(0.4, width=, reveal=\"steel\"|\"#RRGGBB\", primer=true)` (outward edges only), `dirt(0.4, cavities=0.85, bottom=0.45)`, `dust(0.4, direction=(0,0,1))`, `rust(0.35)` (patches) or `rust(source=\"tag:bolts\"|part|[(x,y,z),...], length=)` (runs down from bolts), `scratches(20, length=)` (density).\n\
+- `paint(\"#224488\", metallic=, roughness=, emissive=, height=, opacity=1, faces=sel, mask=, amount=0.5, scale=, pattern=, image=, stroke=)` — one custom layer. `mask`: noise, cells, veins, cracks, edges, cavities, occlusion, up, down, top, bottom, `\"not up\"`, or a list (all must hold). `pattern` (`scale` = one repeat, `width`, `angle`): stripes, checker, grid, dots, bricks, hex, weave, planks, tread. `mapping=\"triplanar\"|\"box\"|\"cylindrical\"|\"world\"|\"uv\"` (cylindrical for patterns on round parts). `stroke=[(x,y,z),...]` with `radius=` paints along a path.\n\
+- `decal(\"warning\", face=\"front\", position=(right,up)|(x,y,z), size=h|(w,h), rotation=0, wear=0)` — signs: hazard_stripes, warning, high_voltage, radiation, arrow, chevrons, circle, ring, cross, panel, frame, barcode, gauge, vent, or an image file. On a round part leave out `face` and give a point (x,y,z) on the surface. `text_decal(\"FUEL-09\", size=letter height, font=\"stencil\"|\"plain\"|\"file.ttf\", color=)`, `serial(\"IND-0842\")` (small, lower right).\n\
+- Order: later layers cover earlier ones; decals and `paint` go on top of the weathering unless `weathered=true` puts them under it. Lengths default to a share of the part's size; `seed=` changes the random pattern and nothing else.\n\
+- Joined pieces take the target's material and paint; `add(b, material_mode=\"transfer\")` keeps each piece's own. Or paint after the join with `faces=\"tag:name\"`.\n\
+- Bevel hard edges first: wear and the preview's highlights need them. Keep `wear`, `rust`, `dirt` at 0.2 to 0.5 for a used look.\n\
+- Example: `can = box(1,0.6,1.4) | bevel(all,0.04,2) | smart_mat(\"painted_steel\", color=\"#B5472A\", wear=0.35, dirt=0.4) | text_decal(\"FUEL-09\", size=0.12, position=(0,0.3), color=\"#eeeeee\") | decal(\"hazard_stripes\", position=(0,-0.5), size=(0.7,0.12), wear=0.3) | bake(resolution=1024)`";
+
+/// `inspect(topic="baking")`.
+const SPEC_TOPIC_BAKING: &str = "Marmor-Pipe // Baking & Game-Ready Assets:\n\
+- `bake()` as the last statement of a script: every part into one shared texture set (colour, normal, AO + roughness + metallic, emissive when used) and one material, so the scene draws in one call. `bake(resolution=2048, parts=[\"a\",\"b\"], atlas=false)`: only some parts; `atlas=false` = a set per part. `part | bake(1024)` bakes one part and occlusion then sees only that part.\n\
+- Resolution 64 to 8192 (2048 on shared servers and in WASM). UVs are made and packed for you: `uv=\"auto\"` keeps a part's own UVs when they are usable, `\"keep\"` insists, `\"unwrap\"` makes new ones. `padding=` texels between islands, `samples=4` per texel (1, 4, 9, 16), `ao_rays=24`, `ao_distance=`.\n\
+- `maps=[\"height\",\"curvature\",\"ao\",\"thickness\",\"position\",\"world_normal\",\"id\"]` adds maps for your own shaders (written with the texture files, not into the `.glb`).\n\
+- High to low: `low | bake(from=high, resolution=2048)` reads detail, colour and paint of `high` onto a simple model in the same place. `cage=` is the search distance (default measured from the two models).\n\
+- `mesh_maps(show=\"curvature\")` puts a mesh map on the part to look at it: curvature, ao, thickness, position, normal, id, height.\n\
+- `game_ready(target_tris=8000, texture_size=2048, lods=[1.0,0.5,0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\")` replaces the scene by `asset_LOD0`, `asset_LOD1`, ... (each with its own smaller textures) and `asset_collision`, and reports triangles, draw calls, texture memory and how well the outline matches. Parts on a `joint` stay separate, glass keeps its material, `remove_hidden=true` drops faces nothing can see, `keep_source=true` keeps the original parts. Previews show LOD0 only. `inst` copies are not supported.\n\
+- Output: `.glb` embeds the textures. Texture files for an engine: export to a folder named after it, `out/unity.textures` (unity, unity_hdrp, unreal, godot, three, gltf, separate): Unreal gets its green-down normals and one ORM image, Unity its MetallicSmoothness. Native command and MCP only.\n\
+- The same script gives the same pixels every time. Bake last: geometry edits after a bake keep the old images.\n\
+- Example: `lid = cyl(0.5, 0.2) | bevel(all,0.03,2) | smart_mat(\"worn_brass\", wear=0.4) | bake(512)`";
 
 /// Progressive on-demand domain specs (loaded only when requested).
 pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
@@ -415,6 +440,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         "sculpt" | "sculpting" | "multires" | "brush" | "brushes" => Ok(spec_proc::SPEC_TOPIC_SCULPT),
         "attributes" | "attribute" | "attr" | "attrs" | "data" => Ok(SPEC_TOPIC_ATTRIBUTES),
         "materials" | "material" | "mat" | "textures" | "texture" | "pbr" => Ok(SPEC_TOPIC_MATERIALS),
+        "painting" | "paint" | "smart_mat" | "weathering" | "decal" | "decals" => Ok(SPEC_TOPIC_PAINTING),
+        "baking" | "bake" | "game_ready" | "mesh_maps" => Ok(SPEC_TOPIC_BAKING),
         other => Err(format!("unknown spec topic '{other}' (valid: {})", SPEC_TOPICS.join(", "))),
     }
 }

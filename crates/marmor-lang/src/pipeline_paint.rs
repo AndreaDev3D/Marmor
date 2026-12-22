@@ -1,0 +1,828 @@
+//! Marmor-Pipe bindings for painting and baking: `smart_mat`, `paint`, weathering, decals, `bake`
+//! and `game_ready`. Engine code lives in `marmor_core::{paint, paint_presets, decal, bake,
+//! game_ready}`.
+
+use super::{check_allowed_kwargs, check_positional_count, material_faces, Parser, Val};
+use marmor_core::bake::{self, BakeOptions, BakeReport, MapKind, UvMode};
+use marmor_core::fmath::Fmath;
+use marmor_core::game_ready::{self, Collision, GameOptions};
+use marmor_core::math::{Aabb, Vec3};
+use marmor_core::paint::{self, Decal, Layer, Mapping, Mask, NoiseKind, Paint, PatternKind};
+use marmor_core::paint_presets::{self as presets, Tag, Weather};
+use marmor_core::selector::FaceSelector;
+use marmor_core::texture::Texture;
+use marmor_core::PolyMesh;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Pipe ops handled here (also callable as `op(part, ...)`).
+pub(super) const OPS: &[&str] =
+    &["smart_mat", "paint", "edge_wear", "dirt", "dust", "rust", "scratches", "decal", "text_decal", "serial", "mesh_maps", "bake"];
+
+/// Calls on the scene's parts.
+pub(super) const CALLS: &[&str] = &["bake", "game_ready"];
+
+const BAKE_KEYS: &[&str] = &["resolution", "padding", "samples", "ao_rays", "ao_distance", "maps", "uv", "cage", "name", "from", "parts", "atlas"];
+const GAME_KEYS: &[&str] = &[
+    "target_tris", "texture_size", "lods", "collision", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "maps", "cage",
+];
+
+pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
+    Some(match op {
+        "smart_mat" => &["name", "color", "wear", "rust", "dirt", "scratches", "dust", "seed", "scale", "faces", "tag", "metallic", "roughness"],
+        "paint" => &[
+            "color", "metallic", "roughness", "emissive", "emissive_strength", "height", "opacity", "faces", "tag", "mask", "amount", "scale", "pattern", "width",
+            "angle", "mapping", "image", "stroke", "radius", "falloff", "seed", "weathered",
+        ],
+        "edge_wear" => &["width", "amount", "irregularity", "reveal", "primer", "depth", "seed", "faces", "tag"],
+        "dirt" => &["amount", "cavities", "bottom", "radius", "color", "seed", "faces", "tag"],
+        "dust" => &["amount", "direction", "scale", "color", "seed", "faces", "tag"],
+        "rust" => &["amount", "source", "direction", "streaks", "length", "radius", "scale", "seed", "faces", "tag"],
+        "scratches" => &["density", "length", "width", "depth", "reveal", "seed", "faces", "tag"],
+        "decal" => &[
+            "name", "image", "face", "position", "size", "rotation", "depth", "wear", "weathered", "color", "color2", "roughness", "metallic", "emissive", "height",
+            "opacity", "faces", "tag", "seed",
+        ],
+        "text_decal" | "serial" => &[
+            "text", "face", "font", "position", "size", "rotation", "depth", "wear", "weathered", "color", "roughness", "metallic", "emissive", "height", "opacity",
+            "faces", "tag", "seed",
+        ],
+        "mesh_maps" => &["curvature", "ao", "thickness", "position", "normal", "id", "height", "resolution", "show", "samples", "ao_rays", "ao_distance", "padding", "uv", "name"],
+        "bake" => BAKE_KEYS,
+        _ => return None,
+    })
+}
+
+pub(super) fn max_positional(op: &str) -> Option<usize> {
+    Some(match op {
+        "smart_mat" | "decal" | "text_decal" | "serial" | "paint" | "bake" | "edge_wear" | "dirt" | "dust" | "rust" | "scratches" => 1,
+        "mesh_maps" => 0,
+        _ => return None,
+    })
+}
+
+pub(super) fn usage(op: &str) -> Option<&'static str> {
+    Some(match op {
+        "smart_mat" => "smart_mat(\"painted_steel\", color=, wear=0..1, rust=, dirt=, scratches=, dust=, seed=0, scale=part diagonal, faces=)",
+        "paint" => "paint(color=, metallic=, roughness=, emissive=, height=, opacity=1, faces=sel, mask=\"noise\"|\"cells\"|\"veins\"|\"cracks\"|\"edges\"|\"cavities\"|\"occlusion\"|\"up\"|\"down\"|\"top\"|\"bottom\"|[...], amount=0.5, scale=, pattern=, width=, angle=, mapping=, image=, stroke=[(x,y,z),...], radius=, falloff=)",
+        "edge_wear" => "edge_wear(width=, amount=0.4, irregularity=0.7, reveal=\"steel\"|colour, primer=true, depth=, seed=0, faces=)",
+        "dirt" => "dirt(amount=0.4, cavities=0.85, bottom=0.45, radius=, color=, seed=0, faces=)",
+        "dust" => "dust(amount=0.4, direction=(0,0,1), scale=, color=, seed=0, faces=)",
+        "rust" => "rust(amount=0.35, source=\"face selector\"|part|[(x,y,z),...], direction=(0,0,-1), streaks=true, length=, radius=, scale=, seed=0, faces=)",
+        "scratches" => "scratches(density=20, length=, width=, depth=, reveal=\"steel\"|colour, seed=0, faces=)",
+        "decal" => "decal(\"hazard_stripes\"|\"file.png\", face=\"front\", position=(0,0)|(x,y,z), size=(w,h), rotation=0, wear=0, weathered=false, color=, color2=, depth=)",
+        "text_decal" => "text_decal(\"FUEL-09\", face=\"front\", font=\"stencil\"|\"plain\"|\"file.ttf\", size=letter height, position=(0,0), rotation=0, color=, wear=0, weathered=false)",
+        "serial" => "serial(\"IND-0842\", face=\"front\", size=, position=) (small stencilled text, lower right by default)",
+        "mesh_maps" => "mesh_maps(curvature=true, ao=true, thickness=false, position=false, normal=false, id=false, resolution=1024, show=\"curvature\")",
+        "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true)",
+        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\", remove_hidden=false, keep_source=false, parts=[...])",
+        _ => return None,
+    })
+}
+
+type Kw = HashMap<String, Val>;
+
+fn num(kw: &Kw, key: &str, d: f64, lo: f64, hi: f64, ctx: &str) -> Result<f64, String> {
+    let Some(v) = kw.get(key) else { return Ok(d) };
+    let v = v.as_num(ctx)?;
+    if !(lo..=hi).contains(&v) {
+        return Err(format!("{ctx}: {key} must be between {lo} and {hi} (got {v})"));
+    }
+    Ok(v)
+}
+
+fn length(kw: &Kw, key: &str, d: f64, ctx: &str) -> Result<f64, String> {
+    let v = kw.get(key).map(|v| v.as_num(ctx)).transpose()?.unwrap_or(d);
+    if !(v.is_finite() && v > 0.0) {
+        return Err(format!("{ctx}: {key} must be a positive length (got {v})"));
+    }
+    Ok(v)
+}
+
+fn flag(kw: &Kw, key: &str, d: bool, ctx: &str) -> Result<bool, String> {
+    kw.get(key).map_or(Ok(d), |v| v.as_bool(ctx))
+}
+
+fn text<'a>(kw: &'a Kw, key: &str, ctx: &str) -> Result<Option<&'a str>, String> {
+    kw.get(key).map(|v| v.as_str(ctx)).transpose()
+}
+
+fn seed(kw: &Kw, ctx: &str) -> Result<u64, String> {
+    let v = kw.get("seed").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0);
+    if !v.is_finite() {
+        return Err(format!("{ctx}: seed must be a number"));
+    }
+    Ok((v + 0.0).to_bits())
+}
+
+fn unit_dir(kw: &Kw, key: &str, d: Vec3, ctx: &str) -> Result<Vec3, String> {
+    let v = kw.get(key).map(|v| v.as_vec3(ctx)).transpose()?.unwrap_or(d).normalized();
+    if v.len_sq() < 0.5 {
+        return Err(format!("{ctx}: {key} must not be (0, 0, 0)"));
+    }
+    Ok(v)
+}
+
+fn to_linear(c: [f32; 4]) -> [f32; 3] {
+    [c[0], c[1], c[2]].map(|v| {
+        let v = v.clamp(0.0, 1.0);
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).fpowf(2.4) }
+    })
+}
+
+fn color(kw: &Kw, key: &str, ctx: &str) -> Result<Option<[f32; 3]>, String> {
+    kw.get(key).map(|v| v.as_rgba(ctx).map(to_linear)).transpose()
+}
+
+fn srgb8(kw: &Kw, key: &str, ctx: &str) -> Result<Option<[u8; 3]>, String> {
+    Ok(kw.get(key).map(|v| v.as_rgba(ctx)).transpose()?.map(|c| [c[0], c[1], c[2]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)))
+}
+
+/// What a chip or scratch shows: a named material or a colour.
+fn bare(kw: &Kw, d: &str, ctx: &str) -> Result<([f32; 3], f32, f32), String> {
+    match kw.get("reveal") {
+        Some(Val::Str(s)) if !s.starts_with('#') => presets::reveal(s).map_err(|e| format!("{ctx}: {e}")),
+        Some(v) => Ok((to_linear(v.as_rgba(ctx)?), 0.0, 0.7)),
+        None => presets::reveal(d).map_err(|e| format!("{ctx}: {e}")),
+    }
+}
+
+fn diagonal(mesh: &PolyMesh) -> f64 {
+    mesh.aabb().size().len().fmax(1e-9)
+}
+
+/// Add layers to the materials of the chosen faces.
+fn add_layers(p: &mut Parser, mesh: &mut PolyMesh, kw: &Kw, layers: Vec<Layer>, under: bool, ctx: &str) -> Result<(), String> {
+    let faces = material_faces(mesh, kw, ctx)?;
+    if faces.as_ref().is_some_and(|f| f.is_empty()) {
+        p.scene.push_warning(format!("{ctx}: faces=/tag= matched no faces; nothing is painted"));
+        return Ok(());
+    }
+    paint::repaint(mesh, faces.as_deref(), |m| {
+        let mut stack = m.paint.as_ref().map_or_else(Paint::default, |p| (**p).clone());
+        stack.add(layers.clone(), under)?;
+        // Previews of unbaked paint show the last coat that covers everything.
+        for l in layers.iter().filter(|l| l.masks.is_empty() && l.opacity > 0.999 && l.image.is_none()) {
+            if let Some(c) = l.color.filter(|_| !m.has_textures()) {
+                let c = c.map(|v| if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.fpowf(1.0 / 2.4) - 0.055 });
+                m.color = [c[0], c[1], c[2], m.color[3]];
+            }
+        }
+        m.paint = Some(Arc::new(stack));
+        Ok(())
+    })
+    .map_err(|e| format!("{ctx}: {e}"))
+}
+
+/// Pipe ops handled here. Returns `None` when `op` is not ours.
+pub(super) fn dispatch(p: &mut Parser, mesh: &PolyMesh, op: &str, pos: &[Val], kw: &Kw, ctx: &str) -> Option<Result<PolyMesh, String>> {
+    let allowed = allowed_kwargs(op)?;
+    let res = (|| {
+        check_allowed_kwargs(kw, allowed, ctx)?;
+        check_positional_count(pos.len(), max_positional(op), Some(allowed), ctx)?;
+        if mesh.faces.is_empty() {
+            return Err(format!("{ctx}: the part has no faces to paint"));
+        }
+        match op {
+            "bake" => return bake_part(p, mesh, pos, kw, ctx),
+            "mesh_maps" => return mesh_maps(p, mesh, kw, ctx),
+            _ => {}
+        }
+        // `dirt(0.5)`: the one bare number of an effect is how much of it there is.
+        let named;
+        let kw = match (op, pos.first()) {
+            ("edge_wear" | "dirt" | "dust" | "rust" | "scratches", Some(v)) => {
+                let key = if op == "scratches" { "density" } else { "amount" };
+                if kw.contains_key(key) {
+                    return Err(format!("{ctx}: {key} given twice"));
+                }
+                let mut k = kw.clone();
+                k.insert(key.into(), v.clone());
+                named = k;
+                &named
+            }
+            _ => kw,
+        };
+        let mut out = mesh.clone();
+        let tag = Tag { space: paint::ensure_space(&mut out).map_err(|e| format!("{ctx}: {e}"))?, seed: seed(kw, ctx)?, preset: false };
+        let diag = diagonal(&out);
+        let under = flag(kw, "weathered", false, ctx)?;
+        let (layers, under) = match op {
+            "smart_mat" => {
+                smart_mat(p, &mut out, pos, kw, tag, diag, ctx)?;
+                return Ok(out);
+            }
+            "paint" => (vec![paint_layer(p, pos, kw, tag, diag, ctx)?], under),
+            "edge_wear" => {
+                let bare = bare(kw, "steel", ctx)?;
+                let w = length(kw, "width", inherited(mesh, "wear", |m| if let Mask::EdgeWear { width, .. } = m { Some(*width) } else { None }).unwrap_or(diag * 0.011), ctx)?;
+                let a = num(kw, "amount", inherited(mesh, "wear", |m| if let Mask::EdgeWear { amount, .. } = m { Some(*amount) } else { None }).unwrap_or(0.4), 0.0, 1.0, ctx)?;
+                let depth = kw.get("depth").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(w * 0.04);
+                (presets::edge_wear(tag, w, a, num(kw, "irregularity", 0.7, 0.0, 1.0, ctx)?, bare, flag(kw, "primer", bare.1 > 0.5, ctx)?, depth), false)
+            }
+            "dirt" => {
+                let a = num(kw, "amount", 0.4, 0.0, 1.0, ctx)?;
+                (presets::dirt(tag, length(kw, "radius", diag * 0.03, ctx)?, a, num(kw, "cavities", 0.85, 0.0, 1.0, ctx)?, num(kw, "bottom", 0.45, 0.0, 1.0, ctx)?, color(kw, "color", ctx)?), false)
+            }
+            "dust" => {
+                let up = unit_dir(kw, "direction", Vec3::Z, ctx)?;
+                (presets::dust(tag, length(kw, "scale", diag * 0.08, ctx)?, num(kw, "amount", 0.4, 0.0, 1.0, ctx)?, up, color(kw, "color", ctx)?), false)
+            }
+            "rust" => {
+                let a = num(kw, "amount", 0.35, 0.0, 1.0, ctx)?;
+                match kw.get("source") {
+                    None => {
+                        if let Some(k) = ["direction", "streaks", "length", "radius"].iter().find(|k| kw.contains_key(**k)) {
+                            return Err(format!("{ctx}: {k}= needs source= (where the rust runs from)"));
+                        }
+                        (presets::rust(tag, length(kw, "scale", diag * 0.13, ctx)?, a, diag * 0.0006), false)
+                    }
+                    Some(src) => {
+                        let mut pts = rust_sources(p, &out, src, diag, ctx)?;
+                        if kw.contains_key("radius") {
+                            let r = length(kw, "radius", 1.0, ctx)?;
+                            pts.iter_mut().for_each(|q| q.1 = r);
+                        }
+                        let mean = pts.iter().map(|q| q.1).sum::<f64>() / pts.len().max(1) as f64;
+                        let dir = unit_dir(kw, "direction", Vec3::new(0.0, 0.0, -1.0), ctx)?;
+                        let len = if flag(kw, "streaks", true, ctx)? { length(kw, "length", mean * 9.0, ctx)? } else { mean * 0.5 };
+                        (presets::rust_streaks(tag, pts, dir, len, a), false)
+                    }
+                }
+            }
+            "scratches" => {
+                let len = length(kw, "length", diag * 0.075, ctx)?;
+                let d = num(kw, "density", 20.0, 0.0, 800.0, ctx)?;
+                let depth = kw.get("depth").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(diag * 0.00016);
+                (presets::scratches(tag, d, len, length(kw, "width", len * 0.015, ctx)?, depth, bare(kw, "steel", ctx)?), false)
+            }
+            "decal" | "text_decal" | "serial" => (vec![decal_layer(p, &out, op, pos, kw, tag, diag, ctx)?], under),
+            _ => return Err(format!("{ctx}: unknown paint op '{op}'")),
+        };
+        add_layers(p, &mut out, kw, layers, under, ctx)?;
+        Ok(out)
+    })();
+    Some(res.map_err(|e| with_usage(op, e)))
+}
+
+fn with_usage(op: &str, e: String) -> String {
+    match usage(op) {
+        Some(u) if !e.contains("usage:") => format!("{e} (usage: {u})"),
+        _ => e,
+    }
+}
+
+/// A setting of the preset's own effect, which an explicit op replaces but starts from.
+fn inherited(mesh: &PolyMesh, name: &str, get: impl Fn(&Mask) -> Option<f64>) -> Option<f64> {
+    mesh.materials.iter().filter_map(|m| m.paint.as_ref()).flat_map(|p| &p.layers).filter(|l| l.preset && l.name == name).flat_map(|l| &l.masks).find_map(get)
+}
+
+fn smart_mat(p: &mut Parser, mesh: &mut PolyMesh, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &str) -> Result<(), String> {
+    let name = pos.first().or_else(|| kw.get("name")).ok_or_else(|| format!("{ctx}: which material? One of {}", presets::PRESET_NAMES.join(", ")))?.as_str(ctx)?;
+    let part = |k: &str| -> Result<Option<f64>, String> { if kw.contains_key(k) { num(kw, k, 0.0, 0.0, 1.0, ctx).map(Some) } else { Ok(None) } };
+    let w = Weather { wear: part("wear")?, rust: part("rust")?, dirt: part("dirt")?, scratches: part("scratches")?, dust: part("dust")? };
+    let (mut mat, layers) = presets::preset(name, color(kw, "color", ctx)?, w, length(kw, "scale", diag, ctx)?, Tag { preset: true, ..tag }).map_err(|e| format!("{ctx}: {e}"))?;
+    if let Some(m) = part("metallic")? {
+        mat.metallic = m as f32;
+    }
+    if let Some(r) = part("roughness")? {
+        mat.roughness = r as f32;
+    }
+    if !layers.is_empty() {
+        let mut stack = Paint::default();
+        stack.add(layers, false).map_err(|e| format!("{ctx}: {e}"))?;
+        mat.paint = Some(Arc::new(stack));
+    }
+    let faces = material_faces(mesh, kw, ctx)?;
+    super::assign_material_to(p.scene, mesh, mat, faces, ctx);
+    Ok(())
+}
+
+fn mapping(kw: &Kw, d: Mapping, ctx: &str) -> Result<Mapping, String> {
+    text(kw, "mapping", ctx)?.map_or(Ok(d), |s| Mapping::parse(s).map_err(|e| format!("{ctx}: {e}")))
+}
+
+fn paint_layer(p: &mut Parser, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &str) -> Result<Layer, String> {
+    let mut l = Layer { space: tag.space, opacity: num(kw, "opacity", 1.0, 0.0, 1.0, ctx)? as f32, color: color(kw, "color", ctx)?, ..Layer::default() };
+    if let Some(v) = pos.first() {
+        l.color = Some(to_linear(v.as_rgba(ctx)?));
+    }
+    let part = |k: &str| -> Result<Option<f32>, String> { if kw.contains_key(k) { num(kw, k, 0.0, 0.0, 1.0, ctx).map(|v| Some(v as f32)) } else { Ok(None) } };
+    l.metallic = part("metallic")?;
+    l.roughness = part("roughness")?;
+    let glow = num(kw, "emissive_strength", 1.0, 0.0, 1000.0, ctx)? as f32;
+    l.emissive = color(kw, "emissive", ctx)?.map(|c| c.map(|v| v * glow));
+    l.height = kw.get("height").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0);
+    let amount = num(kw, "amount", 0.5, 0.0, 1.0, ctx)?;
+    let scale = length(kw, "scale", diag * 0.1, ctx)?;
+    let s = tag.seed ^ 0x9a17;
+    let world = matches!(kw.get("mapping"), Some(Val::Str(m)) if m.trim().eq_ignore_ascii_case("world"));
+    let names: Vec<String> = match kw.get("mask") {
+        None => Vec::new(),
+        Some(Val::List(v)) => v.iter().map(|x| x.as_str(ctx).map(str::to_string)).collect::<Result<_, _>>()?,
+        Some(v) => vec![v.as_str(ctx)?.to_string()],
+    };
+    for name in &names {
+        let (not, key) = match name.trim().strip_prefix("not ").or_else(|| name.trim().strip_prefix('!')) {
+            Some(r) => (true, r.trim()),
+            None => (false, name.trim()),
+        };
+        let cut = 0.93 - 0.86 * amount;
+        let noise = |kind, octaves, lo, hi| Mask::Noise { kind, scale, stretch: [1.0; 3], octaves, lo, hi, world, seed: s };
+        let m = match key.to_ascii_lowercase().as_str() {
+            "noise" | "clouds" => noise(NoiseKind::Fbm, 5, cut - 0.06, cut + 0.06),
+            "cells" => noise(NoiseKind::Cells, 1, 1.0 - amount - 0.01, 1.0 - amount + 0.01),
+            "veins" => noise(NoiseKind::Ridged, 1, 1.0 - amount * 0.4, 1.0 - amount * 0.2),
+            "cracks" => noise(NoiseKind::Cracks, 1, 1.0 - amount * 0.16, 1.0 - amount * 0.06),
+            "edges" => Mask::EdgeWear { width: length(kw, "width", diag * 0.011, ctx)?, amount, irregularity: 0.0, seed: s },
+            "cavities" | "cavity" => Mask::Dirt { radius: scale * 0.3, amount, cavities: 1.0, bottom: 0.0, seed: s },
+            "occlusion" | "ao" => Mask::Occlusion { lo: 0.6 - 0.6 * amount, hi: 1.0 - 0.6 * amount },
+            "up" => Mask::Facing { dir: Vec3::Z, lo: 0.9 - amount, hi: 1.0 - 0.5 * amount },
+            "down" => Mask::Facing { dir: Vec3::new(0.0, 0.0, -1.0), lo: 0.9 - amount, hi: 1.0 - 0.5 * amount },
+            "top" => Mask::Gradient { dir: Vec3::Z, from: 1.0 - amount - 0.1, to: 1.0 - amount + 0.1 },
+            "bottom" => Mask::Gradient { dir: Vec3::Z, from: amount + 0.1, to: amount - 0.1 },
+            o => return Err(format!("{ctx}: unknown mask '{o}' (use noise, cells, veins, cracks, edges, cavities, occlusion, up, down, top, bottom; \"not up\" inverts)")),
+        };
+        l.masks.push(if not { Mask::Not(Box::new(m)) } else { m });
+    }
+    if let Some(v) = text(kw, "pattern", ctx)? {
+        let kind = PatternKind::parse(v).map_err(|e| format!("{ctx}: {e}"))?;
+        l.masks.push(Mask::Pattern { kind, scale, angle: kw.get("angle").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0), width: num(kw, "width", 0.5, 0.0, 1.0, ctx)?, mapping: mapping(kw, Mapping::Box, ctx)? });
+    }
+    if let Some(v) = text(kw, "image", ctx)? {
+        let t = p.scene.load_texture(v).map_err(|e| format!("{ctx}: {e}"))?;
+        l.image = Some((t, mapping(kw, Mapping::Triplanar, ctx)?, scale));
+    }
+    if let Some(v) = kw.get("stroke") {
+        let r = length(kw, "radius", diag * 0.02, ctx)?;
+        let Val::List(items) = v else { return Err(format!("{ctx}: stroke must be a list of points (x, y, z) or (x, y, z, pressure)")) };
+        let items = if matches!(items.first(), Some(Val::Num(_))) { std::slice::from_ref(v) } else { items.as_slice() };
+        if items.len() > 2000 {
+            return Err(format!("{ctx}: a stroke may have at most 2000 points"));
+        }
+        let points = items
+            .iter()
+            .map(|q| match q {
+                Val::List(c) if c.len() == 4 => Ok((Vec3::new(c[0].as_num(ctx)?, c[1].as_num(ctx)?, c[2].as_num(ctx)?), r * c[3].as_num(ctx)?.clamp(0.0, 1.0))),
+                q => Ok((q.as_vec3(ctx)?, r)),
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        l.masks.push(Mask::Stroke { points, falloff: num(kw, "falloff", 0.3, 0.0, 1.0, ctx)? });
+    }
+    if l.color.is_none() && l.image.is_none() && l.metallic.is_none() && l.roughness.is_none() && l.emissive.is_none() && l.height == 0.0 {
+        return Err(format!("{ctx}: nothing to paint; give color=, image=, metallic=, roughness=, emissive= or height="));
+    }
+    Ok(l)
+}
+
+/// Points rust runs from, each with a radius: listed points, the separate shells of another part,
+/// or the connected groups of faces a selector picks.
+fn rust_sources(p: &mut Parser, mesh: &PolyMesh, v: &Val, diag: f64, ctx: &str) -> Result<Vec<(Vec3, f64)>, String> {
+    let groups = |m: &PolyMesh, faces: &[usize]| -> Vec<(Vec3, f64)> {
+        let mut parent: Vec<usize> = (0..m.verts.len()).collect();
+        fn root(parent: &mut [usize], mut i: usize) -> usize {
+            while parent[i] != i {
+                parent[i] = parent[parent[i]];
+                i = parent[i];
+            }
+            i
+        }
+        for &f in faces {
+            let a = root(&mut parent, m.faces[f].verts[0]);
+            for &v in &m.faces[f].verts {
+                let b = root(&mut parent, v);
+                parent[b] = a;
+            }
+        }
+        let mut boxes: Vec<(usize, Aabb)> = Vec::new();
+        for &f in faces {
+            let r = root(&mut parent, m.faces[f].verts[0]);
+            let i = boxes.iter().position(|b| b.0 == r).unwrap_or_else(|| {
+                boxes.push((r, Aabb::empty()));
+                boxes.len() - 1
+            });
+            m.faces[f].verts.iter().for_each(|&v| boxes[i].1.include(m.verts[v]));
+        }
+        boxes.iter().map(|b| (b.1.center(), (b.1.size().len() * 0.36).fmax(diag * 1e-3))).collect()
+    };
+    let whole = |m: &PolyMesh| groups(m, &(0..m.faces.len()).collect::<Vec<_>>());
+    let out = match v {
+        Val::Mesh(m) => whole(m),
+        Val::List(items) if matches!(items.first(), Some(Val::Str(_)) | Some(Val::Mesh(_))) => {
+            let mut all = Vec::new();
+            for it in items {
+                all.extend(rust_sources(p, mesh, it, diag, ctx)?);
+            }
+            all
+        }
+        Val::List(_) => v.as_vec3_list(ctx)?.into_iter().map(|q| (q, diag * 0.012)).collect(),
+        _ => {
+            let s = v.as_str(ctx)?;
+            if mesh.faces.iter().any(|f| f.has_tag(s)) {
+                groups(mesh, &(0..mesh.faces.len()).filter(|&f| mesh.faces[f].has_tag(s)).collect::<Vec<_>>())
+            } else if let Ok(m) = p.scene.get_part(s) {
+                whole(m)
+            } else {
+                let sel = FaceSelector::parse_simple(s).map_err(|e| format!("{ctx}: source: no tag or part '{s}', and as a selector: {e}"))?;
+                groups(mesh, &sel.select(mesh))
+            }
+        }
+    };
+    if out.is_empty() {
+        return Err(format!("{ctx}: source= matches nothing on this part"));
+    }
+    if out.len() > 500 {
+        return Err(format!("{ctx}: source= gives {} points; at most 500", out.len()));
+    }
+    Ok(out)
+}
+
+/// Right, up and outward for a surface facing `n`, with up as near +Z as it can be (+Y on a top or bottom).
+fn upright(n: Vec3) -> [Vec3; 3] {
+    let up = if n.z.abs() > 0.9 { Vec3::Y } else { Vec3::Z };
+    let x = up.cross(n).normalized();
+    [x, n.cross(x), n]
+}
+
+/// Which way the surface nearest `q` faces, averaged where faces meet there.
+fn facing_at(mesh: &PolyMesh, q: Vec3) -> Vec3 {
+    let mut best = f64::INFINITY;
+    let mut n = Vec3::ZERO;
+    for fi in 0..mesh.faces.len() {
+        let d = mesh.triangulate_face(fi).iter().fold(f64::INFINITY, |d, t| {
+            let [a, b, c] = t.map(|i| mesh.verts[i]);
+            d.fmin((marmor_core::bvh::closest_pt_on_tri(q, a, b, c) - q).len())
+        });
+        let slack = 1e-6 * (1.0 + best.fmin(d));
+        if d < best - slack {
+            (best, n) = (d, mesh.face_normal(fi));
+        } else if d <= best + slack {
+            n += mesh.face_normal(fi);
+        }
+    }
+    n.normalized()
+}
+
+/// A flat frame on the chosen faces: centre, right, up, outward, and half extents along right / up.
+fn face_frame(mesh: &PolyMesh, v: Option<&Val>, ctx: &str) -> Result<(Vec3, [Vec3; 3], [f64; 2]), String> {
+    let name = v.map_or(Ok("front"), |v| v.as_str(ctx))?;
+    let faces: Vec<usize> = if mesh.faces.iter().any(|f| f.has_tag(name)) {
+        (0..mesh.faces.len()).filter(|&f| mesh.faces[f].has_tag(name)).collect()
+    } else {
+        FaceSelector::parse_simple(name).map_err(|e| format!("{ctx}: face: {e}"))?.select(mesh)
+    };
+    let n = faces.iter().fold(Vec3::ZERO, |s, &f| s + mesh.face_normal(f) * mesh.face_area(f)).normalized();
+    if n.len_sq() < 0.5 {
+        return Err(format!("{ctx}: face=\"{name}\" matches no faces with one direction; pick a flat side such as \"front\", \"top\" or \"tag:panel\", or leave face= out and give position=(x, y, z) on the surface"));
+    }
+    let [x, y, n] = upright(n);
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for &v in faces.iter().flat_map(|&f| &mesh.faces[f].verts) {
+        for (k, a) in [x, y, n].into_iter().enumerate() {
+            let d = mesh.verts[v].dot(a);
+            lo[k] = lo[k].fmin(d);
+            hi[k] = hi[k].fmax(d);
+        }
+    }
+    let c = x * ((lo[0] + hi[0]) * 0.5) + y * ((lo[1] + hi[1]) * 0.5) + n * hi[2];
+    Ok((c, [x, y, n], [(hi[0] - lo[0]) * 0.5, (hi[1] - lo[1]) * 0.5]))
+}
+
+#[expect(clippy::too_many_arguments, reason = "the op's context")]
+fn decal_layer(p: &mut Parser, mesh: &PolyMesh, op: &str, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &str) -> Result<Layer, String> {
+    // A point in space without a face: lie on the surface nearest it, so round parts work too.
+    let spot = match kw.get("position") {
+        Some(v @ Val::List(l)) if l.len() == 3 && !kw.contains_key("face") => Some(v.as_vec3(ctx)?),
+        _ => None,
+    };
+    let (mut center, [mut x, mut y, n], half) = match spot {
+        Some(q) => {
+            let n = facing_at(mesh, q);
+            if n.len_sq() < 0.5 {
+                return Err(format!("{ctx}: no surface to lie on near position="));
+            }
+            (q, upright(n), [diag * 0.25; 2])
+        }
+        None => face_frame(mesh, kw.get("face"), ctx)?,
+    };
+    let pair = |v: &Val| -> Result<[f64; 2], String> {
+        match v {
+            Val::List(l) if l.len() == 2 => Ok([l[0].as_num(ctx)?, l[1].as_num(ctx)?]),
+            _ => Err(format!("{ctx}: size is a number or (width, height)")),
+        }
+    };
+    let (image, size): (Arc<Texture>, [f64; 2]) = if op == "decal" {
+        let name = pos.first().or_else(|| kw.get("name")).or_else(|| kw.get("image")).ok_or_else(|| format!("{ctx}: which decal? One of {}, or an image file", marmor_core::decal::DECAL_NAMES.join(", ")))?.as_str(ctx)?;
+        let file = name.contains('.') || kw.contains_key("image");
+        let loaded = if file { Some(p.scene.load_texture(name).map_err(|e| format!("{ctx}: {e}"))?) } else { None };
+        // Natural proportions: the image's own, or the sign's.
+        let aspect = match &loaded {
+            Some(t) => t.size().map_or(1.0, |(w, h)| w as f64 / h as f64),
+            None => match name.trim() {
+                "hazard_stripes" | "hazard" | "chevrons" => 6.0,
+                "arrow" | "barcode" => 2.0,
+                "vent" => 1.4,
+                _ => 1.0,
+            },
+        };
+        let size = match kw.get("size") {
+            Some(Val::Num(h)) => [h * aspect, *h],
+            Some(v) => pair(v)?,
+            None => {
+                let k = (half[0] * 2.0 / aspect).fmin(half[1] * 2.0) * 0.5;
+                [k * aspect, k]
+            }
+        };
+        if !(size[0] > 0.0 && size[1] > 0.0 && size[0].is_finite() && size[1].is_finite() && size[0] / size[1] < 200.0 && size[1] / size[0] < 200.0) {
+            return Err(format!("{ctx}: size must be two positive lengths"));
+        }
+        let t = match loaded {
+            Some(t) => t,
+            None => Arc::new(marmor_core::decal::builtin(name, size, srgb8(kw, "color", ctx)?, srgb8(kw, "color2", ctx)?, tag.seed).map_err(|e| format!("{ctx}: {e}"))?),
+        };
+        (t, size)
+    } else {
+        let s = pos.first().or_else(|| kw.get("text")).ok_or_else(|| format!("{ctx}: missing the text"))?;
+        let s = match s {
+            Val::Num(v) => format!("{v}"),
+            v => v.as_str(ctx)?.to_string(),
+        };
+        let ink = srgb8(kw, "color", ctx)?.unwrap_or([28, 28, 28]);
+        let file;
+        let font = match text(kw, "font", ctx)?.unwrap_or("stencil") {
+            "stencil" => Err(true),
+            "plain" | "block" => Err(false),
+            f => {
+                file = marmor_core::font::read_font_bytes(p.scene, f).map_err(|e| format!("{ctx}: font: {e}"))?;
+                Ok(file.as_slice())
+            }
+        };
+        let t = marmor_core::decal::text(&s, font, ink).map_err(|e| format!("{ctx}: {e}"))?;
+        let lines = s.replace("\\n", "\n").split('\n').count() as f64;
+        let h = match kw.get("size") {
+            Some(Val::Num(h)) => *h * lines * 1.2,
+            Some(v) => {
+                let [w, h] = pair(v)?;
+                h.fmin(w / t.aspect)
+            }
+            None if op == "serial" => (half[1] * 0.12).fmin(half[0] * 0.9 / t.aspect) * lines,
+            None => (half[1] * 0.35 * lines).fmin(half[0] * 1.4 / t.aspect),
+        };
+        if !(h.is_finite() && h > 0.0) {
+            return Err(format!("{ctx}: size must be a positive letter height"));
+        }
+        let size = [h * t.aspect, h];
+        if op == "serial" && !kw.contains_key("position") {
+            center = center + x * (half[0] * 0.86 - size[0] * 0.5) - y * (half[1] * 0.84 - size[1] * 0.5);
+        }
+        (Arc::new(t.texture), size)
+    };
+    match kw.get("position") {
+        None => {}
+        Some(Val::List(v)) if v.len() == 2 => center = center + x * v[0].as_num(ctx)? + y * v[1].as_num(ctx)?,
+        Some(v) => center = v.as_vec3(ctx).map_err(|_| format!("{ctx}: position is (right, up) from the middle of the face, or a point (x, y, z)"))?,
+    }
+    let (s, c) = kw.get("rotation").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0).to_radians().fsin_cos();
+    (x, y) = (x * c + y * s, y * c - x * s);
+    let depth = length(kw, "depth", (size[0].fmax(size[1]) * 0.5).fmax(diag * 0.02), ctx)?;
+    let part = |k: &str, d: Option<f32>| -> Result<Option<f32>, String> { if kw.contains_key(k) { num(kw, k, 0.0, 0.0, 1.0, ctx).map(|v| Some(v as f32)) } else { Ok(d) } };
+    // A mark that covers nothing is a mistake in face=, position= or size=.
+    let reach = (size[0] * size[0] + size[1] * size[1]).sqrt() * 0.5 + depth;
+    if !mesh.faces.iter().enumerate().any(|(i, f)| mesh.face_normal(i).dot(n) > 0.3 && {
+        let mut b = Aabb::empty();
+        f.verts.iter().for_each(|&v| b.include(mesh.verts[v]));
+        (center - center.max(b.min).min(b.max)).len() <= reach
+    }) {
+        p.scene.push_warning(format!("{ctx}: the decal does not touch the part; check face=, position= and size="));
+    }
+    let d = Decal { image, center, x, y, n, size, depth, wear: num(kw, "wear", 0.0, 0.0, 1.0, ctx)?, seed: tag.seed ^ 0xdeca };
+    Ok(Layer {
+        name: "decal".into(),
+        space: tag.space,
+        masks: vec![Mask::Decal(d)],
+        opacity: num(kw, "opacity", 1.0, 0.0, 1.0, ctx)? as f32,
+        metallic: part("metallic", Some(0.0))?,
+        roughness: part("roughness", Some(0.5))?,
+        emissive: color(kw, "emissive", ctx)?,
+        height: kw.get("height").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0),
+        ..Layer::default()
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Baking
+// ---------------------------------------------------------------------------------------------
+
+fn whole(kw: &Kw, key: &str, d: usize, lo: usize, hi: usize, ctx: &str) -> Result<usize, String> {
+    let Some(v) = kw.get(key) else { return Ok(d) };
+    let v = v.as_num(ctx)?;
+    if v.fract() != 0.0 || !(lo as f64..=hi as f64).contains(&v) {
+        return Err(format!("{ctx}: {key} must be a whole number from {lo} to {hi} (got {v})"));
+    }
+    Ok(v as usize)
+}
+
+fn bake_options(p: &Parser, kw: &Kw, size_key: &str, size: usize, name: &str, ctx: &str) -> Result<BakeOptions, String> {
+    // Shared servers and WASM: 2048 px keeps one request's memory and time bounded.
+    let max = if p.scene.allow_fs_import { bake::MAX_SIDE } else { 2048 };
+    let mut o = BakeOptions {
+        name: text(kw, "name", ctx)?.unwrap_or(name).to_string(),
+        resolution: whole(kw, size_key, size, bake::MIN_SIDE, max, ctx)?,
+        samples: whole(kw, "samples", 4, 1, 16, ctx)?,
+        rays: whole(kw, "ao_rays", 24, 0, 512, ctx)? as u32,
+        ..BakeOptions::default()
+    };
+    // Any count is accepted; the grid takes the next square.
+    o.samples = [1, 4, 9, 16].into_iter().find(|s| *s >= o.samples).unwrap_or(16);
+    if kw.contains_key("padding") {
+        o.padding = Some(whole(kw, "padding", 4, 0, 256, ctx)?);
+    }
+    if kw.contains_key("ao_distance") {
+        o.ao_distance = Some(length(kw, "ao_distance", 1.0, ctx)?);
+    }
+    if kw.contains_key("cage") {
+        o.cage = Some(length(kw, "cage", 1.0, ctx)?);
+    }
+    o.uv = match text(kw, "uv", ctx)?.unwrap_or("auto") {
+        "auto" => UvMode::Auto,
+        "keep" => UvMode::Keep,
+        "unwrap" | "new" => UvMode::Unwrap,
+        u => return Err(format!("{ctx}: uv '{u}' (use \"auto\", \"keep\" or \"unwrap\")")),
+    };
+    if let Some(v) = kw.get("maps") {
+        let list = if let Val::List(l) = v { l.as_slice() } else { std::slice::from_ref(v) };
+        for m in list {
+            let k = MapKind::parse(m.as_str(ctx)?).map_err(|e| format!("{ctx}: {e}"))?;
+            if !o.maps.contains(&k) {
+                o.maps.push(k);
+            }
+        }
+    }
+    Ok(o)
+}
+
+fn describe(what: &str, r: &BakeReport) -> String {
+    let mut s = format!(
+        "bake: {what} -> {0}x{0} px, {1} islands{2} covering {3:.0} %, {4} px per unit",
+        r.resolution,
+        r.islands,
+        if r.unwrapped { "" } else { " (own UVs kept)" },
+        r.coverage * 100.0,
+        marmor_core::render::fmt_num((r.density * 10.0).round() / 10.0)
+    );
+    if r.misses > 0 {
+        s.push_str(&format!(", {:.1} % of texels found no source surface (raise cage=)", r.misses as f64 * 100.0 / (r.misses + r.texels) as f64));
+    }
+    if r.skipped_faces > 0 {
+        s.push_str(&format!(", {} see-through face(s) keep their material", r.skipped_faces));
+    }
+    s
+}
+
+fn bake_part(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, ctx: &str) -> Result<PolyMesh, String> {
+    if let Some(k) = ["parts", "atlas"].iter().find(|k| kw.contains_key(**k)) {
+        return Err(format!("{ctx}: {k}= is for bake(...) as a statement on the whole scene"));
+    }
+    let mut kw = kw.clone();
+    if let Some(v) = pos.first() {
+        kw.insert("resolution".into(), v.clone());
+    }
+    let o = bake_options(p, &kw, "resolution", 1024, "baked", ctx)?;
+    let from = kw.get("from").map(|v| v.as_mesh(ctx)).transpose()?;
+    let source = from.as_ref().map(|m| vec![m]);
+    let out = bake::bake(&[mesh], source.as_deref(), &[], &o, &mut p.scene.bake_masks).map_err(|e| format!("{ctx}: {e}"))?;
+    p.scene.push_note(describe("part", &out.report));
+    out.meshes.into_iter().next().ok_or_else(|| format!("{ctx}: nothing was baked"))
+}
+
+fn mesh_maps(p: &mut Parser, mesh: &PolyMesh, kw: &Kw, ctx: &str) -> Result<PolyMesh, String> {
+    let mut o = bake_options(p, kw, "resolution", 1024, "maps", ctx)?;
+    let kinds = [("curvature", MapKind::Curvature), ("ao", MapKind::Ao), ("thickness", MapKind::Thickness), ("position", MapKind::Position), ("normal", MapKind::WorldNormal), ("id", MapKind::Id), ("height", MapKind::Height)];
+    for (k, m) in kinds {
+        if flag(kw, k, false, ctx)? {
+            o.maps.push(m);
+        }
+    }
+    let show = text(kw, "show", ctx)?.map(|s| if s == "normal" { Ok(MapKind::WorldNormal) } else { MapKind::parse(s) }).transpose().map_err(|e| format!("{ctx}: show: {e}"))?;
+    if let Some(m) = show.filter(|m| !o.maps.contains(m)) {
+        o.maps.push(m);
+    }
+    if o.maps.is_empty() {
+        o.maps = vec![MapKind::Curvature, MapKind::Ao];
+    }
+    let out = bake::bake(&[mesh], None, &[], &o, &mut p.scene.bake_masks).map_err(|e| format!("{ctx}: {e}"))?;
+    p.scene.push_note(describe("mesh maps", &out.report));
+    let mut m = out.meshes.into_iter().next().ok_or_else(|| format!("{ctx}: nothing was baked"))?;
+    if let Some(kind) = show {
+        // Show the map itself: the part wears it, unlit by gloss or relief.
+        let mat = m.materials.iter_mut().find(|x| x.name == o.name).and_then(|x| x.maps.as_mut().map(|maps| (&mut x.metallic, maps)));
+        if let Some((metallic, maps)) = mat {
+            *metallic = 0.0;
+            let mut only = (**maps).clone();
+            let image = only.extra.iter().find(|e| e.0 == kind.name()).map(|e| Arc::clone(&e.1));
+            if image.is_some() {
+                only.base_color = image;
+                (only.metallic_roughness, only.occlusion, only.normal, only.emissive) = (None, None, None, None);
+                *maps = Arc::new(only);
+            }
+        }
+    }
+    Ok(m)
+}
+
+fn part_list(kw: &Kw, first: Option<&Val>, ctx: &str) -> Result<Vec<String>, String> {
+    match kw.get("parts").or(first) {
+        None => Ok(Vec::new()),
+        Some(Val::List(l)) => l.iter().map(|v| v.as_str(ctx).map(str::to_string)).collect::<Result<_, _>>().map_err(|_| format!("{ctx}: parts is a list of part names, e.g. [\"body\", \"lid\"]")),
+        Some(v) => Ok(vec![v.as_str(ctx).map_err(|_| format!("{ctx}: parts is a list of part names, e.g. [\"body\", \"lid\"]"))?.to_string()]),
+    }
+}
+
+/// `bake(...)` and `game_ready(...)` as statements on the scene. `None` when the call is not ours
+/// (`bake(part, ...)` is the pipe op).
+pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) -> Option<Result<Val, String>> {
+    if !CALLS.contains(&name) || matches!(pos.first(), Some(Val::Mesh(_))) {
+        return None;
+    }
+    let res = (|| match name {
+        "bake" => {
+            check_allowed_kwargs(kw, BAKE_KEYS, ctx)?;
+            check_positional_count(pos.len(), Some(1), Some(BAKE_KEYS), ctx)?;
+            if kw.contains_key("from") {
+                return Err(format!("{ctx}: from= works on one part: low = low | bake(from=high)"));
+            }
+            let (list, mut kw) = (part_list(kw, pos.first().filter(|v| !matches!(v, Val::Num(_))), ctx)?, kw.clone());
+            if let Some(v @ Val::Num(_)) = pos.first() {
+                kw.insert("resolution".into(), v.clone());
+            }
+            let names = if list.is_empty() { p.scene.part_names() } else { list.clone() };
+            if flag(&kw, "atlas", true, ctx)? {
+                let o = bake_options(p, &kw, "resolution", 2048, "atlas", ctx)?;
+                let r = p.scene.bake(&list, &o).map_err(|e| format!("{ctx}: {e}"))?;
+                p.scene.push_note(describe(&format!("{} part(s)", names.len()), &r));
+            } else {
+                for n in &names {
+                    let mut o = bake_options(p, &kw, "resolution", 1024, n, ctx)?;
+                    if kw.contains_key("name") {
+                        o.name = format!("{}_{n}", o.name);
+                    }
+                    let r = p.scene.bake(std::slice::from_ref(n), &o).map_err(|e| format!("{ctx}: part '{n}': {e}"))?;
+                    p.scene.push_note(describe(&format!("part '{n}'"), &r));
+                }
+            }
+            sync_vars(p, &names);
+            Ok(Val::Num(names.len() as f64))
+        }
+        _ => {
+            check_allowed_kwargs(kw, GAME_KEYS, ctx)?;
+            check_positional_count(pos.len(), Some(1), Some(GAME_KEYS), ctx)?;
+            let mut kw = kw.clone();
+            if let Some(v) = pos.first() {
+                kw.insert("target_tris".into(), v.clone());
+            }
+            let lods = match kw.get("lods") {
+                None => vec![1.0, 0.5, 0.2],
+                Some(Val::List(l)) => l.iter().map(|v| v.as_num(ctx)).collect::<Result<_, _>>()?,
+                Some(v) => vec![v.as_num(ctx)?],
+            };
+            let o = GameOptions {
+                name: text(&kw, "name", ctx)?.unwrap_or("asset").to_string(),
+                target_tris: whole(&kw, "target_tris", 8000, 50, 2_000_000, ctx)?,
+                lods,
+                collision: text(&kw, "collision", ctx)?.map_or(Ok(Collision::Convex), Collision::parse).map_err(|e| format!("{ctx}: {e}"))?,
+                remove_hidden: flag(&kw, "remove_hidden", false, ctx)?,
+                keep_source: flag(&kw, "keep_source", false, ctx)?,
+                bake: bake_options(p, &kw, "texture_size", 2048, "asset", ctx)?,
+            };
+            let list = part_list(&kw, None, ctx)?;
+            let old = p.scene.part_names();
+            let (made, report) = game_ready::game_ready(p.scene, &list, &o).map_err(|e| format!("{ctx}: {e}"))?;
+            p.scene.push_note(report);
+            for n in old.iter().filter(|n| p.scene.get_part(n).is_err()) {
+                p.vars.remove(n);
+            }
+            sync_vars(p, &made);
+            Ok(Val::Num(made.len() as f64))
+        }
+    })();
+    Some(res.map_err(|e| with_usage(name, e)))
+}
+
+/// Later statements see the scene's new meshes under the parts' names.
+fn sync_vars(p: &mut Parser, names: &[String]) {
+    for n in names {
+        if let Ok(m) = p.scene.get_part(n) {
+            let m = PolyMesh::clone(m);
+            p.vars.insert(n.clone(), Val::Mesh(m));
+        }
+    }
+}
+
+/// At the end of a script: paint that no `bake` turned into textures is not in any output.
+pub(super) fn note_unbaked(p: &mut Parser) {
+    let names: Vec<String> = p.scene.part_names().into_iter().filter(|n| p.scene.get_part(n).is_ok_and(|m| paint::is_painted(m))).collect();
+    if !names.is_empty() {
+        let list = if names.len() > 5 { format!("{} and {} more", names[..5].join(", "), names.len() - 5) } else { names.join(", ") };
+        p.scene.push_note(format!("paint on {list} is not baked yet: previews and exports show plain colours until bake() or game_ready()"));
+    }
+}

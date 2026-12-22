@@ -152,6 +152,9 @@ pub enum Role {
     /// normals or face strengths through one operation ([`crate::marks_layers`]); never listed
     /// and removed again after the operation.
     Internal,
+    /// Hidden corner layers `!paint<k>`: where the surface was when it was painted
+    /// ([`crate::paint`]). Carried like any attribute, never listed.
+    Paint,
 }
 
 /// Corner vec3 layer of the carried custom normals (world space; see [`crate::marks_layers`]).
@@ -199,6 +202,7 @@ impl Layer {
             Role::ShapeKey => "shape key".to_string(),
             Role::Members => "members".to_string(),
             Role::Internal => "internal".to_string(),
+            Role::Paint => "paint".to_string(),
             Role::Generic => format!("{} {}", self.domain.name(), self.ty.name()),
         };
         format!("{}({kind})", self.name)
@@ -376,7 +380,7 @@ pub fn layer<'a>(mesh: &'a PolyMesh, name: &str) -> Option<&'a Layer> {
 
 /// One-line listing for reports: `attrs: w(point float) col(corner color)`.
 pub fn summary(mesh: &PolyMesh) -> Option<String> {
-    let ls: Vec<&Layer> = layers(mesh).iter().filter(|l| !matches!(l.role, Role::Members | Role::Internal)).collect();
+    let ls: Vec<&Layer> = layers(mesh).iter().filter(|l| !matches!(l.role, Role::Members | Role::Internal | Role::Paint)).collect();
     if ls.is_empty() {
         return None;
     }
@@ -405,7 +409,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
 /// Index of the layer `name`, creating it (zero-filled) when missing. An existing layer with
 /// another domain or type is an error.
 pub fn ensure_layer(mesh: &mut PolyMesh, name: &str, domain: Domain, ty: AttrType, role: Role) -> Result<usize, String> {
-    if !matches!(role, Role::Members | Role::Internal) {
+    if !matches!(role, Role::Members | Role::Internal | Role::Paint) {
         check_name(name)?;
     }
     refresh(mesh);

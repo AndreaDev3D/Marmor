@@ -46,6 +46,9 @@ pub struct Material {
     /// serialized with the mesh (`.glb` carries them).
     #[serde(skip)]
     pub maps: Option<std::sync::Arc<crate::texture::MaterialMaps>>,
+    /// Paint layers over the values and textures above, until `bake` turns them into textures.
+    #[serde(skip)]
+    pub paint: Option<std::sync::Arc<crate::paint::Paint>>,
 }
 
 impl Default for Material {
@@ -61,6 +64,7 @@ impl Default for Material {
             ior: 1.5,
             double_sided: false,
             maps: None,
+            paint: None,
         }
     }
 }

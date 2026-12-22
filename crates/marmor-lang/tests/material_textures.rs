@@ -207,7 +207,7 @@ fn preview_shows_the_image_upright() {
     run(&mut s, "p = plane(2) | mat(\"m\", color_map=\"q.png\")");
     let img = decode_image(&render_view_png_bytes(&part(&s, "p"), 256, "top").unwrap()).unwrap();
     let strongest = |x: usize, y: usize| {
-        let p = img.get(x, y);
+        let p = img.get(x, y).map(u32::from);
         (p[0] > 2 * p[1].max(p[2]), p[1] > 2 * p[0].max(p[2]), p[2] > 2 * p[0].max(p[1]))
     };
     assert_eq!(strongest(80, 90), (true, false, false), "top left is red: {:?}", img.get(80, 90));

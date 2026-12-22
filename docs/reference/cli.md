@@ -50,7 +50,7 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 
 ### `spec`
 
-- Both CLIs: `spec [--dialect pipe|compact] [--topic <bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials>] [--gbnf]` (also accepts topic as a positional argument, e.g. `marmor spec deform`).
+- Both CLIs: `spec [--dialect pipe|compact] [--topic <bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking>] [--gbnf]` (also accepts topic as a positional argument, e.g. `marmor spec deform`).
 
 ## Exit codes
 

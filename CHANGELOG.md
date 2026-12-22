@@ -6,6 +6,20 @@
   and clearcoat maps, with alpha modes and UV placement. `.glb` and `.blend` embed them, `load()`
   reads them back from a `.glb`, and the preview shows them. See
   [Image textures](docs/reference/language-and-formats.md#image-textures).
+- **Painting:** 24 ready materials with `smart_mat()`, weathering (`edge_wear`, `dirt`, `dust`,
+  `rust`, `scratches`), your own layers with `paint()`, and signs and lettering with `decal()`,
+  `text_decal()` and `serial()`. Paint needs no UVs and follows later edits. See
+  [Painting](docs/reference/language-and-formats.md#painting).
+- **Baking:** `bake()` turns paint and shape into one texture set for a part or the whole scene,
+  and `bake(from=high)` carries detail onto a simpler model. `mesh_maps()` shows curvature,
+  occlusion and other maps.
+- **Game-ready assets:** `game_ready()` makes LODs with their own textures and a collision shape
+  within a triangle budget. See
+  [Baking and game-ready assets](docs/reference/language-and-formats.md#baking-and-game-ready-assets).
+- Texture files for Unity, Unreal, Godot and three.js: export to a folder such as
+  `out/unity.textures`.
+- The preview gives textured parts highlights and reflections from their metal and gloss.
+- `.glb` files write tangents for parts with a normal map.
 - Colours can be written `"#RRGGBB"`.
 - Loading a `.glb` whose materials have textures now also brings in those textures and their UVs.
 - A PNG that expands to more data than its size needs is refused.

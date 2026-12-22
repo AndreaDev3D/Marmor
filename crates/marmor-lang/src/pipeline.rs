@@ -31,6 +31,13 @@ mod uv_ops;
 mod attr_ops;
 #[path = "pipeline_tex.rs"]
 mod tex_ops;
+#[path = "pipeline_paint.rs"]
+mod paint_ops;
+
+/// Usage line of a painting or baking op, for error hints.
+pub(crate) fn paint_usage(op: &str) -> Option<&'static str> {
+    paint_ops::usage(op)
+}
 
 #[path = "pipeline_curves.rs"]
 mod curve_ops;
@@ -495,6 +502,9 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
     if let Some(n) = attr_ops::max_positional(op_name) {
         return Some(n);
     }
+    if let Some(n) = paint_ops::max_positional(op_name) {
+        return Some(n);
+    }
     Some(match op_name {
         "add" | "union" | "cut" | "sub" | "diff" | "intersect" => 1,
         "bevel" | "fillet" => 3,
@@ -884,6 +894,8 @@ fn is_builtin_name(name: &str) -> bool {
         || uv_ops::OPS.contains(&name)
         || proc_ops::is_builtin(name)
         || attr_ops::OPS.contains(&name)
+        || paint_ops::OPS.contains(&name)
+        || paint_ops::CALLS.contains(&name)
         || matches!(name, "def" | "for" | "in" | "range")
         || is_reserved_constant(name)
 }
@@ -899,6 +911,7 @@ pub fn known_pipe_ops() -> Vec<&'static str> {
         .chain(topo_ops::WIRE_OPS)
         .chain(uv_ops::OPS)
         .chain(attr_ops::OPS)
+        .chain(paint_ops::OPS)
         .chain(attr_ops::VGROUP_DEFORMERS)
         .chain(curve_ops::PATH_PIPE_OPS)
         .copied()
@@ -913,7 +926,7 @@ pub fn known_pipe_ops() -> Vec<&'static str> {
 #[doc(hidden)]
 pub fn known_calls() -> Vec<&'static str> {
     let mut v: Vec<&'static str> =
-        CALL_NAMES.iter().chain(curve_ops::CALLS).chain(deform_ops::FUNCS).copied().chain(proc_ops::known()).collect();
+        CALL_NAMES.iter().chain(paint_ops::CALLS).chain(curve_ops::CALLS).chain(deform_ops::FUNCS).copied().chain(proc_ops::known()).collect();
     v.sort_unstable();
     v.dedup();
     v
@@ -981,6 +994,9 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         return Some(k);
     }
     if let Some(k) = attr_ops::allowed_kwargs(op_name) {
+        return Some(k);
+    }
+    if let Some(k) = paint_ops::allowed_kwargs(op_name) {
         return Some(k);
     }
     Some(match op_name {
@@ -1198,6 +1214,7 @@ impl<'a> Parser<'a> {
             }
         }
         self.note_unset_uvs();
+        paint_ops::note_unbaked(self);
         if let Some((line, name, sel)) = self.last_stmt_bare_selector.take() {
             let fallback = self.scene.last_part_name().unwrap_or("none").to_string();
             if self.scene.strict_manifold {
@@ -1963,6 +1980,9 @@ impl<'a> Parser<'a> {
         if let Some(res) = proc_ops::call(self, name, &pos, &kw, arg_names, line, &ctx) {
             return res;
         }
+        if let Some(res) = paint_ops::call(self, name, &pos, &kw, &ctx) {
+            return res;
+        }
         // Selector functions (`in_sphere((x,0,1), r)`, `grow(top, 2)`, `loop((0,0,1))`) called in
         // the script return the selector text, so selections can use script values.
         if marmor_core::selection::is_sel_fn(name) && !CALL_NAMES.contains(&name) && !curve_ops::CALLS.contains(&name) && !PIPE_OP_NAMES.contains(&name) {
@@ -2412,7 +2432,7 @@ impl<'a> Parser<'a> {
                 let out = self.apply_pipe_op(base, name, rest, kw, line)?;
                 return Ok(Val::Mesh(out));
             }
-            n if uv_ops::OPS.contains(&n) || attr_ops::OPS.contains(&n) => {
+            n if uv_ops::OPS.contains(&n) || attr_ops::OPS.contains(&n) || paint_ops::OPS.contains(&n) => {
                 // Functional form of the UV / normals ops: seam(part, "top_rim").
                 if !matches!(pos.first(), Some(Val::Mesh(_))) {
                     return Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)"));
@@ -3024,6 +3044,9 @@ impl<'a> Parser<'a> {
         if let Some(res) = attr_ops::dispatch(self, &mesh, op_name, &pos, &kw, &ctx, op_id) {
             return res;
         }
+        if let Some(res) = paint_ops::dispatch(self, &mesh, op_name, &pos, &kw, &ctx) {
+            return res;
+        }
         match op_name {
             "add" | "union" | "cut" | "sub" | "diff" | "intersect" => {
                 let kind = match op_name {
@@ -3573,6 +3596,7 @@ impl<'a> Parser<'a> {
                     ior: ior.clamp(1.0, 3.0),
                     double_sided,
                     maps,
+                    paint: None,
                 };
                 assign_material_to(self.scene, &mut mesh, mat, face_filter, &ctx);
                 Ok(mesh)

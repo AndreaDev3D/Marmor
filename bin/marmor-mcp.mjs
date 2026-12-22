@@ -57,7 +57,7 @@ function buildToolsSchema(specPipe) {
         properties: {
           topic: {
             type: "string",
-            enum: ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials"],
+            enum: ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking"],
             description: "Spec topic.",
           },
           part: { type: "string" },

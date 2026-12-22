@@ -198,6 +198,8 @@ Query via `marmor spec --topic <name>`, `npx marmor-3d spec --topic <name>`, `GE
 | `surface` | `surface`, `surfaces` | Open-surface parts: `plane`, `circle`, `grid`, `delete`, `fill`, `extrude_edges`, `bridge`, `thicken` (see [Open surfaces](#open-surfaces)). |
 | `attributes` | `attributes`, `attribute`, `attr`, `attrs`, `data` | Stored data layers: `attr`, `attr_remove`, reading attributes in expressions, `"attr:w>0.5"` selection, edge / vertex creases for `subsurf` (see [Attributes](#attributes)). |
 | `materials` | `materials`, `material`, `mat`, `textures`, `texture`, `pbr` | Image textures of `mat`: colour, opacity, normal, roughness, metallic, AO / ORM, emissive and clearcoat maps, alpha modes, UV placement (see [Image textures](#image-textures)). |
+| `painting` | `painting`, `paint`, `smart_mat`, `weathering`, `decal`, `decals` | Procedural materials, weathering, custom layers and decals, painted in 3D without UVs (see [Painting](#painting)). |
+| `baking` | `baking`, `bake`, `game_ready`, `mesh_maps` | Turning paint into images, high to low baking, LODs and collision shapes, texture files per engine (see [Baking and game-ready assets](#baking-and-game-ready-assets)). |
 | `modifiers` | `modifiers`, `modifier`, `generate` | Blender's Generate modifiers: `merge`, `mirror` options, `symmetrize`, `array` options, `wireframe`, `screw`, `skin`, `poke`, `tris_to_quads`, `beautify`, `decimate` modes, `edge_split`, `remesh` modes (see [Generate modifiers](#generate-modifiers)). |
 | `topo` | `topo`, `topology`, `loops` | Edit-mode topology: `loop_cut`, `subdivide_edge_ring`, `offset_edge_loops`, `edge_slide`, `vert_slide`, `spin`, paths as loose edges, bridge options, `face_from`, `rip_edge`, trim tools, open `imprint` lines, `connect`, `groove` (see [Edit-mode topology](#edit-mode-topology)). |
 | `sculpt` | `sculpt`, `sculpting`, `multires`, `brush`, `brushes` | Multiresolution: `multires`, `multires_level`, `apply_base`, `rebuild_subdiv`, `unsubdivide`, `multires_apply` (see [Multiresolution](#multiresolution)). |
@@ -980,7 +982,102 @@ crate = box(1, 1, 1)
 - **Files:** a path is read like `load()` reads a mesh. The server and WASM have no file access and use attached assets (at most 32); the npm commands attach the images a script names. Decoded images may take 512 MB in a scene, or 128 MB without file access.
 - **Output:** `.glb` and `.blend` embed the images, each once per file. Images reach the file unchanged unless they had to be packed: separate metallic and roughness images (with AO, if given) become one PNG, and so do colour and opacity. `.obj`, `.stl`, `.3mf` and `.step` carry no images.
 - **Import:** `load("x.glb")` reads PNG and JPEG images stored in the file and the UVs they use. It leaves out images in other formats, images linked by URI, and an image on a different UV set from the material's first one. All images take the first one's placement, and samplers are read as repeating.
-- **Preview:** the PNG preview shows colour, opacity, normal, AO and emissive images. It does not show metallic, roughness or clearcoat, with or without images.
+- **Preview:** the PNG preview shows colour, opacity, normal, AO and emissive images, and gives textured parts highlights and reflections from their metallic and roughness values. It does not show clearcoat. Parts without images look as they always did.
+
+## Painting
+
+Paint is a stack of layers on a part. It is computed in 3D from the shape, so it needs no UVs and shows no seams, and it follows later moves, cuts and booleans. It becomes images when you [bake](#baking-and-game-ready-assets) it. Until then, previews and exports show plain colours and the log says so.
+
+```text
+can = box(1, 0.6, 1.4) | bevel(all, 0.04, 2)
+  | smart_mat("painted_steel", color="#B5472A", wear=0.35, dirt=0.4, rust=0.2)
+  | text_decal("FUEL-09", size=0.12, position=(0, 0.3), color="#eeeeee")
+  | decal("hazard_stripes", position=(0, -0.5), size=(0.7, 0.12), wear=0.3)
+  | bake(resolution=1024)
+```
+
+| Operation | What it does |
+|---|---|
+| `smart_mat("painted_steel", color=, wear=, rust=, dirt=, scratches=, dust=, seed=0, scale=, faces=)` | A finished material. The strengths run from 0 to 1 and default to the material's own. |
+| `edge_wear(amount=0.4, width=, irregularity=0.7, reveal="steel", primer=true, depth=)` | Bare metal along outward edges, with chips and a primer line. `reveal` is a metal's name or a colour. |
+| `dirt(amount=0.4, cavities=0.85, bottom=0.45, radius=, color=)` | Grime in recesses, inner corners and near the bottom. |
+| `dust(amount=0.4, direction=(0,0,1), scale=, color=)` | A light film on faces that look up. |
+| `rust(amount=0.35, scale=)` | Patches of rust. With `source=` (a tag, a part or points) it runs down from there instead: `length=`, `radius=`, `direction=(0,0,-1)`, `streaks=true`. |
+| `scratches(density=20, length=, width=, depth=, reveal="steel")` | Fine scratches. |
+| `paint(color, metallic=, roughness=, emissive=, height=, opacity=1, ...)` | One layer of your own, limited by `faces=`, `mask=`, `pattern=` and `stroke=`; all given limits must hold. |
+| `decal(name, face="front", position=, size=, rotation=0, wear=0, color=, color2=)` | A sign or an image file, projected onto the surface. |
+| `text_decal(text, face="front", size=, font="stencil", color=)`, `serial(text)` | Lettering; `font` is `"stencil"`, `"plain"` or a font file. `serial` is small and sits at the lower right. |
+
+- **Materials:** `painted_steel`, `brushed_aluminium`, `galvanized_steel`, `rusted_iron`, `blackened_steel`, `oxidized_copper`, `worn_brass`, `chrome`, `granite`, `sandstone`, `concrete`, `brick`, `mossy_rock`, `cracked_stone`, `copper_ore`, `weathered_wood`, `rubber`, `hard_plastic`, `soft_plastic`, `leather`, `fabric`, `glass`, `ceramic`, `carbon_fiber`.
+- **Masks:** `noise`, `cells`, `veins`, `cracks`, `edges`, `cavities`, `occlusion`, `up`, `down`, `top`, `bottom`; `"not up"` inverts one, and a list combines them. `amount=0.5` says how much is covered, `scale=` how large the features are.
+- **Patterns:** `stripes`, `checker`, `grid`, `dots`, `bricks`, `hex`, `weave`, `planks`, `tread`, with `scale=` (one repeat), `width=` (0 to 1) and `angle=`.
+- **Mapping:** `mapping="box"` (the default for patterns), `"triplanar"` (the default for `image=`), `"cylindrical"` (patterns round a pipe or drum), `"world"` (does not move with the part) or `"uv"`.
+- **Strokes:** `stroke=[(x,y,z), ...]` paints along a path with `radius=` and `falloff=`. A fourth number per point scales the radius.
+- **Decals:** `position=(right, up)` counts from the middle of `face`. On a round part leave out `face` and give a point `(x, y, z)` on the surface. Built in: `hazard_stripes`, `warning`, `high_voltage`, `radiation`, `arrow`, `chevrons`, `circle`, `ring`, `cross`, `panel`, `frame`, `barcode`, `gauge`, `vent`.
+- **Order:** later layers cover earlier ones. `weathered=true` puts a `paint` or decal under the weathering instead of on top.
+- **Joined pieces** take the target's material and paint. `add(b, material_mode="transfer")` keeps each piece's own.
+- **Sizes** default to a share of the part's diagonal. `seed=` changes the random pattern and nothing else.
+- Bevel hard edges before painting; a perfectly sharp edge has no face to show wear in the preview.
+
+## Baking and game-ready assets
+
+`bake()` turns paint, materials and shape into images: colour, normals, occlusion with roughness and metallic, and emission when used. As a statement it gives the whole scene one texture set and one material; as an operation it bakes one part.
+
+```text
+base = box(2, 2, 0.3) | bevel(all, 0.04, 2) | smart_mat("concrete")
+post = cyl(0.3, 1.5) | on(base) | bevel(all, 0.03, 2) | smart_mat("worn_brass", wear=0.4)
+bake(resolution=512)
+```
+
+| Argument | Meaning |
+|---|---|
+| `resolution=1024` | Pixels a side, 64 to 8192. At most 2048 on the server and in WASM. |
+| `parts=["a", "b"]`, `atlas=true` | Which parts; `atlas=false` makes a texture set per part (statement only). |
+| `uv="auto"` | Baking one part keeps its own UVs when they fit inside the square without overlaps, else makes new ones, as a scene bake always does. `"keep"` insists, `"unwrap"` always makes new ones. |
+| `samples=4`, `padding=` | Samples per texel (1, 4, 9 or 16) and texels between islands (1/256 of the side by default). |
+| `ao_rays=24`, `ao_distance=` | Occlusion quality, and how far away a surface still shades. |
+| `maps=[...]` | Further images: `height`, `ao`, `curvature`, `thickness`, `position`, `world_normal`, `id`. They come out as [texture files](#texture-files), not in the `.glb`. |
+| `from=`, `cage=` | Read a detailed model onto this one (operation only). `cage` is the search distance, measured from the two models by default. |
+
+High to low: model the detail, then bake it onto something simple in the same place.
+
+```text
+high = box(2, 0.3, 1.4) | bevel(all, 0.05, 3) | cut(box(0.8, 0.1, 0.6), at=(0, -0.15, 0)) | smart_mat("painted_steel")
+low = box(2, 0.3, 1.4) | bake(from=high, resolution=512)
+del("high")
+```
+
+`mesh_maps(show="curvature")` puts one map on the part so that you can look at it: `curvature`, `ao`, `thickness`, `position`, `normal`, `id` or `height`.
+
+`game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision="convex", name="asset")` replaces the scene with `asset_LOD0`, `asset_LOD1`, ... and `asset_collision`, and reports triangles, draw calls, texture memory and how well the outline matches the original.
+
+```text
+body = cyl(0.5, 1.2, segs=48) | bevel(all, 0.04, 3) | smart_mat("painted_steel", color="#3F6B52")
+cap = cyl(0.2, 0.2) | on(body) | smart_mat("rubber")
+game_ready(target_tris=600, texture_size=512, lods=[1.0, 0.4], name="drum")
+```
+
+- Each LOD has its own, smaller textures. Previews and merged exports show LOD0 only; `.glb` with `--scene` holds every LOD and the collision shape as separate nodes.
+- `collision` is `"convex"`, `"convex_parts"` (one hull per part), `"box"` or `"none"`.
+- Parts on a `joint` stay separate so they can move. Glass and other see-through parts keep their mesh and material.
+- `remove_hidden=true` drops faces nothing can see. `keep_source=true` keeps the original parts.
+- Copies made with `inst` are refused; use `array(..., union=false)` or separate parts.
+
+The same script gives the same pixels every time. Bake last: edits to the shape after a bake keep the old images.
+
+### Texture files
+
+Export to a folder whose name ends in `.textures` to get the images as files. The word before it says how to pack them: `out/unity.textures`, or `out/crate.unity.textures`. This works for `--out` and in the native MCP server's `out` and `paths`, not in the npm package.
+
+| Folder | Files per material |
+|---|---|
+| `unity.textures` | BaseColor, Normal, MetallicSmoothness, Occlusion |
+| `unity_hdrp.textures` | BaseColor, Normal, MaskMap |
+| `unreal.textures` | BaseColor, Normal (green down), ORM |
+| `godot.textures`, `three.textures`, `gltf.textures` | BaseColor, Normal, ORM |
+| `separate.textures` | BaseColor, Normal, AO, Roughness, Metallic |
+
+Emissive and the maps from `maps=` are added when there are any.
 
 ## Normals tools
 
@@ -1347,6 +1444,7 @@ painted = sphere(1) | sculpt([(1, 0, 0), (0.7, 0.7, 0)], brush="paint", color=(0
 | Wavefront OBJ | `.obj` | Import + Export | Raw model units (format has no unit field) | Polygons/triangles; `vt` UVs (written when any face has UVs; faces without are written at (0, 0), as in `.glb`), `vn` corner normals and `s` smoothing groups both ways; materials both ways through a `.mtl` library written next to the file (`mtllib`/`usemtl`; `Kd`/`Ke` linear colour, `d` alpha, `Ns` and `Pr` roughness, `Pm` metallic, `Ni`; import reads the `.mtl` files beside the `.obj`); supports multi-object `o <name>` `--scene` / `scene: true`. |
 | PNG preview | `.png` | Export | Scale-invariant framed view | Pure-Rust software rasterizer (4-view `quad` default; single views on native CLI); supports `--scene` / `scene: true` to render all named parts together with materials. |
 | UV layout | `.uv.svg`, `.uv.png`, `.uv.eps` | Export | UV unit square, 1024 px (`name.uv-WxH-oF.png` for size and fill opacity; `-udim` / `-uvtile` for one file per tile) | Blender's Export UV Layout: faces of the active UV map; `--scene` / `scene: true` overlays all parts. See [UV tools](#uv-tools). |
+| Texture folder | `<engine>.textures` | Export (CLI & native MCP) | None | The images of every textured part as files, packed for the engine (see [Texture files](#texture-files)). |
 | SVG blueprint | `.svg` | Export | Dimensioned in model units | 3-view orthographic engineering drawing; supports `--scene` / `scene: true` for multi-part scenes. |
 | Blender file | `.blend` | Export (CLI & MCP) | Scaled to meters via glTF bridge | Invokes local Blender (`BLENDER_BIN` or `blender` on `PATH`); supports `--scene` / `scene: true`. |
 

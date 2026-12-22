@@ -1,0 +1,1226 @@
+//! Texture baking: lay parts out in one atlas, walk its texels, evaluate each surface's material
+//! and paint layers ([`crate::paint`]) there, and write glTF textures.
+//!
+//! The surface that is painted (the source) may be the parts themselves or a more detailed model;
+//! then each texel looks along its normal for the source surface, and the difference in shape
+//! goes into the normal map.
+
+use crate::bvh::TriBvh;
+use crate::export::linear_to_srgb;
+use crate::fmath::Fmath;
+use crate::geomask::{self, EdgeField};
+use crate::image::RgbaImage;
+use crate::math::{Aabb, Vec3};
+use crate::mesh::{Material, PolyMesh};
+use crate::paint::{self, Look, Paint, Site};
+use crate::texture::{MaterialMaps, Texture};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// Smallest and largest texture side.
+pub const MIN_SIDE: usize = 16;
+pub const MAX_SIDE: usize = 8192;
+/// Occlusion and thickness are computed at most this fine and interpolated.
+const MASK_SIDE: usize = 512;
+
+/// A baked data map besides the glTF ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapKind {
+    BaseColor,
+    Normal,
+    Orm,
+    Emissive,
+    Height,
+    Ao,
+    Curvature,
+    Thickness,
+    Position,
+    WorldNormal,
+    Id,
+}
+
+pub const MAP_NAMES: [&str; 11] =
+    ["basecolor", "normal", "orm", "emissive", "height", "ao", "curvature", "thickness", "position", "world_normal", "id"];
+
+impl MapKind {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        Ok(match s.trim().to_ascii_lowercase().as_str() {
+            "basecolor" | "base_color" | "color" | "albedo" => Self::BaseColor,
+            "normal" => Self::Normal,
+            "orm" | "roughness" | "metallic" => Self::Orm,
+            "emissive" | "emission" => Self::Emissive,
+            "height" => Self::Height,
+            "ao" | "occlusion" => Self::Ao,
+            "curvature" | "edges" => Self::Curvature,
+            "thickness" => Self::Thickness,
+            "position" => Self::Position,
+            "world_normal" | "object_normal" => Self::WorldNormal,
+            "id" | "material_id" => Self::Id,
+            o => return Err(format!("unknown map '{o}' (use {})", MAP_NAMES.join(", "))),
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::BaseColor => "BaseColor",
+            Self::Normal => "Normal",
+            Self::Orm => "ORM",
+            Self::Emissive => "Emissive",
+            Self::Height => "Height",
+            Self::Ao => "AO",
+            Self::Curvature => "Curvature",
+            Self::Thickness => "Thickness",
+            Self::Position => "Position",
+            Self::WorldNormal => "WorldNormal",
+            Self::Id => "ID",
+        }
+    }
+}
+
+/// How the target gets its UVs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UvMode {
+    /// Keep a single part's UVs when they are inside the unit square and do not overlap.
+    Auto,
+    /// Keep them or fail.
+    Keep,
+    /// Always unwrap again.
+    Unwrap,
+}
+
+#[derive(Debug, Clone)]
+pub struct BakeOptions {
+    pub name: String,
+    pub resolution: usize,
+    /// Free pixels around each island (`None`: resolution / 256, at least 2).
+    pub padding: Option<usize>,
+    /// Samples per texel: 1, 4, 9 or 16.
+    pub samples: usize,
+    /// Occlusion rays per texel.
+    pub rays: u32,
+    /// Farthest an occluder counts (`None`: a fifth of the scene's diagonal).
+    pub ao_distance: Option<f64>,
+    /// Extra maps to keep next to the glTF ones.
+    pub maps: Vec<MapKind>,
+    pub uv: UvMode,
+    /// How far in front of and behind the target the source is looked for (`None`: 2 % of the diagonal).
+    pub cage: Option<f64>,
+    /// Target `k` reads only source `k` (parts next to each other do not bleed into one another).
+    pub paired: bool,
+}
+
+impl Default for BakeOptions {
+    fn default() -> Self {
+        Self { name: "atlas".into(), resolution: 1024, padding: None, samples: 4, rays: 24, ao_distance: None, maps: Vec::new(), uv: UvMode::Auto, cage: None, paired: false }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BakeReport {
+    pub resolution: usize,
+    pub islands: usize,
+    /// Share of the texture covered by islands.
+    pub coverage: f64,
+    /// Texels per model unit.
+    pub density: f64,
+    pub unwrapped: bool,
+    /// Texels with no source surface within the cage, out of `texels`.
+    pub misses: usize,
+    pub texels: usize,
+    /// Parts left as they are (glass and other see-through materials).
+    pub skipped_faces: usize,
+}
+
+/// Occlusion and thickness maps of a finished bake, reusable while the shapes stay the same.
+pub struct MaskMap {
+    side: usize,
+    occlusion: Vec<f32>,
+    thickness: Vec<f32>,
+}
+
+/// Mask maps by geometry, UV layout and ray settings.
+#[derive(Clone, Default)]
+pub struct MaskCache {
+    entries: Vec<(u64, Arc<MaskMap>)>,
+}
+
+impl std::fmt::Debug for MaskCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MaskCache({})", self.entries.len())
+    }
+}
+
+/// Run `work(i)` for `0..n` on every core (in order on WASM). Results keep their order.
+pub(crate) fn parallel<T: Send>(n: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    #[cfg(target_arch = "wasm32")]
+    let threads = 1;
+    #[cfg(not(target_arch = "wasm32"))]
+    let threads = std::thread::available_parallelism().map_or(1, |t| t.get()).min(n).min(32);
+    if threads <= 1 {
+        return (0..n).map(work).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<(usize, T)>> = Mutex::new(Vec::with_capacity(n));
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= n {
+                    break;
+                }
+                let r = work(i);
+                done.lock().unwrap_or_else(|e| e.into_inner()).push((i, r));
+            });
+        }
+    });
+    let mut v = done.into_inner().unwrap_or_else(|e| e.into_inner());
+    v.sort_by_key(|r| r.0);
+    v.into_iter().map(|r| r.1).collect()
+}
+
+/// See-through materials keep their own look: one opaque texture cannot stand in for them.
+pub fn is_see_through(m: &Material) -> bool {
+    m.transmission > 1e-3 || m.color[3] < 0.999 || m.maps.as_ref().is_some_and(|x| x.alpha != crate::texture::AlphaMode::Opaque)
+}
+
+fn material_of(m: &PolyMesh, fi: usize) -> Option<&Material> {
+    m.materials.get((m.faces[fi].mat_id as usize).min(m.materials.len().max(1) - 1))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tangents
+// ---------------------------------------------------------------------------------------------
+
+/// Tangent (xyz) and bitangent sign (w) per face corner, built as MikkTSpace does: triangle
+/// tangents averaged by corner angle over corners that share position, normal, UV and handedness.
+/// The bitangent (`w * n x t`) points to +V, up in the image. Faces without UVs get zeros.
+pub fn corner_tangents(mesh: &PolyMesh, normals: &[Vec<Vec3>], tris: &[impl AsRef<[[usize; 3]]>]) -> Vec<Vec<[f32; 4]>> {
+    type Key = (usize, [i64; 3], [u32; 2], bool);
+    let key = |fi: usize, c: usize, right: bool| -> Key {
+        let f = &mesh.faces[fi];
+        let n = normals[fi][c];
+        (f.verts[c], [n.x, n.y, n.z].map(|x| (x * 1e4).round() as i64), f.uvs[c].map(f32::to_bits), right)
+    };
+    let mut sum: HashMap<Key, Vec3> = HashMap::new();
+    let mut hand: Vec<Vec<Option<bool>>> = mesh.faces.iter().map(|f| vec![None; f.verts.len()]).collect();
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        if f.uvs.len() != f.verts.len() {
+            continue;
+        }
+        for t in tris[fi].as_ref() {
+            let p = t.map(|c| mesh.verts[f.verts[c]]);
+            let uv = t.map(|c| [f.uvs[c][0] as f64, f.uvs[c][1] as f64]);
+            let (e1, e2) = (p[1] - p[0], p[2] - p[0]);
+            let (a, b) = ([uv[1][0] - uv[0][0], uv[1][1] - uv[0][1]], [uv[2][0] - uv[0][0], uv[2][1] - uv[0][1]]);
+            let det = a[0] * b[1] - b[0] * a[1];
+            if det.abs() < 1e-20 {
+                continue;
+            }
+            let right = det > 0.0;
+            let tangent = ((e1 * b[1] - e2 * a[1]) * det.signum()).normalized();
+            for (k, &c) in t.iter().enumerate() {
+                let n = normals[fi][c];
+                let flat = |v: Vec3| (v - n * n.dot(v)).normalized();
+                let (x, y) = (flat(p[(k + 1) % 3] - p[k]), flat(p[(k + 2) % 3] - p[k]));
+                let angle = x.dot(y).clamp(-1.0, 1.0).facos();
+                *sum.entry(key(fi, c, right)).or_insert(Vec3::ZERO) += flat(tangent) * angle;
+                hand[fi][c].get_or_insert(right);
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(mesh.faces.len());
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        out.push(
+            (0..f.verts.len())
+                .map(|c| {
+                    let n = normals[fi][c];
+                    let right = hand[fi][c].unwrap_or(true);
+                    let t = if f.uvs.len() == f.verts.len() { sum.get(&key(fi, c, right)).copied().unwrap_or(Vec3::ZERO) } else { Vec3::ZERO };
+                    let t = (t - n * n.dot(t)).normalized();
+                    let t = if t.len_sq() > 0.5 { t } else { geomask::basis(n).0 };
+                    let [x, y, z] = t.to_f32_array();
+                    [x, y, z, if right { 1.0 } else { -1.0 }]
+                })
+                .collect(),
+        );
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------
+// Surfaces
+// ---------------------------------------------------------------------------------------------
+
+/// A triangle of a surface, with what the evaluator needs at its corners.
+struct Tri {
+    p: [Vec3; 3],
+    n: [Vec3; 3],
+    uv: [[f32; 2]; 3],
+    tangent: [[f32; 4]; 3],
+    mat: u32,
+    item: u32,
+    /// First entry of the triangle's paint spaces in `Surface::rest`.
+    rest: u32,
+}
+
+/// The painted model: every triangle of every item, with its materials.
+struct Surface {
+    tris: Vec<Tri>,
+    /// Corner positions per paint space, `MAX space + 1` entries a triangle, in `Tri::rest` order.
+    rest: Vec<[Vec3; 3]>,
+    mats: Vec<Material>,
+    bounds: Vec<Aabb>,
+    edges: EdgeField,
+    bvh: TriBvh,
+    /// One BVH per item with its first triangle, when targets read only their own item.
+    own: Vec<(TriBvh, u32)>,
+    diag: f64,
+}
+
+fn lerp3(v: &[Vec3; 3], b: [f64; 3]) -> Vec3 {
+    v[0] * b[0] + v[1] * b[1] + v[2] * b[2]
+}
+
+impl Surface {
+    fn build(items: &[&PolyMesh], paired: bool) -> Result<Self, String> {
+        let mut s = Self { tris: Vec::new(), rest: Vec::new(), mats: Vec::new(), bounds: Vec::new(), edges: EdgeField::build(&[], 0.0), bvh: TriBvh::build(&PolyMesh::new()), own: Vec::new(), diag: 1.0 };
+        let mut soup = PolyMesh::new();
+        let mut all = Aabb::empty();
+        let mut reach = 0.0f64;
+        for (k, m) in items.iter().enumerate() {
+            let base = s.mats.len() as u32;
+            if m.materials.is_empty() {
+                s.mats.push(Material::default());
+            }
+            s.mats.extend(m.materials.iter().cloned());
+            let spaces = m.materials.iter().filter_map(|x| x.paint.as_ref()).flat_map(|p| &p.layers).map(|l| l.space + 1).max().unwrap_or(0);
+            reach = m.materials.iter().filter_map(|x| x.paint.as_ref()).fold(reach, |r, p| r.fmax(p.edge_reach()));
+            let stored: Vec<Option<Vec<Vec3>>> = (0..spaces).map(|q| paint::space_positions(m, q)).collect();
+            let first = crate::attributes::corner_offsets(m);
+            let normals = m.compute_corner_normals();
+            let tris = m.export_triangles()?;
+            let mapped = m.materials.iter().any(|x| x.maps.as_ref().is_some_and(|q| q.normal.is_some()));
+            let tangents = if mapped { Some(corner_tangents(m, &normals, &tris)) } else { None };
+            s.bounds.push(m.aabb());
+            all.include(m.aabb().min);
+            all.include(m.aabb().max);
+            let mut single = PolyMesh::new();
+            let first_tri = s.tris.len() as u32;
+            for (fi, f) in m.faces.iter().enumerate() {
+                let has_uv = f.uvs.len() == f.verts.len();
+                for t in tris[fi].iter() {
+                    let p = t.map(|c| m.verts[f.verts[c]]);
+                    let rest = s.rest.len() as u32;
+                    for q in &stored {
+                        s.rest.push(q.as_ref().map_or(p, |q| t.map(|c| q[first[fi] + c])));
+                    }
+                    s.tris.push(Tri {
+                        p,
+                        n: t.map(|c| normals[fi][c]),
+                        uv: if has_uv { t.map(|c| f.uvs[c]) } else { [[0.0; 2]; 3] },
+                        tangent: tangents.as_ref().map_or([[0.0; 4]; 3], |g| t.map(|c| g[fi][c])),
+                        mat: base + (f.mat_id as u32).min(m.materials.len().max(1) as u32 - 1),
+                        item: k as u32,
+                        rest,
+                    });
+                    let add = |to: &mut PolyMesh| {
+                        let v = to.verts.len();
+                        to.verts.extend(p);
+                        to.add_face(vec![v, v + 1, v + 2], 0, None);
+                    };
+                    add(&mut soup);
+                    if paired {
+                        add(&mut single);
+                    }
+                }
+            }
+            if paired {
+                s.own.push((TriBvh::build(&single), first_tri));
+            }
+        }
+        if s.tris.is_empty() {
+            return Err("nothing to bake: the parts have no faces".into());
+        }
+        s.diag = all.size().len().fmax(1e-9);
+        s.edges = EdgeField::build(items, reach);
+        // One face per triangle, in order: a hit's face is the triangle.
+        s.bvh = TriBvh::build(&soup);
+        Ok(s)
+    }
+
+    fn site(&self, t: &Tri, b: [f64; 3], n: Vec3, space: u8, foot: f64, occlusion: f64) -> Site<'_> {
+        let rest = self.rest.get(t.rest as usize + space as usize).copied().unwrap_or(t.p);
+        let rn = (rest[1] - rest[0]).cross(rest[2] - rest[0]).normalized();
+        Site {
+            p: lerp3(&t.p, b),
+            n,
+            rest: lerp3(&rest, b),
+            rest_n: rn,
+            uv: std::array::from_fn(|k| (0..3).map(|c| t.uv[c][k] * b[c] as f32).sum()),
+            item: t.item,
+            bounds: &self.bounds[t.item as usize],
+            edges: &self.edges,
+            occlusion,
+            foot,
+        }
+    }
+
+    /// The material's own values and textures, then its paint.
+    fn look(&self, t: &Tri, b: [f64; 3], n: Vec3, foot: f64, occlusion: f64) -> (Look, Vec3) {
+        let m = &self.mats[t.mat as usize];
+        let c = crate::export::srgb_rgba_to_linear(m.color);
+        let e = crate::export::srgb_rgba_to_linear([m.emissive[0], m.emissive[1], m.emissive[2], 1.0]);
+        let mut look = Look {
+            color: [c[0], c[1], c[2]],
+            metallic: m.metallic,
+            roughness: m.roughness,
+            emissive: [e[0], e[1], e[2]].map(|v| v * m.emissive_strength),
+            height: 0.0,
+        };
+        let mut n = n;
+        if let Some(maps) = m.maps.as_ref().filter(|q| q.has_textures()) {
+            let uv: [f32; 2] = std::array::from_fn(|k| (0..3).map(|c| t.uv[c][k] * b[c] as f32).sum());
+            let uv = maps.uv.apply(uv);
+            let read = |x: &Option<Arc<Texture>>| x.as_ref().map(|x| x.sample(uv, 0));
+            if let Some(c) = read(&maps.base_color) {
+                (0..3).for_each(|k| look.color[k] *= crate::export::srgb_to_linear(c[k]));
+            }
+            if let Some(c) = read(&maps.metallic_roughness) {
+                look.roughness *= c[1];
+                look.metallic *= c[2];
+            }
+            if let Some(c) = read(&maps.emissive) {
+                (0..3).for_each(|k| look.emissive[k] *= crate::export::srgb_to_linear(c[k]));
+            }
+            if let Some(c) = read(&maps.normal) {
+                let tg = lerp3(&t.tangent.map(|v| Vec3::new(v[0] as f64, v[1] as f64, v[2] as f64)), b);
+                let bt = n.cross(tg) * t.tangent[0][3] as f64;
+                let k = maps.normal_strength as f64;
+                let v = c.map(|x| x as f64 * 2.0 - 1.0);
+                n = (tg * (v[0] * k) + bt * (v[1] * k) + n * v[2].fmax(1e-3)).normalized();
+            }
+        }
+        if let Some(p) = &m.paint {
+            p.apply(&mut look, |space| self.site(t, b, n, space, foot, occlusion));
+        }
+        (look, n)
+    }
+
+    fn paint(&self, t: &Tri) -> Option<&Paint> {
+        self.mats[t.mat as usize].paint.as_deref()
+    }
+
+    /// The normal bent by the paint's height, from two steps of `foot` along the surface.
+    fn bend(&self, t: &Tri, b: [f64; 3], n: Vec3, foot: f64, occlusion: f64) -> Vec3 {
+        let Some(paint) = self.paint(t).filter(|p| p.has_height()) else { return n };
+        let face = (t.p[1] - t.p[0]).cross(t.p[2] - t.p[0]).normalized();
+        let (x, y) = geomask::basis(face);
+        let g = (t.p[1] - t.p[0], t.p[2] - t.p[0]);
+        let (d00, d01, d11) = (g.0.len_sq(), g.0.dot(g.1), g.1.len_sq());
+        let det = d00 * d11 - d01 * d01;
+        if det <= 0.0 {
+            return n;
+        }
+        let at = |d: Vec3| {
+            let (e0, e1) = (d.dot(g.0), d.dot(g.1));
+            let (v, w) = ((d11 * e0 - d01 * e1) / det, (d00 * e1 - d01 * e0) / det);
+            let b = [b[0] - v - w, b[1] + v, b[2] + w];
+            paint.height(|space| self.site(t, b, n, space, foot, occlusion))
+        };
+        let h = at(Vec3::ZERO);
+        // Taller than wide is noise at this resolution, not shape.
+        let slope = |v: f64| ((v - h) / foot).clamp(-2.0, 2.0);
+        (n - x * slope(at(x * foot)) - y * slope(at(y * foot))).normalized()
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Atlas
+// ---------------------------------------------------------------------------------------------
+
+/// The UVs of the baked faces of each target, all in one unit square.
+struct Atlas {
+    /// Per target, per face: `None` for faces left out.
+    uvs: Vec<Vec<Option<Vec<[f32; 2]>>>>,
+    islands: usize,
+    unwrapped: bool,
+}
+
+fn uvs_usable(m: &PolyMesh, faces: &[usize]) -> Result<(), String> {
+    for &fi in faces {
+        let f = &m.faces[fi];
+        if f.uvs.len() != f.verts.len() {
+            return Err("some faces have no UVs".into());
+        }
+        if f.uvs.iter().flatten().any(|x| !(-1e-4..=1.0001).contains(x)) {
+            return Err("some UVs are outside the unit square".into());
+        }
+        let (mut a, n) = (0.0f64, f.uvs.len());
+        for i in 0..n {
+            let (p, q) = (f.uvs[i], f.uvs[(i + 1) % n]);
+            a += p[0] as f64 * q[1] as f64 - q[0] as f64 * p[1] as f64;
+        }
+        if a.abs() < 1e-12 && m.face_area(fi) > 1e-12 {
+            return Err("some faces have no area in the UV map".into());
+        }
+    }
+    let (over, _) = crate::uv_tools::overlaps(m, Some(faces));
+    if over.is_empty() { Ok(()) } else { Err(format!("{} faces overlap in the UV map", over.len())) }
+}
+
+/// An island's corners (target, face, corner) and its UVs in model units.
+struct Island {
+    corners: Vec<(u32, u32, u32)>,
+    pts: Vec<[f64; 2]>,
+    size: [f64; 2],
+    low: [f64; 2],
+}
+
+fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, side: usize, pad: usize) -> Result<Atlas, String> {
+    if targets.len() == 1 && o.uv != UvMode::Unwrap {
+        match uvs_usable(targets[0], &faces[0]) {
+            Ok(()) => {
+                let m = targets[0];
+                let mut uvs = vec![None; m.faces.len()];
+                faces[0].iter().for_each(|&f| uvs[f] = Some(m.faces[f].uvs.clone()));
+                return Ok(Atlas { uvs: vec![uvs], islands: crate::marks::uv_islands(m).len(), unwrapped: false });
+            }
+            Err(e) if o.uv == UvMode::Keep => return Err(format!("uv=\"keep\": {e}")),
+            Err(_) => {}
+        }
+    } else if o.uv == UvMode::Keep {
+        return Err("uv=\"keep\" works for one part at a time; several parts share a new atlas".into());
+    }
+    let per_target: Vec<Result<Vec<Island>, String>> = parallel(targets.len(), |k| unwrap_islands(targets[k], &faces[k], k as u32));
+    let mut islands = Vec::new();
+    for r in per_target {
+        islands.extend(r?);
+    }
+    let place = pack(&islands, side, pad)?;
+    let mut uvs: Vec<Vec<Option<Vec<[f32; 2]>>>> = targets
+        .iter()
+        .zip(faces)
+        .map(|(m, fs)| {
+            let mut v = vec![None; m.faces.len()];
+            fs.iter().for_each(|&f| v[f] = Some(vec![[0.0; 2]; m.faces[f].verts.len()]));
+            v
+        })
+        .collect();
+    for (isl, pl) in islands.iter().zip(&place.at) {
+        for (&(k, f, c), p) in isl.corners.iter().zip(&isl.pts) {
+            let (x, y) = ((p[0] - isl.low[0]) * place.scale, (p[1] - isl.low[1]) * place.scale);
+            let (x, y) = if pl.2 { (y, isl.size[0] * place.scale - x) } else { (x, y) };
+            let uv = [((pl.0 as f64 + x) / side as f64) as f32, ((pl.1 as f64 + y) / side as f64) as f32];
+            if let Some(v) = &mut uvs[k as usize][f as usize] {
+                v[c as usize] = uv;
+            }
+        }
+    }
+    Ok(Atlas { uvs, islands: islands.len(), unwrapped: true })
+}
+
+/// Unwrap the chosen faces and scale every island to model units, longest side along x or y.
+fn unwrap_islands(m: &PolyMesh, faces: &[usize], k: u32) -> Result<Vec<Island>, String> {
+    if faces.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut w = m.clone();
+    w.marks = Default::default();
+    w.attrs = Default::default();
+    let chosen: std::collections::HashSet<usize> = faces.iter().copied().collect();
+    let o = crate::uv_project::SmartOptions { faces: Some(faces.to_vec()), ..Default::default() };
+    crate::uv_project::smart_project(&mut w, &o)?;
+    let mut out = Vec::new();
+    for isl in crate::marks::uv_islands(&w) {
+        let isl: Vec<usize> = isl.into_iter().filter(|f| chosen.contains(f)).collect();
+        let (mut area3, mut area2) = (0.0, 0.0);
+        for &f in &isl {
+            let uv = &w.faces[f].uvs;
+            if uv.len() != w.faces[f].verts.len() {
+                continue;
+            }
+            area3 += w.face_area(f);
+            let a: f64 = (0..uv.len()).map(|i| (uv[i], uv[(i + 1) % uv.len()])).map(|(p, q)| p[0] as f64 * q[1] as f64 - q[0] as f64 * p[1] as f64).sum();
+            area2 += a.abs() * 0.5;
+        }
+        let s = if area2 > 1e-18 { (area3 / area2).sqrt() } else { 0.0 };
+        let mut i = Island { corners: Vec::new(), pts: Vec::new(), size: [0.0; 2], low: [0.0; 2] };
+        for &f in &isl {
+            for (c, uv) in w.faces[f].uvs.iter().enumerate() {
+                i.corners.push((k, f as u32, c as u32));
+                i.pts.push([uv[0] as f64 * s, uv[1] as f64 * s]);
+            }
+        }
+        if i.pts.is_empty() {
+            continue;
+        }
+        let mut hi = [f64::NEG_INFINITY; 2];
+        i.low = [f64::INFINITY; 2];
+        for p in &i.pts {
+            for a in 0..2 {
+                i.low[a] = i.low[a].fmin(p[a]);
+                hi[a] = hi[a].fmax(p[a]);
+            }
+        }
+        i.size = [hi[0] - i.low[0], hi[1] - i.low[1]];
+        out.push(i);
+    }
+    Ok(out)
+}
+
+struct Placement {
+    /// Texels per model unit.
+    scale: f64,
+    /// Lower-left pixel of each island and whether it is turned by 90 degrees.
+    at: Vec<(usize, usize, bool)>,
+}
+
+/// Pack the islands' boxes at the largest common scale (skyline, tallest first), at least `pad`
+/// free pixels apart and from the border.
+fn pack(islands: &[Island], side: usize, pad: usize) -> Result<Placement, String> {
+    let area: f64 = islands.iter().map(|i| i.size[0] * i.size[1]).sum();
+    let longest = islands.iter().fold(0.0f64, |a, i| a.fmax(i.size[0]).fmax(i.size[1]));
+    if longest <= 0.0 {
+        return Err("the parts have no surface to unwrap".into());
+    }
+    let mut order: Vec<usize> = (0..islands.len()).collect();
+    order.sort_by(|&a, &b| {
+        let short = |i: usize| islands[i].size[0].fmin(islands[i].size[1]);
+        short(b).total_cmp(&short(a)).then(a.cmp(&b))
+    });
+    // Too fine a search is wasted: a try costs a full packing.
+    let (mut lo, mut hi) = (0.0, (side as f64 / longest).fmin(side as f64 / area.fmax(1e-300).sqrt()));
+    let mut best = None;
+    for _ in 0..14 {
+        let s = (lo + hi) * 0.5;
+        match skyline(islands, &order, side, pad, s) {
+            Some(at) => {
+                best = Some(Placement { scale: s, at });
+                lo = s;
+            }
+            None => hi = s,
+        }
+    }
+    best.ok_or_else(|| format!("{} UV islands with {pad} px padding do not fit in {side} px; use a larger resolution or less padding", islands.len()))
+}
+
+fn skyline(islands: &[Island], order: &[usize], side: usize, pad: usize, scale: f64) -> Option<Vec<(usize, usize, bool)>> {
+    let mut at = vec![(0, 0, false); islands.len()];
+    // Runs of (x, y, width) along the top of what is placed.
+    let mut sky: Vec<(usize, usize, usize)> = vec![(0, 0, side)];
+    for &i in order {
+        let px = |v: f64| (v * scale).ceil() as usize + 2 * pad + 1;
+        let (w, h) = (px(islands[i].size[0]), px(islands[i].size[1]));
+        let mut best: Option<(usize, usize, usize, bool)> = None;
+        for turned in [false, true] {
+            let (w, h) = if turned { (h, w) } else { (w, h) };
+            for s in 0..sky.len() {
+                let x = sky[s].0;
+                if x + w > side {
+                    break;
+                }
+                let mut y = 0;
+                for r in &sky[s..] {
+                    if r.0 >= x + w {
+                        break;
+                    }
+                    y = y.max(r.1);
+                }
+                if y + h <= side && best.is_none_or(|b| (y + h, x) < (b.0, b.1)) {
+                    best = Some((y + h, x, w, turned));
+                }
+            }
+        }
+        let (top, x, w, turned) = best?;
+        let h = if turned { px(islands[i].size[0]) } else { px(islands[i].size[1]) };
+        at[i] = (x + pad, top - h + pad, turned);
+        let mut next: Vec<(usize, usize, usize)> = Vec::with_capacity(sky.len() + 2);
+        let mut added = false;
+        for &(rx, ry, rw) in &sky {
+            let (a, b) = (rx, rx + rw);
+            if a < x {
+                next.push((a, ry, b.min(x) - a));
+            }
+            if !added && b > x {
+                next.push((x, top, w));
+                added = true;
+            }
+            if b > x + w {
+                let s = a.max(x + w);
+                next.push((s, ry, b - s));
+            }
+        }
+        next.dedup_by(|b, a| a.1 == b.1 && a.0 + a.2 == b.0 && { a.2 += b.2; true });
+        sky = next;
+    }
+    Some(at)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Raster
+// ---------------------------------------------------------------------------------------------
+
+/// A target triangle in the atlas.
+struct Cell {
+    p: [Vec3; 3],
+    n: [Vec3; 3],
+    tangent: [[f32; 4]; 3],
+    /// Pixel coordinates, y down.
+    px: [[f64; 2]; 3],
+    /// The same triangle in the source, when the target is the source.
+    same: Option<u32>,
+    target: u32,
+    /// Model units per texel.
+    foot: f64,
+}
+
+impl Cell {
+    /// Barycentric coordinates of a pixel position.
+    fn bary(&self, x: f64, y: f64) -> [f64; 3] {
+        let [a, b, c] = self.px;
+        let det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        let v = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / det;
+        let w = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / det;
+        [1.0 - v - w, v, w]
+    }
+
+    /// Visit the pixels of rows `y0..y1` the triangle's box touches.
+    fn span(&self, side: usize, y0: usize, y1: usize) -> Option<[usize; 4]> {
+        let lo = |k: usize| self.px[0][k].fmin(self.px[1][k]).fmin(self.px[2][k]).floor().fmax(0.0) as usize;
+        let hi = |k: usize| (self.px[0][k].fmax(self.px[1][k]).fmax(self.px[2][k]).ceil().fmax(0.0) as usize).min(side);
+        let (a, b, c, d) = (lo(0), hi(0), lo(1).max(y0), hi(1).min(y1));
+        (a < b && c < d).then_some([a, b, c, d])
+    }
+}
+
+/// Triangles touching each band of rows.
+fn bands(cells: &[Cell], side: usize, rows: usize) -> Vec<Vec<u32>> {
+    let mut out = vec![Vec::new(); side.div_ceil(rows)];
+    for (i, c) in cells.iter().enumerate() {
+        if let Some([_, _, y0, y1]) = c.span(side, 0, side) {
+            for b in out.iter_mut().take((y1 - 1) / rows + 1).skip(y0 / rows) {
+                b.push(i as u32);
+            }
+        }
+    }
+    out
+}
+
+struct Hit {
+    tri: u32,
+    b: [f64; 3],
+}
+
+/// The source surface seen from a point of target `k`.
+fn project(src: &Surface, k: u32, p: Vec3, n: Vec3, cage: f64) -> Option<Hit> {
+    let (bvh, first) = src.own.get(k as usize).map_or((&src.bvh, 0), |o| (&o.0, o.1 as usize));
+    let hit = |face: usize, at: Vec3| {
+        let face = face + first;
+        let t = &src.tris[face];
+        let (e1, e2, d) = (t.p[1] - t.p[0], t.p[2] - t.p[0], at - t.p[0]);
+        let (d00, d01, d11) = (e1.len_sq(), e1.dot(e2), e2.len_sq());
+        let (d20, d21) = (d.dot(e1), d.dot(e2));
+        let det = (d00 * d11 - d01 * d01).fmax(1e-300);
+        let (v, w) = ((d11 * d20 - d01 * d21) / det, (d00 * d21 - d01 * d20) / det);
+        Hit { tri: face as u32, b: [1.0 - v - w, v, w] }
+    };
+    // From the cage inwards: the outermost surface facing the same way is the visible one. It may
+    // lie deeper than the cage is high, as the floor of a recess does.
+    let mut from = p + n * cage;
+    let mut left = 7.0 * cage;
+    for _ in 0..6 {
+        let Some(h) = bvh.raycast(from, -n, None).filter(|h| h.t <= left) else { break };
+        if h.normal.dot(n) > 0.05 {
+            return Some(hit(h.face_idx, h.point));
+        }
+        let step = h.t + cage * 1e-5;
+        from = from - n * step;
+        left -= step;
+    }
+    let c = bvh.closest_point(p)?;
+    (c.dist <= cage && c.normal.dot(n) > 0.0).then(|| hit(c.face_idx, c.point))
+}
+
+/// How far the source stands proud of the targets, so that rays from there start outside it.
+fn fitting_cage(targets: &[&PolyMesh], source: &[&PolyMesh], diag: f64) -> f64 {
+    let bvhs: Vec<TriBvh> = targets.iter().map(|m| TriBvh::build(m)).collect();
+    let total: usize = source.iter().map(|m| m.verts.len()).sum();
+    let points: Vec<Vec3> = source.iter().flat_map(|m| m.verts.iter().copied()).step_by(total / 100_000 + 1).collect();
+    let proud = parallel(points.len(), |i| {
+        let near = bvhs.iter().filter_map(|b| b.closest_point(points[i])).min_by(|a, b| a.dist.total_cmp(&b.dist));
+        near.map_or(0.0, |c| if (points[i] - c.point).dot(c.normal) > 0.0 { c.dist } else { 0.0 })
+    });
+    (proud.into_iter().fold(0.0, f64::fmax) * 1.05).clamp(diag * 0.02, diag * 0.15)
+}
+
+fn fnv(h: &mut u64, v: u64) {
+    *h = (*h ^ v).wrapping_mul(0x0100_0000_01b3).rotate_left(5);
+}
+
+fn mask_key(cells: &[Cell], src: &Surface, occ: &[&PolyMesh], reach: f64, rays: u32, side: usize) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325;
+    let mut p = |v: Vec3| [v.x, v.y, v.z].iter().for_each(|x| fnv(&mut h, x.to_bits()));
+    for c in cells {
+        c.p.iter().for_each(|q| p(*q));
+        c.px.iter().for_each(|q| p(Vec3::new(q[0], q[1], 0.0)));
+    }
+    src.tris.iter().flat_map(|t| t.p).for_each(&mut p);
+    occ.iter().flat_map(|m| &m.verts).for_each(|v| p(*v));
+    p(Vec3::new(reach, rays as f64, side as f64));
+    h
+}
+
+/// Occlusion and thickness over the atlas, at a reduced size.
+#[expect(clippy::too_many_arguments, reason = "one call site; the arguments are the bake's own locals")]
+fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, reach: f64, rays: u32, side: usize, full: usize, want_thickness: bool, cage: f64) -> MaskMap {
+    let k = side as f64 / full as f64;
+    let small: Vec<Cell> = cells
+        .iter()
+        .map(|c| Cell { p: c.p, n: c.n, tangent: c.tangent, px: c.px.map(|q| [q[0] * k, q[1] * k]), same: c.same, target: c.target, foot: c.foot / k })
+        .collect();
+    let rows = 8;
+    let bins = bands(&small, side, rows);
+    let parts = parallel(bins.len(), |bi| {
+        let y0 = bi * rows;
+        let y1 = (y0 + rows).min(side);
+        let mut out = vec![(f32::NAN, 1.0f32); side * (y1 - y0)];
+        let mut inside = vec![f64::NEG_INFINITY; out.len()];
+        for &ci in &bins[bi] {
+            let c = &small[ci as usize];
+            let Some([a, b, r0, r1]) = c.span(side, y0, y1) else { continue };
+            for y in r0..r1 {
+                for x in a..b {
+                    let i = (y - y0) * side + x;
+                    let bc = c.bary(x as f64 + 0.5, y as f64 + 0.5);
+                    let m = bc[0].fmin(bc[1]).fmin(bc[2]);
+                    // A texel the triangle only grazes takes its nearest point.
+                    if inside[i] >= 0.0 || m <= inside[i] {
+                        continue;
+                    }
+                    let cl = bc.map(|v| v.fmax(0.0));
+                    let sum = cl[0] + cl[1] + cl[2];
+                    let q = lerp3(&c.p, cl.map(|v| v / sum));
+                    let far = m < 0.0 && {
+                        let w = cl.map(|v| v / sum);
+                        let sx: f64 = (0..3).map(|k| c.px[k][0] * w[k]).sum();
+                        let sy: f64 = (0..3).map(|k| c.px[k][1] * w[k]).sum();
+                        (sx - x as f64 - 0.5).fhypot(sy - y as f64 - 0.5) > 0.8
+                    };
+                    if far {
+                        continue;
+                    }
+                    inside[i] = m;
+                    let n = lerp3(&c.n, cl.map(|v| v / sum)).normalized();
+                    let q = if c.same.is_some() { q } else { project(src, c.target, q, n, cage).map_or(q, |h| lerp3(&src.tris[h.tri as usize].p, h.b)) };
+                    let turn = paint::cell_rand(x as i64, y as i64, 1, 0xA0);
+                    let occ = if rays > 0 { geomask::occlusion(occluders, q, n, reach, rays, turn) } else { 0.0 };
+                    let th = if want_thickness { geomask::thickness(&src.bvh, q, n, reach, rays.max(8), turn) } else { 1.0 };
+                    out[i] = (occ as f32, th as f32);
+                }
+            }
+        }
+        out
+    });
+    let flat: Vec<(f32, f32)> = parts.into_iter().flatten().collect();
+    let covered: Vec<bool> = flat.iter().map(|v| !v.0.is_nan()).collect();
+    let near = nearest_covered(&covered, side, 6);
+    let pick = |f: fn(&(f32, f32)) -> f32, empty: f32| -> Vec<f32> {
+        let raw: Vec<f32> = near.iter().map(|&s| if s == u32::MAX { empty } else { f(&flat[s as usize]) }).collect();
+        // Smooth the ray noise with a 3 x 3 tent, inside the islands' reach.
+        (0..side * side)
+            .map(|i| {
+                let (x, y) = ((i % side) as i64, (i / side) as i64);
+                let (mut s, mut w) = (0.0, 0.0);
+                for dy in -1..=1i64 {
+                    for dx in -1..=1i64 {
+                        let (u, v) = (x + dx, y + dy);
+                        if u < 0 || v < 0 || u >= side as i64 || v >= side as i64 {
+                            continue;
+                        }
+                        let j = v as usize * side + u as usize;
+                        if near[j] == u32::MAX {
+                            continue;
+                        }
+                        let k = (2 - dx.abs()) as f32 * (2 - dy.abs()) as f32;
+                        s += raw[j] * k;
+                        w += k;
+                    }
+                }
+                if w > 0.0 { s / w } else { empty }
+            })
+            .collect()
+    };
+    MaskMap { side, occlusion: pick(|v| v.0, 0.0), thickness: pick(|v| v.1, 1.0) }
+}
+
+impl MaskMap {
+    /// Bilinear read at `(x, y)` in the full texture of size `full`.
+    fn read(&self, v: &[f32], x: f64, y: f64, full: usize) -> f64 {
+        let k = self.side as f64 / full as f64;
+        let (x, y) = ((x * k - 0.5).fmax(0.0), (y * k - 0.5).fmax(0.0));
+        let at = |f: f64| (f as usize).min(self.side - 1);
+        let (x0, y0) = (at(x), at(y));
+        let (x1, y1) = ((x0 + 1).min(self.side - 1), (y0 + 1).min(self.side - 1));
+        let (tx, ty) = ((x - x0 as f64).fmin(1.0) as f32, (y - y0 as f64).fmin(1.0) as f32);
+        let g = |x: usize, y: usize| v[y * self.side + x];
+        let top = g(x0, y0) * (1.0 - tx) + g(x1, y0) * tx;
+        let bot = g(x0, y1) * (1.0 - tx) + g(x1, y1) * tx;
+        (top * (1.0 - ty) + bot * ty) as f64
+    }
+}
+
+/// For every pixel the index of a covered pixel within `reach` steps (itself when covered),
+/// `u32::MAX` when there is none.
+fn nearest_covered(covered: &[bool], side: usize, reach: usize) -> Vec<u32> {
+    let mut from: Vec<u32> = covered.iter().enumerate().map(|(i, c)| if *c { i as u32 } else { u32::MAX }).collect();
+    let mut edge: Vec<u32> = (0..covered.len() as u32).filter(|&i| covered[i as usize]).collect();
+    for _ in 0..reach {
+        let mut next = Vec::new();
+        for &i in &edge {
+            let (x, y) = (i as usize % side, i as usize / side);
+            let mut step = |ok: bool, j: usize| {
+                if ok && from[j] == u32::MAX {
+                    from[j] = from[i as usize];
+                    next.push(j as u32);
+                }
+            };
+            let i = i as usize;
+            step(x > 0, i.wrapping_sub(1));
+            step(x + 1 < side, i + 1);
+            step(y > 0, i.wrapping_sub(side));
+            step(y + 1 < side, i + side);
+        }
+        if next.is_empty() {
+            break;
+        }
+        edge = next;
+    }
+    from
+}
+
+/// Summed samples of one texel.
+#[derive(Clone, Copy, Default)]
+struct Acc {
+    color: [f32; 3],
+    emissive: [f32; 3],
+    mr: [f32; 2],
+    occlusion: f32,
+    normal: [f32; 3],
+    height: f32,
+    curvature: f32,
+    n: u32,
+    cell: u32,
+    tri: u32,
+}
+
+/// The finished maps and the targets' new UVs.
+pub struct Baked {
+    /// Each target with its atlas UVs and, on every baked face, the baked material.
+    pub meshes: Vec<PolyMesh>,
+    pub material: Material,
+    pub report: BakeReport,
+}
+
+/// Bake `targets` into one texture set. `source`: the painted model to read (`None`: the targets
+/// themselves). `context`: further parts that cast occlusion.
+pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&PolyMesh], o: &BakeOptions, cache: &mut MaskCache) -> Result<Baked, String> {
+    let side = o.resolution;
+    if !(MIN_SIDE..=MAX_SIDE).contains(&side) {
+        return Err(format!("resolution must be between {MIN_SIDE} and {MAX_SIDE} (got {side})"));
+    }
+    let grid = match o.samples {
+        1 => 1,
+        4 => 2,
+        9 => 3,
+        16 => 4,
+        n => return Err(format!("samples must be 1, 4, 9 or 16 per texel (got {n})")),
+    };
+    let pad = o.padding.unwrap_or((side / 256).max(2));
+    if pad * 8 > side {
+        return Err(format!("padding {pad} is too large for a {side} px texture"));
+    }
+    let faces: Vec<Vec<usize>> = targets.iter().map(|m| (0..m.faces.len()).filter(|&f| !material_of(m, f).is_some_and(is_see_through)).collect()).collect();
+    if faces.iter().all(|f| f.is_empty()) {
+        return Err("nothing to bake: every face is see-through (glass keeps its own material)".into());
+    }
+    let atlas = build_atlas(targets, &faces, o, side, pad)?;
+    let src = Surface::build(source.unwrap_or(targets), o.paired && source.is_some())?;
+    let cage = match (o.cage, source) {
+        (Some(c), _) => c,
+        (None, Some(high)) => fitting_cage(targets, high, src.diag),
+        (None, None) => src.diag * 0.02,
+    };
+
+    // Target triangles in the atlas.
+    let mut cells = Vec::new();
+    let mut src_tri = 0u32;
+    let (mut area3, mut area2) = (0.0, 0.0);
+    let mut out_meshes: Vec<PolyMesh> = Vec::with_capacity(targets.len());
+    for (k, m) in targets.iter().enumerate() {
+        let mut w = (*m).clone();
+        let kept: Vec<Option<Vec<[f32; 2]>>> = atlas.uvs[k].clone();
+        for (f, uv) in w.faces.iter_mut().zip(kept) {
+            if let Some(uv) = uv {
+                f.uvs = uv;
+            }
+        }
+        let normals = w.compute_corner_normals();
+        let tris = w.export_triangles()?;
+        let tangents = corner_tangents(&w, &normals, &tris);
+        for (fi, f) in w.faces.iter().enumerate() {
+            for t in tris[fi].iter() {
+                let id = src_tri;
+                src_tri += 1;
+                if atlas.uvs[k][fi].is_none() {
+                    continue;
+                }
+                let p = t.map(|c| w.verts[f.verts[c]]);
+                let px = t.map(|c| [f.uvs[c][0] as f64 * side as f64, (1.0 - f.uvs[c][1] as f64) * side as f64]);
+                let a2 = 0.5 * ((px[1][0] - px[0][0]) * (px[2][1] - px[0][1]) - (px[2][0] - px[0][0]) * (px[1][1] - px[0][1])).abs();
+                let a3 = 0.5 * (p[1] - p[0]).cross(p[2] - p[0]).len();
+                if a2 <= 1e-9 || a3 <= 0.0 {
+                    continue;
+                }
+                area2 += a2;
+                area3 += a3;
+                cells.push(Cell { p, n: t.map(|c| normals[fi][c]), tangent: t.map(|c| tangents[fi][c]), px, same: source.is_none().then_some(id), target: k as u32, foot: (a3 / a2).sqrt() });
+            }
+        }
+        out_meshes.push(w);
+    }
+
+    // Ray masks, from the cache when only the paint changed.
+    let reach = o.ao_distance.unwrap_or(src.diag * 0.2);
+    let mask_side = side.min(MASK_SIDE);
+    let want_thickness = o.maps.contains(&MapKind::Thickness);
+    let mut occ_items: Vec<&PolyMesh> = source.unwrap_or(targets).to_vec();
+    occ_items.extend(context);
+    let key = mask_key(&cells, &src, &occ_items, reach, o.rays, mask_side) ^ u64::from(want_thickness);
+    let masks = match cache.entries.iter().find(|e| e.0 == key) {
+        Some(e) => Arc::clone(&e.1),
+        None => {
+            let own;
+            let occluders = if context.is_empty() {
+                &src.bvh
+            } else {
+                let mut all = PolyMesh::new();
+                occ_items.iter().for_each(|m| all.append_mesh(m));
+                own = TriBvh::build(&all);
+                &own
+            };
+            let m = Arc::new(ray_masks(&cells, &src, occluders, reach, o.rays, mask_side, side, want_thickness, cage));
+            cache.entries.push((key, Arc::clone(&m)));
+            if cache.entries.len() > 6 {
+                cache.entries.remove(0);
+            }
+            m
+        }
+    };
+
+    // Curvature is measured over a hundredth of the diagonal.
+    let curve_reach = src.diag * 0.012;
+    let curve_items = source.unwrap_or(targets);
+    let curve = o.maps.contains(&MapKind::Curvature).then(|| EdgeField::build(curve_items, curve_reach));
+
+    let rows = 16;
+    let bins = bands(&cells, side, rows);
+    let misses = AtomicUsize::new(0);
+    let accs: Vec<Vec<Acc>> = parallel(bins.len(), |bi| {
+        let y0 = bi * rows;
+        let y1 = (y0 + rows).min(side);
+        let mut out = vec![Acc { cell: u32::MAX, ..Acc::default() }; side * (y1 - y0)];
+        let mut missed = 0;
+        for &ci in &bins[bi] {
+            let c = &cells[ci as usize];
+            let Some([xa, xb, r0, r1]) = c.span(side, y0, y1) else { continue };
+            for y in r0..r1 {
+                for x in xa..xb {
+                    let a = &mut out[(y - y0) * side + x];
+                    for s in 0..grid * grid {
+                        let (sx, sy) = (x as f64 + ((s % grid) as f64 + 0.5) / grid as f64, y as f64 + ((s / grid) as f64 + 0.5) / grid as f64);
+                        let b = c.bary(sx, sy);
+                        // A border shared by two triangles may count twice; that is a fair average.
+                        if b[0] < -1e-9 || b[1] < -1e-9 || b[2] < -1e-9 {
+                            continue;
+                        }
+                        let n = lerp3(&c.n, b).normalized();
+                        let (tri, sb) = match c.same {
+                            Some(t) => (t, b),
+                            None => match project(&src, c.target, lerp3(&c.p, b), n, cage) {
+                                Some(h) => (h.tri, h.b),
+                                None => {
+                                    missed += usize::from(a.n == 0);
+                                    continue;
+                                }
+                            },
+                        };
+                        let t = &src.tris[tri as usize];
+                        let sn = if c.same.is_some() { n } else { lerp3(&t.n, sb).normalized() };
+                        let occ = masks.read(&masks.occlusion, sx, sy, side);
+                        let foot = c.foot / grid as f64;
+                        let (look, bent) = src.look(t, sb, sn, foot, occ);
+                        // Fine relief does not need every sample.
+                        let bent = if s == 0 || a.n == 0 || src.paint(t).is_some_and(|p| p.has_height()) && s % 2 == 0 { src.bend(t, sb, bent, c.foot, occ) } else { bent };
+                        let tg = lerp3(&c.tangent.map(|v| Vec3::new(v[0] as f64, v[1] as f64, v[2] as f64)), b);
+                        let tg = (tg - n * n.dot(tg)).normalized();
+                        let bt = n.cross(tg) * c.tangent[0][3] as f64;
+                        let local = [bent.dot(tg), bent.dot(bt), bent.dot(n)];
+                        (0..3).for_each(|k| {
+                            a.color[k] += look.color[k];
+                            a.emissive[k] += look.emissive[k];
+                            a.normal[k] += local[k] as f32;
+                        });
+                        a.mr[0] += look.metallic;
+                        a.mr[1] += look.roughness;
+                        a.occlusion += occ as f32;
+                        a.height += look.height as f32;
+                        if let Some(f) = &curve {
+                            let q = lerp3(&t.p, sb);
+                            let e = |(d, s): (f64, f64)| s * (1.0 - d / curve_reach).fmax(0.0);
+                            a.curvature += (e(f.convex(q, sn, t.item, curve_reach)) - e(f.concave(q, sn, t.item, curve_reach))) as f32;
+                        }
+                        a.n += 1;
+                        if a.cell == u32::MAX {
+                            a.cell = ci;
+                            a.tri = tri;
+                        }
+                    }
+                }
+            }
+        }
+        misses.fetch_add(missed, Ordering::Relaxed);
+        out
+    });
+    let accs: Vec<Acc> = accs.into_iter().flatten().collect();
+    let covered: Vec<bool> = accs.iter().map(|a| a.n > 0).collect();
+    let texels = covered.iter().filter(|c| **c).count();
+    if texels == 0 {
+        return Err(if source.is_some() { "no texel found the source model: raise cage=, or check that both models are in the same place".into() } else { "the UV islands are smaller than a texel; raise the resolution".to_string() });
+    }
+    let near = nearest_covered(&covered, side, side);
+
+    let image = |f: &dyn Fn(&Acc) -> [u8; 3]| -> RgbaImage {
+        let mut rgba = Vec::with_capacity(side * side * 4);
+        for &i in &near {
+            let [r, g, b] = f(&accs[(i as usize).min(accs.len() - 1)]);
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+        RgbaImage { width: side, height: side, rgba }
+    };
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let base_name = o.name.as_str();
+    let tex = |suffix: &str, img: RgbaImage| Arc::new(Texture::from_image(&format!("{base_name}_{suffix}"), img));
+    let mean = |a: &Acc, v: f32| v / a.n.max(1) as f32;
+    let mut maps = MaterialMaps { ..Default::default() };
+    maps.base_color = Some(tex("BaseColor", image(&|a| a.color.map(|v| byte(linear_to_srgb(mean(a, v)))))));
+    let orm = tex("ORM", image(&|a| [byte(1.0 - mean(a, a.occlusion)), byte(mean(a, a.mr[1])), byte(mean(a, a.mr[0]))]));
+    maps.occlusion = (o.rays > 0).then(|| Arc::clone(&orm));
+    maps.metallic_roughness = Some(orm);
+    let bent = accs.iter().any(|a| a.n > 0 && (a.normal[0].abs() + a.normal[1].abs()) / a.n as f32 > 0.004);
+    if bent || o.maps.contains(&MapKind::Normal) {
+        maps.normal = Some(tex("Normal", image(&|a| {
+            let n = Vec3::new(a.normal[0] as f64, a.normal[1] as f64, a.normal[2] as f64).normalized();
+            let n = if n.len_sq() > 0.5 { n } else { Vec3::Z };
+            n.to_f32_array().map(|v| byte(v * 0.5 + 0.5))
+        })));
+    }
+    let brightest = accs.iter().filter(|a| a.n > 0).flat_map(|a| a.emissive.map(|v| v / a.n as f32)).fold(0.0f32, |m, v| m.fmax(v));
+    let glow = brightest > 1e-4;
+    let strength = brightest.fmax(1.0);
+    if glow {
+        maps.emissive = Some(tex("Emissive", image(&|a| a.emissive.map(|v| byte(linear_to_srgb(mean(a, v) / strength))))));
+    }
+    // Data maps.
+    let bb = src.bounds.iter().fold(Aabb::empty(), |mut b, x| {
+        b.include(x.min);
+        b.include(x.max);
+        b
+    });
+    for kind in &o.maps {
+        let img = match kind {
+            MapKind::BaseColor | MapKind::Normal | MapKind::Orm | MapKind::Emissive => continue,
+            MapKind::Ao => image(&|a| [byte(1.0 - mean(a, a.occlusion)); 3]),
+            MapKind::Height => {
+                let (lo, hi) = accs.iter().filter(|a| a.n > 0).map(|a| a.height / a.n as f32).fold((f32::INFINITY, f32::NEG_INFINITY), |r, h| (r.0.fmin(h), r.1.fmax(h)));
+                let span = (hi - lo).fmax(1e-12);
+                image(&|a| [byte((mean(a, a.height) - lo) / span); 3])
+            }
+            MapKind::Curvature => image(&|a| [byte(0.5 + 0.5 * mean(a, a.curvature)); 3]),
+            MapKind::Thickness => {
+                let mut img = image(&|_| [0; 3]);
+                for (i, p) in img.rgba.chunks_exact_mut(4).enumerate() {
+                    let j = near[i] as usize;
+                    let v = byte(masks.read(&masks.thickness, (j % side) as f64 + 0.5, (j / side) as f64 + 0.5, side) as f32);
+                    p[..3].copy_from_slice(&[v; 3]);
+                }
+                img
+            }
+            MapKind::Position | MapKind::WorldNormal => {
+                let mut img = image(&|_| [0; 3]);
+                let size = bb.size();
+                for (i, px) in img.rgba.chunks_exact_mut(4).enumerate() {
+                    let j = near[i] as usize;
+                    let c = &cells[accs[j].cell as usize];
+                    let b = c.bary((j % side) as f64 + 0.5, (j / side) as f64 + 0.5).map(|v| v.clamp(0.0, 1.0));
+                    let v = if *kind == MapKind::Position {
+                        let d = lerp3(&c.p, b) - bb.min;
+                        [d.x / size.x.fmax(1e-12), d.y / size.y.fmax(1e-12), d.z / size.z.fmax(1e-12)]
+                    } else {
+                        let n = lerp3(&c.n, b).normalized();
+                        [n.x, n.y, n.z].map(|v| v * 0.5 + 0.5)
+                    };
+                    (0..3).for_each(|k| px[k] = byte(v[k] as f32));
+                }
+                img
+            }
+            MapKind::Id => image(&|a| {
+                let t = &src.tris[a.tri as usize];
+                std::array::from_fn(|k| (60.0 + 190.0 * paint::cell_rand(t.mat as i64, t.item as i64, k as u64, 77)) as u8)
+            }),
+        };
+        maps.extra.push((kind.name().to_string(), tex(kind.name(), img)));
+    }
+
+    let material = Material {
+        name: o.name.clone(),
+        color: [1.0; 4],
+        metallic: 1.0,
+        roughness: 1.0,
+        emissive: if glow { [1.0; 3] } else { [0.0; 3] },
+        emissive_strength: if glow { strength } else { 1.0 },
+        double_sided: targets.iter().flat_map(|m| &m.materials).any(|m| m.double_sided),
+        maps: Some(Arc::new(maps)),
+        ..Material::default()
+    };
+    for (k, w) in out_meshes.iter_mut().enumerate() {
+        // Keep only the see-through materials that are still used, after the baked one.
+        let mut mats = vec![material.clone()];
+        let old = std::mem::take(&mut w.materials);
+        let mut remap: HashMap<usize, u16> = HashMap::new();
+        for (fi, f) in w.faces.iter_mut().enumerate() {
+            f.mat_id = if atlas.uvs[k][fi].is_some() {
+                0
+            } else {
+                let i = (f.mat_id as usize).min(old.len().max(1) - 1);
+                *remap.entry(i).or_insert_with(|| {
+                    mats.push(Material { paint: None, ..old.get(i).cloned().unwrap_or_default() });
+                    (mats.len() - 1) as u16
+                })
+            };
+        }
+        w.materials = mats;
+        paint::drop_spaces(w);
+    }
+    let report = BakeReport {
+        resolution: side,
+        islands: atlas.islands,
+        coverage: texels as f64 / (side * side) as f64,
+        density: (area2 / area3.fmax(1e-300)).sqrt(),
+        unwrapped: atlas.unwrapped,
+        misses: misses.into_inner(),
+        texels,
+        skipped_faces: targets.iter().zip(&faces).map(|(m, f)| m.faces.len() - f.len()).sum(),
+    };
+    Ok(Baked { meshes: out_meshes, material, report })
+}

@@ -64,7 +64,9 @@ cargo build --release
   - Booleans: `add(b, at=)`, `cut(b, at=)`, `intersect(b)` (batch-accelerated when `at=[...]`)
   - Modeling: `bevel(edges, w, segs=1)` (`vertical|top_rim|bottom_rim|outer_rim|sharp|all`), `shell(t, open_top=true)`, `extrude(faces, d)`, `inset(faces, amt, depth=0)` (`top|bottom|sides|all`), `subsurf(levels=1, crease=false)`, `mirror(x|y|z)`, `pattern_linear(n, step)` / `array(n, step)`, `pattern_radial(n, r=, axis=z)` / `radial(n, r=, axis=z)`, `decimate(ratio=0.5, faces=)`, `remesh(voxel_size=0.1)` (Blender's default; `"auto"` for small parts)
   - Placement: `move(x,y,z)`, `rot(rx,ry,rz)`, `scale(sx,sy,sz)`, `align(x|y|z, min|center|max, val)`, `on(base, gap=0)`, `align_z0(z)`
-  - Materials: `mat(name, color=(r,g,b), metallic=0.1, roughness=0.5, faces=)`, `color(r,g,b)`
+  - Materials: `mat(name, color=(r,g,b), metallic=0.1, roughness=0.5, faces=)`, `color(r,g,b)`; image textures `color_map=`, `normal_map=`, `orm_map=` (topic `materials`)
+  - Painting (no UVs needed, topic `painting`): `smart_mat("painted_steel", color=, wear=, rust=, dirt=)`, `edge_wear()`, `dirt()`, `dust()`, `rust()`, `scratches()`, `paint(color, pattern=, mask=)`, `decal("hazard_stripes")`, `text_decal("FUEL-09")`
+  - Textures (topic `baking`): `bake(resolution=1024)` as the last statement turns paint into images; `game_ready(target_tris=8000, texture_size=2048, name="asset")` makes LODs and a collision shape; export to `out/unity.textures` for engine files
 - Spatial Queries & State (emitted in compact observation output):
   - `clearance(part_a, part_b)` — exact 3D minimum surface distance & collision check
   - `section(part, z)` — exact 2D cross-section loop count, area, perimeter, XY bounds
@@ -81,6 +83,6 @@ cargo build --release
 ## MCP Tools (`marmor-mcp`, ~1,700 o200k tokens total)
 
 1. `eval({ code, strict? })` — Run transactional Marmor-Pipe code (auto-rollback on error; scalar variables persist across calls); returns compact ~100-token diff (`V`, `F`, `WT`, `NM`, `B`, `g` genus, `vol`, `bbox`, `size`, tags, query results).
-2. `inspect({ part?, topic? })` — Return current scene summary without mutating state, compiled CAD facts for `part` (planes, bores/bosses, symmetry, wall thickness), or an on-demand domain spec (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials`).
+2. `inspect({ part?, topic? })` — Return current scene summary without mutating state, compiled CAD facts for `part` (planes, bores/bosses, symmetry, wall thickness), or an on-demand domain spec (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking`).
 3. `tx({ action: "checkpoint"|"rollback"|"undo"|"reset", tag? })` — Instant O(1) copy-on-write state control (snapshots both geometry and scalar variables).
 4. `export({ path, part?, scene?, size? })` — Export to `.glb` (PBR; UVs from the primitives' Blender UV maps or the UV ops), `.step`, `.3mf`, `.stl`, `.obj`, `.svg` blueprint, `.blend` (via Blender bridge), or render a 4-view `.png` preview (`scene: true` exports/renders all named parts together for `.glb`, `.blend`, `.png`, and `.svg`).

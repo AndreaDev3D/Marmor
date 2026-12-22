@@ -7,20 +7,20 @@
 | Milestone | State |
 |---|---|
 | v1 Textures and embedded GLB images | Built, December 2026. See [Image textures](reference/language-and-formats.md#image-textures). Height maps wait for v5, where the baker turns them into normals. |
-| v2 to v8 | Not started |
+| v2 Patterns, noise, triplanar mapping | Built, December 2026: `paint(mask=, pattern=, mapping=, image=)`. See [Painting](reference/language-and-formats.md#painting). |
+| v3 Geometry masks | Built: curvature, AO, thickness, position, normal and part ID, with `mesh_maps()` to look at them. |
+| v4 Smart materials and weathering | Built: 24 materials, `edge_wear`, `dirt`, `dust`, `rust`, `scratches`, decals, lettering and strokes. |
+| v5 Baker | Built on the CPU: shared atlas, high to low, height into normals, tangents in the `.glb`. See [Baking](reference/language-and-formats.md#baking-and-game-ready-assets). |
+| v6 Game-ready assets | Built: `game_ready()` with LODs, collision and a report; texture folders per engine. `inst` copies are not supported yet. |
+| v7 AI workflow | Partly: help topics, usage hints on errors, skill and docs. Painting from a reference picture is not started. |
+| v8 GPU and interactive painting | Not started; scope it separately, as planned below. |
 
-**Audit results that change the plan**
+**What was learned**
 
-- **No new dependencies so far.** Marmor already decodes PNG and JPEG, encodes PNG, and has noise and Voronoi functions, a ray-casting BVH, UV unwrapping, and island packing with margins. That covers `image`, `fastnoise-lite`, `bvh` and `xatlas` in the dependency table. MikkTSpace tangents (v5) are the open question.
-- **One material layout.** `MaterialMaps` in `crates/marmor-core/src/texture.rs` stores images in glTF's channel layout. Export, import and preview all read it, and the baker should write it.
-- **Preview.** It shades textured triangles per pixel with reduced-size images, but has no metallic or roughness response. A worn-metal preset will need one before previews can be used to judge it.
-
-**Next: a thin slice through v2 to v5**
-
-1. A bake raster: walk UV triangles and give each texel its position, normal and face. Refuse overlapping UVs, and fill island borders.
-2. Two masks on it: AO from the existing BVH, and edge wear from the distance to convex edges, ignoring flat triangulation edges.
-3. One preset, painted steel, evaluated from those masks and noise into colour, ORM and normal images.
-4. Check it on the bevelled cube, the recessed panel and the canister before widening any step.
+- **No new dependencies.** Marmor already had PNG and JPEG, noise and Voronoi functions, a ray-casting BVH, UV unwrapping and island packing. That covers `image`, `fastnoise-lite`, `bvh` and `xatlas` in the dependency table.
+- **One material layout.** `MaterialMaps` in `crates/marmor-core/src/texture.rs` stores images in glTF's channel layout. Export, import, preview and the baker all use it.
+- **Paint is kept in 3D.** Each painted part remembers its original coordinates in hidden data layers, so paint follows moves and booleans and is only turned into images at the end.
+- **The npm package** gets all this once `wasm/marmor.wasm` is rebuilt.
 
 ## Goal
 

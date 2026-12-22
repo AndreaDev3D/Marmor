@@ -117,7 +117,7 @@ fn parse_args() -> Config {
                      USAGE: marmor-server [--bind 127.0.0.1:8080] [--workers 4]\n\
                      ENDPOINTS:\n\
                        GET  /health\n\
-                       GET  /spec[?dialect=compact|gbnf=1|topic=bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials]\n\
+                       GET  /spec[?dialect=compact|gbnf=1|topic=bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking]\n\
                        POST /v1/eval\n\
                        POST /v1/process"
                 );

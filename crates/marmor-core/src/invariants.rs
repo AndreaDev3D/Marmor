@@ -360,7 +360,7 @@ impl MeshInvariants {
             } else {
                 0
             },
-            attrs: crate::attributes::layers(mesh).iter().filter(|l| !matches!(l.role, crate::attributes::Role::Members | crate::attributes::Role::Internal)).map(|l| l.describe()).collect(),
+            attrs: crate::attributes::layers(mesh).iter().filter(|l| !matches!(l.role, crate::attributes::Role::Members | crate::attributes::Role::Internal | crate::attributes::Role::Paint)).map(|l| l.describe()).collect(),
         }
     }
 

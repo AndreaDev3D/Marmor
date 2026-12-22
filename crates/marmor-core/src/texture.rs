@@ -138,6 +138,12 @@ impl Texture {
         let Some(img) = self.level(lod) else { return [1.0; 4] };
         bilinear(img, uv[0] * img.width as f32 - 0.5, (1.0 - uv[1]) * img.height as f32 - 0.5, true)
     }
+
+    /// [`Self::sample`] without repeating: past the border the edge pixels go on.
+    pub fn sample_clamped(&self, uv: [f32; 2], lod: usize) -> [f32; 4] {
+        let Some(img) = self.level(lod) else { return [1.0; 4] };
+        bilinear(img, uv[0] * img.width as f32 - 0.5, (1.0 - uv[1]) * img.height as f32 - 0.5, false)
+    }
 }
 
 /// `img` at pixel position `(x, y)` (pixel centres at whole numbers), repeating or clamped.
@@ -263,6 +269,9 @@ pub struct MaterialMaps {
     pub clearcoat_roughness: f32,
     pub alpha: AlphaMode,
     pub uv: UvTransform,
+    /// Baked data maps that glTF has no slot for (height, curvature, thickness, ...), written by the
+    /// texture export only.
+    pub extra: Vec<(String, Arc<Texture>)>,
 }
 
 impl Default for MaterialMaps {
@@ -280,6 +289,7 @@ impl Default for MaterialMaps {
             clearcoat_roughness: 0.0,
             alpha: AlphaMode::Opaque,
             uv: UvTransform::default(),
+            extra: Vec::new(),
         }
     }
 }
@@ -461,4 +471,123 @@ impl TextureCache {
         let t = Texture::decode(name, bytes).map_err(|e| format!("texture '{path}': {e}"))?;
         Ok(self.insert(key, t))
     }
+}
+
+/// Texture file conventions of an engine ([`profile_files`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    /// One grey image per channel; OpenGL normals.
+    Separate,
+    /// ORM packing and OpenGL normals: glTF, Three.js and Godot.
+    Gltf,
+    /// ORM packing and DirectX normals.
+    Unreal,
+    /// URP / Built-in: metallic in RGB with smoothness in alpha, occlusion apart, OpenGL normals.
+    Unity,
+    /// HDRP: mask map (metallic, occlusion, detail, smoothness).
+    UnityHdrp,
+}
+
+pub const PROFILE_NAMES: [&str; 7] = ["separate", "gltf", "three", "godot", "unreal", "unity", "unity_hdrp"];
+
+impl Profile {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        Ok(match s.trim().to_ascii_lowercase().replace('-', "_").as_str() {
+            "separate" => Self::Separate,
+            "gltf" | "glb" | "three" | "threejs" | "godot" => Self::Gltf,
+            "unreal" | "ue" | "ue5" => Self::Unreal,
+            "unity" | "unity_urp" => Self::Unity,
+            "unity_hdrp" => Self::UnityHdrp,
+            o => return Err(format!("unknown texture profile '{o}' (use {})", PROFILE_NAMES.join(", "))),
+        })
+    }
+}
+
+/// True for a texture folder: `unity.textures`, or `crate.unity.textures`. The files go inside it.
+pub fn is_folder_path(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("textures"))
+}
+
+/// The profile a texture folder's name asks for, the last word before `.textures`.
+pub fn folder_profile(path: &std::path::Path) -> Result<Profile, String> {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    Profile::parse(stem.rsplit('.').next().unwrap_or(stem)).map_err(|e| format!("{e}; name the folder like unity.textures or crate.unity.textures"))
+}
+
+/// A material's images as files (`<name>_BaseColor.png`, ...) for `profile`. Images are PNG, or the
+/// original JPEG where nothing had to be repacked. Images that cannot be decoded are written as
+/// they are, never repacked.
+pub fn profile_files(name: &str, m: &MaterialMaps, profile: Profile) -> Vec<(String, Vec<u8>)> {
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    let name: String = name.chars().map(|c| if c.is_alphanumeric() || "-_.".contains(c) { c } else { '_' }).collect();
+    let name = name.trim_start_matches('.');
+    let mut raw = |suffix: &str, t: &Arc<Texture>| {
+        let ext = if t.mime == "image/jpeg" { "jpg" } else { "png" };
+        out.push((format!("{name}_{suffix}.{ext}"), t.bytes.clone()));
+    };
+    if let Some(t) = &m.base_color {
+        raw("BaseColor", t);
+    }
+    if let Some(t) = &m.emissive {
+        raw("Emissive", t);
+    }
+    if let Some(t) = m.normal.as_ref().filter(|t| profile != Profile::Unreal || t.image().is_none()) {
+        raw("Normal", t);
+    }
+    if let Some(t) = &m.clearcoat_map {
+        raw("Clearcoat", t);
+    }
+    for (kind, t) in &m.extra {
+        raw(kind, t);
+    }
+    let mut put = |suffix: &str, w: usize, h: usize, px: &dyn Fn(usize, usize) -> [u8; 4]| {
+        out.push((format!("{name}_{suffix}.png"), Texture::from_image(suffix, compose(w, h, px)).bytes));
+    };
+    if let Some(i) = m.normal.as_ref().and_then(|t| t.image()).filter(|_| profile == Profile::Unreal) {
+        put("Normal", i.width, i.height, &|x, y| {
+            let c = i.get(x, y);
+            [c[0], 255 - c[1], c[2], 255]
+        });
+    }
+    let (mr, ao) = (m.metallic_roughness.as_ref().and_then(|t| t.image()), m.occlusion.as_ref().and_then(|t| t.image()));
+    if mr.is_none() && ao.is_none() {
+        return out;
+    }
+    let (w, h) = common_size(&[mr, ao]);
+    let orm = |x: usize, y: usize| -> [u8; 3] {
+        let c = mr.map_or([255; 4], |i| pixel_at(i, x, y, w, h));
+        [red_at(ao, x, y, w, h), c[1], c[2]]
+    };
+    let grey = |k: usize| move |x: usize, y: usize| { let v = orm(x, y)[k]; [v, v, v, 255] };
+    match profile {
+        Profile::Separate => {
+            if ao.is_some() {
+                put("AO", w, h, &grey(0));
+            }
+            if mr.is_some() {
+                put("Roughness", w, h, &grey(1));
+                put("Metallic", w, h, &grey(2));
+            }
+        }
+        Profile::Gltf | Profile::Unreal => put("ORM", w, h, &|x, y| {
+            let c = orm(x, y);
+            [c[0], c[1], c[2], 255]
+        }),
+        Profile::Unity => {
+            if ao.is_some() {
+                put("Occlusion", w, h, &grey(0));
+            }
+            if mr.is_some() {
+                put("MetallicSmoothness", w, h, &|x, y| {
+                    let c = orm(x, y);
+                    [c[2], c[2], c[2], 255 - c[1]]
+                });
+            }
+        }
+        Profile::UnityHdrp => put("MaskMap", w, h, &|x, y| {
+            let c = orm(x, y);
+            [c[2], c[0], 0, 255 - c[1]]
+        }),
+    }
+    out
 }

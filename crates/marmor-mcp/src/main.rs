@@ -224,6 +224,12 @@ fn export_single_path(
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
 
+    if marmor_core::texture::is_folder_path(&path) {
+        let (files, bytes) = scene.write_texture_folder(&path).map_err(|e| format!("ERR: {e}"))?;
+        scene.mark_exported();
+        return Ok((format!("OK wrote {} texture(s) to '{p}' ({bytes} bytes): {}", files.len(), files.join(", ")), None));
+    }
+
     if marmor_core::uv_layout::is_layout_path(&path) {
         let bytes = marmor_core::uv_layout::write_scene_layout(scene, &path, part, is_scene).map_err(|e| format!("ERR: {e}"))?;
         scene.mark_exported();
@@ -802,7 +808,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials"])
+            json!(["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking"])
         );
         // Every topic the schema offers resolves.
         for t in marmor_lang::SPEC_TOPICS {
@@ -1148,7 +1154,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         std::fs::create_dir_all(&tmp_dir).unwrap();
         let log_file = tmp_dir.join("fuzz_session.jsonl");
         let views = ["quad", "front", "back", "right", "left", "top", "iso"];
-        let topics = ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials"];
+        let topics = ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking"];
 
         let mut rng: u64 = 0x5A6E_4721_CAFE_BEEF;
         let mut next_u64 = || -> u64 {

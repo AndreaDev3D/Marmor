@@ -593,6 +593,7 @@ fn render_views_rgb(
         is_smooth: bool,
         base: [f32; 3],
         emissive: [f32; 3],
+        gloss: [f32; 2],
         alpha: f32,
         double_sided: bool,
         /// Drawn in the back-to-front pass, without depth writes.
@@ -687,6 +688,7 @@ fn render_views_rgb(
                     is_smooth,
                     base: tint(fi, base_rgb, [ca, cb, cc]),
                     emissive: emissive_rgb,
+                    gloss: mesh.materials.get(f.mat_id as usize).map_or([0.0, 0.5], |m| [m.metallic, m.roughness]),
                     alpha,
                     double_sided,
                     blended: is_trans,
@@ -708,6 +710,7 @@ fn render_views_rgb(
                     is_smooth: false,
                     base: tint(fi, base_rgb, corners),
                     emissive: emissive_rgb,
+                    gloss: mesh.materials.get(f.mat_id as usize).map_or([0.0, 0.5], |m| [m.metallic, m.roughness]),
                     alpha,
                     double_sided,
                     blended: is_trans,
@@ -807,7 +810,7 @@ fn render_views_rgb(
                 }
                 let flip = if back_facing { -1.0 } else { 1.0 };
                 if let Some(tex) = &t.tex {
-                    let s = TexShade { lights: &lights, weights: OPAQUE_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha };
+                    let s = TexShade { lights: &lights, weights: OPAQUE_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, gloss: t.gloss };
                     tex.draw(&mut fb, [p0, p1, p2], *vp, true, &s);
                 } else if t.is_smooth {
                     let shade = |nv: Vec3| lights.shade(nv * flip, OPAQUE_LIGHT, t.base, t.emissive);
@@ -850,7 +853,7 @@ fn render_views_rgb(
                     let p1 = proj_verts[t.verts[1]];
                     let p2 = proj_verts[t.verts[2]];
                     if let Some(tex) = &t.tex {
-                        let s = TexShade { lights: &lights, weights: TRANSLUCENT_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha };
+                        let s = TexShade { lights: &lights, weights: TRANSLUCENT_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, gloss: t.gloss };
                         tex.draw(&mut fb, [p0, p1, p2], *vp, false, &s);
                         continue;
                     }
@@ -1015,7 +1018,7 @@ impl TriTex {
         let per_px = area(self.uv[0], self.uv[1], self.uv[2]) / screen.fmax(1e-6);
         let m = &*self.maps;
         let slot = |t: &Option<std::sync::Arc<crate::texture::Texture>>| t.as_ref().map(|t| (std::sync::Arc::clone(t), Self::lod(t, per_px)));
-        let (base, normal, ao, emissive) = (slot(&m.base_color), slot(&m.normal), slot(&m.occlusion), slot(&m.emissive));
+        let (base, normal, ao, emissive, gloss) = (slot(&m.base_color), slot(&m.normal), slot(&m.occlusion), slot(&m.emissive), slot(&m.metallic_roughness));
         fb.raster_tri_shaded(p, vp, opaque, |b1, b2| {
             let b0 = 1.0 - b1 - b2;
             let uv = std::array::from_fn(|k| self.uv[0][k] * b0 + self.uv[1][k] * b1 + self.uv[2][k] * b2);
@@ -1033,11 +1036,17 @@ impl TriTex {
             }
             let occ = read(&ao).map_or(1.0, |t| 1.0 + m.ao_strength * (t[0] - 1.0));
             let em = read(&emissive).unwrap_or([1.0; 4]);
+            let mr = read(&gloss).unwrap_or([1.0; 4]);
+            let (metal, rough) = ((s.gloss[0] * mr[2]).clamp(0.0, 1.0), (s.gloss[1] * mr[1]).clamp(0.0, 1.0));
+            let base: [f32; 3] = std::array::from_fn(|k| s.base[k] * c[k]);
+            let shine = s.lights.reflect(n * s.flip, rough);
+            // Metals reflect in their own colour and have no diffuse part; other surfaces add a
+            // little uncoloured shine.
             let rgb = s.lights.shade(
                 n * s.flip,
                 s.weights,
-                std::array::from_fn(|k| s.base[k] * c[k] * occ),
-                std::array::from_fn(|k| s.emissive[k] * em[k]),
+                std::array::from_fn(|k| base[k] * occ * (1.0 - 0.85 * metal)),
+                std::array::from_fn(|k| s.emissive[k] * em[k] + occ * shine * (metal * base[k] + (1.0 - metal) * 0.05)),
             );
             Some([rgb[0], rgb[1], rgb[2], alpha])
         });
@@ -1053,6 +1062,8 @@ struct TexShade<'a> {
     base: [f32; 3],
     emissive: [f32; 3],
     alpha: f32,
+    /// Metallic and roughness factors of the material.
+    gloss: [f32; 2],
 }
 
 /// Ambient and key-light weights of one surface class (the hemisphere and fill weights are shared).
@@ -1070,6 +1081,8 @@ const TRANSLUCENT_LIGHT: LightWeights = LightWeights { ambient: 0.28, key: 0.48 
 struct StudioLights {
     key_dir: Vec3,
     fill_dir: Vec3,
+    /// Towards the camera.
+    view: Vec3,
 }
 
 impl StudioLights {
@@ -1077,7 +1090,22 @@ impl StudioLights {
         Self {
             key_dir: (right * 0.45 + up * 0.65 - fwd * 0.62).normalized(),
             fill_dir: (-right * 0.6 + up * 0.3 - fwd * 0.5).normalized(),
+            view: (-fwd).normalized(),
         }
+    }
+
+    /// Brightness reflected at normal `n`: a studio of bright sky, dim floor and the two lights,
+    /// blurred by `rough`. Display values, like the rest of the preview.
+    fn reflect(&self, n: Vec3, rough: f32) -> f32 {
+        let r = n * (2.0 * n.dot(self.view)) - self.view;
+        let blur = rough as f64;
+        // Sky over floor with a horizon that softens with roughness.
+        let edge = 0.12 + 0.9 * blur;
+        let sky = (0.5 + 0.5 * r.z / edge).clamp(0.0, 1.0);
+        let env = 0.34 + 0.50 * sky * sky * (3.0 - 2.0 * sky);
+        let power = 2.0 / (blur * blur * blur * blur).fmax(2e-3);
+        let glint = |l: Vec3| (r.dot(l).fmax(0.0)).fpowf(power * 0.25) * (1.15 - blur).fmax(0.0);
+        (env + 0.9 * glint(self.key_dir) + 0.3 * glint(self.fill_dir)) as f32
     }
 
     /// Colour (0..255 per channel) of a surface with camera-facing normal `n`. The one lighting

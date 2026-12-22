@@ -31,7 +31,7 @@ Add to your MCP client config (Claude Code, Cursor, Codex, Antigravity, etc.) �
 | Tool | Purpose |
 |---|---|
 | `eval` | Execute transactional `Marmor-Pipe` code (`strict: true` auto-rolls back any non-manifold result); scalar variables persist across `eval` calls; delta-first `observe()` collapses unchanged healthy parts on >2-part incremental edits and emits `sync:` only when prior renders/exports go stale. Pass `out: ["preview.png", "part.glb", ...]` (with optional `scene`, `size`, `view`) to build, render, and export in **1 turn**. |
-| `inspect` | Inspect scene invariants without mutating state, drill into one part with compiled CAD facts (`part: "name"` — invariants, sync status, planes, cylindrical bores/bosses, symmetry, `min`/`p01`/`med` wall thickness), run deterministic Layer A craftsmanship lint + pairwise assembly contact graph (`lint: true`), or load a progressive spec (`topic`: `bevel`, `deform`, `curves`, `uv`, `remesh`, `scene`, `surface`, `fit`, `edit`, `modifiers`, `topo`, `procedural`, `sculpt`, `attributes`, `materials`). |
+| `inspect` | Inspect scene invariants without mutating state, drill into one part with compiled CAD facts (`part: "name"` — invariants, sync status, planes, cylindrical bores/bosses, symmetry, `min`/`p01`/`med` wall thickness), run deterministic Layer A craftsmanship lint + pairwise assembly contact graph (`lint: true`), or load a progressive spec (`topic`: `bevel`, `deform`, `curves`, `uv`, `remesh`, `scene`, `surface`, `fit`, `edit`, `modifiers`, `topo`, `procedural`, `sculpt`, `attributes`, `materials`, `painting`, `baking`). |
 | `tx` | O(1) copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset` (rolls back both geometry and scalar variables). |
 | `export` | Export to `.glb` (glTF 2.0 Y-up, PBR, UVs: Blender's primitive UV map by default, or from the UV ops), faceted `.step` (planar faces), `.3mf`, `.stl`, `.obj`, `.svg` blueprint, `.blend` (via Blender bridge), or render a zero-GPU studio `.png` preview (`16–170 KB`, about 12 ms at 512 px). Supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad\|front\|back\|right\|left\|top\|iso"`. |
 
@@ -44,7 +44,7 @@ If your agent already has a shell tool, you don't even need MCP—pipe scripts d
 ```bash
 # 1. Read the compact zero-shot language spec (~1,150 o200k tokens) and optional topics
 marmor spec
-marmor spec --topic deform   # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes, materials
+marmor spec --topic deform   # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes, materials, painting, baking
 
 # 2. Build, verify watertightness + zero-overhead critique, export CAD/mesh, and render a 4-view preview in ~15 ms
 #    (Add --scene for multi-part scripts so ALL named parts export/render together!)
@@ -77,6 +77,18 @@ query: section(part, z=0.000): loops=6 area=6.4393 perim=21.4096 xy=[-2.000,-1.0
 2. **Verify Invariants, Contacts & Critique**: Check `WT=ok NM=0 B=0`, `size=[x,y,z]`, `vol`, and Euler genus `g` in the delta-first diff (on >2-part edits, unchanged healthy parts collapse to one line). Use `inspect({ part: "name" })` to drill into one part (-82% tokens) or `inspect({ lint: true })` / CLI `--critique` to detect floating shells, paper-thin walls, grazing gaps, and volumetric part interpenetration (0 extra tokens on clean builds).
 3. **Skip Routine Checkpoints & Watch `sync:` Staleness**: `eval(strict=true)` auto-rolls back on any error or non-manifold result. Only call `tx(action="checkpoint", tag="v1")` before genuinely exploratory edits. If `sync: rev=rN render=rM(stale) export=rM(stale)` appears after an edit, re-export before finishing.
 4. **Preview Multi-Part Assemblies Cleanly**: Render a `quad` (`Front / Right / Top / Iso`) or single (`iso`/`front`/`top`) studio preview via `eval(out=["preview.png"], scene=true, view="iso")` or `export(paths=["preview.png", "scene.glb"], scene=true)` with zero GPU. `scene: true` renders all named scene parts together with their materials — do not boolean-merge a dummy assembly just to preview.
+
+### Realistic Materials, Textures and Game Assets
+
+Model, then paint, then bake last. Paint works in 3D (no UVs), follows later edits, and shows only after `bake()` or `game_ready()`:
+
+```text
+crate = box(1, 1, 1) | bevel(all, 0.04, 2) | smart_mat("painted_steel", color="#3F6B52", wear=0.35, dirt=0.4)
+  | text_decal("A-7", size=0.15) | decal("hazard_stripes", position=(0, -0.35), size=(0.8, 0.12))
+bake(resolution=1024)
+```
+
+`game_ready(target_tris=8000, texture_size=2048, name="crate")` instead of `bake()` adds LODs, a collision shape and a report. `.glb` embeds the textures; `out/unity.textures` (or `unreal`, `godot`, `three`) writes them as files. Topics: `painting`, `baking`, `materials`; workflow and pitfalls in [`SKILL.md`](SKILL.md).
 
 ### Matching a Reference Drawing (Measured Camera + Reference Fit)
 

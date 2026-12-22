@@ -1,0 +1,301 @@
+//! Painting, baking and game-ready assets, checked by reading baked texels at points on the model.
+
+use marmor_core::bvh::closest_pt_on_tri;
+use marmor_core::math::Vec3;
+use marmor_core::mesh::PolyMesh;
+use marmor_core::paint_presets::PRESET_NAMES;
+use marmor_core::scene::Scene;
+use marmor_core::texture::{MaterialMaps, Texture};
+use marmor_core::Observation;
+use marmor_lang::{eval_script, Dialect};
+use std::sync::Arc;
+
+fn eval_pipe(s: &mut Scene, code: &str) -> Result<Observation, String> {
+    eval_script(s, Dialect::Pipe, code)
+}
+
+fn run(code: &str) -> Scene {
+    let mut s = Scene::new();
+    let o = eval_pipe(&mut s, code).unwrap_or_else(|e| panic!("{e}\n{code}"));
+    assert!(o.ok, "{}\n{code}", o.text);
+    s
+}
+
+fn fails(code: &str) -> String {
+    eval_pipe(&mut Scene::new(), code).expect_err(code)
+}
+
+fn notes(code: &str) -> String {
+    eval_pipe(&mut Scene::new(), code).unwrap_or_else(|e| panic!("{e}\n{code}")).text
+}
+
+fn maps(m: &PolyMesh) -> &MaterialMaps {
+    m.materials.iter().find_map(|x| x.maps.as_deref()).expect("a baked material")
+}
+
+/// The image's colour where the surface is nearest to `p` and faces `n`.
+fn at(m: &PolyMesh, t: &Texture, p: [f64; 3], n: [f64; 3]) -> [u8; 4] {
+    let (p, n) = (Vec3::new(p[0], p[1], p[2]), Vec3::new(n[0], n[1], n[2]));
+    let mut best = (f64::INFINITY, [0.0f64; 2]);
+    for (fi, f) in m.faces.iter().enumerate() {
+        if m.face_normal(fi).dot(n) < 0.7 {
+            continue;
+        }
+        for t in m.triangulate_face_corners(fi) {
+            let [a, b, c] = t.map(|i| m.verts[f.verts[i]]);
+            let q = closest_pt_on_tri(p, a, b, c);
+            let d = (q - p).len();
+            if d >= best.0 {
+                continue;
+            }
+            let area = (b - a).cross(c - a).dot(m.face_normal(fi));
+            let w = [(b - q).cross(c - q).dot(m.face_normal(fi)) / area, (c - q).cross(a - q).dot(m.face_normal(fi)) / area];
+            let w = [w[0], w[1], 1.0 - w[0] - w[1]];
+            let uv = [0, 1].map(|k| (0..3).map(|i| w[i] * f64::from(f.uvs[t[i]][k])).sum::<f64>());
+            best = (d, uv);
+        }
+    }
+    let i = t.image().expect("a decoded image");
+    let px = |v: f64, n: usize| ((v * n as f64) as usize).min(n - 1);
+    i.get(px(best.1[0], i.width), px(1.0 - best.1[1], i.height))
+}
+
+fn color(m: &PolyMesh, p: [f64; 3], n: [f64; 3]) -> [u8; 4] {
+    at(m, maps(m).base_color.as_deref().expect("a colour image"), p, n)
+}
+
+fn extra<'a>(m: &'a PolyMesh, kind: &str) -> &'a Arc<Texture> {
+    &maps(m).extra.iter().find(|e| e.0 == kind).unwrap_or_else(|| panic!("no {kind} map")).1
+}
+
+fn near(a: [u8; 4], b: [u8; 4], tol: i32) -> bool {
+    (0..3).all(|k| (i32::from(a[k]) - i32::from(b[k])).abs() <= tol)
+}
+
+const FRONT: [f64; 3] = [0.0, -1.0, 0.0];
+const RIGHT: [f64; 3] = [1.0, 0.0, 0.0];
+const TOP: [f64; 3] = [0.0, 0.0, 1.0];
+
+#[test]
+fn every_smart_material_bakes_and_differs_from_the_others() {
+    let mut seen: Vec<(String, Vec<u8>)> = Vec::new();
+    for name in PRESET_NAMES {
+        let code = format!("a = box(1,1,1) | bevel(all,0.05,2) | smart_mat(\"{name}\") | bake(resolution=64, ao_rays=4)");
+        if name == "glass" {
+            assert!(fails(&code).contains("see-through"), "glass keeps its own material");
+            continue;
+        }
+        let s = run(&code);
+        let m = s.get_part("a").expect("a");
+        let t = maps(m).base_color.as_ref().unwrap_or_else(|| panic!("{name}: no colour image"));
+        assert!(seen.iter().all(|(_, b)| *b != t.bytes), "{name} looks like another material");
+        seen.push((name.to_string(), t.bytes.clone()));
+    }
+}
+
+#[test]
+fn the_same_script_gives_the_same_pixels_and_a_seed_changes_them() {
+    let code = |seed: u32| format!("a = box(1,1,1) | bevel(all,0.05,2) | smart_mat(\"painted_steel\", seed={seed}, wear=0.5, rust=0.4) | bake(resolution=128)");
+    let bytes = |c: &str| {
+        let s = run(c);
+        let m = maps(s.get_part("a").expect("a")).clone();
+        [m.base_color, m.normal, m.metallic_roughness].map(|t| t.expect("an image").bytes.clone())
+    };
+    assert_eq!(bytes(&code(3)), bytes(&code(3)));
+    assert_ne!(bytes(&code(3))[0], bytes(&code(4))[0]);
+}
+
+#[test]
+fn procedural_paint_has_no_seam_where_two_islands_meet() {
+    let s = run("a = box(1,1,1) | paint(\"#ffffff\") | paint(\"#000000\", mask=\"noise\", scale=0.4, amount=0.5) | bake(resolution=512, uv=\"unwrap\", ao_rays=0)");
+    let m = s.get_part("a").expect("a");
+    let mut same = 0;
+    for i in 0..40 {
+        let z = -0.48 + 0.96 * f64::from(i) / 39.0;
+        // Either side of the edge between front and right.
+        if near(color(m, [0.4995, -0.5, z], FRONT), color(m, [0.5, -0.4995, z], RIGHT), 40) {
+            same += 1;
+        }
+    }
+    assert!(same >= 38, "{same} of 40 points agree across the seam");
+}
+
+#[test]
+fn wear_reaches_real_edges_only_and_ignores_triangulation() {
+    for extra in ["", " | triangulate()", " | subdivide(2)"] {
+        let s = run(&format!("a = box(1,1,1){extra} | mat(\"m\", color=\"#205020\") | edge_wear(1.0, width=0.05, irregularity=0, reveal=\"#ffffff\", primer=false) | bake(resolution=256, ao_rays=0)"));
+        let m = s.get_part("a").expect("a");
+        let green = [0x20, 0x50, 0x20, 255];
+        for p in [[0.0, -0.5, 0.0], [0.2, -0.5, 0.2], [-0.2, -0.5, 0.2], [0.25, -0.5, 0.0]] {
+            assert!(near(color(m, p, FRONT), green, 4), "{extra}: flat face worn at {p:?}: {:?}", color(m, p, FRONT));
+        }
+        assert!(near(color(m, [0.495, -0.5, 0.0], FRONT), [255; 4], 12), "{extra}: edge not worn: {:?}", color(m, [0.495, -0.5, 0.0], FRONT));
+    }
+}
+
+#[test]
+fn an_inner_corner_collects_dirt_but_does_not_wear() {
+    let s = run("a = box(2,2,1) | cut(box(1,1,1), at=(0,0,0.7)) | mat(\"m\", color=\"#c0c0c0\") | bake(resolution=512, maps=[\"curvature\",\"ao\"])");
+    let m = s.get_part("a").expect("a");
+    let curve = |p, n| at(m, extra(m, "Curvature"), p, n)[0];
+    let (flat, floor, rim) = (curve([0.8, 0.8, 0.5], TOP), curve([0.495, 0.0, 0.2], TOP), curve([0.505, 0.0, 0.5], TOP));
+    assert!(rim > flat + 20 && floor + 20 < flat, "rim {rim}, flat {flat}, inner corner {floor}");
+    let ao = |p, n| at(m, extra(m, "AO"), p, n)[0];
+    assert!(ao([0.45, 0.45, 0.2], TOP) + 40 < ao([0.8, 0.8, 0.5], TOP), "the recess is darker");
+}
+
+#[test]
+fn decals_land_where_they_are_put() {
+    let s = run("a = box(1,1,1) | mat(\"m\", color=\"#ffffff\") | decal(\"circle\", color=\"#ff0000\", position=(0.2,0.1), size=0.2) | bake(resolution=512, ao_rays=0)\n\
+                 b = cyl(0.5, 1, segs=64) | mat(\"m\", color=\"#ffffff\") | decal(\"circle\", color=\"#ff0000\", position=(0.5,0,0.1), size=0.2) | bake(resolution=512, ao_rays=0)");
+    let (a, b) = (s.get_part("a").expect("a"), s.get_part("b").expect("b"));
+    assert!(near(color(a, [0.2, -0.5, 0.1], FRONT), [255, 0, 0, 255], 8));
+    assert!(near(color(a, [-0.2, -0.5, 0.1], FRONT), [255; 4], 4));
+    assert!(near(color(b, [0.5, 0.0, 0.1], RIGHT), [255, 0, 0, 255], 8), "on a round part");
+    assert!(near(color(b, [0.5, 0.0, -0.2], RIGHT), [255; 4], 4));
+    // The back of the part stays clean.
+    assert!(near(color(b, [-0.5, 0.0, 0.1], [-1.0, 0.0, 0.0]), [255; 4], 4));
+}
+
+#[test]
+fn rust_runs_straight_down_from_its_source() {
+    let s = run("a = box(1,1,1) | mat(\"m\", color=\"#ffffff\") | rust(1.0, source=[(0,-0.52,0.2)], radius=0.03, length=0.3) | bake(resolution=512, ao_rays=0)");
+    let m = s.get_part("a").expect("a");
+    let clean = |x: f64, z: f64| near(color(m, [x, -0.5, z], FRONT), [255; 4], 10);
+    assert!(!clean(0.0, 0.2) && !clean(0.0, 0.1), "under the source");
+    assert!((0..12).all(|i| clean(-0.3 + 0.05 * f64::from(i), -0.14)), "nothing past its length");
+    assert!(clean(0.0, 0.32) && clean(0.12, 0.1) && clean(-0.12, 0.1), "nothing above or beside it");
+}
+
+#[test]
+fn paint_follows_later_moves_and_booleans() {
+    let paint = "box(1,1,1) | mat(\"m\", color=\"#ffffff\") | paint(\"#0000ff\", mask=\"noise\", scale=0.3)";
+    let s = run(&format!(
+        "a = {paint} | bake(resolution=512, ao_rays=0)\nb = {paint} | move(3,0,0) | rot(0,0,90) | cut(box(0.3,0.3,0.3), at=(0,3.5,0.5)) | bake(resolution=512, ao_rays=0)"
+    ));
+    let (a, b) = (s.get_part("a").expect("a"), s.get_part("b").expect("b"));
+    let mut same = 0;
+    for i in 0..30 {
+        let z = -0.45 + 0.03 * f64::from(i);
+        // Front of `a` is, after the move and turn, the right side of `b`: (x, -0.5) -> (0.5, x + 3).
+        if near(color(a, [-0.3, -0.5, z], FRONT), color(b, [0.5, 2.7, z], RIGHT), 40) {
+            same += 1;
+        }
+    }
+    assert!(same >= 28, "{same} of 30 points kept their paint");
+}
+
+#[test]
+fn paint_without_a_bake_is_mentioned() {
+    assert!(notes("a = box(1,1,1) | smart_mat(\"rubber\")").contains("not baked yet"));
+    assert!(!notes("a = box(1,1,1) | smart_mat(\"rubber\") | bake(64)").contains("not baked yet"));
+}
+
+#[test]
+fn a_scene_bake_shares_one_texture_without_overlaps() {
+    let s = run("a = box(1,1,1) | bevel(all,0.1,2) | smart_mat(\"brick\")\nb = cyl(0.4,1) | move(2,0,0) | smart_mat(\"rubber\")\nc = box(0.3,0.3,0.3) | move(0,2,0)\nbake(resolution=256, ao_rays=4)");
+    let parts = ["a", "b", "c"].map(|n| s.get_part(n).expect(n));
+    let key = maps(parts[0]).key();
+    assert!(parts.iter().all(|m| maps(m).key() == key && m.materials.len() == 1), "one material for all");
+    let side = 256usize;
+    let mut used = vec![0u8; side * side];
+    for m in parts {
+        for (fi, f) in m.faces.iter().enumerate() {
+            let mut own = std::collections::HashSet::new();
+            for t in m.triangulate_face_corners(fi) {
+                let q = t.map(|i| f.uvs[i].map(|v| f64::from(v) * side as f64));
+                assert!(q.iter().flatten().all(|v| (0.0..=side as f64).contains(v)), "inside the image");
+                let area = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]);
+                for (y, x) in (0..side).flat_map(|y| (0..side).map(move |x| (y, x))) {
+                    let p = [x as f64 + 0.5, y as f64 + 0.5];
+                    let e = |a: [f64; 2], b: [f64; 2]| ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / area;
+                    // Strictly inside: neighbours may share an edge.
+                    if e(q[0], q[1]) > 1e-4 && e(q[1], q[2]) > 1e-4 && e(q[2], q[0]) > 1e-4 {
+                        own.insert(y * side + x);
+                    }
+                }
+            }
+            own.into_iter().for_each(|i| used[i] += 1);
+        }
+    }
+    assert!(used.iter().all(|&n| n <= 1), "a texel belongs to one face");
+    assert!(used.iter().filter(|&&n| n == 1).count() * 3 > side * side, "a third of the image is used");
+}
+
+#[test]
+fn a_high_model_bakes_onto_a_low_one() {
+    let s = run("high = box(2,0.3,1.4) | mat(\"m\", color=\"#2040a0\") | add(cyl(0.2,0.2,segs=32) | rot(90,0,0) | mat(\"k\", color=\"#ff0000\"), at=(0.5,-0.18,0), material_mode=\"transfer\") | cut(box(0.6,0.1,0.6), at=(-0.4,-0.15,0)) | add(sphere(0.12), at=(0.5,-0.15,0.5))\n\
+                 low = box(2,0.3,1.4) | bake(from=high, resolution=512)");
+    let m = s.get_part("low").expect("low");
+    assert_eq!(m.faces.len(), 6);
+    assert!(near(color(m, [0.5, -0.15, 0.0], FRONT), [255, 0, 0, 255], 8), "the boss, which stands proud: {:?}", color(m, [0.5, -0.15, 0.0], FRONT));
+    assert!(near(color(m, [-0.4, -0.15, 0.0], FRONT), [0x20, 0x40, 0xa0, 255], 8), "the floor of the recess");
+    let n = maps(m).normal.as_deref().expect("a normal image");
+    assert!(near(at(m, n, [0.9, -0.15, 0.6], FRONT), [128, 128, 255, 255], 3), "flat stays flat");
+    // Either side of a dome the normals lean apart, along whichever way U and V run on this face.
+    let lean = |x: f64| at(m, n, [x, -0.15, 0.5], FRONT);
+    let (l, r) = (lean(0.44), lean(0.56));
+    assert!((0..2).any(|k| (i32::from(l[k]) - 128) * (i32::from(r[k]) - 128) < -900), "{l:?} {r:?}");
+}
+
+#[test]
+fn game_ready_builds_lods_and_collision_within_budget() {
+    let s = run("a = sphere(1) | subsurf(1) | smart_mat(\"painted_steel\")\nb = box(1,1,1) | bevel(all,0.05,3) | move(0,0,1.2) | smart_mat(\"rubber\")\ngame_ready(target_tris=1000, texture_size=512, lods=[1.0,0.4], name=\"prop\", ao_rays=4)");
+    assert_eq!(s.part_names(), ["prop_LOD0", "prop_LOD1", "prop_collision"]);
+    let tris = |n: &str| s.get_part(n).expect(n).faces.iter().map(|f| f.verts.len() - 2).sum::<usize>();
+    assert!((500..=1100).contains(&tris("prop_LOD0")), "{}", tris("prop_LOD0"));
+    assert!(tris("prop_LOD1") <= 480, "{}", tris("prop_LOD1"));
+    let sizes = ["prop_LOD0", "prop_LOD1"].map(|n| maps(s.get_part(n).expect(n)).base_color.as_ref().and_then(|t| t.size()).expect("a size").0);
+    assert!(sizes[0] == 512 && sizes[1] < 512, "{sizes:?}");
+    let shell = s.get_part("prop_collision").expect("collision");
+    assert!(shell.materials.iter().all(|m| m.maps.is_none()) && shell.faces.len() < 300);
+    // A preview or merged export shows the full model, not three on top of each other.
+    let all = s.merged_scene_mesh().expect("scene");
+    assert_eq!(all.faces.len(), s.get_part("prop_LOD0").expect("LOD0").faces.len());
+}
+
+#[test]
+fn texture_folders_are_packed_for_the_engine_they_name() {
+    let dir = std::env::temp_dir().join(format!("marmor_textures_{}", std::process::id()));
+    let s = run("a = box(1,1,1) | bevel(all,0.1,2) | smart_mat(\"painted_steel\", wear=0.8) | bake(resolution=64, name=\"crate\")");
+    let list = |profile: &str| {
+        let mut v = s.write_texture_folder(&dir.join(format!("{profile}.textures"))).unwrap_or_else(|e| panic!("{profile}: {e}")).0;
+        v.sort();
+        v
+    };
+    assert_eq!(list("unity"), ["crate_BaseColor.png", "crate_MetallicSmoothness.png", "crate_Normal.png", "crate_Occlusion.png"]);
+    assert_eq!(list("unreal"), ["crate_BaseColor.png", "crate_Normal.png", "crate_ORM.png"]);
+    assert_eq!(list("separate"), ["crate_AO.png", "crate_BaseColor.png", "crate_Metallic.png", "crate_Normal.png", "crate_Roughness.png"]);
+    let read = |p: &str| std::fs::read(dir.join(p)).expect(p);
+    let green = |b: &[u8]| marmor_core::image::decode_image(b).expect("png").get(20, 20)[1];
+    assert_eq!(i32::from(green(&read("unreal.textures/crate_Normal.png"))), 255 - i32::from(green(&read("separate.textures/crate_Normal.png"))));
+    assert!(s.write_texture_folder(&dir.join("doom.textures")).expect_err("unknown").to_string().contains("unity"));
+    assert!(run("a = box(1,1,1)").write_texture_folder(&dir.join("unity.textures")).is_err(), "nothing to write");
+    std::fs::remove_dir_all(&dir).expect("clean up");
+}
+
+#[test]
+fn mistakes_are_explained() {
+    for (code, want) in [
+        ("a = box(1,1,1) | smart_mat(\"cheese\")", "painted_steel"),
+        ("a = box(1,1,1) | paint(\"#fff000\", mask=\"nope\")", "noise, cells"),
+        ("a = box(1,1,1) | paint()", "nothing to paint"),
+        ("a = cyl(1,1) | decal(\"warning\", face=\"side\")", "position=(x, y, z)"),
+        ("a = box(1,1,1) | bake(resolution=9)", "resolution"),
+        ("a = box(1,1,1) | dirt(0.5, amount=0.2)", "given twice"),
+        ("a = box(1,1,1) | rust(length=2)", "source="),
+        ("a = box(1,1,1)\ngame_ready(lods=[0.5,1.0])", "falling"),
+        ("a = box(1,1,1) | edge_wear(width=-1)", "width"),
+    ] {
+        let e = fails(code);
+        assert!(e.contains(want), "{code}\n  gave: {e}\n  want: {want}");
+    }
+}
+
+#[test]
+fn a_shared_server_caps_the_texture_size() {
+    let mut s = Scene::new();
+    s.allow_fs_import = false;
+    let e = eval_pipe(&mut s, "a = box(1,1,1) | bake(resolution=4096)").expect_err("too large");
+    assert!(e.contains("2048"), "{e}");
+}

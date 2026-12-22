@@ -1,6 +1,6 @@
 ---
 name: marmor
-description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Marmor (a 9–15 MB native / ~5.5 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
+description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Marmor (a 9–15 MB native / ~5.5 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, textured or weathered PBR materials (painted steel, rust, wood, decals, lettering), texture baking, game-ready assets with LODs and collision for Unity/Unreal/Godot/three.js, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
 ---
 
 # Marmor — Headless 3D Modeling Skill
@@ -23,7 +23,7 @@ Connect `marmor-mcp` (native binary) or `npx -y -p marmor-3d marmor-3d-mcp` (zer
 ```
 Exposed tools (4 tools, ~1,700 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
 - `eval` — Run transactional `Marmor-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
-- `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "bevel"|"deform"|"curves"|"uv"|"remesh"|"scene"|"surface"|"fit"|"edit"|"modifiers"|"topo"|"procedural"|"sculpt"|"attributes"|"materials"`).
+- `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "bevel"|"deform"|"curves"|"uv"|"remesh"|"scene"|"surface"|"fit"|"edit"|"modifiers"|"topo"|"procedural"|"sculpt"|"attributes"|"materials"|"painting"|"baking"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
 - `export` — Export to `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (studio render), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`.
 
@@ -31,7 +31,7 @@ Exposed tools (4 tools, ~1,700 `o200k` tokens total, Native = WASM parity; optio
 Use either the compiled native binary (`marmor`) or the cross-platform npm CLI (`npx -y marmor-3d`):
 ```bash
 marmor spec                                       # Print ~1,150-token core language reference
-marmor spec --topic deform                        # Load advanced topic: bevel | deform | curves | uv | remesh | scene | surface | fit | edit | modifiers | topo | procedural | sculpt | attributes, materials
+marmor spec --topic deform                        # Load advanced topic: bevel | deform | curves | uv | remesh | scene | surface | fit | edit | modifiers | topo | procedural | sculpt | attributes, materials, painting, baking
 marmor spec --gbnf                                # Print GBNF grammar for constrained decoding
 marmor lint --json script.marmor                   # Deterministic Layer A lint + contact graph
 
@@ -108,6 +108,8 @@ Minimize round-trips and output tokens by treating `Marmor-Pipe` as a parametric
   - `mat("name", color=(r,g,b[,a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r,g,b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)` | `color(r,g,b[,a], alpha=)`
     - Colors are display **sRGB** (`0..1`) and automatically converted to linear RGB in glTF `.glb` export (matching Marmor's PNG preview).
     - Use `alpha=0.25` (or `opacity=0.25` / 4-tuple `color=(1,1,1,0.25)`) for translucent steam/smoke/tinted glass (`alphaMode: "BLEND"` in `.glb`), `transmission=0.85, ior=1.33` for refractive water/glass (`KHR_materials_transmission`), and `emissive=(1.0, 0.78, 0.45), emissive_strength=2.0` for glowing lamps/shoji/screens.
+    - Colours also take `"#RRGGBB"`. Images: `mat("steel", color_map="c.png", normal_map="n.png", orm_map="orm.png", uv_scale=2)` (topic `materials`).
+    - For a used, realistic look, paint and bake instead of guessing scalar values: see section 4.
   - `del("name")` — remove a named part from the scene.
   - `section(part, z)` — returns 2D cross-section loop count & area at plane `Z`.
   - `clearance(a, b)` — returns exact minimum 3D distance between parts `a` and `b`.
@@ -117,11 +119,49 @@ Minimize round-trips and output tokens by treating `Marmor-Pipe` as a parametric
   - `uv`: `smooth()` (Shade Smooth; parts start auto smoothed at 30) / `smooth(angle=30)`, `flat()`, `unwrap()`, `decimate(ratio=)`
   - `remesh`: `remesh(voxel_size=)`, `bisect(normal=, offset=)`, `knife(normal=, offset=)`, `imprint(outline|part, dir=, tag=)`, `limited_dissolve(angle=)`, `dissolve(sel)`
   - `scene`: multi-part `--scene` / `scene: true` exports across `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, `.svg`
-  - also `bevel` (bevel, fillet, extrude, inset), `surface` (open surfaces), `fit` (reference fit), `edit` (selections, transform, merge), `modifiers` (Generate modifiers), `topo` (loop tools), `procedural` (scatter, SDF), `attributes` (data layers, vertex groups)
+  - also `bevel` (bevel, fillet, extrude, inset), `surface` (open surfaces), `fit` (reference fit), `edit` (selections, transform, merge), `modifiers` (Generate modifiers), `topo` (loop tools), `procedural` (scatter, SDF), `attributes` (data layers, vertex groups), `materials` (image textures), `painting` (smart materials, weathering, decals), `baking` (textures, high to low, LODs, engine files)
 
 ---
 
-## 4. Verified Recipes
+## 4. Paint, Bake, and Ship Game Assets
+
+No Blender, GPU, UV work or downloaded textures needed. The order is always **model → paint → bake last**.
+
+| Step | Use |
+|---|---|
+| Base look | `smart_mat("painted_steel", color="#B5472A", wear=0.35, rust=0.2, dirt=0.4, seed=1)`. Names: painted_steel, brushed_aluminium, galvanized_steel, rusted_iron, blackened_steel, oxidized_copper, worn_brass, chrome, granite, sandstone, concrete, brick, mossy_rock, cracked_stone, copper_ore, weathered_wood, rubber, hard_plastic, soft_plastic, leather, fabric, glass, ceramic, carbon_fiber |
+| Weathering on any material | `edge_wear(0.4)`, `dirt(0.4)`, `dust(0.3)`, `rust(0.3)`, `rust(source="tag:bolts", amount=0.6)` (runs down from bolts), `scratches(20)` |
+| Own layers | `paint("#224488", pattern="stripes", scale=0.2, mask="not up", faces="tag:panel")` |
+| Signs and lettering | `decal("hazard_stripes", face="front", position=(0,-0.4), size=(0.7,0.12))`, `text_decal("FUEL-09", size=0.12, position=(0,0.3))`, `serial("IND-0842")` |
+| Textures | `bake(resolution=2048)` as the **last statement**: the whole scene in one material and texture set |
+| Game asset | `game_ready(target_tris=8000, texture_size=2048, lods=[1.0,0.5,0.2], name="crate")` **instead of** `bake()`: LODs, collision shape and a report |
+| Engine files | add `out/unity.textures` (or `unreal`, `godot`, `three`, `separate`) to `out` / `--out`; `.glb` embeds the textures anyway |
+
+```marmor
+body = box(1, 0.6, 1.4) | bevel(all, 0.04, 2)
+  | smart_mat("painted_steel", color="#B5472A", wear=0.35, dirt=0.4)
+  | text_decal("FUEL-09", size=0.12, position=(0, 0.3), color="#eeeeee")
+  | decal("hazard_stripes", position=(0, -0.5), size=(0.7, 0.12), wear=0.3)
+cap = cyl(0.15, 0.15) | bevel(all, 0.02, 2) | on(body) | smart_mat("rubber")
+bake(resolution=1024)
+```
+```bash
+marmor eval --strict --scene --out can.glb --out out/unity.textures --render can.png --view iso can.marmor
+```
+
+- **Unbaked paint is invisible:** previews and exports show plain colours until `bake()` or `game_ready()`; the log says `paint on ... is not baked yet`.
+- **Bevel hard edges before painting.** Wear and highlights need a face to sit on.
+- **Keep strengths between 0.2 and 0.5.** Above that everything looks like scrap.
+- **Joining drops paint:** `add(b)` gives `b` the target's material and paint. Keep parts separate, or use `add(b, material_mode="transfer")`.
+- **Round parts:** leave out `face` and place a decal at a point on the surface, `position=(x,y,z)`; use `mapping="cylindrical"` for patterns.
+- **Iterate small:** bake at 512 while judging the look, then once at full size. A 512 bake takes under a second, 1024 about two, a large scene at 2048 around ten.
+- **High to low:** `low = box(...) | bake(from=high, resolution=2048)`, then `del("high")`.
+- **Judge it** in a single large view (`view: "iso"`, `size: 1024`); the four-view preview is too small for texture detail.
+- The npm / WASM build has these once its `marmor.wasm` is rebuilt; if `smart_mat` is unknown there, use the native binary.
+
+---
+
+## 5. Verified Recipes
 
 ### Meshing Spur Gears (Single-Call Parametric Assembly)
 ```marmor
@@ -193,7 +233,7 @@ MCP: `inspect(fit="ref.json", tol=2, out="fit.png")`; measured PNGs via `eval`/`
 
 ---
 
-## 5. Troubleshooting & Best Practices
+## 6. Troubleshooting & Best Practices
 
 - **Through-cuts:** Always make cutting cylinders/boxes taller than the target solid (e.g., cut a `0.4`-thick plate with a `1.0`-tall cylinder) to avoid grazing coplanar ambiguity.
 - **Overlapping joins:** When joining two solids with `add()` (like a bolt head + thread or mug body + handle), overlap them slightly (`0.02` units) rather than kissing at an exact zero-thickness plane.

@@ -423,6 +423,11 @@ fn compute_mesh_signature(mesh: &PolyMesh) -> MeshSignature {
                 mat_hash = fnv_mix(mat_hash, b as u64);
             }
         }
+        if let Some(paint) = &m.paint {
+            for b in format!("{paint:?}").bytes() {
+                mat_hash = fnv_mix(mat_hash, b as u64);
+            }
+        }
     }
 
     let mut topo_uv_hash = FNV_OFFSET;

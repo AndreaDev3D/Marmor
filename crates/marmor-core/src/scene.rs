@@ -203,6 +203,7 @@ pub struct Scene {
     pub query_notes: Vec<String>,
     pub eval_warnings: Vec<String>,
     pub textures: crate::texture::TextureCache,
+    pub bake_masks: crate::bake::MaskCache,
 }
 
 impl Default for Scene {
@@ -236,6 +237,7 @@ impl Scene {
             query_notes: Vec::new(),
             eval_warnings: Vec::new(),
             textures: Default::default(),
+            bake_masks: Default::default(),
         }
     }
 
@@ -726,6 +728,9 @@ impl Scene {
     /// (`.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.stp`, `.png`, `.svg`).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_scene_path(&self, path: &Path) -> Result<usize, SceneError> {
+        if crate::texture::is_folder_path(path) {
+            return self.write_texture_folder(path).map(|w| w.1);
+        }
         if crate::uv_layout::is_layout_path(path) {
             return crate::uv_layout::write_scene_layout(self, path, None, true).map_err(SceneError::OpFailed);
         }
@@ -1058,6 +1063,120 @@ impl Scene {
         self.parts.insert(name, entry);
         self.revision += 1;
         Ok(inv)
+    }
+
+    /// Give a part new materials and UVs. The shape must be unchanged: its checks are kept.
+    pub(crate) fn redress_part(&mut self, name: &str, mesh: PolyMesh) -> Result<(), SceneError> {
+        let old = self.parts.get(name).ok_or_else(|| SceneError::UnknownPart(name.to_string(), self.part_list_str()))?;
+        let inv = MeshInvariants::compute(&mesh);
+        let part = CachedPart::new(Arc::new(mesh), inv, old.overlap.get().copied(), old.self_ix.get().copied());
+        self.parts.insert(name.to_string(), Arc::new(part));
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// Bake parts (all when `names` is empty, instances included) into one texture set.
+    pub fn bake(&mut self, names: &[String], o: &crate::bake::BakeOptions) -> Result<crate::bake::BakeReport, String> {
+        let all = names.is_empty();
+        let names: Vec<String> = if all { self.parts.keys().cloned().collect() } else { names.to_vec() };
+        let mut meshes: Vec<Arc<PolyMesh>> = Vec::new();
+        for n in &names {
+            let m = self.get_part(n).map_err(|e| e.to_string())?;
+            meshes.push(Arc::clone(m));
+        }
+        let parts = meshes.len();
+        // Each instanced prototype is baked once and shared by its copies.
+        if all {
+            for i in self.instances.values().flatten() {
+                if !meshes.iter().any(|m| Arc::ptr_eq(m, &i.mesh)) {
+                    meshes.push(Arc::clone(&i.mesh));
+                }
+            }
+        }
+        if meshes.is_empty() {
+            return Err("there is no part to bake".into());
+        }
+        // Parts left out still cast occlusion.
+        let context: Vec<Arc<PolyMesh>> = self.parts.iter().filter(|(k, _)| !names.contains(k)).map(|(_, p)| Arc::clone(&p.mesh)).collect();
+        let targets: Vec<&PolyMesh> = meshes.iter().map(|m| &**m).collect();
+        let context: Vec<&PolyMesh> = context.iter().map(|m| &**m).collect();
+        let out = crate::bake::bake(&targets, None, &context, o, &mut self.bake_masks)?;
+        for (k, m) in out.meshes.into_iter().enumerate() {
+            if k < parts {
+                let ptr = Arc::clone(&meshes[k]);
+                self.redress_part(&names[k], m).map_err(|e| e.to_string())?;
+                let new = Arc::clone(self.get_part(&names[k]).map_err(|e| e.to_string())?);
+                self.swap_instances(&ptr, &new);
+            } else {
+                self.swap_instances(&meshes[k], &Arc::new(m));
+            }
+        }
+        Ok(out.report)
+    }
+
+    /// Store a part of a finished game asset. Its shells were checked one by one: joined parts may
+    /// touch or overlap, which the checks for a single solid would refuse.
+    pub(crate) fn insert_asset_part(&mut self, name: &str, mesh: PolyMesh) {
+        let inv = MeshInvariants::compute(&mesh);
+        self.scalars.remove(name);
+        self.parts.insert(name.to_string(), Arc::new(CachedPart::new(Arc::new(mesh), inv, Some(OverlapCheck::Clear), Some(OverlapCheck::Clear))));
+        self.last_modified = Some(name.to_string());
+        self.revision += 1;
+    }
+
+    /// Lower levels of detail and the collision shape of a game asset: left out of previews and
+    /// single-mesh exports, where they would sit on top of LOD0.
+    fn is_secondary(&self, name: &str) -> bool {
+        let stem = name.strip_suffix("_collision").or_else(|| {
+            let (stem, k) = name.rsplit_once("_LOD")?;
+            (k != "0" && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())).then_some(stem)
+        });
+        stem.is_some_and(|s| self.parts.contains_key(&format!("{s}_LOD0")))
+    }
+
+    /// The images of every textured material as files for an engine (see
+    /// [`crate::texture::profile_files`]); a material used by several parts is written once.
+    pub fn texture_files(&self, profile: crate::texture::Profile) -> Vec<(String, Vec<u8>)> {
+        let mut seen: Vec<(String, String)> = Vec::new();
+        let mut out = Vec::new();
+        let meshes = self.parts.values().map(|p| &p.mesh).chain(self.instances.values().flatten().map(|i| &i.mesh));
+        for m in meshes.flat_map(|m| &m.materials) {
+            let Some(maps) = m.maps.as_ref().filter(|x| x.has_textures() || !x.extra.is_empty()) else { continue };
+            let key = maps.key();
+            if seen.iter().any(|s| s.0 == key) {
+                continue;
+            }
+            // Two different materials of one name keep both sets of files.
+            let same = seen.iter().filter(|s| s.1 == m.name).count();
+            let name = if same == 0 { m.name.clone() } else { format!("{}_{}", m.name, same + 1) };
+            seen.push((key, m.name.clone()));
+            out.extend(crate::texture::profile_files(&name, maps, profile));
+        }
+        out
+    }
+
+    /// Write [`Self::texture_files`] into the folder `path` names (see
+    /// [`crate::texture::is_folder_path`]). Returns the files' names and their size in bytes.
+    pub fn write_texture_folder(&self, path: &Path) -> Result<(Vec<String>, usize), SceneError> {
+        let fail = |e: std::io::Error| SceneError::OpFailed(format!("cannot write '{}': {e}", path.display()));
+        let files = self.texture_files(crate::texture::folder_profile(path).map_err(SceneError::OpFailed)?);
+        if files.is_empty() {
+            return Err(SceneError::OpFailed("no part has textures to write; paint and bake() first".into()));
+        }
+        std::fs::create_dir_all(path).map_err(fail)?;
+        for (name, bytes) in &files {
+            std::fs::write(path.join(name), bytes).map_err(fail)?;
+        }
+        let size = files.iter().map(|f| f.1.len()).sum();
+        Ok((files.into_iter().map(|f| f.0).collect(), size))
+    }
+
+    fn swap_instances(&mut self, old: &Arc<PolyMesh>, new: &Arc<PolyMesh>) {
+        for i in self.instances.values_mut().flatten() {
+            if Arc::ptr_eq(&i.mesh, old) {
+                i.mesh = Arc::clone(new);
+            }
+        }
     }
 
     pub fn last_part_name(&self) -> Option<&str> {
@@ -1559,7 +1678,7 @@ impl Scene {
             return Err(SceneError::EmptyScene);
         }
         let mut out: Option<PolyMesh> = None;
-        for p in self.parts.values() {
+        for (_, p) in self.parts.iter().filter(|(n, _)| !self.is_secondary(n)) {
             match &mut out {
                 None => out = Some((*p.mesh).clone()),
                 Some(acc) => acc.append_mesh(&p.mesh),
@@ -1589,6 +1708,10 @@ impl Scene {
     }
 
     pub fn export(&self, path: &Path, part_opt: Option<&str>) -> Result<MeshInvariants, SceneError> {
+        if crate::texture::is_folder_path(path) {
+            self.write_texture_folder(path)?;
+            return Ok(MeshInvariants::compute(&self.merged_mesh(part_opt)?));
+        }
         if crate::uv_layout::is_layout_path(path) {
             let mesh = self.merged_mesh(part_opt)?;
             crate::uv_layout::write_layout(&[(part_opt.unwrap_or("part"), &mesh)], path).map_err(SceneError::OpFailed)?;

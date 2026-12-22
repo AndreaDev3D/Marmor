@@ -1210,7 +1210,7 @@ pub fn transfer(src: &PolyMesh, dst: &mut PolyMesh, data: &DtData, o: &DtOptions
         .iter()
         .filter(|l| match l.role {
             Role::VertexGroup => data.vgroups && l.domain == Domain::Point,
-            Role::Members | Role::ShapeKey | Role::Internal => false,
+            Role::Members | Role::ShapeKey | Role::Internal | Role::Paint => false,
             Role::Generic => {
                 if is_edge_data(l) {
                     data.edge_data

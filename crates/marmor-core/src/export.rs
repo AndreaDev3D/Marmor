@@ -295,6 +295,8 @@ struct PackedGlbPrim {
     /// Skin: up to four joints and weights per vertex (`JOINTS_0` / `WEIGHTS_0`; empty: none).
     joints: Vec<[u16; 4]>,
     weights: Vec<[f32; 4]>,
+    /// `TANGENT` of primitives with a normal map (empty: none).
+    tangents: Vec<[f32; 4]>,
     indices: Vec<u32>,
     bmin: [f32; 3],
     bmax: [f32; 3],
@@ -349,6 +351,11 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
     let shape_keys = crate::shape_keys::shape_keys(mesh);
     let skin = crate::armature::joints_weights(mesh);
 
+    // Tangents for normal-mapped materials, so every viewer uses the frame the map was baked in.
+    // The active UV map must be the face UVs they are built from.
+    let bumpy: Vec<bool> = mesh.materials.iter().map(|m| m.maps.as_ref().is_some_and(|x| x.normal.is_some())).collect();
+    let tangents = (bumpy.contains(&true) && first_layer.is_none()).then(|| crate::bake::corner_tangents(mesh, &corner_normals, &face_tris));
+
     type WeldKey = ([i64; 3], [i64; 3], [u32; 2], u64);
     struct GroupBuilder {
         positions: Vec<[f32; 3]>,
@@ -359,6 +366,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
         morphs: Vec<Vec<[f32; 3]>>,
         joints: Vec<[u16; 4]>,
         weights: Vec<[f32; 4]>,
+        tangents: Vec<[f32; 4]>,
         indices: Vec<u32>,
         bmin: [f32; 3],
         bmax: [f32; 3],
@@ -375,6 +383,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
             morphs: vec![Vec::new(); shape_keys.len()],
             joints: Vec::new(),
             weights: Vec::new(),
+            tangents: Vec::new(),
             indices: Vec::new(),
             bmin: [f32::INFINITY; 3],
             bmax: [f32::NEG_INFINITY; 3],
@@ -463,6 +472,16 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
                         extra_key = (extra_key ^ x as u64).wrapping_mul(0x0100_0000_01b3);
                     }
                 }
+                let tangent = tangents.as_ref().filter(|_| bumpy.get(gid) == Some(&true)).map(|t| {
+                    let [x, y, z, w] = t[fi][ci];
+                    let [x, y, z] = conv(Vec3::new(x as f64, y as f64, z as f64));
+                    [x, y, z, w]
+                });
+                if let Some(t) = tangent {
+                    for x in t {
+                        extra_key = (extra_key ^ (x as f64 * 1e3).round() as i64 as u64).wrapping_mul(0x0100_0000_01b3);
+                    }
+                }
                 let key = (
                     [
                         (p[0] as f64 * pos_quant).round() as i64,
@@ -503,6 +522,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
                         grp.joints.push(j);
                         grp.weights.push(w);
                     }
+                    grp.tangents.extend(tangent);
                     id
                 });
                 tri_idx[slot] = idx;
@@ -528,6 +548,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
             morph_names: shape_keys.iter().map(|k| k.0.clone()).collect(),
             joints: g.joints,
             weights: g.weights,
+            tangents: g.tangents,
             indices: g.indices,
             bmin: g.bmin,
             bmax: g.bmax,
@@ -588,6 +609,10 @@ fn push_layer_channels(
     if !p.colors.is_empty() && p.colors.len() == p.positions.len() {
         let flat: Vec<f32> = p.colors.iter().flatten().copied().collect();
         attrs.push(("COLOR_0".to_string(), push(bin, &flat, 4, "VEC4", false, (bv_base, acc_base), bviews, accs)));
+    }
+    if !p.tangents.is_empty() && p.tangents.len() == p.positions.len() {
+        let flat: Vec<f32> = p.tangents.iter().flatten().copied().collect();
+        attrs.push(("TANGENT".to_string(), push(bin, &flat, 4, "VEC4", false, (bv_base, acc_base), bviews, accs)));
     }
     for m in &p.morphs {
         let flat: Vec<f32> = m.iter().flatten().copied().collect();
