@@ -20,6 +20,7 @@ thread_local! {
             h: 0,
             rgb: Vec::new(),
             zbuf: Vec::new(),
+            frags: Vec::new(),
         })
     };
 }
@@ -46,7 +47,20 @@ struct Framebuffer {
     h: usize,
     rgb: Vec<u8>,
     zbuf: Vec<f32>,
+    /// See-through surfaces in front of the opaque ones, until [`Framebuffer::blend_frags`].
+    frags: Vec<Frag>,
 }
+
+/// One see-through surface at one pixel.
+struct Frag {
+    px: u32,
+    z: f32,
+    rgb: [f32; 3],
+    a: f32,
+}
+
+/// Rows of see-through triangles blended together, which bounds the memory they need.
+const BLEND_ROWS: i32 = 64;
 
 impl Framebuffer {
     fn reset(&mut self, w: usize, h: usize) {
@@ -286,7 +300,7 @@ impl Framebuffer {
 
     /// Triangle whose colour is computed per pixel: `px(b1, b2)` gets the barycentric weights of
     /// `p1` and `p2` and returns RGB 0..255 plus alpha 0..1, or `None` to leave the pixel. An
-    /// `opaque` triangle writes depth; a blended one is only tested against it.
+    /// `opaque` triangle writes depth; a blended one is only tested against it and waits in `frags`.
     fn raster_tri_shaded(
         &mut self,
         [p0, p1, p2]: [[f32; 3]; 3],
@@ -320,16 +334,30 @@ impl Framebuffer {
                 let Some(c) = px(b1, b2) else { continue };
                 if opaque {
                     self.zbuf[i] = z;
-                }
-                let a = if opaque { 1.0 } else { c[3].clamp(0.0, 1.0) };
-                for (dst, s) in self.rgb[i * 3..i * 3 + 3].iter_mut().zip(c) {
-                    *dst = (s * a + *dst as f32 * (1.0 - a)).clamp(0.0, 255.0) as u8;
+                    for (dst, s) in self.rgb[i * 3..i * 3 + 3].iter_mut().zip(c) {
+                        *dst = s.clamp(0.0, 255.0) as u8;
+                    }
+                } else {
+                    self.frags.push(Frag { px: i as u32, z, rgb: [c[0], c[1], c[2]], a: c[3].clamp(0.0, 1.0) });
                 }
             }
         }
     }
 
-    /// Alpha-blended Gouraud triangle rasterizer tested against opaque `zbuf` without writing depth.
+    /// Blend the collected see-through surfaces, farthest first at every pixel. Sorting whole
+    /// triangles instead leaves streaks where long ones nearly touch, as a liquid in its flask does.
+    fn blend_frags(&mut self) {
+        self.frags.sort_by_key(|f| (u64::from(f.px) << 32) | u64::from(!f.z.fmax(0.0).to_bits()));
+        for f in &self.frags {
+            let i = f.px as usize * 3;
+            for (dst, s) in self.rgb[i..i + 3].iter_mut().zip(f.rgb) {
+                *dst = (s.clamp(0.0, 255.0) * f.a + *dst as f32 * (1.0 - f.a)).clamp(0.0, 255.0) as u8;
+            }
+        }
+        self.frags.clear();
+    }
+
+    /// Gouraud triangle with one opacity, tested against the opaque `zbuf`; collected in `frags`.
     #[expect(
         clippy::too_many_arguments,
         reason = "hot alpha-blended software triangle rasterizer taking per-vertex positions, colors, alpha, and viewport"
@@ -349,7 +377,6 @@ impl Framebuffer {
         if a <= 1e-4 {
             return;
         }
-        let inv_a = 1.0 - a;
         let area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
         let abs_area = area.abs();
         if abs_area < 1e-4 {
@@ -411,7 +438,6 @@ impl Framebuffer {
         for y in y0..=y1 {
             let row = y as usize * self.w;
             let z_slice = &self.zbuf[row + x0u..=row + x1u];
-            let rgb_slice = &mut self.rgb[(row + x0u) * 3..(row + x1u + 1) * 3];
             let py = y as f32 + 0.5;
             let mut z = z_row;
             let mut r = r_row;
@@ -422,13 +448,7 @@ impl Framebuffer {
                 if covers(p0, p1, p2, sign, (x0u + dx) as f32 + 0.5, py) {
                     entered = true;
                     if z < zslot {
-                        let ci = dx * 3;
-                        let dr = rgb_slice[ci] as f32;
-                        let dg = rgb_slice[ci + 1] as f32;
-                        let db = rgb_slice[ci + 2] as f32;
-                        rgb_slice[ci] = (r.clamp(0.0, 255.0) * a + dr * inv_a).clamp(0.0, 255.0) as u8;
-                        rgb_slice[ci + 1] = (g.clamp(0.0, 255.0) * a + dg * inv_a).clamp(0.0, 255.0) as u8;
-                        rgb_slice[ci + 2] = (b.clamp(0.0, 255.0) * a + db * inv_a).clamp(0.0, 255.0) as u8;
+                        self.frags.push(Frag { px: (row + x0u + dx) as u32, z, rgb: [r, g, b], a });
                     }
                 } else if entered {
                     break;
@@ -840,32 +860,40 @@ fn render_views_rgb(
             // Fast branchless 3x3 depth-discontinuity silhouette & screen-space cavity AO pass
             apply_ssao_and_silhouettes(&mut fb, ssao_vp);
 
-            // Back-to-front alpha-blended translucent pass (tested against opaque zbuf)
+            // Back-to-front translucent pass, tested against the opaque zbuf and sorted per pixel.
             if !translucent_indices.is_empty() {
                 translucent_indices.sort_unstable_by(|a, b| {
                     b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal)
                 });
-                for &(_, ti) in &translucent_indices {
-                    let t = &tris[ti];
-                    let back_facing = t.face_n.dot(cam.fwd) > 0.05;
-                    let flip = if back_facing { -1.0 } else { 1.0 };
-                    let p0 = proj_verts[t.verts[0]];
-                    let p1 = proj_verts[t.verts[1]];
-                    let p2 = proj_verts[t.verts[2]];
-                    if let Some(tex) = &t.tex {
-                        let s = TexShade { lights: &lights, weights: TRANSLUCENT_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, gloss: t.gloss };
-                        tex.draw(&mut fb, [p0, p1, p2], *vp, false, &s);
-                        continue;
+                let mut band = |y0: i32| {
+                    let vp = &(vp.0, y0, vp.2, (y0 + BLEND_ROWS).min(vp.3));
+                    for &(_, ti) in &translucent_indices {
+                        let t = &tris[ti];
+                        let back_facing = t.face_n.dot(cam.fwd) > 0.05;
+                        let flip = if back_facing { -1.0 } else { 1.0 };
+                        let p0 = proj_verts[t.verts[0]];
+                        let p1 = proj_verts[t.verts[1]];
+                        let p2 = proj_verts[t.verts[2]];
+                        if p0[1].fmin(p1[1]).fmin(p2[1]) > vp.3 as f32 || p0[1].fmax(p1[1]).fmax(p2[1]) < vp.1 as f32 {
+                            continue;
+                        }
+                        if let Some(tex) = &t.tex {
+                            let s = TexShade { lights: &lights, weights: TRANSLUCENT_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, gloss: t.gloss };
+                            tex.draw(&mut fb, [p0, p1, p2], *vp, false, &s);
+                            continue;
+                        }
+                        let shade = |nv: Vec3| lights.shade(nv * flip, TRANSLUCENT_LIGHT, t.base, t.emissive);
+                        let (c0, c1, c2) = if t.is_smooth {
+                            (shade(t.corner_n[0]), shade(t.corner_n[1]), shade(t.corner_n[2]))
+                        } else {
+                            let c = shade(t.face_n);
+                            (c, c, c)
+                        };
+                        fb.raster_tri_blend(p0, p1, p2, c0, c1, c2, t.alpha, *vp);
                     }
-                    let shade = |nv: Vec3| lights.shade(nv * flip, TRANSLUCENT_LIGHT, t.base, t.emissive);
-                    let (c0, c1, c2) = if t.is_smooth {
-                        (shade(t.corner_n[0]), shade(t.corner_n[1]), shade(t.corner_n[2]))
-                    } else {
-                        let c = shade(t.face_n);
-                        (c, c, c)
-                    };
-                    fb.raster_tri_blend(p0, p1, p2, c0, c1, c2, t.alpha, *vp);
-                }
+                    fb.blend_frags();
+                };
+                (vp.1..vp.3).step_by(BLEND_ROWS as usize).for_each(&mut band);
             }
 
             if !label.is_empty() {

@@ -1,5 +1,6 @@
 //! Painting, baking and game-ready assets, checked by reading baked texels at points on the model.
 
+use marmor_core::bake::{bake, BakeOptions, MaskCache, UvMode};
 use marmor_core::bvh::closest_pt_on_tri;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
@@ -298,4 +299,94 @@ fn a_shared_server_caps_the_texture_size() {
     s.allow_fs_import = false;
     let e = eval_pipe(&mut s, "a = box(1,1,1) | bake(resolution=4096)").expect_err("too large");
     assert!(e.contains("2048"), "{e}");
+}
+
+#[test]
+fn a_macro_can_follow_a_pipe_and_glow_takes_a_hex_colour() {
+    let s = run("def worn(p, c=\"#ff0000\") = p | mat(\"m\", color=c, emissive=\"#00ff00\") | move(1,0,0)\na = box(1,1,1) | worn() | bevel(all, 0.1)\nb = worn(box(1,1,1), \"#0000ff\")\nc = box(1,1,1) | worn(c=\"#0000ff\")");
+    let mat = |n: &str| s.get_part(n).expect(n).materials[0].clone();
+    assert_eq!(mat("a").emissive, [0.0, 1.0, 0.0]);
+    assert_eq!((mat("b").color, mat("b").color), (mat("c").color, [0.0, 0.0, 1.0, 1.0]));
+    assert!((s.get_part("a").expect("a").aabb().min.x - 0.5).abs() < 1e-9);
+    // Built-in operations cannot be taken over.
+    assert!(fails("def move(p, x) = p").contains("redefine"));
+    assert!(fails("def worn(p) = p | mat(\"m\")\na = box(1,1,1) | worn(1, 2)").contains("at most 1"));
+}
+
+#[test]
+fn glass_casts_no_occlusion_on_what_it_holds() {
+    let ao = |shell: &str| {
+        let s = run(&format!("core = box(0.4,0.4,0.4) | mat(\"c\", color=\"#C0C0C0\")\nshell = box(0.5,0.5,0.5) | {shell}\nbake(resolution=128)"));
+        let m = s.get_part("core").expect("core");
+        at(m, maps(m).occlusion.as_deref().expect("ao"), [0.2, 0.0, 0.0], [1.0, 0.0, 0.0])[0]
+    };
+    let (clear, solid) = (ao("mat(\"glass\", color=(0.8,0.9,1.0,0.3))"), ao("mat(\"steel\")"));
+    assert!(clear > 240 && solid < 110, "behind glass {clear}, behind steel {solid}");
+}
+
+#[test]
+fn focus_gives_a_part_more_texels() {
+    let area = |extra: &str| {
+        let s = run(&format!("wall = box(2,0.1,2)\nscreen = box(0.2,0.1,0.2, at=(0,-0.2,0))\n{extra}"));
+        let m = s.get_part("screen").or_else(|_| s.get_part("a_LOD0")).expect("part");
+        m.faces.iter().filter(|f| f.verts.iter().all(|&v| m.verts[v].y < -0.1)).map(|f| {
+            let n = f.uvs.len();
+            (0..n).map(|i| (f.uvs[i], f.uvs[(i + 1) % n])).map(|(p, q)| f64::from(p[0] * q[1] - q[0] * p[1])).sum::<f64>().abs() * 0.5
+        }).sum::<f64>()
+    };
+    let plain = area("bake(resolution=256, ao_rays=0)");
+    let more = area("bake(resolution=256, ao_rays=0, focus=[\"screen\"], focus_scale=4)");
+    assert!(more > plain * 9.0, "{plain} -> {more}");
+    let plain = area("game_ready(target_tris=100, texture_size=256, lods=[1.0], name=\"a\")");
+    let more = area("game_ready(target_tris=100, texture_size=256, lods=[1.0], name=\"a\", focus=\"screen\")");
+    assert!(more > plain * 5.0, "{plain} -> {more}");
+    assert!(fails("a = box(1,1,1)\nbake(focus=[\"b\"])").contains("not one of the baked parts (a)"));
+    assert!(fails("a = box(1,1,1)\nbake(focus_scale=2)").contains("needs focus="));
+    assert!(fails("a = box(1,1,1) | bake(256, focus=[\"a\"])").contains("statement"));
+    assert!(fails("a = box(1,1,1)\nbake(focus=[\"a\"], atlas=false)").contains("atlas=false"));
+}
+
+#[test]
+fn lettering_that_runs_off_its_face_is_reported() {
+    assert!(notes("a = box(1,1,0.3) | text_decal(\"MARMOR\", size=0.25)").contains("runs off its face"));
+    assert!(notes("a = box(1,1,0.3) | text_decal(\"MARMOR\", size=0.1, position=(0.4,0))").contains("runs off its face"));
+    assert!(!notes("a = box(1,1,0.3) | text_decal(\"MARMOR\", size=0.08)").contains("runs off its face"));
+}
+
+#[test]
+fn shade_does_not_leak_between_uv_islands() {
+    // Two floor tiles side by side in the texture, 8 px apart: one in the open, one under a lid.
+    let mut m = PolyMesh::new();
+    let mut tile = |x: f64, z: f64, up: bool, uv: [f32; 4]| {
+        let v = m.verts.len();
+        let y = if up { 1.0 } else { -1.0 };
+        m.verts.extend([(0.0, -y), (1.0, -y), (1.0, y), (0.0, y)].map(|(u, w)| Vec3::new(x + u, w, z)));
+        m.add_face(vec![v, v + 1, v + 2, v + 3], 0, None);
+        let [u0, v0, u1, v1] = uv;
+        m.faces.last_mut().expect("tile").uvs = vec![[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+    };
+    let px = |v: f32| v / 2048.0;
+    tile(0.0, 0.0, true, [px(8.0), px(8.0), px(200.0), px(900.0)]);
+    tile(50.0, 0.0, true, [px(208.0), px(8.0), px(1000.0), px(900.0)]);
+    tile(50.0, 0.01, false, [px(8.0), px(1000.0), px(1000.0), px(1900.0)]);
+    let o = BakeOptions { resolution: 2048, samples: 1, uv: UvMode::Keep, ..BakeOptions::default() };
+    let out = bake(&[&m], None, &[], &o, &mut MaskCache::default()).expect("bake");
+    let ao = out.material.maps.as_ref().and_then(|x| x.occlusion.clone()).expect("ao");
+    let img = ao.image().expect("a decoded image");
+    let row = 2048 - 450;
+    assert!(img.get(600, row)[0] < 60, "under the lid");
+    let darkest = (9..199).map(|x| img.get(x, row)[0]).min();
+    assert_eq!(darkest, Some(255), "the open tile, up to its edge");
+}
+
+#[test]
+fn see_through_surfaces_blend_farthest_first_at_every_pixel() {
+    // The red pane leans back: at its left end it is in front of the small blue one, though its
+    // middle is farther away.
+    let s = run("red = box(4,0.01,1) | rot(0,0,30) | mat(\"r\", color=(1,0,0,0.5))\nblue = box(0.3,0.01,0.3, at=(-1.4,-0.5,0)) | mat(\"b\", color=(0,0,1,0.5))");
+    let png = marmor_core::render::render_view_png_bytes(&s.merged_scene_mesh().expect("mesh"), 256, "front").expect("png");
+    let img = marmor_core::image::decode_image(&png).expect("png");
+    let y = 128 + 6;
+    let c = (20..80).map(|x| img.get(x, y)).find(|c| c[2] < 200 && c[1] < 100).unwrap_or_else(|| panic!("{:?}", (20..80).map(|x| img.get(x, y)).collect::<Vec<_>>()));
+    assert!(c[0] > c[2], "red is in front: {c:?}");
 }

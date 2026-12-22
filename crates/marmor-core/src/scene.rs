@@ -1100,7 +1100,9 @@ impl Scene {
         let context: Vec<Arc<PolyMesh>> = self.parts.iter().filter(|(k, _)| !names.contains(k)).map(|(_, p)| Arc::clone(&p.mesh)).collect();
         let targets: Vec<&PolyMesh> = meshes.iter().map(|m| &**m).collect();
         let context: Vec<&PolyMesh> = context.iter().map(|m| &**m).collect();
-        let out = crate::bake::bake(&targets, None, &context, o, &mut self.bake_masks)?;
+        let mut o = o.clone();
+        o.focus_on(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
+        let out = crate::bake::bake(&targets, None, &context, &o, &mut self.bake_masks)?;
         for (k, m) in out.meshes.into_iter().enumerate() {
             if k < parts {
                 let ptr = Arc::clone(&meshes[k]);

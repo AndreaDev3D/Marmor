@@ -301,7 +301,8 @@ const SPEC_TOPIC_PAINTING: &str = "Marmor-Pipe // Painting (procedural materials
 
 /// `inspect(topic="baking")`.
 const SPEC_TOPIC_BAKING: &str = "Marmor-Pipe // Baking & Game-Ready Assets:\n\
-- `bake()` as the last statement of a script: every part into one shared texture set (colour, normal, AO + roughness + metallic, emissive when used) and one material, so the scene draws in one call. `bake(resolution=2048, parts=[\"a\",\"b\"], atlas=false)`: only some parts; `atlas=false` = a set per part. `part | bake(1024)` bakes one part and occlusion then sees only that part.\n\
+- `bake()` as the last statement of a script: every part into one shared texture set (colour, normal, AO + roughness + metallic, emissive when used) and one material, so the scene draws in one call. `bake(resolution=2048, parts=[\"a\",\"b\"], atlas=false)`: only some parts; `atlas=false` = a set per part. `part | bake(1024)` bakes one part and occlusion then sees only that part. See-through parts keep their material and cast no occlusion.\n\
+- `focus=[\"screen\",\"label\"], focus_scale=4`: these parts get that many times more texels per unit (1 to 16), so small screens and text stay readable in a big scene. Also in `game_ready`.\n\
 - Resolution 64 to 8192 (2048 on shared servers and in WASM). UVs are made and packed for you: `uv=\"auto\"` keeps a part's own UVs when they are usable, `\"keep\"` insists, `\"unwrap\"` makes new ones. `padding=` texels between islands, `samples=4` per texel (1, 4, 9, 16), `ao_rays=24`, `ao_distance=`.\n\
 - `maps=[\"height\",\"curvature\",\"ao\",\"thickness\",\"position\",\"world_normal\",\"id\"]` adds maps for your own shaders (written with the texture files, not into the `.glb`).\n\
 - High to low: `low | bake(from=high, resolution=2048)` reads detail, colour and paint of `high` onto a simple model in the same place. `cage=` is the search distance (default measured from the two models).\n\

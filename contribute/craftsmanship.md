@@ -9,7 +9,7 @@
 
 ## Architectural Principle
 
-Do **not** bundle a local neural critique model into core `marmor` — that would destroy the 9–15 MB native / ~5.5 MB WASM / zero-GPU footprint while still having weaker 3D spatial judgment than the host frontier model.
+Do **not** bundle a local neural critique model into core `marmor` — that would destroy the 9–15 MB native / ~5.8 MB WASM / zero-GPU footprint while still having weaker 3D spatial judgment than the host frontier model.
 
 Instead, split quality feedback into:
 - **Layer A (Deterministic, inside `marmor-core`, 0 KB weights, `< 5 ms`):** Fast geometric linting, spatial assertions, and cutaway/wireframe diagnostic views.

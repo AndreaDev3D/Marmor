@@ -20,7 +20,7 @@
 - **No new dependencies.** Marmor already had PNG and JPEG, noise and Voronoi functions, a ray-casting BVH, UV unwrapping and island packing. That covers `image`, `fastnoise-lite`, `bvh` and `xatlas` in the dependency table.
 - **One material layout.** `MaterialMaps` in `crates/marmor-core/src/texture.rs` stores images in glTF's channel layout. Export, import, preview and the baker all use it.
 - **Paint is kept in 3D.** Each painted part remembers its original coordinates in hidden data layers, so paint follows moves and booleans and is only turned into images at the end.
-- **The npm package** gets all this once `wasm/marmor.wasm` is rebuilt.
+- **The npm package** has all this too, with textures up to 2048 px; texture folders for engines stay native only.
 
 ## Goal
 

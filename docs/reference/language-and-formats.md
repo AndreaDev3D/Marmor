@@ -15,7 +15,7 @@ Authoritative specification for Marmor's two modeling dialects, semantic selecto
 
 | Dialect | CLI `--dialect` values | Structure | Formal grammar |
 | --- | --- | --- | --- |
-| `Marmor-Pipe` (default) | `pipe`, `marmor-pipe`, `a`, `default` | Expression pipeline: `name = prim \| op \| op` with multi-line `\|`, macros (`def name(p1, p2=default) = expr`), list comprehensions (`[expr for i in range(n)]`, 1/2/3-arg `range`), arithmetic (`+ - * / sqrt sin cos tan asin acos atan atan2 abs deg rad pi`), deterministic `random`, `rand`, `noise`, `voronoi` (see [Random numbers and noise](#random-numbers-and-noise)), keyword arguments, and coordinate lists `at=[(x,y,z), ...]`. | `grammar/marmor_pipe.gbnf` (`spec --gbnf`) |
+| `Marmor-Pipe` (default) | `pipe`, `marmor-pipe`, `a`, `default` | Expression pipeline: `name = prim \| op \| op` with multi-line `\|`, macros (`def name(p1, p2=default) = expr`, called as `name(a, b)` or `a \| name(b)`), list comprehensions (`[expr for i in range(n)]`, 1/2/3-arg `range`), arithmetic (`+ - * / sqrt sin cos tan asin acos atan atan2 abs deg rad pi`), deterministic `random`, `rand`, `noise`, `voronoi` (see [Random numbers and noise](#random-numbers-and-noise)), keyword arguments, and coordinate lists `at=[(x,y,z), ...]`. | `grammar/marmor_pipe.gbnf` (`spec --gbnf`) |
 | `Marmor-DSL` (compact) | `compact`, `dsl`, `marmor-dsl`, `b` | Line-oriented imperative statements (`new`, `add`, `sub`, `int`, `bev`, `shl`, `ext`, `ins`, `subdiv`, `mov`, `rot`, `scl`, `z0`, `mir`, `del`, `ckpt`, `rb`, `undo`, `units`). | Built-in EBNF (`spec --dialect compact`) |
 
 ## Core `Marmor-Pipe` primitives
@@ -1037,6 +1037,7 @@ bake(resolution=512)
 | `samples=4`, `padding=` | Samples per texel (1, 4, 9 or 16) and texels between islands (1/256 of the side by default). |
 | `ao_rays=24`, `ao_distance=` | Occlusion quality, and how far away a surface still shades. |
 | `maps=[...]` | Further images: `height`, `ao`, `curvature`, `thickness`, `position`, `world_normal`, `id`. They come out as [texture files](#texture-files), not in the `.glb`. |
+| `focus=["screen"]`, `focus_scale=3` | Parts that get more texels than the rest, 1 to 16 times as many per unit of length: small screens, gauges and labels in a large scene. |
 | `from=`, `cage=` | Read a detailed model onto this one (operation only). `cage` is the search distance, measured from the two models by default. |
 
 High to low: model the detail, then bake it onto something simple in the same place.
@@ -1059,7 +1060,8 @@ game_ready(target_tris=600, texture_size=512, lods=[1.0, 0.4], name="drum")
 
 - Each LOD has its own, smaller textures. Previews and merged exports show LOD0 only; `.glb` with `--scene` holds every LOD and the collision shape as separate nodes.
 - `collision` is `"convex"`, `"convex_parts"` (one hull per part), `"box"` or `"none"`.
-- Parts on a `joint` stay separate so they can move. Glass and other see-through parts keep their mesh and material.
+- Parts on a `joint` stay separate so they can move. Glass and other see-through parts keep their mesh and material, and cast no occlusion on what is behind or inside them.
+- `focus=` and `focus_scale=` work as in `bake()`.
 - `remove_hidden=true` drops faces nothing can see. `keep_source=true` keeps the original parts.
 - Copies made with `inst` are refused; use `array(..., union=false)` or separate parts.
 

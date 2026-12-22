@@ -2,7 +2,7 @@
 
 > Marmor is a modified version of [Forma](https://github.com/wrong-nebula/sculta) by wrong-nebula (upstream is now called Sculta), under the same GPL-3.0-or-later licence. See [NOTICE](NOTICE) for what changed.
 
-**A 9–15 MB native / ~5.5 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
+**A 9–15 MB native / ~5.8 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
 
 <p align="center">
   <picture>
@@ -18,7 +18,7 @@ Marmor replaces headless Blender's 3D mesh modeling, boolean, and studio-preview
 | Metric | Headless Blender 5.1 (`bpy`) | **Marmor** | Difference |
 |---|---:|---:|---:|
 | **Start, build a part, export `.glb`** (median of 12 parts) | 1,886 ms | **26 ms** | **72× faster** (33× to 96× by part) |
-| **Install size** | 1,020 MB | **9–15 MB** native (**~5.5 MB** WASM) | **68× smaller** on Windows |
+| **Install size** | 1,020 MB | **9–15 MB** native (**~5.8 MB** WASM) | **68× smaller** on Windows |
 | **Peak memory, one part** | 189 MiB | **8 MiB** | **24× less** |
 | **MCP tool listing** | — | **~1,700 `o200k` tokens** (4 tools, Native = WASM) | |
 
@@ -44,7 +44,7 @@ Five models an AI coding agent built with Marmor scripts, each from one referenc
 - **Fast, Watertight Pure-Rust Kernel:** Double-precision polyhedral mesh kernel (watertight manifold polygons/triangles), BVH-localized booleans with automatic batch chunking & fallback for multi-hole patterns, Link-Condition coplanar mesh simplification, ring-preserving bevels, shell/solidify, crease-aware Catmull-Clark subsurf, `pipe`, `loft` (`segs` 8..128), helical `thread`, `sweep`, `text3d`, and `pattern_linear`/`pattern_radial`.
 - **Spatial Constraints, Feature Queries & Deterministic Craftsmanship Lint:** Relational placement (`| on(base)`, `| align(axis, min|center|max, val)`), BVH-accelerated 3D `clearance(a, b)`, 2D `section(part, z)` loop/area queries, deterministic `features(part)` geometric fact extraction (planes, bores/bosses, symmetry, `min`/`p01`/`med` wall thickness — cached lazily per part and available via `marmor inspect <mesh>` or MCP `inspect(part=...)`), Euler genus (`g`) diagnostics, and `marmor lint` / `--critique` / MCP `inspect({ lint: true })` (zero-ML-weight craftsmanship checks + pairwise assembly contact graph: `INTERSECTING`, `CONTACT`, `NEAR_GAP`, `DISJOINT`; emits 0 extra tokens on clean builds).
 - **Zero-GPU Rendering & Blueprints:** Built-in 4-view (`quad`) or single-view (`front|back|right|left|top|iso`) studio PNG renderer with branchless SSAO-lite + depth silhouettes + L1-streaming pure-Rust Deflate compression (`16–170 KB` PNG in about 12 ms at 512 px), plus dimensioned 1200×900 vector SVG technical blueprints (`marmor draw`).
-- **Procedural Materials, Texture Baking & Game Assets:** `smart_mat("painted_steel", wear=0.35)` and 23 more materials, weathering, decals and stencil lettering, painted in 3D without UVs. `bake()` turns them into one PBR texture set on the CPU, `bake(from=high)` carries detail onto a simple model, and `game_ready()` makes LODs with a collision shape. Texture files come packed for Unity, Unreal, Godot or three.js. (Native binary and MCP server; in the npm package after its next WASM build.) See [Painting](docs/reference/language-and-formats.md#painting).
+- **Procedural Materials, Texture Baking & Game Assets:** `smart_mat("painted_steel", wear=0.35)` and 23 more materials, weathering, decals and stencil lettering, painted in 3D without UVs. `bake()` turns them into one PBR texture set on the CPU, `bake(from=high)` carries detail onto a simple model, and `game_ready()` makes LODs with a collision shape. Texture files come packed for Unity, Unreal, Godot or three.js. The npm package has the same, with textures up to 2048 px and without the texture folders. See [Painting](docs/reference/language-and-formats.md#painting).
 - **Universal Import, Decimation & Export:** Pure-Rust `.glb` (glTF 2.0 Y-up), `.obj`, and `.stl` importers (`load("item.glb")`), topology-preserving QEM mesh decimation (`| decimate(0.5)`), native `.glb` (PBR, plus LSCM/triplanar UVs after a UV op), faceted ISO 10303-21 `.step` (watertight planar-face solid; no analytic cylinders/NURBS), `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, and `.blend` (via optional Blender bridge). Declare your model unit with `units("mm")` (or `marmor eval --unit mm`; default metres) and `.3mf`/`.step` carry it, `.glb` is scaled to metres.
 - **Optional Headless Server (`marmor-server`):** Separate opt-in HTTP/1.1 worker crate (`cargo build --release -p marmor-server`, compact static binary, ~17 MB `FROM scratch` `Dockerfile` image holding `marmor-server` and `marmor`) with zero impact on the core `marmor` CLI, `marmor-mcp`, or `marmor-3d` npm/WASM bundle.
 
@@ -150,7 +150,7 @@ const png = await renderPng(`flange = box(4, 2, 0.4) | cut(cyl(0.5, 1))`, 512);
 
 ## Where Marmor Runs (Edge, Cloud, Agent VMs & Air-Gapped Sandboxes)
 
-Because `wasm/marmor.wasm` is a **~5.5 MB zero-import WebAssembly module** (zero WASI, zero top-level `node:*` imports) and the static builds are single LTO binaries (**9–15 MB** depending on the platform; no GPU, about 8 MB RAM for a small part), Marmor runs almost anywhere:
+Because `wasm/marmor.wasm` is a **~5.8 MB zero-import WebAssembly module** (zero WASI, zero top-level `node:*` imports) and the static builds are single LTO binaries (**9–15 MB** depending on the platform; no GPU, about 8 MB RAM for a small part), Marmor runs almost anywhere:
 
 | Environment | Providers / Runtimes | How to Run |
 |---|---|---|

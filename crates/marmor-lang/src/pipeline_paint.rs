@@ -22,9 +22,10 @@ pub(super) const OPS: &[&str] =
 /// Calls on the scene's parts.
 pub(super) const CALLS: &[&str] = &["bake", "game_ready"];
 
-const BAKE_KEYS: &[&str] = &["resolution", "padding", "samples", "ao_rays", "ao_distance", "maps", "uv", "cage", "name", "from", "parts", "atlas"];
+const BAKE_KEYS: &[&str] = &["resolution", "padding", "samples", "ao_rays", "ao_distance", "maps", "uv", "cage", "name", "from", "parts", "atlas", "focus", "focus_scale"];
 const GAME_KEYS: &[&str] = &[
-    "target_tris", "texture_size", "lods", "collision", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "maps", "cage",
+    "target_tris", "texture_size", "lods", "collision", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "maps", "cage", "focus",
+    "focus_scale",
 ];
 
 pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
@@ -74,8 +75,8 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "text_decal" => "text_decal(\"FUEL-09\", face=\"front\", font=\"stencil\"|\"plain\"|\"file.ttf\", size=letter height, position=(0,0), rotation=0, color=, wear=0, weathered=false)",
         "serial" => "serial(\"IND-0842\", face=\"front\", size=, position=) (small stencilled text, lower right by default)",
         "mesh_maps" => "mesh_maps(curvature=true, ao=true, thickness=false, position=false, normal=false, id=false, resolution=1024, show=\"curvature\")",
-        "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true)",
-        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\", remove_hidden=false, keep_source=false, parts=[...])",
+        "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true, focus=[\"screen\"], focus_scale=3)",
+        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\", remove_hidden=false, keep_source=false, parts=[...], focus=[...], focus_scale=3)",
         _ => return None,
     })
 }
@@ -495,7 +496,7 @@ fn decal_layer(p: &mut Parser, mesh: &PolyMesh, op: &str, pos: &[Val], kw: &Kw, 
         Some(v @ Val::List(l)) if l.len() == 3 && !kw.contains_key("face") => Some(v.as_vec3(ctx)?),
         _ => None,
     };
-    let (mut center, [mut x, mut y, n], half) = match spot {
+    let (home, axes, half) = match spot {
         Some(q) => {
             let n = facing_at(mesh, q);
             if n.len_sq() < 0.5 {
@@ -505,6 +506,7 @@ fn decal_layer(p: &mut Parser, mesh: &PolyMesh, op: &str, pos: &[Val], kw: &Kw, 
         }
         None => face_frame(mesh, kw.get("face"), ctx)?,
     };
+    let (mut center, [mut x, mut y, n]) = (home, axes);
     let pair = |v: &Val| -> Result<[f64; 2], String> {
         match v {
             Val::List(l) if l.len() == 2 => Ok([l[0].as_num(ctx)?, l[1].as_num(ctx)?]),
@@ -584,6 +586,19 @@ fn decal_layer(p: &mut Parser, mesh: &PolyMesh, op: &str, pos: &[Val], kw: &Kw, 
     }
     let (s, c) = kw.get("rotation").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0).to_radians().fsin_cos();
     (x, y) = (x * c + y * s, y * c - x * s);
+    // Lettering that runs off its face loses characters; a sign wrapping over an edge may be meant.
+    if op != "decal" && spot.is_none() {
+        let past = |a: Vec3, half: f64| (x.dot(a) * size[0]).abs() * 0.5 + (y.dot(a) * size[1]).abs() / 2.4 + (center - home).dot(a).abs() > half * 1.02;
+        if past(axes[0], half[0]) || past(axes[1], half[1]) {
+            p.scene.push_warning(format!(
+                "{ctx}: the text ({} x {}) runs off its face ({} x {}) and is cut there; use a smaller size= or another position=",
+                marmor_core::render::fmt_num(size[0]),
+                marmor_core::render::fmt_num(size[1]),
+                marmor_core::render::fmt_num(half[0] * 2.0),
+                marmor_core::render::fmt_num(half[1] * 2.0)
+            ));
+        }
+    }
     let depth = length(kw, "depth", (size[0].fmax(size[1]) * 0.5).fmax(diag * 0.02), ctx)?;
     let part = |k: &str, d: Option<f32>| -> Result<Option<f32>, String> { if kw.contains_key(k) { num(kw, k, 0.0, 0.0, 1.0, ctx).map(|v| Some(v as f32)) } else { Ok(d) } };
     // A mark that covers nothing is a mistake in face=, position= or size=.
@@ -649,6 +664,18 @@ fn bake_options(p: &Parser, kw: &Kw, size_key: &str, size: usize, name: &str, ct
         "unwrap" | "new" => UvMode::Unwrap,
         u => return Err(format!("{ctx}: uv '{u}' (use \"auto\", \"keep\" or \"unwrap\")")),
     };
+    if kw.contains_key("focus") {
+        o.focus = names(kw.get("focus"), "focus", ctx)?;
+    }
+    if let Some(v) = kw.get("focus_scale") {
+        o.focus_scale = v.as_num(ctx)?;
+        if o.focus.is_empty() {
+            return Err(format!("{ctx}: focus_scale= needs focus=[\"part\", ...]"));
+        }
+        if !(1.0..=16.0).contains(&o.focus_scale) {
+            return Err(format!("{ctx}: focus_scale must be from 1 to 16 (got {})", o.focus_scale));
+        }
+    }
     if let Some(v) = kw.get("maps") {
         let list = if let Val::List(l) = v { l.as_slice() } else { std::slice::from_ref(v) };
         for m in list {
@@ -680,7 +707,7 @@ fn describe(what: &str, r: &BakeReport) -> String {
 }
 
 fn bake_part(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, ctx: &str) -> Result<PolyMesh, String> {
-    if let Some(k) = ["parts", "atlas"].iter().find(|k| kw.contains_key(**k)) {
+    if let Some(k) = ["parts", "atlas", "focus", "focus_scale"].iter().find(|k| kw.contains_key(**k)) {
         return Err(format!("{ctx}: {k}= is for bake(...) as a statement on the whole scene"));
     }
     let mut kw = kw.clone();
@@ -731,11 +758,16 @@ fn mesh_maps(p: &mut Parser, mesh: &PolyMesh, kw: &Kw, ctx: &str) -> Result<Poly
 }
 
 fn part_list(kw: &Kw, first: Option<&Val>, ctx: &str) -> Result<Vec<String>, String> {
-    match kw.get("parts").or(first) {
-        None => Ok(Vec::new()),
-        Some(Val::List(l)) => l.iter().map(|v| v.as_str(ctx).map(str::to_string)).collect::<Result<_, _>>().map_err(|_| format!("{ctx}: parts is a list of part names, e.g. [\"body\", \"lid\"]")),
-        Some(v) => Ok(vec![v.as_str(ctx).map_err(|_| format!("{ctx}: parts is a list of part names, e.g. [\"body\", \"lid\"]"))?.to_string()]),
-    }
+    names(kw.get("parts").or(first), "parts", ctx)
+}
+
+fn names(v: Option<&Val>, key: &str, ctx: &str) -> Result<Vec<String>, String> {
+    let list = match v {
+        None => return Ok(Vec::new()),
+        Some(Val::List(l)) => l.as_slice(),
+        Some(v) => std::slice::from_ref(v),
+    };
+    list.iter().map(|v| v.as_str(ctx).map(str::to_string)).collect::<Result<_, _>>().map_err(|_| format!("{ctx}: {key} is a list of part names, e.g. [\"body\", \"lid\"]"))
 }
 
 /// `bake(...)` and `game_ready(...)` as statements on the scene. `None` when the call is not ours
@@ -756,7 +788,11 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
                 kw.insert("resolution".into(), v.clone());
             }
             let names = if list.is_empty() { p.scene.part_names() } else { list.clone() };
-            if flag(&kw, "atlas", true, ctx)? {
+            let atlas = flag(&kw, "atlas", true, ctx)?;
+            if !atlas && kw.contains_key("focus") {
+                return Err(format!("{ctx}: focus= shares one texture between parts; with atlas=false every part has its own"));
+            }
+            if atlas {
                 let o = bake_options(p, &kw, "resolution", 2048, "atlas", ctx)?;
                 let r = p.scene.bake(&list, &o).map_err(|e| format!("{ctx}: {e}"))?;
                 p.scene.push_note(describe(&format!("{} part(s)", names.len()), &r));

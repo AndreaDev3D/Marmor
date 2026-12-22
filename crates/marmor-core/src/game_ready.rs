@@ -196,6 +196,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     }
     let parts: Vec<&(String, Arc<PolyMesh>)> = fixed.iter().chain(&moving).collect();
     let source: Vec<&PolyMesh> = parts.iter().map(|p| &*p.1).collect();
+    let names_of_parts: Vec<&str> = parts.iter().map(|p| p.0.as_str()).collect();
     let sizes: Vec<(usize, f64)> = source.iter().map(|m| (tri_count(m), (0..m.faces.len()).map(|f| m.face_area(f)).sum::<f64>())).collect();
     let before: usize = sizes.iter().map(|s| s.0).sum();
     let op = scene.next_op();
@@ -229,6 +230,8 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         if li > 0 {
             b.maps.clear();
         }
+        b.focus_on(&names_of_parts)?;
+        b.boost.truncate(count);
         let refs: Vec<&PolyMesh> = low.iter().collect();
         let out = bake::bake(&refs, Some(&source[..count]), &[], &b, &mut MaskCache::default())?;
         let images = out.material.maps.as_ref().map_or(0, |m| m.textures().map(|t| t.key()).collect::<std::collections::BTreeSet<_>>().len());

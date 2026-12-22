@@ -1,11 +1,11 @@
 ---
 name: marmor
-description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Marmor (a 9–15 MB native / ~5.5 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, textured or weathered PBR materials (painted steel, rust, wood, decals, lettering), texture baking, game-ready assets with LODs and collision for Unity/Unreal/Godot/three.js, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
+description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Marmor (a 9–15 MB native / ~5.8 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, textured or weathered PBR materials (painted steel, rust, wood, decals, lettering), texture baking, game-ready assets with LODs and collision for Unity/Unreal/Godot/three.js, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
 ---
 
 # Marmor — Headless 3D Modeling Skill
 
-Marmor is a lightweight pure-Rust headless 3D modeling engine (9–15 MB native / ~5.5 MB WASM) built for AI agents. It evaluates a compact declarative pipe language (`Marmor-Pipe`) into strict, watertight polyhedral solid geometry, in milliseconds for small parts, with zero GPU required.
+Marmor is a lightweight pure-Rust headless 3D modeling engine (9–15 MB native / ~5.8 MB WASM) built for AI agents. It evaluates a compact declarative pipe language (`Marmor-Pipe`) into strict, watertight polyhedral solid geometry, in milliseconds for small parts, with zero GPU required.
 
 ## 1. Choose Your Interface
 
@@ -64,7 +64,7 @@ Minimize round-trips and output tokens by treating `Marmor-Pipe` as a parametric
 - **Syntax:** `name = expr | op | op` (multi-line `|` supported).
 - **Parametric helpers:**
   - Persistent scalars across MCP `eval` calls (`m = 2.0`, `h = 8.0`; rolled back by `tx`).
-  - Macros: `def name(p1, p2=default) = expr`
+  - Macros: `def name(p1, p2=default) = expr`; with a part as first parameter also as `part | name(p2)`
   - List comprehensions: `[expr for i in range(n)]` (`range(stop)`, `range(start, stop)`, `range(start, stop, step)`).
   - Local mesh helpers: `_tmp = ...` stays local to the script and is excluded from `scene.parts` and `scene: true` exports.
   - Delete named part: `del("name")`.
@@ -157,7 +157,11 @@ marmor eval --strict --scene --out can.glb --out out/unity.textures --render can
 - **Iterate small:** bake at 512 while judging the look, then once at full size. A 512 bake takes under a second, 1024 about two, a large scene at 2048 around ten.
 - **High to low:** `low = box(...) | bake(from=high, resolution=2048)`, then `del("high")`.
 - **Judge it** in a single large view (`view: "iso"`, `size: 1024`); the four-view preview is too small for texture detail.
-- The npm / WASM build has these once its `marmor.wasm` is rebuilt; if `smart_mat` is unknown there, use the native binary.
+- **Small screens, gauges and labels:** in a big scene they get too few texels to read. Give them more: `bake(4096, focus=["screen", "label"], focus_scale=4)`. `game_ready` takes the same two arguments.
+- **Lettering cut off:** a warning says when a `text_decal` is wider than its face; make `size=` smaller.
+- **Glass:** see-through parts keep their own material and cast no occlusion, so what is inside a flask stays bright. Model the liquid as its own part, slightly smaller than the glass.
+- **Reuse a finish:** `def steel(p, r=0.3) = p | smart_mat("painted_steel", rust=r)`, then `leg = box(...) | steel(0.5)`. One macro per finish keeps a large scene consistent.
+- The npm / WASM package has all of this too, with textures up to 2048 px. It bakes the same pixels on one core, roughly ten times slower than the native binary, so judge the look at 256 or 512. Texture folders such as `out/unity.textures` need the native binary.
 
 ---
 

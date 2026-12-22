@@ -21,6 +21,10 @@
 - The preview gives textured parts highlights and reflections from their metal and gloss.
 - `.glb` files write tangents for parts with a normal map.
 - Colours can be written `"#RRGGBB"`.
+- A macro whose first parameter is a part can follow a pipe: `part | worn(0.4)`.
+- `bake(focus=["screen"], focus_scale=4)` gives small screens and labels more texels.
+- `text_decal()` warns when the lettering runs off its face.
+- The preview sorts see-through surfaces at every pixel, so a liquid in its flask has no streaks.
 - Loading a `.glb` whose materials have textures now also brings in those textures and their UVs.
 - A PNG that expands to more data than its size needs is refused.
 

@@ -1487,6 +1487,15 @@ impl<'a> Parser<'a> {
                 };
                 let (pos_args, kw_args) = self.parse_call_args()?;
                 // Wire forms: spin / fill / extrude_edges / extrude_verts / bridge on a path (pipeline_topo.rs).
+                // `part | paint_it(2)`: the script's own macro, the piped value as its first argument.
+                if !PIPE_OP_NAMES.contains(&op_name.as_str()) && allowed_pipe_kwargs(&op_name).is_none() {
+                    if let Some(mdef) = self.macros.get(&op_name).cloned() {
+                        let mut args = pos_args;
+                        args.insert(0, cur);
+                        cur = self.eval_macro_call(&op_name, mdef, args, kw_args, line)?;
+                        continue;
+                    }
+                }
                 if let Some(res) = topo_ops::wire_pipe(self, &cur, &op_name, &pos_args, &kw_args, line) {
                     cur = res?;
                     continue;
@@ -3552,12 +3561,14 @@ impl<'a> Parser<'a> {
                     rgba[3].clamp(0.0, 1.0),
                 ];
                 let emissive = if let Some(ev) = kw.get("emissive") {
-                    let v = ev.as_vec3(&ctx)?;
-                    [
-                        (v.x as f32).clamp(0.0, 1.0),
-                        (v.y as f32).clamp(0.0, 1.0),
-                        (v.z as f32).clamp(0.0, 1.0),
-                    ]
+                    let v = if matches!(ev, Val::Str(_)) {
+                        let c = ev.as_rgba(&ctx)?;
+                        [c[0], c[1], c[2]]
+                    } else {
+                        let v = ev.as_vec3(&ctx)?;
+                        [v.x as f32, v.y as f32, v.z as f32]
+                    };
+                    v.map(|c| c.clamp(0.0, 1.0))
                 } else if kw.contains_key("emissive_map") {
                     [1.0, 1.0, 1.0]
                 } else {
