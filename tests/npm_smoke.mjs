@@ -311,9 +311,9 @@ section(flange, 0.0)
   // 3. Test every recipe inside SKILL.md via npm WASM CLI + verify packaged docs/llms.txt links (#102, #103)
   const skillMd = readFileSync(join(ROOT, "SKILL.md"), "utf-8");
   const recipes = [...skillMd.matchAll(/```marmor\r?\n([\s\S]*?)\r?\n```/g)].map((m) => m[1]);
-  assert.equal(recipes.length, 6, "SKILL.md has 6 recipes");
+  assert.equal(recipes.length, 7, "SKILL.md has 7 recipes");
   const docsReadme = readFileSync(join(ROOT, "docs", "README.md"), "utf-8");
-  assert.ok(docsReadme.includes("six smoke-tested `Marmor-Pipe` recipes"), "docs/README.md recipe count matches SKILL.md");
+  assert.ok(docsReadme.includes("seven smoke-tested `Marmor-Pipe` recipes"), "docs/README.md recipe count matches SKILL.md");
   const pkgJson = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
   assert.ok(pkgJson.files.includes("docs/"), "package.json files must include docs/ so llms.txt links resolve");
   const llmsTxt = readFileSync(join(ROOT, "llms.txt"), "utf-8");

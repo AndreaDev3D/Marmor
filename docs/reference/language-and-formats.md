@@ -1034,7 +1034,7 @@ bake(resolution=512)
 | `resolution=1024` | Pixels a side, 64 to 8192. At most 2048 on the server and in WASM. |
 | `parts=["a", "b"]`, `atlas=true` | Which parts; `atlas=false` makes a texture set per part (statement only). |
 | `uv="auto"` | Baking one part keeps its own UVs when they fit inside the square without overlaps, else makes new ones, as a scene bake always does. `"keep"` insists, `"unwrap"` always makes new ones. |
-| `samples=4`, `padding=` | Samples per texel (1, 4, 9 or 16) and texels between islands (1/256 of the side by default). |
+| `samples=4`, `padding=` | Samples per texel (1, 4, 9 or 16) and texels between islands (1/256 of the side by default, less when a model has thousands of small islands). |
 | `ao_rays=24`, `ao_distance=` | Occlusion quality, and how far away a surface still shades. |
 | `maps=[...]` | Further images: `height`, `ao`, `curvature`, `thickness`, `position`, `world_normal`, `id`. They come out as [texture files](#texture-files), not in the `.glb`. |
 | `focus=["screen"]`, `focus_scale=3` | Parts that get more texels than the rest, 1 to 16 times as many per unit of length: small screens, gauges and labels in a large scene. |
@@ -1060,7 +1060,10 @@ game_ready(target_tris=600, texture_size=512, lods=[1.0, 0.4], name="drum")
 
 - Each LOD has its own, smaller textures. Previews and merged exports show LOD0 only; `.glb` with `--scene` holds every LOD and the collision shape as separate nodes.
 - `collision` is `"convex"`, `"convex_parts"` (one hull per part), `"box"` or `"none"`.
-- Parts on a `joint` stay separate so they can move. Glass and other see-through parts keep their mesh and material, and cast no occlusion on what is behind or inside them.
+- Parts on a `joint` stay separate so they can move, with their origin on the pivot. They have no lower LODs, and the collision shape leaves them out: a wheel or a door needs a collider of its own.
+- In the `.glb` one node named after the asset holds the LODs, the collision shape, the glass and the moving parts. A joint to a merged part hangs on that node.
+- `cage=` is how far the bake looks for the original surface. Set it small (`0.004` for a car in metres) when surfaces lie close behind each other. Lower LODs look further by themselves.
+- Glass and other see-through parts keep their mesh and material, and cast no occlusion on what is behind or inside them.
 - `focus=` and `focus_scale=` work as in `bake()`.
 - `remove_hidden=true` drops faces nothing can see. `keep_source=true` keeps the original parts.
 - Copies made with `inst` are refused; use `array(..., union=false)` or separate parts.

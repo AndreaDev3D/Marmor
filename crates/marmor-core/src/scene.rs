@@ -1126,6 +1126,24 @@ impl Scene {
         self.revision += 1;
     }
 
+    /// Put `names` under one node called `root`. Parts that hung on a part in `gone` hang on the
+    /// root instead; pivots and joints stay, and parts with another parent stay with it.
+    pub(crate) fn gather_under<'a>(&mut self, root: &str, names: impl Iterator<Item = &'a String>, gone: &[&str]) -> Result<(), String> {
+        for rig in self.part_rigs.values_mut() {
+            if rig.parent.as_deref().is_some_and(|p| gone.contains(&p)) {
+                rig.parent = None;
+            }
+        }
+        for n in names {
+            if self.part_rigs.get(n).is_some_and(|r| r.parent.is_some()) {
+                continue;
+            }
+            let path = self.part_groups.get(n).map_or_else(|| root.to_string(), |g| format!("{root}/{g}"));
+            self.set_part_group(n, path).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     /// Lower levels of detail and the collision shape of a game asset: left out of previews and
     /// single-mesh exports, where they would sit on top of LOD0.
     fn is_secondary(&self, name: &str) -> bool {

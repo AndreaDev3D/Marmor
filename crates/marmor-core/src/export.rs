@@ -1336,15 +1336,18 @@ pub fn write_scene_glb_bytes_with_rig(
                 let r = rig.get(inst.name).copied().unwrap_or_default();
                 if let Some(j) = r.joint {
                     let a = if opts.yup { [j.axis.x, j.axis.z, -j.axis.y] } else { [j.axis.x, j.axis.y, j.axis.z] };
-                    let mut jo = serde_json::json!({"type": j.kind.as_str(), "parent": r.parent});
+                    // A part of a game asset can hang on the asset's own node, which is a group.
+                    let parent = r.parent.or_else(|| inst.group.and_then(|g| g.rsplit('/').next()));
+                    let mut jo = serde_json::json!({"type": j.kind.as_str(), "parent": parent});
                     if j.kind != crate::rig::JointKind::Fixed {
                         jo["axis"] = serde_json::json!(a);
                     }
                     if let Some((lo, hi)) = j.limits {
                         // prismatic limits are lengths: convert to metres like the geometry
-                        let s = if j.kind == crate::rig::JointKind::Prismatic { k } else { 1.0 };
+                        let slides = j.kind == crate::rig::JointKind::Prismatic;
+                        let s = if slides { k } else { 1.0 };
                         jo["limits"] = serde_json::json!([lo * s, hi * s]);
-                        jo["limit_unit"] = serde_json::json!(if s == 1.0 { "deg" } else { "m" });
+                        jo["limit_unit"] = serde_json::json!(if slides { "m" } else { "deg" });
                     }
                     node_obj["extras"] = serde_json::json!({"marmor_joint": jo});
                 }

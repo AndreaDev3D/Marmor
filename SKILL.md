@@ -1,11 +1,11 @@
 ---
 name: marmor
-description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Marmor (a 9–15 MB native / ~5.8 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, textured or weathered PBR materials (painted steel, rust, wood, decals, lettering), texture baking, game-ready assets with LODs and collision for Unity/Unreal/Godot/three.js, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
+description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Marmor (a 9–15 MB native / ~5.9 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, textured or weathered PBR materials (painted steel, rust, wood, decals, lettering), texture baking, game-ready assets with LODs and collision for Unity/Unreal/Godot/three.js, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
 ---
 
 # Marmor — Headless 3D Modeling Skill
 
-Marmor is a lightweight pure-Rust headless 3D modeling engine (9–15 MB native / ~5.8 MB WASM) built for AI agents. It evaluates a compact declarative pipe language (`Marmor-Pipe`) into strict, watertight polyhedral solid geometry, in milliseconds for small parts, with zero GPU required.
+Marmor is a lightweight pure-Rust headless 3D modeling engine (9–15 MB native / ~5.9 MB WASM) built for AI agents. It evaluates a compact declarative pipe language (`Marmor-Pipe`) into strict, watertight polyhedral solid geometry, in milliseconds for small parts, with zero GPU required.
 
 ## 1. Choose Your Interface
 
@@ -161,7 +161,62 @@ marmor eval --strict --scene --out can.glb --out out/unity.textures --render can
 - **Lettering cut off:** a warning says when a `text_decal` is wider than its face; make `size=` smaller.
 - **Glass:** see-through parts keep their own material and cast no occlusion, so what is inside a flask stays bright. Model the liquid as its own part, slightly smaller than the glass.
 - **Reuse a finish:** `def steel(p, r=0.3) = p | smart_mat("painted_steel", rust=r)`, then `leg = box(...) | steel(0.5)`. One macro per finish keeps a large scene consistent.
+- **Layers close together** (paint on panels over a shell, a cabin inside a body): give `game_ready` a short search distance, `cage=0.004`, or a surface picks up the colour of the one behind it. `ao_distance=0.25` keeps the inside of a car from going black.
 - The npm / WASM package has all of this too, with textures up to 2048 px. It bakes the same pixels on one core, roughly ten times slower than the native binary, so judge the look at 256 or 512. Texture folders such as `out/unity.textures` need the native binary.
+
+### Where to Save the Files
+
+Put everything about one asset in `output/<asset-name>/` inside the person's project, from the first build on. Never leave the model or its pictures in a temp folder: the person can't find them there.
+
+```text
+output/rally-coupe/
+  rally-coupe.marmor   the script, so the model can be changed and rebuilt
+  rally-coupe.glb      the finished model
+  preview.png          one large view
+  renders/             other views: rear.png, open.png, cabin.png
+  reference/           the pictures the person gave you: exterior.jpg, interior.jpg
+  PIVOTS.md            only if parts move: part, parent, axis, range, pivot
+```
+```bash
+marmor eval --strict --scene --out output/crate/crate.glb --render output/crate/preview.png --view iso output/crate/crate.marmor
+```
+
+- Copy reference pictures in first, unchanged and named after what they show, so the model can always be compared with them.
+- Overwrite the same files on each new version, so the folder always shows the current state. Trial builds and scratch scripts can go to a temp folder.
+- Don't overwrite a folder you didn't make: pick another name, such as `canister-weathered` beside `canister`.
+- When you show or mention a picture, give its path in this folder, and end by naming the folder.
+
+### Things That Move: Vehicles, Doors, Machines
+
+Give every part that moves a `joint` before `game_ready()`. It then stays its own node, with its origin on the pivot, in a real parent/child tree. Everything without a joint is merged into one `car_LOD0`.
+
+```marmor
+units("m")
+body = box(1.6, 3.8, 0.5) | move(0, 0, 0.6)
+  | cut(cyl(0.40, 0.5) | rotate(0, 90, 0), at=[(0.8,-1.2,0.32), (-0.8,-1.2,0.32), (0.8,1.2,0.32), (-0.8,1.2,0.32)])
+  | bevel(all, 0.02, 2) | smart_mat("painted_steel", color="#B5472A", wear=0.15)
+def hub(x, y) = cyl(0.06, 0.08) | rotate(0, 90, 0) | move(x * 0.6, y, 0.32) | smart_mat("blackened_steel")
+def tyre(x, y) = cyl(0.32, 0.2) | bevel(all, 0.03, 3) | rotate(0, 90, 0) | move(x * 0.75, y, 0.32) | smart_mat("rubber")
+upright_L = hub(1, -1.2) | joint("body", "prismatic", axis="z", limits=(-0.08, 0.06), pivot=(0.6, -1.2, 0.32))
+knuckle_L = box(0.04, 0.1, 0.1) | move(0.53, -1.2, 0.32) | smart_mat("blackened_steel")
+  | joint("upright_L", "revolute", axis="z", limits=(-35, 35), pivot=(0.6, -1.2, 0.32))
+wheel_FL = tyre(1, -1.2) | joint("knuckle_L", "revolute", axis="x", pivot=(0.75, -1.2, 0.32))
+wheel_RL = tyre(1, 1.2) | joint("body", "revolute", axis="x", pivot=(0.75, 1.2, 0.32))
+game_ready(target_tris=6000, texture_size=512, name="car")
+```
+
+- **Axes:** metres, front facing **-Y**, up +Z, ground at z=0, origin between the axles. In the `.glb` that is +Z forward and +Y up, and the car's left is +X.
+- **One motion per joint.** A front wheel needs three: body → upright (`prismatic` z, suspension) → knuckle (`revolute` z, steering) → wheel (`revolute` x, rolling). Put the pivot of the wheel at its exact centre.
+- **Hinges** sit on the panel's edge, slightly outside the skin. Doors turn about z, bonnet, boot and pedals about x. A pivot inside the panel drives its edge into the body.
+- **Follow-on parts:** glass, handles and mirrors go on the door with `joint("door_L", "fixed")`. Do the same for lights that the game switches on, or they are merged into the body.
+- **Model everything closed and straight.** Limits are measured from there: degrees for `revolute`, model units for `prismatic`. They are written to `extras.marmor_joint`; the engine does not enforce them until your import script reads them.
+- **Cut panels from one skin.** Build the whole body surface once and cut doors, bonnet and boot out of it, so the gaps are even.
+- **Check the whole travel, not only the rest pose:** steer to both locks at full bump and droop, open each door in steps, and look for parts running into each other.
+- **Building the parts:** `join(b, c)` keeps separate shells and their own materials but refuses overlaps; `add(b, material_mode="transfer")` fuses overlapping pieces and keeps the paint.
+- **Cut each piece before you paint and join it.** A cut made after joining shows the first piece's colour inside every hole.
+- **A sliding part needs room behind and in front of it:** hollow it out by the full travel, and give parts that press in a pocket.
+- **Crisp flat faces beside small bevels:** end the part with `average_normals(mode="face_area")`. Without it, wide chamfers look soft and rounded.
+- **What you get:** one root node `car` holding the LODs, the collision shape, glass and moving parts. The collision shape covers only what stands still, so give wheels and doors colliders in the engine. Moving parts have no lower LODs.
 
 ---
 

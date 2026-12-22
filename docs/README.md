@@ -56,7 +56,7 @@ flowchart LR
 These root files are packaged inside the `marmor-3d` npm tarball and tuned for coding agents:
 
 - [`docs/agent-setup.md`](agent-setup.md): Self-contained interactive setup runbook for coding agents (with truncation guard and per-step checks).
-- [`SKILL.md`](../SKILL.md): Drop-in agent skill with six smoke-tested `Marmor-Pipe` recipes.
+- [`SKILL.md`](../SKILL.md): Drop-in agent skill with seven smoke-tested `Marmor-Pipe` recipes.
 - [`AGENTS.md`](../AGENTS.md): Compact agent workflow rules and CLI/MCP invocation guide.
 - [`llms.txt`](../llms.txt): Self-contained machine-readable language cheat sheet and repository index.
 - [`grammar/marmor_pipe.gbnf`](../grammar/marmor_pipe.gbnf): Formal GBNF grammar for constrained local-LLM decoding.

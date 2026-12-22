@@ -101,6 +101,22 @@ fn joint_axis_and_limits_convert_to_yup() {
     assert!(close(vec3(&hub["extras"]["marmor_joint"]["axis"]), [0.0, 0.0, -1.0]), "Z-up +Y is glTF -Z");
 }
 
+/// A model built in metres needs no scaling, and its sliding limits are still lengths.
+#[test]
+fn sliding_limits_are_metres_whatever_the_model_unit() {
+    for (unit, limits, metres) in [("m", (-0.08, 0.06), [-0.08, 0.06]), ("mm", (-80.0, 60.0), [-0.08, 0.06])] {
+        let mut s = wheel_scene();
+        s.unit = marmor_core::Unit::parse(unit).unwrap();
+        s.set_part_joint("knuckle", None, Some(Joint { kind: JointKind::Prismatic, axis: Vec3::Z, limits: Some(limits) })).unwrap();
+        let json = glb_json(&s.export_scene_glb_bytes(true).unwrap());
+        let j = &node(&json, "knuckle").1["extras"]["marmor_joint"];
+        assert_eq!(j["limit_unit"], "m", "{unit}: {j}");
+        for (k, want) in metres.iter().enumerate() {
+            assert!((j["limits"][k].as_f64().unwrap() - want).abs() < 1e-9, "{unit}: {j}");
+        }
+    }
+}
+
 #[test]
 fn joint_rejects_loops_zero_axis_and_bad_limits() {
     let mut s = wheel_scene();

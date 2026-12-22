@@ -256,6 +256,58 @@ fn game_ready_builds_lods_and_collision_within_budget() {
 }
 
 #[test]
+fn a_game_asset_keeps_its_moving_parts_on_their_pivots() {
+    let s = run("body = box(2,4,1,at=(0,0,1)) | smart_mat(\"painted_steel\")\nseat = box(0.5,0.5,0.5,at=(0,0,1.7))\nhub = box(0.2,0.2,0.2,at=(1.2,-1,0.5))\nwheel = cyl(0.5,0.3,axis=x,at=(1.5,-1,0.5))\nglass = box(1,0.02,0.5,at=(0,-1,1.8)) | mat(\"glass\", color=(1,1,1,0.3))\njoint(\"hub\", \"body\", \"revolute\", axis=\"z\", limits=(-30,30), pivot=(1.5,-1,0.5))\njoint(\"wheel\", \"hub\", \"revolute\", axis=\"x\", pivot=(1.5,-1,0.5))\ngame_ready(target_tris=1000, texture_size=256, lods=[1.0,0.5], name=\"car\", ao_rays=4)");
+    let glb = s.export_scene_glb_bytes(true).expect("glb");
+    let len = u32::from_le_bytes(glb[12..16].try_into().expect("length")) as usize;
+    let j: serde_json::Value = serde_json::from_slice(&glb[20..20 + len]).expect("json");
+    let nodes = j["nodes"].as_array().expect("nodes");
+    let find = |n: &str| nodes.iter().position(|x| x["name"] == n).unwrap_or_else(|| panic!("no node {n}"));
+    let children = |n: &str| -> Vec<String> {
+        let mut v: Vec<String> = nodes[find(n)]["children"].as_array().map_or(vec![], |c| c.iter().map(|i| nodes[i.as_u64().expect("index") as usize]["name"].as_str().expect("name").to_string()).collect());
+        v.sort();
+        v
+    };
+    // One root, standing on the origin, holds everything; the wheel stays on its hub.
+    assert_eq!(j["scenes"][0]["nodes"], serde_json::json!([find("car")]));
+    assert_eq!(children("car"), ["car_LOD0", "car_LOD1", "car_collision", "glass", "hub"]);
+    assert_eq!(children("hub"), ["wheel"]);
+    assert_eq!(nodes[find("hub")]["translation"], serde_json::json!([1.5, 0.5, 1.0]), "Y-up");
+    assert!(nodes[find("wheel")].get("translation").is_none(), "the wheel turns about its hub's own point");
+    assert_eq!(nodes[find("hub")]["extras"]["marmor_joint"]["parent"], "car");
+    // The wheel sticks out sideways and has a collider of its own; the shape is the body's.
+    let b = s.get_part("car_collision").expect("collision").aabb();
+    assert!((b.max.x - 1.0).abs() < 1e-6 && (b.min.z - 0.5).abs() < 1e-6, "{b:?}");
+}
+
+#[test]
+fn surfaces_that_lie_over_each_other_get_texels_of_their_own() {
+    // A scoop standing on a plate, its sides gentle enough to unwrap in one piece with it: seen
+    // from above it covers the part of the plate that is still there under it.
+    let row = |y: f64| format!("[(-0.5,{y},0.03),(-0.3,{y},0.15),(0.3,{y},0.15),(0.5,{y},0.03)]");
+    let s = run(&format!("p = box(2,2,0.1) | add(sheet([{},{}], t=0.01)) | mat(\"w\", color=\"#ffffff\") | bake(resolution=256, uv=\"unwrap\")", row(-0.6), row(0.6)));
+    let m = s.get_part("p").expect("p");
+    let (over, _) = marmor_core::uv_tools::overlaps(m, None);
+    assert!(over.is_empty(), "{} faces share texels", over.len());
+}
+
+#[test]
+fn slivers_thinner_than_a_texel_keep_their_own_colour() {
+    // Dark hair-thin bars beside glowing red blocks: the bars used to pick up the red.
+    let bars: String = (0..60).map(|i| format!("b{i} = box(1.9,0.0004,0.0004,at=(0,{},0)) | mat(\"d\", color=\"#000000\")\nr{i} = box(0.05,0.05,0.05,at=({},0,1)) | mat(\"r\", color=\"#ff0000\", emissive=\"#ff0000\")\n", f64::from(i) * 0.01, f64::from(i) * 0.1)).collect();
+    let s = run(&format!("{bars}bake(resolution=256, ao_rays=0)"));
+    for i in 0..60 {
+        let m = s.get_part(&format!("b{i}")).expect("bar");
+        let t = maps(m).base_color.as_ref().expect("colour").image().expect("image");
+        for f in &m.faces {
+            let mid = |k: usize| f.uvs.iter().map(|u| f64::from(u[k])).sum::<f64>() / f.uvs.len() as f64;
+            let c = t.get((mid(0) * 256.0) as usize, ((1.0 - mid(1)) * 256.0) as usize);
+            assert!(c[0] < 40, "b{i} is {c:?}");
+        }
+    }
+}
+
+#[test]
 fn texture_folders_are_packed_for_the_engine_they_name() {
     let dir = std::env::temp_dir().join(format!("marmor_textures_{}", std::process::id()));
     let s = run("a = box(1,1,1) | bevel(all,0.1,2) | smart_mat(\"painted_steel\", wear=0.8) | bake(resolution=64, name=\"crate\")");

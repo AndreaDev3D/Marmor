@@ -521,6 +521,7 @@ fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, sid
     for r in per_target {
         islands.extend(r?);
     }
+    let pad = if o.padding.is_some() { pad } else { default_padding(islands.len(), side) };
     let place = pack(&islands, side, pad)?;
     let mut uvs: Vec<Vec<Option<Vec<[f32; 2]>>>> = targets
         .iter()
@@ -558,8 +559,8 @@ fn unwrap_islands(m: &PolyMesh, faces: &[usize], k: u32, boost: f64) -> Result<V
     let o = crate::uv_project::SmartOptions { faces: Some(faces.to_vec()), ..Default::default() };
     crate::uv_project::smart_project(&mut w, &o)?;
     let mut out = Vec::new();
-    for isl in crate::marks::uv_islands(&w) {
-        let isl: Vec<usize> = isl.into_iter().filter(|f| chosen.contains(f)).collect();
+    let islands = crate::marks::uv_islands(&w).into_iter().map(|isl| isl.into_iter().filter(|f| chosen.contains(f)).collect::<Vec<_>>());
+    for isl in split_folds(&w, islands.collect()) {
         let (mut area3, mut area2) = (0.0, 0.0);
         for &f in &isl {
             let uv = &w.faces[f].uvs;
@@ -595,11 +596,89 @@ fn unwrap_islands(m: &PolyMesh, faces: &[usize], k: u32, boost: f64) -> Result<V
     Ok(out)
 }
 
+/// Islands whose faces lie over each other in the UV map (a flat projection of a scoop and the
+/// panel under it) cut into layers that do not, along the sharpest edges.
+fn split_folds(m: &PolyMesh, islands: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
+    let mut linked: Option<HashMap<usize, Vec<(u32, usize)>>> = None;
+    let mut out = Vec::with_capacity(islands.len());
+    for isl in islands {
+        let over = folds(m, &isl);
+        if over.is_empty() {
+            out.push(isl);
+            continue;
+        }
+        let near = linked.get_or_insert_with(|| {
+            let mut near: HashMap<usize, Vec<(u32, usize)>> = HashMap::new();
+            for (_, f, g, c) in crate::marks::edge_face_pairs(m) {
+                let (a, b) = (&m.faces[f].uvs, &m.faces[g].uvs);
+                let same = |p: usize, q: usize| a.get(p).zip(b.get(q)).is_some_and(|(p, q)| (p[0] - q[0]).abs() < 1e-5 && (p[1] - q[1]).abs() < 1e-5);
+                if same(c[0], c[2]) && same(c[1], c[3]) {
+                    let bend = ((1.0 - m.face_normal(f).dot(m.face_normal(g))) * 1e6).round() as u32;
+                    near.entry(f).or_default().push((bend, g));
+                    near.entry(g).or_default().push((bend, f));
+                }
+            }
+            near
+        });
+        // Grow a layer over the flattest edges first; what lies over it waits for the next one.
+        let mut open: std::collections::BTreeSet<usize> = isl.into_iter().collect();
+        while let Some(&seed) = open.first() {
+            let mut layer = std::collections::BTreeSet::new();
+            let mut front = std::collections::BTreeSet::from([(0u32, seed)]);
+            while let Some((_, f)) = front.pop_first() {
+                if !open.contains(&f) || over.get(&f).is_some_and(|o| o.iter().any(|g| layer.contains(g))) {
+                    continue;
+                }
+                open.remove(&f);
+                layer.insert(f);
+                front.extend(near.get(&f).into_iter().flatten().filter(|n| open.contains(&n.1)));
+            }
+            out.push(layer.into_iter().collect());
+        }
+    }
+    out
+}
+
+/// Which faces of an island cover each other in the UV map.
+fn folds(m: &PolyMesh, isl: &[usize]) -> HashMap<usize, Vec<usize>> {
+    let mut tris: Vec<(f64, f64, usize, [[f64; 2]; 3])> = Vec::new();
+    for &f in isl.iter().filter(|&&f| m.faces[f].uvs.len() == m.faces[f].verts.len()) {
+        for t in m.triangulate_face_corners(f) {
+            let p = t.map(|c| m.faces[f].uvs[c].map(f64::from));
+            // Slightly smaller, so that neighbours only touching do not count.
+            let mid = [0, 1].map(|k| (p[0][k] + p[1][k] + p[2][k]) / 3.0);
+            let p = p.map(|q| [mid[0] + (q[0] - mid[0]) * 0.98, mid[1] + (q[1] - mid[1]) * 0.98]);
+            tris.push((p[0][0].fmin(p[1][0]).fmin(p[2][0]), p[0][0].fmax(p[1][0]).fmax(p[2][0]), f, p));
+        }
+    }
+    tris.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+    let mut out: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (i, a) in tris.iter().enumerate() {
+        for b in tris[i + 1..].iter().take_while(|b| b.0 < a.1) {
+            if a.2 != b.2 && crate::uv_unwrap::tris_overlap(&a.3, &b.3) {
+                out.entry(a.2).or_default().push(b.2);
+                out.entry(b.2).or_default().push(a.2);
+            }
+        }
+    }
+    out
+}
+
 struct Placement {
     /// Texels per model unit.
     scale: f64,
     /// Lower-left pixel of each island and whether it is turned by 90 degrees.
     at: Vec<(usize, usize, bool)>,
+}
+
+/// 1/256 of the side, and less when many small islands (bolts, treads) would spend more than an
+/// eighth of the texture on the gaps between them.
+fn default_padding(islands: usize, side: usize) -> usize {
+    let mut pad = (side / 256).max(2);
+    while pad > 2 && islands * (2 * pad + 1) * (2 * pad + 1) > side * side / 8 {
+        pad -= 1;
+    }
+    pad
 }
 
 /// Pack the islands' boxes at the largest common scale (skyline, tallest first), at least `pad`
@@ -710,6 +789,26 @@ impl Cell {
         let v = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / det;
         let w = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / det;
         [1.0 - v - w, v, w]
+    }
+
+    /// The triangle's point nearest to a pixel position outside it, when within `reach` pixels.
+    fn nearest(&self, x: f64, y: f64, reach: f64) -> Option<[f64; 3]> {
+        let mut best = (reach, None);
+        for i in 0..3 {
+            let k = (i + 1) % 3;
+            let (p, q) = (self.px[i], self.px[k]);
+            let d = [q[0] - p[0], q[1] - p[1]];
+            let len2 = d[0] * d[0] + d[1] * d[1];
+            let t = if len2 > 0.0 { (((x - p[0]) * d[0] + (y - p[1]) * d[1]) / len2).clamp(0.0, 1.0) } else { 0.0 };
+            let dist = (p[0] + d[0] * t - x).fhypot(p[1] + d[1] * t - y);
+            if dist < best.0 {
+                let mut b = [0.0; 3];
+                b[i] = 1.0 - t;
+                b[k] = t;
+                best = (dist, Some(b));
+            }
+        }
+        best.1
     }
 
     /// Visit the pixels of rows `y0..y1` the triangle's box touches.
@@ -838,20 +937,10 @@ fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, reach: f64, rays
                     if inside[i] >= 0.0 || m <= inside[i] {
                         continue;
                     }
-                    let cl = bc.map(|v| v.fmax(0.0));
-                    let sum = cl[0] + cl[1] + cl[2];
-                    let q = lerp3(&c.p, cl.map(|v| v / sum));
-                    let far = m < 0.0 && {
-                        let w = cl.map(|v| v / sum);
-                        let sx: f64 = (0..3).map(|k| c.px[k][0] * w[k]).sum();
-                        let sy: f64 = (0..3).map(|k| c.px[k][1] * w[k]).sum();
-                        (sx - x as f64 - 0.5).fhypot(sy - y as f64 - 0.5) > 0.8
-                    };
-                    if far {
-                        continue;
-                    }
+                    let Some(w) = (if m >= 0.0 { Some(bc) } else { c.nearest(x as f64 + 0.5, y as f64 + 0.5, 0.8) }) else { continue };
+                    let q = lerp3(&c.p, w);
                     inside[i] = m;
-                    let n = lerp3(&c.n, cl.map(|v| v / sum)).normalized();
+                    let n = lerp3(&c.n, w).normalized();
                     let q = if c.same.is_some() { q } else { project(src, c.target, q, n, cage).map_or(q, |h| lerp3(&src.tris[h.tri as usize].p, h.b)) };
                     let turn = paint::cell_rand(x as i64, y as i64, 1, 0xA0);
                     let occ = if rays > 0 { geomask::occlusion(occluders, q, n, reach, rays, turn) } else { 0.0 };
@@ -988,7 +1077,7 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         16 => 4,
         n => return Err(format!("samples must be 1, 4, 9 or 16 per texel (got {n})")),
     };
-    let pad = o.padding.unwrap_or((side / 256).max(2));
+    let pad = o.padding.unwrap_or(2);
     if pad * 8 > side {
         return Err(format!("padding {pad} is too large for a {side} px texture"));
     }
@@ -1086,19 +1175,34 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         let y1 = (y0 + rows).min(side);
         let mut out = vec![Acc { cell: u32::MAX, ..Acc::default() }; side * (y1 - y0)];
         let mut missed = 0;
-        for &ci in &bins[bi] {
+        // Triangles thinner than the gaps between samples. The free texels they touch are theirs
+        // too: left empty, those would be filled with the colour of whatever is packed nearby.
+        let mut thin: Vec<u32> = Vec::new();
+        let count = bins[bi].len();
+        for turn in 0.. {
+            let slim = turn >= count;
+            let Some(&ci) = (if slim { thin.get(turn - count) } else { bins[bi].get(turn) }) else { break };
             let c = &cells[ci as usize];
             let Some([xa, xb, r0, r1]) = c.span(side, y0, y1) else { continue };
+            let mut seen = false;
             for y in r0..r1 {
                 for x in xa..xb {
                     let a = &mut out[(y - y0) * side + x];
-                    for s in 0..grid * grid {
-                        let (sx, sy) = (x as f64 + ((s % grid) as f64 + 0.5) / grid as f64, y as f64 + ((s / grid) as f64 + 0.5) / grid as f64);
-                        let b = c.bary(sx, sy);
+                    for s in 0..if slim { 1 } else { grid * grid } {
+                        let (mut sx, mut sy) = (x as f64 + ((s % grid) as f64 + 0.5) / grid as f64, y as f64 + ((s / grid) as f64 + 0.5) / grid as f64);
+                        let mut b = c.bary(sx, sy);
+                        if slim {
+                            (sx, sy) = (x as f64 + 0.5, y as f64 + 0.5);
+                            match c.nearest(sx, sy, 0.75).filter(|_| a.n == 0) {
+                                Some(near) => b = near,
+                                None => continue,
+                            }
+                        }
                         // A border shared by two triangles may count twice; that is a fair average.
                         if b[0] < -1e-9 || b[1] < -1e-9 || b[2] < -1e-9 {
                             continue;
                         }
+                        seen = true;
                         let n = lerp3(&c.n, b).normalized();
                         let (tri, sb) = match c.same {
                             Some(t) => (t, b),
@@ -1142,6 +1246,9 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                         }
                     }
                 }
+            }
+            if !seen && !slim {
+                thin.push(ci);
             }
         }
         misses.fetch_add(missed, Ordering::Relaxed);

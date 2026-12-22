@@ -226,7 +226,8 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         b.resolution = (o.bake.resolution >> li).max(o.bake.resolution.min(256));
         b.uv = UvMode::Unwrap;
         b.paired = true;
-        b.cage = Some(o.bake.cage.unwrap_or(diag * 0.015));
+        // A coarser level strays further from the original.
+        b.cage = Some(o.bake.cage.map_or(diag * 0.015, |c| (c * 3f64.powi(li as i32)).fmin(diag * 0.05).fmax(c)));
         if li > 0 {
             b.maps.clear();
         }
@@ -260,14 +261,20 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             if out.report.misses > 0 { format!(", {:.1} % of texels found no source", out.report.misses as f64 * 100.0 / (out.report.misses + out.report.texels) as f64) } else { String::new() }
         ));
     }
+    // What moves needs a collider of its own (a wheel, a door): the shape covers what stands still.
+    let still: Vec<&PolyMesh> = if fixed.is_empty() { source.clone() } else { source[..fixed.len()].to_vec() };
     let points = |ms: &mut dyn Iterator<Item = &PolyMesh>| -> Vec<Vec3> { ms.flat_map(|m| m.verts.iter().copied()).collect() };
     match o.collision {
         Collision::None => {}
-        Collision::Box => made.push((format!("{}_collision", o.name), box_mesh(&whole.aabb(), op)?)),
-        Collision::Convex => made.push((format!("{}_collision", o.name), small_hull(&points(&mut source.iter().copied()), 64, op)?)),
+        Collision::Box => {
+            let mut b = Aabb::empty();
+            points(&mut still.iter().copied()).into_iter().for_each(|p| b.include(p));
+            made.push((format!("{}_collision", o.name), box_mesh(&b, op)?));
+        }
+        Collision::Convex => made.push((format!("{}_collision", o.name), small_hull(&points(&mut still.iter().copied()), 64, op)?)),
         Collision::ConvexParts => {
             let mut all = PolyMesh::new();
-            for m in &source {
+            for m in &still {
                 all.append_mesh(&small_hull(&m.verts, 32, op)?);
             }
             made.push((format!("{}_collision", o.name), all));
@@ -294,6 +301,12 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     for (n, m) in made {
         scene.insert_asset_part(&n, m);
         out_names.push(n);
+    }
+    // One node holds the levels, the collision shape, the glass and every moving part, so the
+    // asset moves as a whole and a level can be switched off without taking the wheels with it.
+    if !o.keep_source {
+        let merged: Vec<&str> = fixed.iter().map(|p| p.0.as_str()).collect();
+        scene.gather_under(&o.name, out_names.iter().chain(&clear), &merged)?;
     }
     let draws = moving.len() + usize::from(!fixed.is_empty());
     let collision = out_names.iter().find(|n| n.ends_with("_collision")).and_then(|n| scene.get_part(n).ok()).map_or(String::new(), |m| format!(", collision {} tris", tri_count(m)));

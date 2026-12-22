@@ -1,6 +1,6 @@
 # Using Marmor with AI Agents
 
-Marmor is a 9–15 MB native (~5.8 MB WASM) pure-Rust headless 3D polyhedral modeling engine built so any LLM or coding agent can create, inspect, and export watertight 3D models in milliseconds with minimal token overhead.
+Marmor is a 9–15 MB native (~5.9 MB WASM) pure-Rust headless 3D polyhedral modeling engine built so any LLM or coding agent can create, inspect, and export watertight 3D models in milliseconds with minimal token overhead.
 
 ---
 
@@ -76,7 +76,8 @@ query: section(part, z=0.000): loops=6 area=6.4393 perim=21.4096 xy=[-2.000,-1.0
 1. **Batch Into 1 Turn With Fused `eval(out=[...])`**: Write the complete part or assembly parametrically and pass `out: ["preview.png", "assembly.glb", "blueprint.svg"]` (with `scene: true`, `view: "iso"|"quad"`) directly to `eval` to build, render, and export in a single tool call (`6.0 -> 1.0` median turns). Use persistent scalars, `def name(p1, p2=default) = expr` macros, `[expr for i in range(n)]` list comprehensions, `gear(...)`, and `tan`/`atan`/`atan2`. Prefix temporary helpers with `_` (`_tmp = ...`); use `del("name")` to remove stale parts.
 2. **Verify Invariants, Contacts & Critique**: Check `WT=ok NM=0 B=0`, `size=[x,y,z]`, `vol`, and Euler genus `g` in the delta-first diff (on >2-part edits, unchanged healthy parts collapse to one line). Use `inspect({ part: "name" })` to drill into one part (-82% tokens) or `inspect({ lint: true })` / CLI `--critique` to detect floating shells, paper-thin walls, grazing gaps, and volumetric part interpenetration (0 extra tokens on clean builds).
 3. **Skip Routine Checkpoints & Watch `sync:` Staleness**: `eval(strict=true)` auto-rolls back on any error or non-manifold result. Only call `tx(action="checkpoint", tag="v1")` before genuinely exploratory edits. If `sync: rev=rN render=rM(stale) export=rM(stale)` appears after an edit, re-export before finishing.
-4. **Preview Multi-Part Assemblies Cleanly**: Render a `quad` (`Front / Right / Top / Iso`) or single (`iso`/`front`/`top`) studio preview via `eval(out=["preview.png"], scene=true, view="iso")` or `export(paths=["preview.png", "scene.glb"], scene=true)` with zero GPU. `scene: true` renders all named scene parts together with their materials — do not boolean-merge a dummy assembly just to preview.
+4. **Save Into `output/<asset-name>/`**: Keep the script, the exported model, `preview.png`, any other renders and the user's reference pictures (`reference/`) together in that folder of the user's project from the first build on, not in a temp folder, and name the folder when you finish.
+5. **Preview Multi-Part Assemblies Cleanly**: Render a `quad` (`Front / Right / Top / Iso`) or single (`iso`/`front`/`top`) studio preview via `eval(out=["preview.png"], scene=true, view="iso")` or `export(paths=["preview.png", "scene.glb"], scene=true)` with zero GPU. `scene: true` renders all named scene parts together with their materials — do not boolean-merge a dummy assembly just to preview.
 
 ### Realistic Materials, Textures and Game Assets
 
@@ -88,7 +89,7 @@ crate = box(1, 1, 1) | bevel(all, 0.04, 2) | smart_mat("painted_steel", color="#
 bake(resolution=1024)
 ```
 
-`game_ready(target_tris=8000, texture_size=2048, name="crate")` instead of `bake()` adds LODs, a collision shape and a report. `.glb` embeds the textures; `out/unity.textures` (or `unreal`, `godot`, `three`) writes them as files. Topics: `painting`, `baking`, `materials`; workflow and pitfalls in [`SKILL.md`](SKILL.md).
+`game_ready(target_tris=8000, texture_size=2048, name="crate")` instead of `bake()` adds LODs, a collision shape and a report; parts with a `joint` (wheels, doors) stay separate on their pivots. `.glb` embeds the textures; `out/unity.textures` (or `unreal`, `godot`, `three`) writes them as files. Topics: `painting`, `baking`, `materials`; workflow and pitfalls in [`SKILL.md`](SKILL.md).
 
 ### Matching a Reference Drawing (Measured Camera + Reference Fit)
 

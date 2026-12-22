@@ -16,6 +16,10 @@
 - **Game-ready assets:** `game_ready()` makes LODs with their own textures and a collision shape
   within a triangle budget. See
   [Baking and game-ready assets](docs/reference/language-and-formats.md#baking-and-game-ready-assets).
+- `game_ready()` keeps moving parts on their pivots under one node named after the asset, and its
+  collision shape covers only what stands still.
+- Joints that slide now say that their limits are metres in a `.glb`. Models built in metres
+  said degrees.
 - Texture files for Unity, Unreal, Godot and three.js: export to a folder such as
   `out/unity.textures`.
 - The preview gives textured parts highlights and reflections from their metal and gloss.
