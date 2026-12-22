@@ -284,6 +284,51 @@ impl Framebuffer {
         }
     }
 
+    /// Triangle whose colour is computed per pixel: `px(b1, b2)` gets the barycentric weights of
+    /// `p1` and `p2` and returns RGB 0..255 plus alpha 0..1, or `None` to leave the pixel. An
+    /// `opaque` triangle writes depth; a blended one is only tested against it.
+    fn raster_tri_shaded(
+        &mut self,
+        [p0, p1, p2]: [[f32; 3]; 3],
+        vp: (i32, i32, i32, i32),
+        opaque: bool,
+        px: impl Fn(f32, f32) -> Option<[f32; 4]>,
+    ) {
+        let area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
+        if area.abs() < 1e-4 {
+            return;
+        }
+        let x0 = (p0[0].fmin(p1[0]).fmin(p2[0]).floor() as i32).max(vp.0);
+        let x1 = (p0[0].fmax(p1[0]).fmax(p2[0]).ceil() as i32).min(vp.2 - 1);
+        let y0 = (p0[1].fmin(p1[1]).fmin(p2[1]).floor() as i32).max(vp.1);
+        let y1 = (p0[1].fmax(p1[1]).fmax(p2[1]).ceil() as i32).min(vp.3 - 1);
+        let (sign, inv) = (area.signum(), 1.0 / area);
+        for y in y0..=y1 {
+            let py = y as f32 + 0.5;
+            for x in x0..=x1 {
+                let cx = x as f32 + 0.5;
+                if !covers(p0, p1, p2, sign, cx, py) {
+                    continue;
+                }
+                let b1 = edge_fn(p2, p0, cx, py) * inv;
+                let b2 = edge_fn(p0, p1, cx, py) * inv;
+                let z = p0[2] + b1 * (p1[2] - p0[2]) + b2 * (p2[2] - p0[2]);
+                let i = y as usize * self.w + x as usize;
+                if z >= self.zbuf[i] {
+                    continue;
+                }
+                let Some(c) = px(b1, b2) else { continue };
+                if opaque {
+                    self.zbuf[i] = z;
+                }
+                let a = if opaque { 1.0 } else { c[3].clamp(0.0, 1.0) };
+                for (dst, s) in self.rgb[i * 3..i * 3 + 3].iter_mut().zip(c) {
+                    *dst = (s * a + *dst as f32 * (1.0 - a)).clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+    }
+
     /// Alpha-blended Gouraud triangle rasterizer tested against opaque `zbuf` without writing depth.
     #[expect(
         clippy::too_many_arguments,
@@ -550,6 +595,9 @@ fn render_views_rgb(
         emissive: [f32; 3],
         alpha: f32,
         double_sided: bool,
+        /// Drawn in the back-to-front pass, without depth writes.
+        blended: bool,
+        tex: Option<TriTex>,
     }
 
     let corner_normals = if mesh.smooth_angle_deg.is_some() || crate::marks::custom_normals_world(mesh).is_some() {
@@ -604,7 +652,10 @@ fn render_views_rgb(
             } else {
                 ([0.66, 0.75, 0.86], [0.0, 0.0, 0.0], 1.0, false)
             };
-        let is_trans = alpha < 0.995;
+        let tex_blend = mesh.materials.get(f.mat_id as usize).is_some_and(|m| {
+            m.maps.as_ref().is_some_and(|x| x.has_textures() && x.alpha == crate::texture::AlphaMode::Blend)
+        });
+        let is_trans = alpha < 0.995 || tex_blend;
         face_translucent.push(is_trans);
         let nv_f = f.verts.len();
         if !is_trans {
@@ -638,10 +689,13 @@ fn render_views_rgb(
                     emissive: emissive_rgb,
                     alpha,
                     double_sided,
+                    blended: is_trans,
+                    tex: TriTex::new(mesh, fi, [ca, cb, cc]),
                 });
             }
         } else {
-            for tri in face_tris[fi].iter().map(|t| t.map(|k| f.verts[k])) {
+            for &tri_corners in face_tris[fi].iter() {
+                let tri = tri_corners.map(|k| f.verts[k]);
                 let corners = if layer_cols.is_some() {
                     tri.map(|v| f.verts.iter().position(|&w| w == v).unwrap_or(0))
                 } else {
@@ -656,6 +710,8 @@ fn render_views_rgb(
                     emissive: emissive_rgb,
                     alpha,
                     double_sided,
+                    blended: is_trans,
+                    tex: TriTex::new(mesh, fi, tri_corners),
                 });
             }
         }
@@ -744,13 +800,16 @@ fn render_views_rgb(
                 let p0 = proj_verts[t.verts[0]];
                 let p1 = proj_verts[t.verts[1]];
                 let p2 = proj_verts[t.verts[2]];
-                if t.alpha < 0.995 {
+                if t.blended {
                     let avg_z = (p0[2] + p1[2] + p2[2]) * (1.0 / 3.0);
                     translucent_indices.push((avg_z, ti));
                     continue;
                 }
                 let flip = if back_facing { -1.0 } else { 1.0 };
-                if t.is_smooth {
+                if let Some(tex) = &t.tex {
+                    let s = TexShade { lights: &lights, weights: OPAQUE_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha };
+                    tex.draw(&mut fb, [p0, p1, p2], *vp, true, &s);
+                } else if t.is_smooth {
                     let shade = |nv: Vec3| lights.shade(nv * flip, OPAQUE_LIGHT, t.base, t.emissive);
                     fb.raster_tri_gouraud(
                         p0,
@@ -790,6 +849,11 @@ fn render_views_rgb(
                     let p0 = proj_verts[t.verts[0]];
                     let p1 = proj_verts[t.verts[1]];
                     let p2 = proj_verts[t.verts[2]];
+                    if let Some(tex) = &t.tex {
+                        let s = TexShade { lights: &lights, weights: TRANSLUCENT_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha };
+                        tex.draw(&mut fb, [p0, p1, p2], *vp, false, &s);
+                        continue;
+                    }
                     let shade = |nv: Vec3| lights.shade(nv * flip, TRANSLUCENT_LIGHT, t.base, t.emissive);
                     let (c0, c1, c2) = if t.is_smooth {
                         (shade(t.corner_n[0]), shade(t.corner_n[1]), shade(t.corner_n[2]))
@@ -902,6 +966,93 @@ pub fn render_view_png(mesh: &PolyMesh, path: &Path, size: usize, view: &str) ->
     let mut w = BufWriter::new(f);
     w.write_all(&bytes).map_err(|e| e.to_string())?;
     w.flush().map_err(|e| e.to_string())
+}
+
+/// What a textured triangle needs to be shaded per pixel.
+struct TriTex {
+    maps: std::sync::Arc<crate::texture::MaterialMaps>,
+    /// Corner UVs after the material's UV transform.
+    uv: [[f32; 2]; 3],
+    /// Surface directions of +U and +V (unit; zero where the UVs are degenerate).
+    tangent: Vec3,
+    bitangent: Vec3,
+}
+
+impl TriTex {
+    fn new(mesh: &PolyMesh, fi: usize, corners: [usize; 3]) -> Option<Self> {
+        let f = &mesh.faces[fi];
+        let maps = mesh.materials.get(f.mat_id as usize)?.maps.as_ref().filter(|m| m.has_textures())?;
+        // A face without UVs reads the image at (0, 0), as in `.glb`.
+        let uv = corners.map(|c| maps.uv.apply(f.uvs.get(c).copied().unwrap_or([0.0, 0.0])));
+        let p = corners.map(|c| mesh.verts[f.verts[c]]);
+        let (e1, e2) = (p[1] - p[0], p[2] - p[0]);
+        let d = |k: usize, a: usize| (uv[k][a] - uv[0][a]) as f64;
+        let det = d(1, 0) * d(2, 1) - d(2, 0) * d(1, 1);
+        let (tangent, bitangent) = if det.abs() > 1e-18 {
+            (((e1 * d(2, 1) - e2 * d(1, 1)) * (1.0 / det)).normalized(), ((e2 * d(1, 0) - e1 * d(2, 0)) * (1.0 / det)).normalized())
+        } else {
+            (Vec3::ZERO, Vec3::ZERO)
+        };
+        Some(Self { maps: std::sync::Arc::clone(maps), uv, tangent, bitangent })
+    }
+
+    /// Texture reduction per image so about one texel lands on each pixel. `per_px` is the UV area
+    /// of a pixel (constant over a triangle in an orthographic view).
+    fn lod(t: &crate::texture::Texture, per_px: f32) -> usize {
+        let Some((w, h)) = t.size() else { return 0 };
+        let mut texels = (per_px * (w * h) as f32).sqrt();
+        let mut lod = 0;
+        while texels > 1.5 && lod < 16 {
+            texels *= 0.5;
+            lod += 1;
+        }
+        lod
+    }
+
+    fn draw(&self, fb: &mut Framebuffer, p: [[f32; 3]; 3], vp: (i32, i32, i32, i32), opaque: bool, s: &TexShade<'_>) {
+        let area = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs();
+        let screen = area([p[0][0], p[0][1]], [p[1][0], p[1][1]], [p[2][0], p[2][1]]);
+        let per_px = area(self.uv[0], self.uv[1], self.uv[2]) / screen.fmax(1e-6);
+        let m = &*self.maps;
+        let slot = |t: &Option<std::sync::Arc<crate::texture::Texture>>| t.as_ref().map(|t| (std::sync::Arc::clone(t), Self::lod(t, per_px)));
+        let (base, normal, ao, emissive) = (slot(&m.base_color), slot(&m.normal), slot(&m.occlusion), slot(&m.emissive));
+        fb.raster_tri_shaded(p, vp, opaque, |b1, b2| {
+            let b0 = 1.0 - b1 - b2;
+            let uv = std::array::from_fn(|k| self.uv[0][k] * b0 + self.uv[1][k] * b1 + self.uv[2][k] * b2);
+            let read = |t: &Option<(std::sync::Arc<crate::texture::Texture>, usize)>| t.as_ref().map(|(t, lod)| t.sample(uv, *lod));
+            let c = read(&base).unwrap_or([1.0; 4]);
+            let alpha = c[3] * s.alpha;
+            if matches!(m.alpha, crate::texture::AlphaMode::Mask(cut) if alpha < cut) {
+                return None;
+            }
+            let mut n = (s.normals[0] * b0 as f64 + s.normals[1] * b1 as f64 + s.normals[2] * b2 as f64).normalized();
+            if let Some(t) = read(&normal) {
+                let k = 2.0 * m.normal_strength as f64;
+                let (x, y, z) = ((t[0] as f64 - 0.5) * k, (t[1] as f64 - 0.5) * k, t[2] as f64 * 2.0 - 1.0);
+                n = (self.tangent * x + self.bitangent * y + n * z.fmax(1e-3)).normalized();
+            }
+            let occ = read(&ao).map_or(1.0, |t| 1.0 + m.ao_strength * (t[0] - 1.0));
+            let em = read(&emissive).unwrap_or([1.0; 4]);
+            let rgb = s.lights.shade(
+                n * s.flip,
+                s.weights,
+                std::array::from_fn(|k| s.base[k] * c[k] * occ),
+                std::array::from_fn(|k| s.emissive[k] * em[k]),
+            );
+            Some([rgb[0], rgb[1], rgb[2], alpha])
+        });
+    }
+}
+
+/// Per-triangle lighting inputs of [`TriTex::draw`].
+struct TexShade<'a> {
+    lights: &'a StudioLights,
+    weights: LightWeights,
+    normals: [Vec3; 3],
+    flip: f64,
+    base: [f32; 3],
+    emissive: [f32; 3],
+    alpha: f32,
 }
 
 /// Ambient and key-light weights of one surface class (the hemisphere and fill weights are shared).

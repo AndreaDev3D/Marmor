@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `mat()` takes image textures: colour, opacity, normal, roughness, metallic, AO / ORM, emissive
+  and clearcoat maps, with alpha modes and UV placement. `.glb` and `.blend` embed them, `load()`
+  reads them back from a `.glb`, and the preview shows them. See
+  [Image textures](docs/reference/language-and-formats.md#image-textures).
+- Colours can be written `"#RRGGBB"`.
+- Loading a `.glb` whose materials have textures now also brings in those textures and their UVs.
+- A PNG that expands to more data than its size needs is refused.
+
 ## 0.5.0 (December 2026)
 
 The first release under the name Marmor. Marmor is a modified version of

@@ -140,7 +140,7 @@ pub extern "C" fn marmor_spec(dialect: u32, gbnf: u32) -> u32 {
     STATE.with(|st| st.borrow_mut().set_ok_str(text))
 }
 
-/// Return progressive on-demand domain spec for `topic` (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes`).
+/// Return progressive on-demand domain spec for `topic` (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials`).
 ///
 /// # Safety
 ///

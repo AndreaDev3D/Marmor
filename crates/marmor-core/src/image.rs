@@ -45,6 +45,32 @@ impl RgbaImage {
     }
 }
 
+/// Width and height from the header of a PNG or JPEG, without decoding it.
+pub fn image_dimensions(bytes: &[u8]) -> Option<(usize, usize)> {
+    let be16 = |i: usize| Some(((*bytes.get(i)? as usize) << 8) | *bytes.get(i + 1)? as usize);
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        return Some(((be16(16)? << 16) | be16(18)?, (be16(20)? << 16) | be16(22)?));
+    }
+    if !bytes.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut i = 2;
+    loop {
+        if *bytes.get(i)? != 0xFF {
+            return None;
+        }
+        let m = *bytes.get(i + 1)?;
+        match m {
+            0xFF => i += 1,
+            0x01 | 0xD0..=0xD8 => i += 2,
+            // Start-of-frame markers (C4, C8 and CC are other tables).
+            0xC0..=0xCF if !matches!(m, 0xC4 | 0xC8 | 0xCC) => return Some((be16(i + 7)?, be16(i + 5)?)),
+            0xD9 | 0xDA => return None,
+            _ => i += 2 + be16(i + 2)?,
+        }
+    }
+}
+
 /// Decode a PNG or JPEG from memory (format sniffed from the magic bytes).
 pub fn decode_image(bytes: &[u8]) -> Result<RgbaImage, String> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
@@ -162,8 +188,14 @@ const DIST_EXTRA: [u8; 30] = [
 
 /// Inflate a raw RFC 1951 deflate stream.
 pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
+    inflate_limited(data, usize::MAX)
+}
+
+/// [`inflate`] that fails once the output passes `limit` bytes (a small stream can expand a
+/// thousandfold).
+pub fn inflate_limited(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
     let mut br = InflateBits::new(data);
-    let mut out: Vec<u8> = Vec::with_capacity(data.len() * 4);
+    let mut out: Vec<u8> = Vec::with_capacity(data.len().saturating_mul(4).min(limit));
     loop {
         let last = br.bits(1)?;
         match br.bits(2)? {
@@ -186,6 +218,9 @@ pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
                 }
                 out.extend_from_slice(&data[br.pos..end]);
                 br.pos = end;
+                if out.len() > limit {
+                    return Err("deflate stream is longer than the image needs".into());
+                }
             }
             1 => {
                 let mut l = [0u8; 288];
@@ -195,7 +230,7 @@ pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
                 l[280..].fill(8);
                 let lit = Huff::new(&l)?;
                 let dist = Huff::new(&[5u8; 30])?;
-                inflate_block(&mut br, &mut out, &lit, &dist)?;
+                inflate_block(&mut br, &mut out, &lit, &dist, limit)?;
             }
             2 => {
                 let hlit = br.bits(5)? as usize + 257;
@@ -236,7 +271,7 @@ pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
                 }
                 let lit = Huff::new(&lens[..hlit])?;
                 let dist = Huff::new(&lens[hlit..])?;
-                inflate_block(&mut br, &mut out, &lit, &dist)?;
+                inflate_block(&mut br, &mut out, &lit, &dist, limit)?;
             }
             _ => return Err("invalid deflate block type".into()),
         }
@@ -247,8 +282,11 @@ pub fn inflate(data: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn inflate_block(br: &mut InflateBits<'_>, out: &mut Vec<u8>, lit: &Huff, dist: &Huff) -> Result<(), String> {
+fn inflate_block(br: &mut InflateBits<'_>, out: &mut Vec<u8>, lit: &Huff, dist: &Huff, limit: usize) -> Result<(), String> {
     loop {
+        if out.len() > limit {
+            return Err("deflate stream is longer than the image needs".into());
+        }
         let sym = lit.decode(br)? as usize;
         if sym < 256 {
             out.push(sym as u8);
@@ -330,7 +368,8 @@ fn decode_png(bytes: &[u8]) -> Result<RgbaImage, String> {
     if idat.len() < 2 || idat[0] & 0x0F != 8 {
         return Err("PNG IDAT is not a zlib deflate stream".into());
     }
-    let raw = inflate(&idat[2..])?;
+    // Every row has at most 8 bytes a pixel plus a filter byte; Adam7 adds rows of its own.
+    let raw = inflate_limited(&idat[2..], w * h * 8 + (w + h) * 16 + 1024)?;
     let bits_pp = channels * depth as usize;
     let bpp = bits_pp.div_ceil(8).max(1);
     let mut img = RgbaImage::new(w, h, [0, 0, 0, 255]);

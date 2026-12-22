@@ -141,6 +141,7 @@ pub mod face_restore;
 pub mod ring_interp;
 pub mod shell_contact;
 pub mod spin;
+pub mod texture;
 pub mod triangulate;
 pub mod seam_dissolve;
 pub mod deform_slice;

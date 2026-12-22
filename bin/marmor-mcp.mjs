@@ -57,7 +57,7 @@ function buildToolsSchema(specPipe) {
         properties: {
           topic: {
             type: "string",
-            enum: ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes"],
+            enum: ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials"],
             description: "Spec topic.",
           },
           part: { type: "string" },
@@ -240,8 +240,8 @@ function multiPartSingleExportNote(session, part, isScene) {
 
 async function preloadLocalAssets(session, code) {
   // Mesh files named in load()/import() and font files named in font=/bold_font=/italic_font=/
-  // bold_italic_font= (WASM has no file system; the engine reads them from the session's assets).
-  const re = /(?:\b(?:load|import)\s*\(\s*(?:(?:path|file)\s*=\s*)?|\b(?:bold_italic_|bold_|italic_)?font\s*=\s*)["']([^"']+)["']/g;
+  // bold_italic_font= and images in color_map= / normal_map= ... of mat() (WASM has no file system; the engine reads them from the session's assets).
+  const re = /(?:\b(?:load|import)\s*\(\s*(?:(?:path|file)\s*=\s*)?|\b(?:bold_italic_|bold_|italic_)?font\s*=\s*|\b(?:(?:color|opacity|metallic|roughness|ao|orm|normal|emissive|clearcoat)_map|normal)\s*=\s*)["']([^"']+)["']/g;
   const seen = new Set();
   for (const m of code.matchAll(re)) {
     const key = m[1].trim();

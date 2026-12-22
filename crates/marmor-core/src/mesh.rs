@@ -42,6 +42,10 @@ pub struct Material {
     /// Render both sides of faces (emits glTF `doubleSided: true`).
     #[serde(default)]
     pub double_sided: bool,
+    /// Image textures, alpha mode, UV transform and clearcoat; see [`crate::texture`]. Not
+    /// serialized with the mesh (`.glb` carries them).
+    #[serde(skip)]
+    pub maps: Option<std::sync::Arc<crate::texture::MaterialMaps>>,
 }
 
 impl Default for Material {
@@ -56,6 +60,7 @@ impl Default for Material {
             transmission: 0.0,
             ior: 1.5,
             double_sided: false,
+            maps: None,
         }
     }
 }
@@ -65,6 +70,11 @@ impl Material {
     #[inline]
     pub fn is_alpha_blended(&self) -> bool {
         self.color[3] < 1.0 - 1e-4
+    }
+
+    /// True when the material reads image textures (its faces need UVs).
+    pub fn has_textures(&self) -> bool {
+        self.maps.as_ref().is_some_and(|m| m.has_textures())
     }
 
     /// True when any emissive channel is non-zero with positive strength.

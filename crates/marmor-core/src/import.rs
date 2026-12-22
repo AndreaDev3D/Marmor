@@ -3,10 +3,12 @@
 
 use crate::math::Vec3;
 use crate::mesh::{Material, PolyMesh};
+use crate::texture::{AlphaMode, MaterialMaps, Texture, UvTransform};
 use serde_json::Value;
 use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_IMPORT_FACES: usize = 200_000;
@@ -467,7 +469,114 @@ fn node_local_matrix(node: &Value) -> [[f64; 4]; 4] {
     ]
 }
 
-/// Import a glTF 2.0 binary `.glb` mesh from bytes (positions, triangle indices, node transforms, PBR materials).
+/// The images of a glTF file, read when a material first uses them.
+struct GlbImages<'a> {
+    gltf: &'a Value,
+    bin: &'a [u8],
+    cache: HashMap<usize, Option<Arc<Texture>>>,
+    /// Pixels still allowed to be decoded for the preview.
+    budget: usize,
+}
+
+impl GlbImages<'_> {
+    /// Texture `ti`'s image; `None` when it is not a PNG or JPEG stored in the file.
+    fn get(&mut self, ti: usize) -> Option<Arc<Texture>> {
+        let src = self.gltf.get("textures")?.get(ti)?.get("source")?.as_u64()? as usize;
+        if let Some(t) = self.cache.get(&src) {
+            return t.clone();
+        }
+        let t = self.read(src).map(Arc::new);
+        self.cache.insert(src, t.clone());
+        t
+    }
+
+    fn read(&mut self, src: usize) -> Option<Texture> {
+        let img = self.gltf.get("images")?.get(src)?;
+        let bv = self.gltf.get("bufferViews")?.get(img.get("bufferView")?.as_u64()? as usize)?;
+        let off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let end = off.checked_add(bv.get("byteLength")?.as_u64()? as usize)?;
+        let name = img.get("name").and_then(|v| v.as_str()).unwrap_or("texture");
+        Texture::imported(name, self.bin.get(off..end)?.to_vec(), &mut self.budget)
+    }
+}
+
+/// Textures, alpha mode and clearcoat of a glTF material, and the UV set they use. All of a
+/// material's textures share one UV set and transform here: the first texture's (one on another
+/// UV set is left out). `None` when the material has nothing beyond its scalar values.
+fn glb_material_maps(mval: &Value, images: &mut GlbImages<'_>) -> Option<(MaterialMaps, usize)> {
+    let pbr = mval.get("pbrMetallicRoughness");
+    let cc = mval.get("extensions").and_then(|e| e.get("KHR_materials_clearcoat"));
+    let mut maps = MaterialMaps::default();
+    let mut placed: Option<(usize, UvTransform)> = None;
+    let mut slot = |info: Option<&Value>| -> Option<Arc<Texture>> {
+        let info = info?;
+        let tex = images.get(info.get("index")?.as_u64()? as usize)?;
+        let xf = info.get("extensions").and_then(|e| e.get("KHR_texture_transform"));
+        let set = xf.and_then(|x| x.get("texCoord")).or_else(|| info.get("texCoord")).and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let (first, _) = *placed.get_or_insert_with(|| (set, xf.map(UvTransform::from_gltf).unwrap_or_default()));
+        (first == set).then_some(tex)
+    };
+    let num = |v: Option<&Value>, key: &str, d: f64| v.and_then(|v| v.get(key)).and_then(|x| x.as_f64()).unwrap_or(d) as f32;
+    maps.base_color = slot(pbr.and_then(|p| p.get("baseColorTexture")));
+    maps.metallic_roughness = slot(pbr.and_then(|p| p.get("metallicRoughnessTexture")));
+    maps.normal = slot(mval.get("normalTexture"));
+    maps.occlusion = slot(mval.get("occlusionTexture"));
+    maps.emissive = slot(mval.get("emissiveTexture"));
+    maps.clearcoat_map = slot(cc.and_then(|c| c.get("clearcoatTexture")));
+    maps.normal_strength = num(mval.get("normalTexture"), "scale", 1.0);
+    maps.ao_strength = num(mval.get("occlusionTexture"), "strength", 1.0);
+    maps.clearcoat = num(cc, "clearcoatFactor", 0.0);
+    maps.clearcoat_roughness = num(cc, "clearcoatRoughnessFactor", 0.0);
+    maps.alpha = match mval.get("alphaMode").and_then(|v| v.as_str()) {
+        Some("BLEND") => AlphaMode::Blend,
+        Some("MASK") => AlphaMode::Mask(num(Some(mval), "alphaCutoff", 0.5)),
+        _ => AlphaMode::Opaque,
+    };
+    let (set, uv) = placed.unwrap_or_default();
+    maps.uv = uv;
+    let plain = !maps.has_textures() && maps.clearcoat == 0.0 && !matches!(maps.alpha, AlphaMode::Mask(_));
+    (!plain).then_some((maps, set))
+}
+
+/// A `TEXCOORD` accessor (float, or normalised bytes / shorts) as Marmor UVs (origin bottom left).
+fn read_glb_uvs(gltf: &Value, bin: &[u8], acc_i: usize) -> Option<Vec<[f32; 2]>> {
+    let acc = gltf.get("accessors")?.get(acc_i)?;
+    let bv = gltf.get("bufferViews")?.get(acc.get("bufferView")?.as_u64()? as usize)?;
+    let int = |v: &Value, key: &str| v.get(key).and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+    let size = match int(acc, "componentType") {
+        5126 => 4,
+        5123 => 2,
+        5121 => 1,
+        _ => return None,
+    };
+    let stride = match int(bv, "byteStride") {
+        0 => size * 2,
+        s => s,
+    };
+    let start = int(bv, "byteOffset").checked_add(int(acc, "byteOffset"))?;
+    let count = int(acc, "count");
+    if count > MAX_IMPORT_FACES * 3 {
+        return None;
+    }
+    let read = |o: usize| -> Option<f32> {
+        let b = bin.get(o..o.checked_add(size)?)?;
+        let x = match size {
+            4 => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+            2 => u16::from_le_bytes([b[0], b[1]]) as f32 / 65535.0,
+            _ => b[0] as f32 / 255.0,
+        };
+        Some(if x.is_finite() { x } else { 0.0 })
+    };
+    (0..count)
+        .map(|i| {
+            let o = start.checked_add(i.checked_mul(stride)?)?;
+            Some([read(o)?, 1.0 - read(o + size)?])
+        })
+        .collect()
+}
+
+/// Import a glTF 2.0 binary `.glb` mesh from bytes (positions, triangle indices, node transforms,
+/// PBR materials with the PNG / JPEG textures inside the file, and the UVs those textures use).
 /// By default (`yup_override = None`), converts glTF 2.0 Y-up coordinates into Marmor's Z-up convention
 /// `(x, y, z) -> (x, -z, y)`, while auto-detecting legacy `marmor-core 0.2`/`0.4` Z-up exports.
 pub fn read_glb_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
@@ -628,6 +737,9 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
     let mut out = PolyMesh::new();
     let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::new();
     let mut mat_map: HashMap<usize, u16> = HashMap::new();
+    let mut images = GlbImages { gltf: &gltf, bin, cache: HashMap::new(), budget: crate::texture::MAX_LIVE_PIXELS_SANDBOX };
+    // UV set read by each textured material slot.
+    let mut uv_sets: HashMap<u16, usize> = HashMap::new();
 
     for (mesh_idx, world_m) in mesh_instances {
         let Some(mobj) = meshes_arr.get(mesh_idx) else { continue };
@@ -710,10 +822,18 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                                 a[2].as_f64().unwrap_or(0.7) as f32,
                                 a.get(3).and_then(|x| x.as_f64()).unwrap_or(1.0) as f32,
                             ])
-                        })
-                        .unwrap_or([0.72, 0.75, 0.80, 1.0]);
-                    let metallic = pbr.and_then(|p| p.get("metallicFactor")).and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
-                    let roughness = pbr.and_then(|p| p.get("roughnessFactor")).and_then(|v| v.as_f64()).unwrap_or(0.5) as f32;
+                        });
+                    let maps = glb_material_maps(mval, &mut images);
+                    // A missing factor is glTF's 1 where an image is multiplied by it.
+                    let (no_col, no_metal, no_rough) = match &maps {
+                        Some((m, _)) => {
+                            let mr = m.metallic_roughness.is_some();
+                            (if m.base_color.is_some() { [1.0; 4] } else { [0.72, 0.75, 0.80, 1.0] }, if mr { 1.0 } else { 0.0 }, if mr { 1.0 } else { 0.5 })
+                        }
+                        None => ([0.72, 0.75, 0.80, 1.0], 0.0, 0.5),
+                    };
+                    let metallic = pbr.and_then(|p| p.get("metallicFactor")).and_then(|v| v.as_f64()).unwrap_or(no_metal) as f32;
+                    let roughness = pbr.and_then(|p| p.get("roughnessFactor")).and_then(|v| v.as_f64()).unwrap_or(no_rough) as f32;
                     let emissive = mval
                         .get("emissiveFactor")
                         .and_then(|v| v.as_array())
@@ -746,9 +866,12 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                         .unwrap_or(false);
                     let name = mval.get("name").and_then(|v| v.as_str()).unwrap_or("imported_mat").to_string();
                     let slot = out.materials.len() as u16;
+                    if let Some((_, set)) = maps.as_ref().filter(|(m, _)| m.has_textures()) {
+                        uv_sets.insert(slot, *set);
+                    }
                     out.materials.push(Material {
                         name,
-                        color: col,
+                        color: col.unwrap_or(no_col),
                         metallic,
                         roughness,
                         emissive,
@@ -756,10 +879,18 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                         transmission,
                         ior,
                         double_sided,
+                        maps: maps.map(|(m, _)| Arc::new(m)),
                     });
                     mat_map.insert(mi, slot);
                     Some(slot)
                 });
+
+            // UVs come in only where a texture needs them.
+            let uvs: Option<Vec<[f32; 2]>> = mat_slot
+                .and_then(|s| uv_sets.get(&s))
+                .and_then(|set| prim.get("attributes")?.get(format!("TEXCOORD_{set}"))?.as_u64())
+                .and_then(|a| read_glb_uvs(&gltf, bin, a as usize))
+                .filter(|v| v.len() == pos_count);
 
             // Read triangle indices (or non-indexed triples)
             let indices: Vec<usize> = if let Some(idx_acc_i) = prim.get("indices").and_then(|v| v.as_u64()) {
@@ -799,14 +930,15 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                     if ix >= local_v.len() {
                         return Err("GLB index exceeds POSITION count".into());
                     }
-                    v.push(local_v[ix]);
+                    v.push(ix);
                 }
                 v
             } else {
-                local_v
+                (0..pos_count).collect()
             };
 
-            for tri in indices.chunks_exact(3) {
+            for corners in indices.chunks_exact(3) {
+                let tri = [local_v[corners[0]], local_v[corners[1]], local_v[corners[2]]];
                 if out.faces.len() >= MAX_IMPORT_FACES {
                     return Err(format!("GLB exceeds max face budget ({MAX_IMPORT_FACES})"));
                 }
@@ -819,6 +951,10 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                     let fi = out.add_face(SmallVec::from_slice(&ordered), 0, Some("imported"));
                     if let Some(slot) = mat_slot {
                         out.faces[fi].mat_id = slot;
+                    }
+                    if let Some(uv) = &uvs {
+                        let order = if flip_winding { [0, 2, 1] } else { [0, 1, 2] };
+                        out.faces[fi].uvs = order.iter().map(|&k| uv[corners[k]]).collect();
                     }
                 }
             }

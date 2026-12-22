@@ -76,6 +76,9 @@ fn every_grammar_pipe_op_dispatches() {
 /// The font name documented examples use for "a font file of your own".
 const EXAMPLE_FONT: &str = "path/to/your-font.ttf";
 
+/// Image files the documented `mat()` examples name; small grey images stand in for them.
+const EXAMPLE_IMAGES: &[&str] = &["steel.png", "steel_n.png", "steel_r.png", "steel_ao.png", "steel_orm.png"];
+
 /// Evaluates in a fresh scene. The repository's font (Roboto Regular, tests/fonts) is attached as
 /// the asset `path/to/your-font.ttf`, so font examples run for real on every system: a font
 /// name is looked up among the attached assets before the file system.
@@ -83,6 +86,9 @@ fn eval_fresh(src: &str) -> Result<(), String> {
     let mut s = Scene::new();
     s.strict_manifold = true;
     s.insert_asset(EXAMPLE_FONT, repository_font().to_vec());
+    for name in EXAMPLE_IMAGES {
+        s.insert_asset(*name, marmor_core::render::encode_png_rgb_bytes(2, 2, &[128; 12]));
+    }
     eval_script(&mut s, Dialect::Pipe, src).map(|_| ())
 }
 

@@ -47,7 +47,7 @@ Authoritative specification for Marmor's two modeling dialects, semantic selecto
 | Patterns and symmetry | `mirror(x\|y\|z)`, `array(n, step)` / `pattern_linear(n, step)`, `radial(n, r=, axis=z)` / `pattern_radial(n, r=, axis=z)`, `symmetrize(axis)`, `merge(distance)` / `merge_by_distance(d)`; options in [Generate modifiers](#generate-modifiers) |
 | Topology modifiers | `shell(t=0.01, open_top=true)`, `subsurf(levels=1, crease=false, limit_surface=true, type="catmull_clark", boundary="all", use_creases=true)` (Blender's Subdivision Surface with its default Use Limit Surface: every vertex sits on the Catmull-Clark limit surface, the same positions as Blender; `limit_surface=false` keeps the subdivided cage's own positions, which lie inside the limit surface — before this default changed, `box(2,2,2) | subsurf(2)` had volume 2.796, now 2.453 as in Blender; `crease=true` makes every edge whose faces meet at 55 degrees or more fully sharp, `crease=<degrees>` sets that angle; the angle is measured once on the input and the marked edges stay sharp at every level, exactly like Blender's edge crease 1 on them (`crease=30` gives the same vertices as `crease("sharp:30", 1) | subsurf(n)`); `type="simple"` is Blender's Simple subdivision (triangles into three quads, no smoothing); `boundary="keep_corners"` keeps open-boundary corners in place; `use_creases=false` ignores crease weights; `quality=3` is Blender's Quality: semi-sharp creases are refined up to that many levels from the base mesh and the sharpness left is then ignored, as in Blender (raise it for the exact semi-sharp limit); `uv_smooth="keep_boundaries"` is Blender's UV Smooth (`none` interpolates UVs linearly, `keep_corners`, `keep_corners_junctions`, `keep_corners_junctions_concave`, `all` smooths island boundaries too); custom normals are dropped as in Blender unless `use_custom_normals=true`), `bevel(edges="all", w=0.1, segs=1, profile=0.5, mode="offset", angle=30, clamp=true, affect="edges")`, `fillet(r=0.1, edges=sharp, segs=6)`, `extrude(faces, d, mode="normals", dir=)`, `inset(faces, amt, depth=0, individual=false, outset=false)` (see [Bevel and fillet](#bevel-and-fillet) and [Extrude and inset](#extrude-and-inset)) |
 | Transforms and placement | `move(x, y, z)`, `rot(rx, ry, rz)`, `scale(sx, sy, sz)`, `align(x\|y\|z, min\|center\|max, val)`, `on(base, gap=0)`, `align_z0(z)` |
-| Materials | `mat(name, color=(r, g, b[, a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r, g, b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)`, `color(r, g, b[, a], alpha=)` (display sRGB converted to linear RGB in glTF `.glb` export) |
+| Materials | `mat(name, color=(r, g, b[, a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r, g, b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)`, `color(r, g, b[, a], alpha=)` (display sRGB converted to linear RGB in glTF `.glb` export; a colour is also written `"#RRGGBB"` or `"#RRGGBBAA"`). Images: [Image textures](#image-textures). |
 | Queries, state, and units | `clearance(a, b)`, `section(part, z)`, `units("m\|cm\|mm\|um\|in\|ft")`, `checkpoint(tag)`, `rollback(tag)`, `undo()`, `del(name)` |
 
 ## Semantic selectors
@@ -197,6 +197,7 @@ Query via `marmor spec --topic <name>`, `npx marmor-3d spec --topic <name>`, `GE
 | `scene` | `scene` | Multi-object scene graph export & rendering (`--scene` in CLI, `scene: true` in MCP `export` for `.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.png`, and `.svg`, `exportSceneBytes(format)` in JS/TS); `_`-prefixed locals and `del("name")`; `separate("name", by="loose"\|"material", prefix=)` replaces a multi-shell part by `name_1`, `name_2`, ... (largest volume first) or by `name_<material>` (material names lower-cased, other characters as `_`; each shell must have a single material), keeping the part's group; a part with one shell or one material is left as it is. |
 | `surface` | `surface`, `surfaces` | Open-surface parts: `plane`, `circle`, `grid`, `delete`, `fill`, `extrude_edges`, `bridge`, `thicken` (see [Open surfaces](#open-surfaces)). |
 | `attributes` | `attributes`, `attribute`, `attr`, `attrs`, `data` | Stored data layers: `attr`, `attr_remove`, reading attributes in expressions, `"attr:w>0.5"` selection, edge / vertex creases for `subsurf` (see [Attributes](#attributes)). |
+| `materials` | `materials`, `material`, `mat`, `textures`, `texture`, `pbr` | Image textures of `mat`: colour, opacity, normal, roughness, metallic, AO / ORM, emissive and clearcoat maps, alpha modes, UV placement (see [Image textures](#image-textures)). |
 | `modifiers` | `modifiers`, `modifier`, `generate` | Blender's Generate modifiers: `merge`, `mirror` options, `symmetrize`, `array` options, `wireframe`, `screw`, `skin`, `poke`, `tris_to_quads`, `beautify`, `decimate` modes, `edge_split`, `remesh` modes (see [Generate modifiers](#generate-modifiers)). |
 | `topo` | `topo`, `topology`, `loops` | Edit-mode topology: `loop_cut`, `subdivide_edge_ring`, `offset_edge_loops`, `edge_slide`, `vert_slide`, `spin`, paths as loose edges, bridge options, `face_from`, `rip_edge`, trim tools, open `imprint` lines, `connect`, `groove` (see [Edit-mode topology](#edit-mode-topology)). |
 | `sculpt` | `sculpt`, `sculpting`, `multires`, `brush`, `brushes` | Multiresolution: `multires`, `multires_level`, `apply_base`, `rebuild_subdiv`, `unsubdivide`, `multires_apply` (see [Multiresolution](#multiresolution)). |
@@ -951,6 +952,35 @@ crate = box(1, 1, 1) | uv_project("cube", scale=1)
 label = cyl(0.5, 1.2, 48) | uv_project("cylinder", scale=0.6) | uv_warp(scale=(2, 1))
 room  = box(4, 3, 2.5) | smart_project(66, margin=0.01) | lightmap_pack(map="lightmap", margin=0.5)
 ```
+
+## Image textures
+
+`mat` takes PNG or baseline JPEG images (up to 8192 px a side) next to its scalar values:
+
+```text
+crate = box(1, 1, 1)
+  | mat("steel", color_map="steel.png", normal_map="steel_n.png", roughness_map="steel_r.png", ao_map="steel_ao.png", uv_scale=2)
+```
+
+| Argument | Image | Colour space |
+|---|---|---|
+| `color_map=` | Base colour; its alpha is opacity | sRGB |
+| `opacity_map=` | Red channel, multiplied into the base colour's alpha | linear |
+| `metallic_map=`, `roughness_map=`, `ao_map=` | Red channel of each | linear |
+| `orm_map=` | AO, roughness and metallic in red, green and blue; replaces the three above | linear |
+| `normal_map=` (or `normal=`) | Tangent-space normals, OpenGL style (green up); `normal_format="directx"` flips a green-down map | linear |
+| `emissive_map=` | Emission colour | sRGB |
+| `clearcoat_map=` | Red channel, times `clearcoat=` | linear |
+
+- **Scalars multiply images**, as in glTF. A scalar you leave out does not change its image: `color`, `metallic`, `roughness` and `emissive` then default to 1 instead of their usual values.
+- **Strength:** `normal_strength=1`, `ao_strength=1`, `clearcoat=0` (1 with a `clearcoat_map`), `clearcoat_roughness=0`.
+- **Opacity:** `alpha_mode="opaque"|"mask"|"blend"`. The default is blend when the colour or an image has transparency, else opaque. `alpha_cutoff=0.5` is the mask's threshold; giving it alone selects mask.
+- **Placement:** `uv' = uv_offset + rotate(uv_scale * uv)`, as Blender's Mapping node: `uv_scale=n` or `(u, v)`, `uv_offset=(u, v)`, `uv_rotate=` degrees counter-clockwise. One placement covers all images of the material. Images repeat.
+- **UVs:** primitives have them. Give other parts UVs with `unwrap()`, `smart_project()` or `uv_project()`, before or after `mat`. `mat` warns when the faces it paints have none.
+- **Files:** a path is read like `load()` reads a mesh. The server and WASM have no file access and use attached assets (at most 32); the npm commands attach the images a script names. Decoded images may take 512 MB in a scene, or 128 MB without file access.
+- **Output:** `.glb` and `.blend` embed the images, each once per file. Images reach the file unchanged unless they had to be packed: separate metallic and roughness images (with AO, if given) become one PNG, and so do colour and opacity. `.obj`, `.stl`, `.3mf` and `.step` carry no images.
+- **Import:** `load("x.glb")` reads PNG and JPEG images stored in the file and the UVs they use. It leaves out images in other formats, images linked by URI, and an image on a different UV set from the material's first one. All images take the first one's placement, and samplers are read as repeating.
+- **Preview:** the PNG preview shows colour, opacity, normal, AO and emissive images. It does not show metallic, roughness or clearcoat, with or without images.
 
 ## Normals tools
 

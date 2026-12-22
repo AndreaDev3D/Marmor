@@ -40,6 +40,7 @@ name = "marmor-lang"
 version = "0.5.0"
 dependencies = [
  "marmor-core",
+ "serde_json",
 ]
 
 [[package]]

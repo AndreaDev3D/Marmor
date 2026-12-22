@@ -11,7 +11,6 @@ use crate::curves::make_extrude_2d_with_holes;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use crate::scene::Scene;
-use std::path::Path;
 
 /// Horizontal alignment of each line (Blender's Align X). Justify and Flush need a text box with
 /// a width; without one they lay out like Left, as in Blender.
@@ -186,30 +185,7 @@ const MAX_FONT_BYTES: u64 = 64 * 1024 * 1024;
 /// Read a font file the way `load()` reads meshes: an attached asset first, else the file system
 /// when the scene allows it (inside `fs_import_root` when one is set).
 pub fn read_font_bytes(scene: &Scene, path_or_key: &str) -> Result<Vec<u8>, String> {
-    if let Some(bytes) = scene.assets.get(path_or_key) {
-        return Ok(bytes.clone());
-    }
-    if !scene.allow_fs_import {
-        return Err(format!(
-            "filesystem import disabled (--no-fs, sandboxed server or WASM); attach the font file as an asset named '{path_or_key}' (request assets, or session.insertAsset(name, bytes) in JavaScript)"
-        ));
-    }
-    let target = Path::new(path_or_key);
-    let file = if let Some(root) = &scene.fs_import_root {
-        let canon_root = std::fs::canonicalize(root).map_err(|e| format!("invalid filesystem import root '{}': {e}", root.display()))?;
-        let canon = std::fs::canonicalize(target).map_err(|e| format!("cannot resolve font path '{path_or_key}': {e}"))?;
-        if !canon.starts_with(&canon_root) {
-            return Err(format!("font path '{path_or_key}' escapes allowed directory '{}'", root.display()));
-        }
-        canon
-    } else {
-        target.to_path_buf()
-    };
-    let len = std::fs::metadata(&file).map_err(|e| format!("cannot read font '{path_or_key}': {e}"))?.len();
-    if len > MAX_FONT_BYTES {
-        return Err(format!("font '{path_or_key}' is larger than 64 MB"));
-    }
-    std::fs::read(&file).map_err(|e| format!("cannot read font '{path_or_key}': {e}"))
+    scene.read_asset_bytes(path_or_key, "font", MAX_FONT_BYTES)
 }
 
 /// Contours of one glyph in font units, flattened.

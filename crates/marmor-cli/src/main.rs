@@ -33,7 +33,7 @@ fn print_help() {
            marmor fit --ref calibration.json [--tol PX] [--parts a,b] [--out fit.png] [--overlay-scale 2] [--no-overlay] [--json] [--validate] [file|-]\n\
            marmor draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            marmor inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
-           marmor spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes] [--gbnf]\n\
+           marmor spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials] [--gbnf]\n\
            marmor version | --version | -V\n\
            marmor --help\n\
          \n\
@@ -60,7 +60,7 @@ fn print_help() {
          \n\
          EXAMPLES:\n\
            marmor eval --scene --out scene.glb --render preview.png scene.marmor\n\
-           marmor spec --topic deform     # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes\n\
+           marmor spec --topic deform     # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes, materials\n\
            marmor fit --ref ref.json --out fit.png --tol 2 model.marmor\n\
          \n\
          EXIT CODES:\n\
@@ -104,7 +104,7 @@ fn main() {
                     }
                     "--topic" | "-t" => {
                         if i + 1 >= args.len() {
-                            eprintln!("ERR: --topic requires value (bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes)");
+                            eprintln!("ERR: --topic requires value (bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials)");
                             process::exit(2);
                         }
                         topic = Some(args[i + 1].clone());

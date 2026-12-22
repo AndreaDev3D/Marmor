@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, statSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -58,6 +58,18 @@ section(flange, 0.0)
   assert.ok(s.inspect().text.includes("parts=2"));
   assert.ok(s.tx("rollback", "v1").includes("parts=1"));
   s.free();
+  // Material images on WASM: the commands attach the files a script names, and the .glb holds them.
+  const texPath = join(tmp, "tex.png").replaceAll("\\", "/");
+  const texBytes = Buffer.from(await renderPng("a = box(1,1,1)", 64));
+  writeFileSync(texPath, texBytes);
+  const texScript = join(tmp, "tex.marmor");
+  writeFileSync(texScript, `p = box(1,1,1) | mat("m", color_map="${texPath}", normal_map = "${texPath}")`);
+  const texGlb = join(tmp, "tex.glb");
+  execFileSync("node", [join(ROOT, "bin", "marmor.mjs"), "eval", "--strict", "--out", texGlb, texScript], { encoding: "utf-8" });
+  const texOut = readFileSync(texGlb);
+  assert.ok(texOut.includes(texBytes), "textured .glb embeds the image file unchanged");
+  assert.ok(texOut.includes('"normalTexture"'), "textured .glb has a normal texture");
+
   // Fonts on WASM: no file system, so text3d(font=) reads the bytes from the session's assets.
   const fs2 = engine.createSession();
   let noFont;

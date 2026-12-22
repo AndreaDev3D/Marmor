@@ -304,7 +304,14 @@ impl Val {
                 v[2].as_num(ctx)? as f32,
                 v[3].as_num(ctx)? as f32,
             ]),
-            _ => Err(format!("{ctx}: expected RGB (r, g, b) or RGBA (r, g, b, a) tuple")),
+            Val::Str(s) if s.starts_with('#') => {
+                let hex = &s[1..];
+                let v = u32::from_str_radix(hex, 16).ok().filter(|_| matches!(hex.len(), 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit()));
+                let v = v.ok_or_else(|| format!("{ctx}: '{s}' is not a colour (write \"#RRGGBB\" or \"#RRGGBBAA\")"))?;
+                let v = if hex.len() == 6 { (v << 8) | 0xFF } else { v };
+                Ok([24, 16, 8, 0].map(|k| ((v >> k) & 0xFF) as f32 / 255.0))
+            }
+            _ => Err(format!("{ctx}: expected RGB (r, g, b), RGBA (r, g, b, a) or \"#RRGGBB\"")),
         }
     }
     fn as_vec3_list(&self, ctx: &str) -> Result<Vec<Vec3>, String> {
@@ -641,6 +648,96 @@ fn material_faces(mesh: &PolyMesh, kw: &HashMap<String, Val>, ctx: &str) -> Resu
     }
 }
 
+/// The textures and texture options of a `mat()` call (`None` when it has none). `alpha` is the
+/// scalar opacity. Warns when the painted faces have no UVs for the images.
+fn material_maps(
+    scene: &mut Scene,
+    mesh: &PolyMesh,
+    kw: &HashMap<String, Val>,
+    alpha: f32,
+    faces: Option<&[usize]>,
+    ctx: &str,
+) -> Result<Option<std::sync::Arc<marmor_core::texture::MaterialMaps>>, String> {
+    use marmor_core::texture::{AlphaMode, MapSources};
+    const KEYS: [&str; 18] = [
+        "color_map", "opacity_map", "metallic_map", "roughness_map", "ao_map", "orm_map", "normal_map", "normal", "emissive_map",
+        "normal_strength", "ao_strength", "alpha_mode", "alpha_cutoff", "uv_scale", "uv_offset", "uv_rotate", "clearcoat", "clearcoat_map",
+    ];
+    if !KEYS.iter().any(|k| kw.contains_key(*k)) {
+        return match ["normal_format", "clearcoat_roughness"].iter().find(|k| kw.contains_key(**k)) {
+            Some(k) => Err(format!("{ctx}: {k}= needs {}=", if *k == "normal_format" { "normal_map" } else { "clearcoat" })),
+            None => Ok(None),
+        };
+    }
+    let mut image = |key: &str| -> Result<Option<_>, String> {
+        let Some(v) = kw.get(key) else { return Ok(None) };
+        let path = v.as_str(ctx)?;
+        scene.load_texture(path).map(Some).map_err(|e| format!("{ctx}: {key}: {e}"))
+    };
+    let src = MapSources {
+        color: image("color_map")?,
+        opacity: image("opacity_map")?,
+        metallic: image("metallic_map")?,
+        roughness: image("roughness_map")?,
+        ao: image("ao_map")?,
+        orm: image("orm_map")?,
+        normal: match image("normal_map")? {
+            Some(t) => Some(t),
+            None => image("normal")?,
+        },
+        normal_directx: match kw.get("normal_format").map(|v| v.as_str(ctx)).transpose()? {
+            None | Some("opengl") => false,
+            Some("directx") => true,
+            Some(o) => return Err(format!("{ctx}: normal_format '{o}' (use \"opengl\", green up, or \"directx\", green down)")),
+        },
+        emissive: image("emissive_map")?,
+        clearcoat: image("clearcoat_map")?,
+    };
+    let mut maps = src.build(&mut scene.textures).map_err(|e| format!("{ctx}: {e}"))?;
+    let num = |key: &str, d: f32, lo: f64, hi: f64| -> Result<f32, String> {
+        match kw.get(key) {
+            None => Ok(d),
+            Some(v) => Ok(v.as_num(ctx)?.clamp(lo, hi) as f32),
+        }
+    };
+    let pair = |key: &str, d: [f32; 2]| -> Result<[f32; 2], String> {
+        match kw.get(key) {
+            None => Ok(d),
+            Some(Val::Num(x)) if key == "uv_scale" => Ok([*x as f32; 2]),
+            Some(Val::List(v)) if v.len() == 2 => Ok([v[0].as_num(ctx)? as f32, v[1].as_num(ctx)? as f32]),
+            Some(_) => Err(format!("{ctx}: {key}= takes (u, v){}", if key == "uv_scale" { " or one number" } else { "" })),
+        }
+    };
+    maps.normal_strength = num("normal_strength", 1.0, 0.0, 10.0)?;
+    maps.ao_strength = num("ao_strength", 1.0, 0.0, 1.0)?;
+    maps.clearcoat = num("clearcoat", if maps.clearcoat_map.is_some() { 1.0 } else { 0.0 }, 0.0, 1.0)?;
+    maps.clearcoat_roughness = num("clearcoat_roughness", 0.0, 0.0, 1.0)?;
+    maps.uv.scale = pair("uv_scale", [1.0, 1.0])?;
+    maps.uv.offset = pair("uv_offset", [0.0, 0.0])?;
+    maps.uv.rotate_deg = num("uv_rotate", 0.0, -36000.0, 36000.0)?;
+    let cutoff = num("alpha_cutoff", 0.5, 0.0, 1.0)?;
+    maps.alpha = match kw.get("alpha_mode").map(|v| v.as_str(ctx)).transpose()? {
+        Some("opaque") => AlphaMode::Opaque,
+        Some("mask") => AlphaMode::Mask(cutoff),
+        Some("blend") => AlphaMode::Blend,
+        Some(o) => return Err(format!("{ctx}: alpha_mode '{o}' (use \"opaque\", \"mask\" or \"blend\")")),
+        None if kw.contains_key("alpha_cutoff") => AlphaMode::Mask(cutoff),
+        None if alpha < 1.0 - 1e-4 => AlphaMode::Blend,
+        None => maps.alpha,
+    };
+    if maps.has_textures() {
+        let bare = |fi: usize| mesh.faces[fi].uvs.len() != mesh.faces[fi].verts.len();
+        let (n, total) = match faces {
+            Some(f) => (f.iter().filter(|&&fi| bare(fi)).count(), f.len()),
+            None => ((0..mesh.faces.len()).filter(|&fi| bare(fi)).count(), mesh.faces.len()),
+        };
+        if n > 0 {
+            scene.push_warning(format!("{ctx}: {n} of {total} textured faces have no UVs and show one texel of the image; add unwrap() or uv_project()"));
+        }
+    }
+    Ok(Some(std::sync::Arc::new(maps)))
+}
+
 /// Assign `mat` to `faces` (all faces when `None`); untouched faces keep their material (slot 0
 /// = the default when the part had none). Warns when the selection matched nothing.
 fn assign_material_to(scene: &mut Scene, mesh: &mut PolyMesh, mat: marmor_core::Material, faces: Option<Vec<usize>>, ctx: &str) {
@@ -919,6 +1016,26 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
             "double_sided",
             "faces",
             "tag",
+            "color_map",
+            "opacity_map",
+            "metallic_map",
+            "roughness_map",
+            "ao_map",
+            "orm_map",
+            "normal_map",
+            "normal",
+            "emissive_map",
+            "normal_strength",
+            "normal_format",
+            "ao_strength",
+            "alpha_mode",
+            "alpha_cutoff",
+            "uv_scale",
+            "uv_offset",
+            "uv_rotate",
+            "clearcoat",
+            "clearcoat_roughness",
+            "clearcoat_map",
         ],
         "mirror" => &["axis", "union", "bisect", "flip", "point", "normal", "merge", "mirror_vgroups"],
         "merge" => &["distance", "dist", "d", "mode", "faces", "edges", "verts", "at", "vgroup", "invert_vgroup"],
@@ -3396,10 +3513,12 @@ impl<'a> Parser<'a> {
                 let mut rgba = if let Some(cv) = kw.get("color").or_else(|| pos.get(1)) {
                     cv.as_rgba(&ctx)?
                 } else {
-                    [0.78, 0.80, 0.84, 1.0]
+                    // An image is multiplied by the scalar value, so without one the image is used as it is.
+                    if kw.contains_key("color_map") { [1.0; 4] } else { [0.78, 0.80, 0.84, 1.0] }
                 };
-                let metallic = kw.get("metallic").or_else(|| kw.get("m")).or_else(|| pos.get(2)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0) as f32;
-                let roughness = kw.get("roughness").or_else(|| kw.get("r")).or_else(|| pos.get(3)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.5) as f32;
+                let orm = kw.contains_key("orm_map");
+                let metallic = kw.get("metallic").or_else(|| kw.get("m")).or_else(|| pos.get(2)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(if orm || kw.contains_key("metallic_map") { 1.0 } else { 0.0 }) as f32;
+                let roughness = kw.get("roughness").or_else(|| kw.get("r")).or_else(|| pos.get(3)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(if orm || kw.contains_key("roughness_map") { 1.0 } else { 0.5 }) as f32;
                 if let Some(av) = kw.get("alpha").or_else(|| kw.get("opacity")).or_else(|| kw.get("a")).or_else(|| pos.get(4)) {
                     rgba[3] = av.as_num(&ctx)? as f32;
                 }
@@ -3416,6 +3535,8 @@ impl<'a> Parser<'a> {
                         (v.y as f32).clamp(0.0, 1.0),
                         (v.z as f32).clamp(0.0, 1.0),
                     ]
+                } else if kw.contains_key("emissive_map") {
+                    [1.0, 1.0, 1.0]
                 } else {
                     [0.0, 0.0, 0.0]
                 };
@@ -3440,6 +3561,7 @@ impl<'a> Parser<'a> {
                     .transpose()?
                     .unwrap_or(false);
                 let face_filter = material_faces(&mesh, &kw, &ctx)?;
+                let maps = material_maps(self.scene, &mesh, &kw, rgba[3], face_filter.as_deref(), &ctx)?;
                 let mat = marmor_core::Material {
                     name: mname,
                     color: rgba,
@@ -3450,6 +3572,7 @@ impl<'a> Parser<'a> {
                     transmission: transmission.clamp(0.0, 1.0),
                     ior: ior.clamp(1.0, 3.0),
                     double_sided,
+                    maps,
                 };
                 assign_material_to(self.scene, &mut mesh, mat, face_filter, &ctx);
                 Ok(mesh)

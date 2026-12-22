@@ -202,6 +202,7 @@ pub struct Scene {
     pub assets: BTreeMap<String, Vec<u8>>,
     pub query_notes: Vec<String>,
     pub eval_warnings: Vec<String>,
+    pub textures: crate::texture::TextureCache,
 }
 
 impl Default for Scene {
@@ -234,6 +235,7 @@ impl Scene {
             assets: BTreeMap::new(),
             query_notes: Vec::new(),
             eval_warnings: Vec::new(),
+            textures: Default::default(),
         }
     }
 
@@ -322,6 +324,42 @@ impl Scene {
             }
         }
         self.assets.insert(key, bytes);
+    }
+
+    /// Bytes of a `what` file (font, texture) the way `load()` finds meshes: an attached asset
+    /// first, else the file system when the scene allows it (inside `fs_import_root` when set).
+    pub fn read_asset_bytes(&self, path_or_key: &str, what: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+        if let Some(bytes) = self.assets.get(path_or_key) {
+            return Ok(bytes.clone());
+        }
+        if !self.allow_fs_import {
+            return Err(format!(
+                "filesystem import disabled (--no-fs, sandboxed server or WASM); attach the {what} file as an asset named '{path_or_key}' (request assets, or session.insertAsset(name, bytes) in JavaScript)"
+            ));
+        }
+        let target = Path::new(path_or_key);
+        let file = if let Some(root) = &self.fs_import_root {
+            let canon_root = std::fs::canonicalize(root).map_err(|e| format!("invalid filesystem import root '{}': {e}", root.display()))?;
+            let canon = std::fs::canonicalize(target).map_err(|e| format!("cannot resolve {what} path '{path_or_key}': {e}"))?;
+            if !canon.starts_with(&canon_root) {
+                return Err(format!("{what} path '{path_or_key}' escapes allowed directory '{}'", root.display()));
+            }
+            canon
+        } else {
+            target.to_path_buf()
+        };
+        let len = std::fs::metadata(&file).map_err(|e| format!("cannot read {what} '{path_or_key}': {e}"))?.len();
+        if len > max_bytes {
+            return Err(format!("{what} '{path_or_key}' is larger than {} MB", max_bytes >> 20));
+        }
+        std::fs::read(&file).map_err(|e| format!("cannot read {what} '{path_or_key}': {e}"))
+    }
+
+    /// Read and decode an image for a material (PNG or baseline JPEG).
+    pub fn load_texture(&mut self, path_or_key: &str) -> Result<Arc<crate::texture::Texture>, String> {
+        let bytes = self.read_asset_bytes(path_or_key, "texture", crate::texture::MAX_TEXTURE_BYTES)?;
+        let sandboxed = !self.allow_fs_import;
+        self.textures.load(path_or_key, bytes, sandboxed)
     }
 
     /// Load a mesh from attached in-memory assets or (if `allow_fs_import`) from disk,
