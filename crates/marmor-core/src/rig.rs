@@ -6,9 +6,20 @@
 //! transforms. So a wheel spins about its axle and a knuckle steers about its kingpin when the
 //! file is opened in Blender, three.js or a game engine. Joint type, axis and limits are written
 //! to the node's `extras.marmor_joint` (Blender shows them as custom properties).
+//!
+//! A moving part with levels of detail (`wheel` with `wheel_LOD1` hanging on it) exports as a node
+//! without a mesh, `wheel`, that holds `wheel_LOD0`, `wheel_LOD1`, ...: an engine moves the node
+//! and shows one level, and hiding a level never hides the parts that hang on the node.
 
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
+
+/// The part a lower level of detail belongs to, by its name: `wheel_LOD2` belongs to `wheel`.
+/// `None` for the full level (`_LOD0`) and any other name.
+pub fn lower_level(name: &str) -> Option<&str> {
+    let (stem, k) = name.rsplit_once("_LOD")?;
+    (k != "0" && !stem.is_empty() && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())).then_some(stem)
+}
 
 /// How a child part moves relative to its parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

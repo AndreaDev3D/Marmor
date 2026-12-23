@@ -194,6 +194,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     if o.remove_hidden {
         fixed.retain(|p| !hidden.contains(&p.0));
     }
+    if !fixed.is_empty() && !o.keep_source && o.lods.len() > 1 && moving.iter().any(|(n, _)| *n == o.name) {
+        return Err(format!("the moving part '{0}' has the asset's name, so both would have a '{0}_LOD1'; pass another name=", o.name));
+    }
     let parts: Vec<&(String, Arc<PolyMesh>)> = fixed.iter().chain(&moving).collect();
     let source: Vec<&PolyMesh> = parts.iter().map(|p| &*p.1).collect();
     let names_of_parts: Vec<&str> = parts.iter().map(|p| p.0.as_str()).collect();
@@ -203,17 +206,16 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
 
     let mut lines = Vec::new();
     let mut made: Vec<(String, PolyMesh)> = Vec::new();
+    // The lower levels of moving parts, each with the part it follows.
+    let mut levels: Vec<(String, String)> = Vec::new();
     let mut shape = PolyMesh::new();
     let mut lod0_tris = 0;
     let mut texture_bytes = 0.0;
     for (li, share) in o.lods.iter().enumerate() {
-        let budget = share_budget(&sizes, (o.target_tris as f64 * share).round() as usize);
-        // A level of detail moves only with its own part, so moving parts have one level.
-        let count = if li == 0 { parts.len() } else { fixed.len() };
-        if count == 0 {
-            break;
-        }
-        let low: Vec<PolyMesh> = bake::parallel(count, |i| {
+        // A model already under the budget still gets lighter levels: shares of what it has.
+        let full = if li == 0 { o.target_tris } else { o.target_tris.min(before) };
+        let budget = share_budget(&sizes, (full as f64 * share).round() as usize);
+        let low: Vec<PolyMesh> = bake::parallel(parts.len(), |i| {
             let mut m = simplify(source[i], budget[i], op);
             m.attrs = Default::default();
             m.marks = Default::default();
@@ -232,9 +234,8 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             b.maps.clear();
         }
         b.focus_on(&names_of_parts)?;
-        b.boost.truncate(count);
         let refs: Vec<&PolyMesh> = low.iter().collect();
-        let out = bake::bake(&refs, Some(&source[..count]), &[], &b, &mut MaskCache::default())?;
+        let out = bake::bake(&refs, Some(&source), &[], &b, &mut MaskCache::default())?;
         let images = out.material.maps.as_ref().map_or(0, |m| m.textures().map(|t| t.key()).collect::<std::collections::BTreeSet<_>>().len());
         texture_bytes += (b.resolution * b.resolution * 4 * images) as f64 * 4.0 / 3.0;
         let mut joined = PolyMesh::new();
@@ -246,8 +247,15 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         if li == 0 {
             lod0_tris = tris;
             out.meshes.iter().for_each(|m| shape.append_mesh(m));
-            for ((n, _), m) in moving.iter().zip(&out.meshes[fixed.len()..]) {
-                made.push((n.clone(), m.clone()));
+        }
+        // A moving part keeps its name for the full level; the lower ones hang on it and follow.
+        for ((n, _), m) in moving.iter().zip(&out.meshes[fixed.len()..]) {
+            let own = if o.keep_source { format!("{}_{n}", o.name) } else { n.clone() };
+            if li == 0 {
+                made.push((own, m.clone()));
+            } else {
+                levels.push((format!("{own}_LOD{li}"), own));
+                made.push((format!("{}_LOD{li}", levels[levels.len() - 1].1), m.clone()));
             }
         }
         if !joined.faces.is_empty() {
@@ -288,11 +296,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             scene.remove_part(n).map_err(|e| e.to_string())?;
         }
     }
-    if o.keep_source {
-        for (n, _) in made.iter_mut().filter(|m| names.contains(&m.0)) {
-            *n = format!("{}_{n}", o.name);
-        }
-    } else {
+    if !o.keep_source {
         for (n, _) in &fixed {
             scene.remove_part(n).map_err(|e| e.to_string())?;
         }
@@ -302,6 +306,12 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         scene.insert_asset_part(&n, m);
         out_names.push(n);
     }
+    if o.keep_source {
+        // The copies move like the originals, on each other instead of on the originals.
+        let own: Vec<(&str, String)> = moving.iter().map(|(n, _)| (n.as_str(), format!("{}_{n}", o.name))).collect();
+        scene.copy_rigs(&own);
+    }
+    scene.follow(&levels);
     // One node holds the levels, the collision shape, the glass and every moving part, so the
     // asset moves as a whole and a level can be switched off without taking the wheels with it.
     if !o.keep_source {
@@ -328,7 +338,8 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         report.push_str(&format!("; see-through part(s) kept as they are: {}", clear.join(", ")));
     }
     if !moving.is_empty() {
-        report.push_str(&format!("; {} moving part(s) kept separate, without lower levels", moving.len()));
+        let with = if o.lods.len() > 1 { ", each with its own lower levels" } else { "" };
+        report.push_str(&format!("; {} moving part(s) kept separate{with}", moving.len()));
     }
     if !hidden.is_empty() {
         let list = if hidden.len() > 6 { format!("{} and {} more", hidden[..6].join(", "), hidden.len() - 6) } else { hidden.join(", ") };

@@ -280,13 +280,80 @@ fn a_game_asset_keeps_its_moving_parts_on_their_pivots() {
     // One root, standing on the origin, holds everything; the wheel stays on its hub.
     assert_eq!(j["scenes"][0]["nodes"], serde_json::json!([find("car")]));
     assert_eq!(children("car"), ["car_LOD0", "car_LOD1", "car_collision", "glass", "hub"]);
-    assert_eq!(children("hub"), ["wheel"]);
+    // A moving part is a node without a mesh that holds its levels, so hiding one level of the
+    // hub leaves the wheel on it alone.
+    assert_eq!(children("hub"), ["hub_LOD0", "hub_LOD1", "wheel"]);
+    assert_eq!(children("wheel"), ["wheel_LOD0", "wheel_LOD1"]);
+    for n in ["hub", "wheel"] {
+        assert!(nodes[find(n)].get("mesh").is_none(), "{n}");
+        for l in [0, 1] {
+            let level = &nodes[find(&format!("{n}_LOD{l}"))];
+            assert!(level.get("mesh").is_some() && ["translation", "rotation", "scale", "extras"].iter().all(|k| level.get(k).is_none()), "{level}");
+        }
+    }
     assert_eq!(nodes[find("hub")]["translation"], serde_json::json!([1.5, 0.5, 1.0]), "Y-up");
     assert!(nodes[find("wheel")].get("translation").is_none(), "the wheel turns about its hub's own point");
     assert_eq!(nodes[find("hub")]["extras"]["marmor_joint"]["parent"], "car");
     // The wheel sticks out sideways and has a collider of its own; the shape is the body's.
     let b = s.get_part("car_collision").expect("collision").aabb();
     assert!((b.max.x - 1.0).abs() < 1e-6 && (b.min.z - 0.5).abs() < 1e-6, "{b:?}");
+}
+
+#[test]
+fn moving_parts_get_lower_levels_that_share_the_levels_textures() {
+    let code = |more: &str| format!("body = box(2,4,1,at=(0,0,1)) | bevel(all,0.1,4) | smart_mat(\"painted_steel\")\nwheel = cyl(0.5,0.3,segs=96,axis=x,at=(1.5,-1,0.5)) | bevel(all,0.04,4) | smart_mat(\"rubber\")\nneedle = box(0.02,0.02,0.3,at=(0,-2.1,1)) | mat(\"r\", color=\"#ff0000\")\njoint(\"wheel\", \"body\", \"revolute\", axis=\"x\", pivot=(1.5,-1,0.5))\njoint(\"needle\", \"wheel\", \"revolute\", axis=\"y\", pivot=(0,-2.1,0.9))\ngame_ready(target_tris=1200, texture_size=512, lods=[1.0,0.4,0.15], name=\"car\", ao_rays=4{more})");
+    let s = run(&code(""));
+    let part = |n: &str| s.get_part(n).unwrap_or_else(|e| panic!("{n}: {e}"));
+    let tris = |n: &str| part(n).faces.iter().map(|f| f.verts.len() - 2).sum::<usize>();
+    assert!(tris("wheel") > tris("wheel_LOD1") && tris("wheel_LOD1") > tris("wheel_LOD2"), "{} {} {}", tris("wheel"), tris("wheel_LOD1"), tris("wheel_LOD2"));
+    // The whole car keeps to each level's share, wheels included.
+    assert!(["car_LOD2", "wheel_LOD2", "needle_LOD2"].map(tris).iter().sum::<usize>() <= 220);
+    for l in [1, 2] {
+        let key = |n: &str| maps(part(&format!("{n}_LOD{l}"))).base_color.as_ref().expect("colour").key();
+        assert!(key("wheel") == key("car") && key("needle") == key("car"), "one texture set per level");
+        assert!(key("wheel") != maps(part("wheel")).base_color.as_ref().expect("colour").key());
+        // It lies where the full level lies.
+        let (a, b) = (part("wheel").aabb(), part(&format!("wheel_LOD{l}")).aabb());
+        assert!((a.min - b.min).len() < 0.05 && (a.max - b.max).len() < 0.05, "{a:?} {b:?}");
+    }
+    // Previews show the full level only, and the check for parts in each other skips the others.
+    let all = s.merged_scene_mesh().expect("scene");
+    assert_eq!(all.faces.len(), ["car_LOD0", "wheel", "needle"].map(|n| part(n).faces.len()).iter().sum::<usize>());
+    assert!(!format!("{:?}", s.lint(Default::default())).contains("_LOD1"));
+    let seen = s.observe(0.0, None).text;
+    assert!(seen.contains("lower levels of moving parts: 4") && !seen.contains("wheel_LOD1"), "{seen}");
+
+    // Next to the originals, the copies move on their own.
+    let s = run(&code(", keep_source=true"));
+    let rig = |n: &str| s.part_rig(n).unwrap_or_else(|| panic!("no rig on {n}"));
+    assert_eq!(rig("car_needle").parent.as_deref(), Some("car_wheel"));
+    assert_eq!(rig("car_wheel").pivot, rig("wheel").pivot);
+    assert!(rig("car_wheel").joint.is_some() && rig("car_wheel").parent.is_none());
+    assert_eq!(rig("car_wheel_LOD2").parent.as_deref(), Some("car_wheel"));
+    assert_eq!(rig("needle").parent.as_deref(), Some("wheel"), "the originals are left alone");
+}
+
+#[test]
+fn a_model_under_the_budget_still_gets_lighter_levels() {
+    let s = run("a = sphere(1) | subsurf(1) | mat(\"m\")\ngame_ready(target_tris=500000, texture_size=256, lods=[1.0,0.4], name=\"p\", ao_rays=4)");
+    let tris = |n: &str| s.get_part(n).expect(n).faces.iter().map(|f| f.verts.len() - 2).sum::<usize>();
+    assert!(tris("p_LOD1") * 2 < tris("p_LOD0"), "{} {}", tris("p_LOD0"), tris("p_LOD1"));
+}
+
+#[test]
+fn an_asset_of_moving_parts_only_has_levels_too() {
+    let s = run("a = box(1,1,1) | bevel(all,0.1,4) | pivot(0,0,0)\nb = sphere(0.4) | move(0,0,1) | joint(\"a\", \"revolute\", axis=\"z\", pivot=(0,0,1))\ngame_ready(target_tris=600, texture_size=256, lods=[1.0,0.4], collision=\"none\", name=\"a\", ao_rays=4)");
+    assert_eq!(s.part_names(), ["a", "a_LOD1", "b", "b_LOD1"]);
+    let glb = s.export_scene_glb_bytes(true).expect("glb");
+    let len = u32::from_le_bytes(glb[12..16].try_into().expect("length")) as usize;
+    let j: serde_json::Value = serde_json::from_slice(&glb[20..20 + len]).expect("json");
+    // Every node has one parent, and the root is the asset's own node.
+    let nodes = j["nodes"].as_array().expect("nodes");
+    let mut held: Vec<u64> = nodes.iter().filter_map(|n| n["children"].as_array()).flatten().chain(j["scenes"][0]["nodes"].as_array().expect("roots")).map(|i| i.as_u64().expect("index")).collect();
+    held.sort_unstable();
+    assert_eq!(held, (0..nodes.len() as u64).collect::<Vec<_>>());
+    let moved = nodes.iter().find(|n| n["name"] == "b").expect("b");
+    assert_eq!(moved["translation"], serde_json::json!([0.0, 1.0, 0.0]));
 }
 
 #[test]

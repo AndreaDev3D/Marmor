@@ -2363,7 +2363,7 @@ fn bone_list(v: &Val, ctx: &str) -> Result<Vec<at::Bone>, String> {
 /// like the parts.
 fn bones_from_rig(p: &Parser, mesh: &PolyMesh, ctx: &str) -> Result<Vec<at::Bone>, String> {
     let rigs = p.scene.part_rigs();
-    let named: Vec<(&String, Vec3)> = rigs.iter().filter_map(|(n, r)| r.pivot.map(|pv| (n, pv))).collect();
+    let named: Vec<(&String, Vec3)> = rigs.iter().filter(|(n, _)| !p.scene.is_level_of_moving_part(n)).filter_map(|(n, r)| r.pivot.map(|pv| (n, pv))).collect();
     if named.is_empty() {
         return Err(format!("{ctx}: bones=\"joints\" needs parts with pivots (pivot()/joint()); none found"));
     }

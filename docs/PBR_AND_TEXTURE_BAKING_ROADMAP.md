@@ -11,7 +11,7 @@
 | v3 Geometry masks | Built: curvature, AO, thickness, position, normal and part ID, with `mesh_maps()` to look at them. |
 | v4 Smart materials and weathering | Built: 24 materials, `edge_wear`, `dirt`, `dust`, `rust`, `scratches`, decals, lettering and strokes. |
 | v5 Baker | Built on the CPU: shared atlas, high to low, height into normals, tangents in the `.glb`. See [Baking](reference/language-and-formats.md#baking-and-game-ready-assets). |
-| v6 Game-ready assets | Built: `game_ready()` with LODs, collision and a report; texture folders per engine; moving parts keep their pivots. `inst` copies are not supported yet. |
+| v6 Game-ready assets | Built: `game_ready()` with LODs, collision and a report; texture folders per engine; moving parts keep their pivots and have their own LODs. `inst` copies are not supported yet. |
 | v7 AI workflow | Partly: help topics, usage hints on errors, skill and docs. Painting from a reference picture is not started. |
 | v8 GPU and interactive painting | Not started; scope it separately, as planned below. |
 

@@ -1144,14 +1144,36 @@ impl Scene {
         Ok(())
     }
 
+    /// Give each copy (second name) the pivot and joint of its original (first name). A copy hangs
+    /// on the copy of its original's parent, or on nothing when the parent was not copied.
+    pub(crate) fn copy_rigs(&mut self, copies: &[(&str, String)]) {
+        for (from, to) in copies {
+            let Some(mut rig) = self.part_rigs.get(*from).cloned() else { continue };
+            rig.parent = rig.parent.and_then(|p| copies.iter().find(|c| c.0 == p).map(|c| c.1.clone()));
+            self.part_rigs.insert(to.clone(), rig);
+        }
+    }
+
+    /// Hang each lower level of detail (first name) on the moving part it belongs to (second
+    /// name), with the same origin, so that it goes wherever the part goes.
+    pub(crate) fn follow(&mut self, levels: &[(String, String)]) {
+        for (level, part) in levels {
+            let pivot = self.part_rigs.get(part).and_then(|r| r.pivot);
+            self.part_groups.remove(level);
+            self.part_rigs.insert(level.clone(), crate::rig::PartRig { pivot, parent: Some(part.clone()), joint: None });
+        }
+    }
+
+    /// Is this a lower level of detail that hangs on the moving part it belongs to?
+    pub fn is_level_of_moving_part(&self, name: &str) -> bool {
+        crate::rig::lower_level(name).is_some_and(|s| self.parts.contains_key(s) && self.part_rigs.get(name).is_some_and(|r| r.parent.as_deref() == Some(s)))
+    }
+
     /// Lower levels of detail and the collision shape of a game asset: left out of previews and
     /// single-mesh exports, where they would sit on top of LOD0.
     fn is_secondary(&self, name: &str) -> bool {
-        let stem = name.strip_suffix("_collision").or_else(|| {
-            let (stem, k) = name.rsplit_once("_LOD")?;
-            (k != "0" && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())).then_some(stem)
-        });
-        stem.is_some_and(|s| self.parts.contains_key(&format!("{s}_LOD0")))
+        let stem = name.strip_suffix("_collision").or_else(|| crate::rig::lower_level(name));
+        stem.is_some_and(|s| self.parts.contains_key(&format!("{s}_LOD0"))) || self.is_level_of_moving_part(name)
     }
 
     /// The images of every textured material as files for an engine (see
@@ -1763,6 +1785,7 @@ impl Scene {
         let mut all_manifold = true;
         let collapse_unchanged = prev.is_some() && self.parts.len() > 2;
         let mut unchanged_names: Vec<&str> = Vec::new();
+        let mut lower_levels = 0;
         for (name, entry) in &self.parts {
             let inv = &entry.inv;
             let mut part_has_issue = false;
@@ -1832,6 +1855,8 @@ impl Scene {
             };
             if collapse_unchanged && !part_changed && !part_has_issue {
                 unchanged_names.push(name.as_str());
+            } else if !part_has_issue && self.is_level_of_moving_part(name) {
+                lower_levels += 1;
             } else {
                 lines.push(inv.summary_line(name));
             }
@@ -1849,6 +1874,10 @@ impl Scene {
                 )
             };
             lines.push(format!("unchanged({}): {} (all WT=ok)", unchanged_names.len(), preview));
+        }
+
+        if lower_levels > 0 {
+            lines.push(format!("lower levels of moving parts: {lower_levels} (all WT=ok)"));
         }
 
         if !self.instances.is_empty() {
@@ -1965,12 +1994,13 @@ impl Scene {
         use crate::spatial::{classify_contact_with_slivers, ContactKind, PartContact};
 
         let mut findings: Vec<LintFinding> = Vec::new();
-        // Every placed solid: the parts, then each copy of each `inst()` set, transformed to where
+        // Every placed solid: the parts (lower levels of detail and collision shapes lie on top of
+        // the full model on purpose, so they are left out), then each copy of each `inst()` set, transformed to where
         // it is drawn (copies are tested like parts: a bolt placed through a rib is an
         // interpenetration whether it is a part or an instance). The second field is the copy's
         // set name, which groups the findings of many copies.
         let mut items: Vec<(String, Option<&str>, std::borrow::Cow<'_, PolyMesh>)> =
-            self.parts.iter().map(|(n, e)| (n.clone(), None, std::borrow::Cow::Borrowed(e.mesh.as_ref()))).collect();
+            self.parts.iter().filter(|(n, _)| !self.is_secondary(n)).map(|(n, e)| (n.clone(), None, std::borrow::Cow::Borrowed(e.mesh.as_ref()))).collect();
         for (set, list) in &self.instances {
             for inst in list {
                 items.push((inst.name.clone(), Some(set.as_str()), std::borrow::Cow::Owned(inst.trs.transform_mesh(&inst.mesh))));

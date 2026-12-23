@@ -89,7 +89,7 @@ crate = box(1, 1, 1) | bevel(all, 0.04, 2) | smart_mat("painted_steel", color="#
 bake(resolution=1024)
 ```
 
-`game_ready(target_tris=8000, texture_size=2048, name="crate")` instead of `bake()` adds LODs, a collision shape and a report; parts with a `joint` (wheels, doors) stay separate on their pivots. `.glb` embeds the textures; `out/unity.textures` (or `unreal`, `godot`, `three`) writes them as files. Topics: `painting`, `baking`, `materials`; workflow and pitfalls in [`SKILL.md`](SKILL.md).
+`game_ready(target_tris=8000, texture_size=2048, name="crate")` instead of `bake()` adds LODs, a collision shape and a report; parts with a `joint` (wheels, doors) stay separate on their pivots, each with its own LODs. `.glb` embeds the textures; `out/unity.textures` (or `unreal`, `godot`, `three`) writes them as files. Topics: `painting`, `baking`, `materials`; workflow and pitfalls in [`SKILL.md`](SKILL.md).
 
 ### Matching a Reference Drawing (Measured Camera + Reference Fit)
 

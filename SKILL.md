@@ -221,7 +221,9 @@ game_ready(target_tris=6000, texture_size=512, name="car")
 - **Cut each piece before you paint and join it.** A cut made after joining shows the first piece's colour inside every hole.
 - **A sliding part needs room behind and in front of it:** hollow it out by the full travel, and give parts that press in a pocket.
 - **Crisp flat faces beside small bevels:** end the part with `average_normals(mode="face_area")`. Without it, wide chamfers look soft and rounded.
-- **What you get:** one root node `car` holding the LODs, the collision shape, glass and moving parts. The collision shape covers only what stands still, so give wheels and doors colliders in the engine. Moving parts have no lower LODs.
+- **What you get:** one root node `car` holding the LODs, the collision shape, glass and moving parts. The collision shape covers only what stands still, so give wheels and doors colliders in the engine.
+- **Levels of moving parts:** in the `.glb`, `wheel_FL` is an empty node on the pivot that holds `wheel_FL_LOD0`, `wheel_FL_LOD1`, .... Turn `wheel_FL`; to change level, show every node ending in the same `_LODn` across the whole car and hide the rest. Glass has one level and always shows. In the script the full level is just `wheel_FL`.
+- **Budget:** `target_tris` covers body and moving parts together, at every level. If the lowest level looks broken, raise its share (`lods=[1.0, 0.5, 0.3]`) or leave out tiny moving parts' joints, since every joint costs one draw call at every level.
 
 ---
 

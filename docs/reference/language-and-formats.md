@@ -1060,7 +1060,10 @@ game_ready(target_tris=600, texture_size=512, lods=[1.0, 0.4], name="drum")
 
 - Each LOD has its own, smaller textures. Previews and merged exports show LOD0 only; `.glb` with `--scene` holds every LOD and the collision shape as separate nodes.
 - `collision` is `"convex"`, `"convex_parts"` (one hull per part), `"box"` or `"none"`.
-- Parts on a `joint` stay separate so they can move, with their origin on the pivot. They have no lower LODs, and the collision shape leaves them out: a wheel or a door needs a collider of its own.
+- `target_tris` and each share in `lods` count the whole asset, moving parts included. For a model already under `target_tris`, the lower levels are shares of its own triangle count.
+- Parts on a `joint` stay separate so they can move, with their origin on the pivot. The collision shape leaves them out: a wheel or a door needs a collider of its own.
+- Moving parts have LODs too. In the script a moving part `wheel` keeps its name as the full level, and `wheel_LOD1`, `wheel_LOD2`, ... hang on it. In the `.glb` the node `wheel` has the pivot and the joint but no mesh, and holds `wheel_LOD0`, `wheel_LOD1`, ...: move `wheel`, and show one of the levels under it.
+- To switch level, show every node whose name ends in the same `_LODn`, on the body and the moving parts alike. All parts of one level share one texture set.
 - In the `.glb` one node named after the asset holds the LODs, the collision shape, the glass and the moving parts. A joint to a merged part hangs on that node.
 - `cage=` is how far the bake looks for the original surface. Set it small (`0.004` for a car in metres) when surfaces lie close behind each other. Lower LODs look further by themselves.
 - Glass and other see-through parts keep their mesh and material, and cast no occlusion on what is behind or inside them.

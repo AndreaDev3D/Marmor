@@ -1321,6 +1321,9 @@ pub fn write_scene_glb_bytes_with_rig(
             proto_strategies[inst.proto_idx] = ScenePackStrategy::Standalone;
         }
     }
+    // Moving parts with lower levels of detail hanging on them (see `crate::rig`).
+    let levelled: std::collections::HashSet<&str> =
+        rig.iter().filter_map(|(name, r)| r.parent.filter(|p| crate::rig::lower_level(name) == Some(*p))).collect();
     let mut gltf_skins: Vec<serde_json::Value> = Vec::new();
     let mut name_to_node: HashMap<&str, (usize, crate::instancing::Trs)> = HashMap::new();
     let mut pending_children: Vec<(usize, &str, crate::instancing::Trs)> = Vec::new();
@@ -1351,6 +1354,16 @@ pub fn write_scene_glb_bytes_with_rig(
                     }
                     node_obj["extras"] = serde_json::json!({"marmor_joint": jo});
                 }
+                let split = levelled.contains(inst.name) && !skinned(prototypes[inst.proto_idx]);
+                if split {
+                    if let Some(obj) = node_obj.as_object_mut() {
+                        obj.remove("mesh");
+                    }
+                }
+                // A new group's nodes come before the part's own, so make them before counting.
+                if let (None, Some(g)) = (r.parent, inst.group) {
+                    ensure_group(g, &mut gltf_nodes, &mut root_node_indices, &mut group_node_map, &mut group_children);
+                }
                 let node_idx = gltf_nodes.len();
                 name_to_node.insert(inst.name, (node_idx, inst.trs));
                 if let Some(parent) = r.parent {
@@ -1367,6 +1380,10 @@ pub fn write_scene_glb_bytes_with_rig(
                     );
                 }
                 let mesh_node = gltf_nodes.len() - 1;
+                if split {
+                    group_children.entry(mesh_node).or_default().push(gltf_nodes.len());
+                    gltf_nodes.push(serde_json::json!({"name": format!("{}_LOD0", inst.name), "mesh": mesh_idx}));
+                }
                 let bones = crate::attributes::bones(prototypes[inst.proto_idx]);
                 if !bones.is_empty() {
                     // Skin: an armature node with the part's transform holds the joint hierarchy

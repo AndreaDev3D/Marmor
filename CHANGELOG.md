@@ -20,6 +20,10 @@
   [Baking and game-ready assets](docs/reference/language-and-formats.md#baking-and-game-ready-assets).
 - `game_ready()` keeps moving parts on their pivots under one node named after the asset, and its
   collision shape covers only what stands still.
+- Moving parts have LODs too, which follow their part and share each level's textures. In the
+  `.glb` a moving part is now an empty node on its pivot that holds `wheel_LOD0`, `wheel_LOD1`, ....
+- `game_ready()` makes lighter LODs also when the model is already under `target_tris`.
+- `inspect(lint)` no longer reports LODs and collision shapes as parts running into each other.
 - Joints that slide now say that their limits are metres in a `.glb`. Models built in metres
   said degrees.
 - Texture files for Unity, Unreal, Godot and three.js: export to a folder such as
