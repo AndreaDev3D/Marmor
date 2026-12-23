@@ -145,6 +145,15 @@ fn an_inner_corner_collects_dirt_but_does_not_wear() {
     assert!(ao([0.45, 0.45, 0.2], TOP) + 40 < ao([0.8, 0.8, 0.5], TOP), "the recess is darker");
 }
 
+/// A cut leaves inner walls tagged "front" that face the other way; the point still says where the mark goes.
+#[test]
+fn a_decal_at_a_point_ignores_a_face_that_points_elsewhere() {
+    let code = "a = cyl(0.70710678, 1, segs=4) | rotate(0,0,45) | cut(box(0.4,0.4,2)) | mat(\"m\", color=\"#ffffff\") | decal(\"circle\", face=\"front\", color=\"#ff0000\", position=(0.3,-0.5,0.1), size=0.2) | bake(resolution=512, ao_rays=0)";
+    let s = run(code);
+    assert!(!notes(code).contains("does not touch"));
+    assert!(near(color(s.get_part("a").expect("a"), [0.3, -0.5, 0.1], FRONT), [255, 0, 0, 255], 8));
+}
+
 #[test]
 fn decals_land_where_they_are_put() {
     let s = run("a = box(1,1,1) | mat(\"m\", color=\"#ffffff\") | decal(\"circle\", color=\"#ff0000\", position=(0.2,0.1), size=0.2) | bake(resolution=512, ao_rays=0)\n\

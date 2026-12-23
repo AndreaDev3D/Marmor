@@ -492,8 +492,14 @@ fn face_frame(mesh: &PolyMesh, v: Option<&Val>, ctx: &str) -> Result<(Vec3, [Vec
 #[expect(clippy::too_many_arguments, reason = "the op's context")]
 fn decal_layer(p: &mut Parser, mesh: &PolyMesh, op: &str, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &str) -> Result<Layer, String> {
     // A point in space without a face: lie on the surface nearest it, so round parts work too.
+    // With a face as well, the face gives the direction, unless the surface at the point faces elsewhere:
+    // a cut can leave inner walls tagged "front".
     let spot = match kw.get("position") {
-        Some(v @ Val::List(l)) if l.len() == 3 && !kw.contains_key("face") => Some(v.as_vec3(ctx)?),
+        Some(v @ Val::List(l)) if l.len() == 3 => {
+            let q = v.as_vec3(ctx)?;
+            let follow = !kw.contains_key("face") || face_frame(mesh, kw.get("face"), ctx)?.1[2].dot(facing_at(mesh, q)) <= 0.3;
+            follow.then_some(q)
+        }
         _ => None,
     };
     let (home, axes, half) = match spot {

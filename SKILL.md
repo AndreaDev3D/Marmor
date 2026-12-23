@@ -159,6 +159,9 @@ marmor eval --strict --scene --out can.glb --out out/unity.textures --render can
 - **Judge it** in a single large view (`view: "iso"`, `size: 1024`); the four-view preview is too small for texture detail.
 - **Small screens, gauges and labels:** in a big scene they get too few texels to read. Give them more: `bake(4096, focus=["screen", "label"], focus_scale=4)`. `game_ready` takes the same two arguments.
 - **Lettering cut off:** a warning says when a `text_decal` is wider than its face; make `size=` smaller.
+- **Razor-sharp print on a big part:** a decal is only as sharp as the texture. For key labels, dials and icons use thin geometry instead: `text3d("PLAY", 8, 0.12, font="font.ttf", align="center")` or `extrude2d`, joined with a 0.03 mm gap in front of the surface. Fusing font outlines with `add` can fail; the gap cannot be seen.
+- **Many marks on one part:** paint can be added in at most 8 different positions of a part. For ten digits round a counter drum, keep the drum still and give each `text_decal` its own point (and `rotation=180` on the back half) instead of turning the drum between them.
+- **Paint chips that look real:** two `paint(stroke=...)` layers along the same zigzag path that fills a ragged triangle: a dark one first, then a slightly thinner light grey one. `falloff` is a number: about 0.1 for a hard edge, 1 for soft rust. Hang chips from an edge; a few sharp ones beat an even haze of `edge_wear`.
 - **Glass:** see-through parts keep their own material and cast no occlusion, so what is inside a flask stays bright. Model the liquid as its own part, slightly smaller than the glass.
 - **Reuse a finish:** `def steel(p, r=0.3) = p | smart_mat("painted_steel", rust=r)`, then `leg = box(...) | steel(0.5)`. One macro per finish keeps a large scene consistent.
 - **Layers close together** (paint on panels over a shell, a cabin inside a body): give `game_ready` a short search distance, `cage=0.004`, or a surface picks up the colour of the one behind it. `ao_distance=0.25` keeps the inside of a car from going black.
@@ -213,6 +216,8 @@ game_ready(target_tris=6000, texture_size=512, name="car")
 - **Cut panels from one skin.** Build the whole body surface once and cut doors, bonnet and boot out of it, so the gaps are even.
 - **Check the whole travel, not only the rest pose:** steer to both locks at full bump and droop, open each door in steps, and look for parts running into each other.
 - **Building the parts:** `join(b, c)` keeps separate shells and their own materials but refuses overlaps; `add(b, material_mode="transfer")` fuses overlapping pieces and keeps the paint.
+- **Dozens of small parts on one body:** unite the small parts with each other first, in groups of about seven, then add that one result to the body. Adding them to the body one by one recomputes the whole body every time (over two minutes instead of eight seconds on a 60,000-triangle radio).
+- **Fits between parts:** leave 0.3 mm or more round pins, drums and sockets, and test the rest pose for overlaps too, not only the travel.
 - **Cut each piece before you paint and join it.** A cut made after joining shows the first piece's colour inside every hole.
 - **A sliding part needs room behind and in front of it:** hollow it out by the full travel, and give parts that press in a pocket.
 - **Crisp flat faces beside small bevels:** end the part with `average_normals(mode="face_area")`. Without it, wide chamfers look soft and rounded.

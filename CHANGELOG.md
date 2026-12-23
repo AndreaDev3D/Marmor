@@ -10,6 +10,8 @@
   `rust`, `scratches`), your own layers with `paint()`, and signs and lettering with `decal()`,
   `text_decal()` and `serial()`. Paint needs no UVs and follows later edits. See
   [Painting](docs/reference/language-and-formats.md#painting).
+- Signs and lettering with both `face=` and a 3D `position=` no longer miss the part when a cut has
+  left inner walls with that face's name: the point decides.
 - **Baking:** `bake()` turns paint and shape into one texture set for a part or the whole scene,
   and `bake(from=high)` carries detail onto a simpler model. `mesh_maps()` shows curvature,
   occlusion and other maps.
