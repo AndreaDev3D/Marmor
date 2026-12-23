@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Marmor: solid modelling for AI agents</title>
-  <meta name="description" content="Marmor is an open-source, headless 3D solid-modelling engine in pure Rust. An AI agent writes a short script; Marmor builds a watertight solid, reports on it, renders a preview and exports .glb, .step, .3mf, .stl, .obj and .svg.">
+  <meta name="description" content="Marmor is an open-source, headless 3D solid-modelling engine in pure Rust. An AI agent writes a short script; Marmor builds a watertight solid, paints it, bakes textures, renders a preview and exports .glb, .step, .3mf, .stl, .obj and .svg.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#F4F1EC" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#1E2328" media="(prefers-color-scheme: dark)">
@@ -15,16 +15,16 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Marmor">
   <meta property="og:title" content="Marmor: solid modelling for AI agents">
-  <meta property="og:description" content="An open-source, headless 3D solid-modelling engine in pure Rust, made so AI agents can build watertight models from a short script.">
+  <meta property="og:description" content="An open-source, headless 3D modelling engine in pure Rust. AI agents build watertight models from a script, paint them, bake the textures and export game-ready assets.">
   <meta property="og:url" content="https://andreadev3d.github.io/Marmor/">
-  <meta property="og:image" content="https://andreadev3d.github.io/Marmor/assets/img/marmor-banner.png">
-  <meta property="og:image:width" content="1280">
-  <meta property="og:image:height" content="320">
-  <meta property="og:image:alt" content="The Marmor logo with the line: Solid modelling for AI agents">
+  <meta property="og:image" content="https://andreadev3d.github.io/Marmor/assets/img/marmor-social.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The Marmor logo and a weathered rally car built with Marmor, with the line: Solid modelling for AI agents">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Marmor: solid modelling for AI agents">
-  <meta name="twitter:description" content="An open-source, headless 3D solid-modelling engine in pure Rust, made so AI agents can build watertight models from a short script.">
-  <meta name="twitter:image" content="https://andreadev3d.github.io/Marmor/assets/img/marmor-banner.png">
+  <meta name="twitter:description" content="An open-source, headless 3D modelling engine in pure Rust. AI agents build watertight models from a script, paint them, bake the textures and export game-ready assets.">
+  <meta name="twitter:image" content="https://andreadev3d.github.io/Marmor/assets/img/marmor-social.png">
 
   <link rel="preload" href="assets/fonts/inter-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
@@ -44,6 +44,7 @@
       </a>
       <nav class="nav-links" aria-label="Sections">
         <a href="#showcase">Showcase</a>
+        <a href="#game-assets">Game assets</a>
         <a href="#how-it-works">How it works</a>
         <a href="#capabilities">Capabilities</a>
       </nav>
@@ -58,7 +59,7 @@
         <div class="hero-text">
           <p class="eyebrow-dot">Open source <span aria-hidden="true">·</span> Pure Rust <span class="hide-small"><span aria-hidden="true">·</span> CLI, MCP server and WebAssembly</span></p>
           <h1 id="hero-title">Solid modelling for AI&nbsp;agents</h1>
-          <p class="lead">Marmor is a headless 3D modelling engine. Your agent writes a short script; Marmor builds a watertight solid, reports what it made, renders a preview and exports files for Blender, CAD and 3D printing.</p>
+          <p class="lead">Marmor is a headless 3D modelling engine. Your agent writes a short script; Marmor builds a watertight solid, reports what it made, renders a preview and exports files for Blender, game engines, CAD and 3D printing.</p>
           <div class="actions">
             <a class="button button-primary" href="#get-started">Get started</a>
             <a class="button button-outline" href="https://github.com/AndreaDev3D/Marmor">View on GitHub</a>
@@ -139,8 +140,67 @@
       </div>
     </section>
 
+    <!-- Game assets -->
+    <section class="band" id="game-assets" aria-labelledby="assets-title">
+      <div class="container">
+        <p class="eyebrow">New in 0.6</p>
+        <h2 id="assets-title">Painted, textured and ready for a game</h2>
+        <p class="intro">Agents can now paint a model with ready-made materials, wear, rust, signs and lettering. Marmor bakes it all into one texture set and makes lighter versions for the distance (LODs), without Blender or a GPU.</p>
+
+        <div class="lods">
+          <figure class="model">
+            <div class="tile tile-dark"><img src="assets/img/car-lod0.webp" width="1100" height="724" loading="lazy"
+                 alt="Rally car built with Marmor at full detail: cream paint with an orange stripe, rust and scratches"></div>
+            <figcaption><strong>Full detail</strong> 201,764 triangles</figcaption>
+          </figure>
+          <figure class="model">
+            <div class="tile tile-dark"><img src="assets/img/car-lod1.webp" width="1100" height="724" loading="lazy"
+                 alt="The same car at the middle level, almost the same to the eye"></div>
+            <figcaption><strong>Middle</strong> 84,080 triangles</figcaption>
+          </figure>
+          <figure class="model">
+            <div class="tile tile-dark"><img src="assets/img/car-lod2.webp" width="1100" height="724" loading="lazy"
+                 alt="The same car at the lowest level, with softer paint and simpler tyres"></div>
+            <figcaption><strong>Far away</strong> 34,504 triangles</figcaption>
+          </figure>
+        </div>
+
+        <div class="assets-grid">
+          <div class="assets-pair">
+            <figure class="model">
+              <div class="tile tile-dark"><img src="assets/img/cassette-built.webp" width="1100" height="724" loading="lazy"
+                   alt="Cassette player built with Marmor: cream case, visible tape reels, speaker, labelled keys"></div>
+              <figcaption><strong>Cassette player</strong> 22 moving parts</figcaption>
+            </figure>
+            <figure class="model">
+              <div class="tile tile-dark"><img src="assets/img/pistol-built.webp" width="1100" height="724" loading="lazy"
+                   alt="Sci-fi pistol built with Marmor: cream and dark grey with glowing strips and a red-dot sight"></div>
+              <figcaption><strong>Sci-fi pistol</strong> 7 moving parts</figcaption>
+            </figure>
+          </div>
+          <div class="assets-text">
+            <ul class="points">
+              <li><strong>Moving parts stay movable.</strong> Wheels, doors and keys keep their own pivot and joint, and each has its own LODs.</li>
+              <li><strong>One texture set per level,</strong> with colour, normal, roughness, metal and occlusion inside the .glb.</li>
+              <li><strong>A collision shape</strong> and a report on triangles, draw calls and texture memory.</li>
+              <li><strong>Texture files packed for</strong> Unity, Unreal, Godot or three.js, with the downloaded programs.</li>
+            </ul>
+            <div class="code">
+              <div class="code-head"><span>crate.marmor</span><button class="copy" type="button" hidden>Copy</button></div>
+<pre tabindex="0"><code>crate = box(1, 1, 1)
+  | bevel(all, 0.04, 2)
+  | smart_mat("painted_steel", color="#3F6B52", wear=0.35)
+  | text_decal("A-7", size=0.15)
+game_ready(target_tris=2000, texture_size=1024, name="crate")</code></pre>
+            </div>
+            <p><a class="text-link" href="https://github.com/AndreaDev3D/Marmor/blob/main/docs/reference/language-and-formats.md#painting">Read about painting and baking <span aria-hidden="true">→</span></a></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- How it works -->
-    <section class="band" id="how-it-works" aria-labelledby="how-title">
+    <section class="band band-alt" id="how-it-works" aria-labelledby="how-title">
       <div class="container">
         <p class="eyebrow">How it works</p>
         <h2 id="how-title">Three steps to your first model</h2>
@@ -245,11 +305,11 @@ boss = cyl(0.7, 1.2, segs=64, z0=0.15)
     </section>
 
     <!-- Capabilities -->
-    <section class="band band-alt" id="capabilities" aria-labelledby="caps-title">
+    <section class="band" id="capabilities" aria-labelledby="caps-title">
       <div class="container">
         <p class="eyebrow">Capabilities</p>
         <h2 id="caps-title">What it can do</h2>
-        <p class="intro">Marmor covers 203 of the 206 Blender modelling features in the project's comparison matrix.</p>
+        <p class="intro">Marmor covers 204 of the 206 Blender modelling features in the project's comparison matrix.</p>
         <p><a class="text-link" href="https://github.com/AndreaDev3D/Marmor/blob/main/docs/reference/blender-parity.md">Read the comparison matrix <span aria-hidden="true">→</span></a></p>
         <ul class="caps">
           <li><code>add  cut  intersect</code><h3>Booleans</h3><p>Join, cut and intersect solids. Strict mode rejects any result that is not watertight.</p></li>
@@ -257,6 +317,8 @@ boss = cyl(0.7, 1.2, segs=64, z0=0.15)
           <li><code>array  mirror  screw</code><h3>Modifiers</h3><p>Blender's modifier stack: array, mirror, solidify, screw, wireframe and more.</p></li>
           <li><code>bezier  sweep  text3d</code><h3>Curves and text</h3><p>Bezier and NURBS paths, sweeps, lofts and extruded 3D text.</p></li>
           <li><code>unwrap  seam</code><h3>UV</h3><p>Unwrap with seams or projections; the UVs travel into the .glb.</p></li>
+          <li><code>smart_mat  decal</code><h3>Painting</h3><p>24 ready materials, edge wear, dirt, rust, signs and lettering, painted in 3D without UVs.</p></li>
+          <li><code>bake  game_ready</code><h3>Game assets</h3><p>Baked textures, LODs, a collision shape and moving parts on their pivots.</p></li>
           <li><code>remesh  decimate</code><h3>Remesh</h3><p>Remesh, decimate, bisect, knife and convex hull.</p></li>
           <li><code>sculpt  multires</code><h3>Sculpt</h3><p>Blender's sculpt brushes and multiresolution levels, driven by stroke points.</p></li>
           <li><code>.glb .step .3mf</code><h3>Exports</h3><p>.glb, .step, .3mf, .stl, .obj and dimensioned .svg blueprints.</p></li>

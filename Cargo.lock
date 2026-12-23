@@ -16,7 +16,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "marmor-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "marmor-core",
  "marmor-lang",
@@ -25,7 +25,7 @@ dependencies = [
 
 [[package]]
 name = "marmor-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "libm",
  "serde",
@@ -37,7 +37,7 @@ dependencies = [
 
 [[package]]
 name = "marmor-lang"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "marmor-core",
  "serde_json",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "marmor-mcp"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "marmor-core",
  "marmor-lang",
@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "marmor-print"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "marmor-core",
  "marmor-lang",
@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "marmor-server"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "marmor-core",
  "marmor-lang",
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "marmor-wasm"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "marmor-core",
  "marmor-lang",

@@ -36,6 +36,12 @@ Five models an AI coding agent built with Marmor scripts, each from one referenc
   <img src="assets/brand/marmor-gallery.jpg" alt="Reference drawings next to the models built with Marmor: dispenser, tent, rifle, graphics card, motocross bike" width="100%" />
 </p>
 
+New in 0.6: painted, textured game assets. Each model below comes from one `.glb` made by `game_ready()`, shown at its three levels of detail and rendered in Blender.
+
+<p align="center">
+  <img src="assets/brand/marmor-game-assets.jpg" alt="A rally car, a cassette player and a sci-fi pistol built with Marmor, each at three levels of detail with its triangle count" width="100%" />
+</p>
+
 ---
 
 ## Features

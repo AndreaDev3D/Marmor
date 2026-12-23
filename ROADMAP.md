@@ -2,11 +2,12 @@
 
 A quick look at what works today, what's up next, and where to jump in. See [`CONTRIBUTING.md`](CONTRIBUTING.md) to get started.
 
-## Works Today (`v0.5.0`)
+## Works Today (`v0.6.0`)
 
 - **Watertight pure-Rust mesh kernel:** booleans (with multi-hole batching), bevels, shell, crease-aware Catmull-Clark `subsurf`, voxel `remesh`, QEM `decimate`, `pipe`, `loft`, `sweep`, `thread`, `text3d`, and linear/radial patterns.
 - **`Marmor-Pipe` & strict safety:** semantic selectors, relational placement (`on`, `align`), `clearance()` / `section()` queries, transactional rollback, strict-by-default manifold checks, and GBNF grammar.
 - **Zero-GPU visuals & I/O:** 4-view studio PNG renderer, vector SVG blueprints, `.glb`/`.obj`/`.stl` import, and `.glb`/`.step`/`.3mf`/`.stl`/`.obj`/`.svg`/`.blend` export.
+- **Textures & game assets:** image textures, 24 procedural materials, weathering, decals and lettering, CPU texture baking, and `game_ready()` with LODs, a collision shape and moving parts on their pivots.
 - **3D Printing Addon (`marmor-print` Tier 1):** Opt-in workspace crate (`crates/marmor-print`, excluded from `default-members` — `0 bytes` core impact) with 18 printer profiles, 9 materials, 6 heat-set insert specs, 9 pure-Rust DFM checks, 4-view DFM heatmap PNGs, auto-orientation, Deflate AMS/MMU `.3mf` + mm `.step` export, opt-in `--mcp` server, offline research RAG KB (`research/`), and a 222-test E2E suite (`tests/e2e/`).
 - **Distribution:** 9–15 MB native CLI/MCP (`static-release`), ~5.9 MB WASM npm package (`marmor-3d`), and opt-in `marmor-server`.
 
@@ -25,4 +26,4 @@ A quick look at what works today, what's up next, and where to jump in. See [`CO
 To keep Marmor's modeling kernel fast and tiny, these are planned as separate companion apps/addons that consume Marmor's `.glb` output rather than living in core:
 
 - **Headless PBR / EEVEE-style renderer** (a dedicated headless rendering app inspired by Blender's renderer and EEVEE).
-- **Character rigging, skinning, shape keys, animation retargeting, and map baking.**
+- **Character rigging, skinning, shape keys, and animation retargeting.**

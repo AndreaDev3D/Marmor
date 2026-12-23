@@ -53,7 +53,7 @@ No global install is required. Verify that `npx` can resolve and run `marmor-3d`
 npx -y marmor-3d --version
 ```
 
-**Check:** Prints `marmor <version>` (for example `marmor 0.5.0`).
+**Check:** Prints `marmor <version>` (for example `marmor 0.6.0`).
 
 If the person wants a persistent local CLI without `npx` startup overhead, ask before running `npm install -g marmor-3d`.
 

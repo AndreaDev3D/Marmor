@@ -28,13 +28,14 @@
   --text: var(--graphite);
   --text-soft: #4A5058;      /* body text: mid grey fails WCAG AA on stone white */
   --line: var(--light);
-  --card: var(--stone);      /* capability cards on the white band */
+  --card: #FFFFFF;           /* capability cards on the stone band */
   --code-bg: var(--graphite);
   --code-text: var(--stone);
   --code-soft: var(--mid);
   --code-line: #343A41;
   --tile-ref: #FFFFFF;
   --tile-render: #D4D4D4;    /* the renders' own background */
+  --tile-dark: #2A3036;      /* behind the pale textured models */
   --tile-border: var(--light);
   --focus: var(--graphite);
   --footer-bg: var(--graphite);
@@ -273,6 +274,7 @@ h1 {
 .tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .tile-ref { background: var(--tile-ref); }
 .tile-render { background: var(--tile-render); }
+.tile-dark { background: var(--tile-dark); aspect-ratio: 1100 / 724; }
 .tag {
   position: absolute;
   top: 10px;
@@ -319,6 +321,26 @@ h1 {
   .model-grid .model-pair { grid-template-columns: 240fr 332fr; gap: 16px; }
   .model-grid .tile-render { aspect-ratio: auto; }
   .model figcaption { font-size: 17px; }
+}
+
+/* ---------- Game assets ---------- */
+
+.lods { display: grid; gap: 24px; margin-top: 32px; }
+.assets-grid { display: grid; gap: 40px; margin-top: 40px; }
+.assets-pair { display: grid; gap: 24px; align-content: start; }
+.assets-text { min-width: 0; display: grid; gap: 24px; align-content: start; }
+.points { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; color: var(--text-soft); }
+.points strong { color: var(--text); font-weight: 600; }
+
+@media (min-width: 640px) {
+  .lods { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .lods figcaption strong { display: block; }
+  .assets-pair { grid-template-columns: 1fr 1fr; gap: 16px; }
+}
+@media (min-width: 960px) {
+  .lods { gap: 24px; margin-top: 40px; }
+  .assets-grid { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 48px; margin-top: 56px; }
+  .assets-pair { grid-template-columns: 1fr; gap: 24px; }
 }
 
 /* ---------- How it works ---------- */
@@ -422,7 +444,7 @@ h1 {
   .caps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (min-width: 1100px) {
-  .caps { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 20px; margin-top: 32px; }
+  .caps { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; margin-top: 32px; }
   .caps li { padding: 20px; }
   .caps code { font-size: 13px; }
   .caps h3 { font-size: 17px; }

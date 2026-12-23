@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (December 2026)
+
+Marmor can now paint a model, bake its textures and turn it into a game asset, in one script and
+without Blender or a GPU.
 
 - `mat()` takes image textures: colour, opacity, normal, roughness, metallic, AO / ORM, emissive
   and clearcoat maps, with alpha modes and UV placement. `.glb` and `.blend` embed them, `load()`
@@ -10,8 +13,6 @@
   `rust`, `scratches`), your own layers with `paint()`, and signs and lettering with `decal()`,
   `text_decal()` and `serial()`. Paint needs no UVs and follows later edits. See
   [Painting](docs/reference/language-and-formats.md#painting).
-- Signs and lettering with both `face=` and a 3D `position=` no longer miss the part when a cut has
-  left inner walls with that face's name: the point decides.
 - **Baking:** `bake()` turns paint and shape into one texture set for a part or the whole scene,
   and `bake(from=high)` carries detail onto a simpler model. `mesh_maps()` shows curvature,
   occlusion and other maps.
@@ -21,13 +22,11 @@
 - `game_ready()` keeps moving parts on their pivots under one node named after the asset, and its
   collision shape covers only what stands still.
 - Moving parts have LODs too, which follow their part and share each level's textures. In the
-  `.glb` a moving part is now an empty node on its pivot that holds `wheel_LOD0`, `wheel_LOD1`, ....
-- `game_ready()` makes lighter LODs also when the model is already under `target_tris`.
-- `inspect(lint)` no longer reports LODs and collision shapes as parts running into each other.
+  `.glb` a moving part is an empty node on its pivot that holds `wheel_LOD0`, `wheel_LOD1`, ....
 - Joints that slide now say that their limits are metres in a `.glb`. Models built in metres
   said degrees.
 - Texture files for Unity, Unreal, Godot and three.js: export to a folder such as
-  `out/unity.textures`.
+  `out/unity.textures` (native programs only).
 - The preview gives textured parts highlights and reflections from their metal and gloss.
 - `.glb` files write tangents for parts with a normal map.
 - Colours can be written `"#RRGGBB"`.
