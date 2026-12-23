@@ -221,6 +221,11 @@ game_ready(target_tris=6000, texture_size=512, name="car")
 - **Cut each piece before you paint and join it.** A cut made after joining shows the first piece's colour inside every hole.
 - **A sliding part needs room behind and in front of it:** hollow it out by the full travel, and give parts that press in a pocket.
 - **Crisp flat faces beside small bevels:** end the part with `average_normals(mode="face_area")`. Without it, wide chamfers look soft and rounded.
+- **Left and right copies:** `mirror(x)` joins the copy to the original when the part touches or crosses the centre plane. For a separate right-hand part use `scale(-1, 1, 1)`.
+- **Suspension arms and dampers swing with the wheel:** give each its own `revolute` joint at its inner mount. Then test steering lock and full bump together: that is where a tyre meets the bumper.
+- **Off-road tyres:** cut or add the tread blocks one ring at a time, with a gap between rings. Blocks that touch each other make the tyre non-manifold.
+- **Many tiny parts need a big texture:** thousands of blocks and bolts are thousands of UV islands. If `game_ready` says they do not fit, use `texture_size=2048` or more even for a draft.
+- **Read the first word of the last report:** `ERR` with `WT=BAD` or `NM=1` on the finished asset means two surfaces share an edge, often a section line a few millimetres from a cut. The file is still written unless you use `--strict`, so look before you hand it over.
 - **What you get:** one root node `car` holding the LODs, the collision shape, glass and moving parts. The collision shape covers only what stands still, so give wheels and doors colliders in the engine.
 - **Levels of moving parts:** in the `.glb`, `wheel_FL` is an empty node on the pivot that holds `wheel_FL_LOD0`, `wheel_FL_LOD1`, .... Turn `wheel_FL`; to change level, show every node ending in the same `_LODn` across the whole car and hide the rest. Glass has one level and always shows. In the script the full level is just `wheel_FL`.
 - **Budget:** `target_tris` covers body and moving parts together, at every level. If the lowest level looks broken, raise its share (`lods=[1.0, 0.5, 0.3]`) or leave out tiny moving parts' joints, since every joint costs one draw call at every level.
