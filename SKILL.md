@@ -235,6 +235,18 @@ game_ready(target_tris=6000, texture_size=512, name="car")
 
 ---
 
+### Buildings You Can Walk Into
+
+- **Collision:** use `collision="convex_parts"` and keep every wall, floor, deck, railing and stair as its own named part. Each part becomes one convex hull, so a part with a hole in it (a door frame, a wall panel, an L-shaped panel) closes the doorway with an invisible wall.
+- **Split a finished part around its opening:** paint it once as `_whole`, then `left = _whole | intersect(box(...) | move(...))` and the same for right, top, bottom and any corner pieces. The cuts do not show and the paint carries over. Count the cells: chamfered corners inside the opening are easy to lose.
+- **Test it:** cast rays through every doorway, along every walkway and down onto the stairs against `<name>_collision` in the exported file. A render never shows this fault.
+- **Stairs:** stringers and treads in one part give a ramp-shaped hull that a character can walk up. Keep the handrails as separate straight runs. Most character controllers stop at 45 degrees.
+- **Sliding doors:** leave room for the handles, bolts and trim, not only for the panel, and check what the open leaf covers.
+- **Hinged doors in a deep frame:** put the pivot at the outer face of the frame, or the leaf cuts into the jamb. Test the direction: a negative angle may be the one that opens outwards.
+- **Cranes and hoists:** nest bridge, trolley and hook as three sliding joints, and set the limits by testing the corners of the travel together, not one axis at a time.
+- **Many small parts:** a script may make 2,048 macro calls. Unite the pieces that share a paint first and apply the paint macro once; it also builds several times faster.
+- **Lower levels** break thin railings and ladders. Use `LOD0` while the player is inside.
+
 ## 5. Verified Recipes
 
 ### Meshing Spur Gears (Single-Call Parametric Assembly)
