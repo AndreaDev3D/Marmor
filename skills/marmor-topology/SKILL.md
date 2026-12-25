@@ -151,6 +151,8 @@ Bent by 90 degrees, this keeps 97 % of its volume and a round elbow. One row at 
 If `pose` says that the result passes through itself, the rows cross on the inside of the bend: space them wider, or keep the default `weights="auto"`. `weights="heat"` bends more sharply and failed on these rows.
 `loop_cut(edge, cuts=n)` adds evenly spaced rows to a part that has none.
 
+A whole character needs planned loops at every joint: write its cage as `polyhedron(points, faces, weights=)` and use the same cage for the game mesh and for the sculpt. Rules and a tested recipe: `marmor-organic`, section 7.
+
 ## 6. Retopologise a Dense Mesh
 
 | Input | Use |

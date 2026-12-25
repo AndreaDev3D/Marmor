@@ -492,6 +492,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "grid" => 4,
         "screw" => 1,
         "skin" => 3,
+        "polyhedron" => 2,
         _ => return curve_ops::max_positional(name),
     })
 }
@@ -575,7 +576,7 @@ const CALL_NAMES: &[&str] = &[
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "bezier", "nurbs",
     "bspline", "nurbs_surface", "nurbs_surf", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "separate", "group", "pivot", "joint", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad",
-    "plane", "circle", "grid", "screw", "skin",
+    "plane", "circle", "grid", "screw", "skin", "polyhedron",
 ];
 
 const PIPE_OP_NAMES: &[&str] = &[
@@ -1081,6 +1082,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "grid" => &["sx", "x", "w", "width", "size", "sy", "y", "d", "depth", "nx", "ny", "rot", "rotate", "at", "center", "z0", "calc_uvs"],
         "screw" => &["profile", "points", "pts", "axis", "origin", "angle", "screw", "steps", "iterations", "flip", "merge", "smooth", "calc_uvs", "stretch_u", "stretch_v", "rot", "rotate", "at", "center", "z0"],
         "skin" => &["points", "pts", "edges", "radius", "radii", "r", "voxel", "method", "root", "loose", "branch_smoothing", "symmetry", "smooth", "rot", "rotate", "at", "center", "z0"],
+        "polyhedron" => &["points", "pts", "verts", "faces", "tags", "weights", "rot", "rotate", "at", "center", "z0"],
         _ => return curve_ops::allowed_kwargs(name),
     })
 }
@@ -2924,7 +2926,7 @@ impl<'a> Parser<'a> {
                     .map_err(|e| format!("{ctx}: {e}"))?
             }
             "plane" | "circle" | "grid" => surface_ops::primitive(name, &pos, &kw, &ctx, op_id)?,
-            "screw" | "skin" => mods_ops::primitive(self, name, &pos, &kw, &ctx, op_id)?,
+            "screw" | "skin" | "polyhedron" => mods_ops::primitive(self, name, &pos, &kw, &ctx, op_id)?,
             _ => {
                 let mut known: Vec<&str> = CALL_NAMES.to_vec();
                 known.extend_from_slice(curve_ops::CALLS);

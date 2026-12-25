@@ -389,6 +389,20 @@ arch  = tube(arc_path(2, 0, 180) | rot(90, 0, 0), r=0.1)
 
 `nurbs_surface(net, degree=(du, dv))` already sets the order per direction.
 
+### Hand-laid cages
+
+`polyhedron(points, faces, tags=, weights=)` builds a mesh from its points and faces (Blender's `from_pydata`), for shapes whose edge loops are planned: a character to be rigged, a cage for `subsurf`.
+
+```text
+wedge = polyhedron([(0,0,0),(2,0,0),(2,1,0),(0,1,0),(0,0,1),(0,1,1)],
+  [[0,3,2,1],[0,1,4],[3,5,2],[0,4,5,3],[1,2,5,4]], tags=[("ramp", [4])])
+```
+
+- **Faces** list point numbers from 0, counter-clockwise seen from outside; faces that share an edge run opposite ways along it. A closed cage is a solid (turned round when all its faces look inwards), an open one a surface.
+- **`tags=[("name", [face, ...]), ...]`** names faces, for `faces="tag:name"` in paint and selections.
+- **`weights=[("bone", [(point, weight), ...]), ...]`** writes one vertex group per bone. `subsurf` blends them along with the points, so weights set loop by loop on the cage bend smoothly on the finished mesh; add the bones with `armature(bones=[...], weights="none")`.
+- A face or point that does not fit is refused by its number.
+
 ```marmor
 blob  = extrude2d(nurbs([(1,0), (0,1), (-1,0), (0,-1)], cyclic=true, segs=64), 0, 0.2)
 hoop  = tube(nurbs_circle(3, segs=48), r=0.1)
@@ -1010,7 +1024,7 @@ can = box(1, 0.6, 1.4) | bevel(all, 0.04, 2)
 | `text_decal(text, face="front", size=, font="stencil", color=)`, `serial(text)` | Lettering; `font` is `"stencil"`, `"plain"` or a font file. `serial` is small and sits at the lower right. |
 
 - **Materials:** `painted_steel`, `brushed_aluminium`, `galvanized_steel`, `rusted_iron`, `blackened_steel`, `oxidized_copper`, `worn_brass`, `chrome`, `granite`, `sandstone`, `concrete`, `brick`, `mossy_rock`, `cracked_stone`, `copper_ore`, `weathered_wood`, `rubber`, `hard_plastic`, `soft_plastic`, `leather`, `fabric`, `glass`, `ceramic`, `carbon_fiber`.
-- **Masks:** `noise`, `cells`, `veins`, `cracks`, `edges`, `cavities`, `crevices`, `ridges`, `occlusion`, `up`, `down`, `top`, `bottom`; `"not up"` inverts one, and a list combines them. `amount=0.5` says how much is covered, `scale=` how large the features are.
+- **Masks:** `noise`, `cells`, `veins`, `cracks`, `edges`, `cavities`, `crevices`, `ridges`, `occlusion`, `up`, `down`, `top`, `bottom`; `"not up"` inverts one, and a list combines them. `amount=0.5` says how much is covered, `scale=` how large the features are. `softness=` (0 to 1, default 0.15) sets how gradually `noise` fades: chipped paint needs a hard edge, colour changes on skin, shell and rock about 0.5.
 - **Sculpted surfaces:** `edges` and `cavities` look at hard edges only. `crevices` finds the grooves and `ridges` the raised lines of a smooth, dense surface such as a sculpt; `width=` is the size of the relief they look for (default 1.1 % of the part's diagonal). The roundness of the part itself does not count.
 - **Grain:** `stretch=(x, y, z)` draws the `noise` mask out along that direction, as many times as the vector is long (1 to 100). `stretch=(0, 0, 6)` gives streaks six times as long as wide. Use one layer per limb, limited with `faces=`, when the limbs point different ways.
 - **Patterns:** `stripes`, `checker`, `grid`, `dots`, `bricks`, `hex`, `weave`, `planks`, `tread`, with `scale=` (one repeat), `width=` (0 to 1) and `angle=`.
@@ -1054,6 +1068,8 @@ del("high")
 `mesh_maps(show="curvature")` puts one map on the part so that you can look at it: `curvature`, `ao`, `thickness`, `position`, `normal`, `id` or `height`.
 
 `game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision="convex", name="asset")` replaces the scene with `asset_LOD0`, `asset_LOD1`, ... and `asset_collision`, and reports triangles, draw calls, texture memory and how well the outline matches the original.
+
+Bones are kept: when the parts carry an `armature`, every level gets the bones and the weights of the nearest point of the original, and all levels share one skeleton (`asset_armature`) in the `.glb`. Parts of one character must hold the same bones in the same places; a part without bones follows the first one, and the report names it.
 
 ```text
 body = cyl(0.5, 1.2, segs=48) | bevel(all, 0.04, 3) | smart_mat("painted_steel", color="#3F6B52")

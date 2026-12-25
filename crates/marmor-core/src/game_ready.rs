@@ -98,7 +98,8 @@ fn simplify(m: &PolyMesh, target: usize, op: u32) -> PolyMesh {
     let mut want = target.max(4);
     let volume = tri.signed_volume();
     while want < n {
-        if let Ok(out) = crate::decimate_qem::decimate(&tri, (want as f64 / n as f64).fmax(0.05), Some(want), None, None, op) {
+        if let Ok(mut out) = crate::decimate_qem::decimate(&tri, (want as f64 / n as f64).fmax(0.05), Some(want), None, None, op) {
+            out.surface = m.surface;
             let sound = {
                 let i = crate::invariants::MeshInvariants::compute(&out);
                 i.nan_verts == 0 && i.non_manifold_edges == 0 && (m.surface || (i.watertight && i.signed_volume > 0.0 && keeps_shape(volume, i.signed_volume, m, &out)))
@@ -231,6 +232,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let metres = scene.unit.meters_per_unit();
     let mut folded = ao::Folded::new();
     let (mut ao_line, mut ao_side) = (String::new(), 0);
+    let mut rig_line = String::new();
     let mut lod0_tris = 0;
     let mut texture_bytes = 0.0;
     let mut draws = 0;
@@ -299,6 +301,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 texture_bytes += (r.resolution * r.resolution * 4) as f64 * 4.0 / 3.0;
             }
         }
+        // Bones survive the simplification: every level bends like the original.
+        for (m, src) in meshes.iter_mut().zip(&source) {
+            crate::armature::carry_rig(m, src)?;
+        }
         let mut joined = PolyMesh::new();
         for m in meshes.iter().take(fixed.len()) {
             joined.smooth_angle_deg = m.smooth_angle_deg;
@@ -306,6 +312,14 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             joined.append_mesh(m);
         }
         ao::carry_second_set(&mut joined, &meshes[..fixed.len()].iter().collect::<Vec<_>>());
+        let loose = crate::armature::join_rigs(&mut joined, &names_of_parts.iter().copied().zip(&meshes).take(fixed.len()).collect::<Vec<_>>())?;
+        if li == 0 && !crate::attributes::bones(&joined).is_empty() {
+            let bones = crate::attributes::bones(&joined);
+            rig_line = format!("; skeleton of {} bones, shared by all levels", bones.len());
+            if !loose.is_empty() {
+                rig_line.push_str(&format!(" (without bones of their own, so they follow '{}': {})", bones[0].name, loose.join(", ")));
+            }
+        }
         let tris: usize = meshes.iter().map(tri_count).sum();
         if li == 0 {
             lod0_tris = tris;
@@ -418,6 +432,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         report.push_str(&format!("; shared sheets kept: {}", sheets.into_iter().collect::<Vec<_>>().join(", ")));
     }
     report.push_str(&ao_line);
+    report.push_str(&rig_line);
     for l in lines {
         report.push_str("; ");
         report.push_str(&l);

@@ -1326,6 +1326,8 @@ pub fn write_scene_glb_bytes_with_rig(
     let levelled: std::collections::HashSet<&str> =
         rig.iter().filter_map(|(name, r)| r.parent.filter(|p| crate::rig::lower_level(name) == Some(*p))).collect();
     let mut gltf_skins: Vec<serde_json::Value> = Vec::new();
+    // Parts with the same bones in the same place (levels of detail, armour over a body) share one skeleton.
+    let mut skeletons: Vec<(Option<&str>, crate::instancing::Trs, &[crate::attributes::Bone])> = Vec::new();
     let mut name_to_node: HashMap<&str, (usize, crate::instancing::Trs)> = HashMap::new();
     let mut pending_children: Vec<(usize, &str, crate::instancing::Trs)> = Vec::new();
 
@@ -1386,7 +1388,12 @@ pub fn write_scene_glb_bytes_with_rig(
                     gltf_nodes.push(serde_json::json!({"name": format!("{}_LOD0", inst.name), "mesh": mesh_idx}));
                 }
                 let bones = crate::attributes::bones(prototypes[inst.proto_idx]);
-                if !bones.is_empty() {
+                let known = skeletons.iter().position(|(g, t, b)| *g == inst.group && *t == gtrs && *b == bones);
+                if let Some(i) = known {
+                    gltf_nodes[mesh_node]["skin"] = serde_json::json!(i);
+                } else if !bones.is_empty() {
+                    skeletons.push((inst.group, gtrs, bones));
+                    let owner = inst.name.strip_suffix("_LOD0").unwrap_or(inst.name);
                     // Skin: an armature node with the part's transform holds the joint hierarchy
                     // (bone heads, parent-relative); the skinned mesh node's own transform is
                     // ignored by glTF, so the joints carry the placement.
@@ -1394,7 +1401,7 @@ pub fn write_scene_glb_bytes_with_rig(
                         let p = p * k;
                         if opts.yup { [p.x + 0.0, p.z + 0.0, -p.y + 0.0] } else { [p.x + 0.0, p.y + 0.0, p.z + 0.0] }
                     };
-                    let mut arm = emit_trs_node(&format!("{}_armature", inst.name), 0, gtrs);
+                    let mut arm = emit_trs_node(&format!("{owner}_armature"), 0, gtrs);
                     if let Some(o) = arm.as_object_mut() {
                         o.remove("mesh");
                     }
@@ -1435,7 +1442,7 @@ pub fn write_scene_glb_bytes_with_rig(
                     accessors.push(serde_json::json!({"bufferView":bv,"componentType":5126,"count":bones.len(),"type":"MAT4"}));
                     let joints: Vec<usize> = (first..first + bones.len()).collect();
                     gltf_nodes[mesh_node]["skin"] = serde_json::json!(gltf_skins.len());
-                    gltf_skins.push(serde_json::json!({"inverseBindMatrices": acc, "joints": joints, "skeleton": arm_idx, "name": format!("{}_skin", inst.name)}));
+                    gltf_skins.push(serde_json::json!({"inverseBindMatrices": acc, "joints": joints, "skeleton": arm_idx, "name": format!("{owner}_skin")}));
                 }
             }
             ScenePackStrategy::GpuInstance | ScenePackStrategy::GpuInstanceSpatialCells => {

@@ -572,6 +572,27 @@ fn crevices_and_ridges_follow_sculpted_relief() {
 }
 
 #[test]
+fn softness_sets_how_gradually_noise_fades() {
+    // How many texels lie between the two colours, for a hard, the usual and a soft edge.
+    let between = |soft: &str| {
+        let s = run(&format!("a = box(4,4,0.1) | mat(\"m\", color=(0,0,0)) | paint((1,1,1), mask=\"noise\", amount=0.5, scale=0.8{soft})\nbake(resolution=512)"));
+        let m = s.get_part("a").unwrap();
+        let mut n = 0;
+        for i in 0..60 {
+            for k in 0..60 {
+                let c = color(m, [-1.9 + 3.8 * i as f64 / 59.0, -1.9 + 3.8 * k as f64 / 59.0, 0.05], [0.0, 0.0, 1.0])[0];
+                n += u32::from((60..200).contains(&c));
+            }
+        }
+        n
+    };
+    let (hard, usual, soft) = (between(", softness=0"), between(""), between(", softness=0.5"));
+    assert!(hard * 2 < usual && usual * 2 < soft, "{hard} {usual} {soft}");
+    assert_eq!(usual, between(", softness=0.1375"), "the default edge");
+    assert!(fails("a = box(1,1,1) | paint(\"#FFFFFF\", mask=\"up\", softness=0.5)").contains("softness= sets the edge of mask=\"noise\""));
+}
+
+#[test]
 fn stretched_noise_runs_along_its_grain() {
     let s = run("a = box(4,4,0.1) | mat(\"m\", color=(0,0,0)) | paint((1,1,1), mask=\"noise\", amount=0.5, scale=0.15, stretch=(8,8,0))\nbake(resolution=1024)");
     let m = s.get_part("a").unwrap();

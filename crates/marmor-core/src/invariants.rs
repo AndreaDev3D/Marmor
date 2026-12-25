@@ -473,9 +473,16 @@ impl MeshInvariants {
             s.push_str(&format!("\n  tags: {}", tag_str.join(" ")));
         }
         if !self.attrs.is_empty() {
-            let mut a: Vec<String> = self.attrs.iter().take(10).cloned().collect();
-            if self.attrs.len() > 10 {
-                a.push(format!("+{} more", self.attrs.len() - 10));
+            // A skeleton has one group per bone: their number says enough.
+            let groups = self.attrs.iter().filter(|x| x.ends_with("(vgroup)")).count();
+            let hide = groups > 10;
+            let shown: Vec<&String> = self.attrs.iter().filter(|x| !hide || !x.ends_with("(vgroup)")).collect();
+            let mut a: Vec<String> = shown.iter().take(10).map(|x| x.to_string()).collect();
+            if shown.len() > 10 {
+                a.push(format!("+{} more", shown.len() - 10));
+            }
+            if hide {
+                a.push(format!("{groups} vgroups"));
             }
             s.push_str(&format!("\n  attrs: {}", a.join(" ")));
         }

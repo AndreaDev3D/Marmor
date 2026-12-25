@@ -520,6 +520,91 @@ pub fn joints_weights(mesh: &PolyMesh) -> Option<SkinData> {
     Some((j, w))
 }
 
+/// Give `low` the bones of `high` and the weights at the nearest point of its surface: a simplified
+/// copy then bends like the original.
+pub fn carry_rig(low: &mut PolyMesh, high: &PolyMesh) -> Result<(), String> {
+    if at::bones(high).is_empty() {
+        return Ok(());
+    }
+    let tri = high.triangulated();
+    let bvh = crate::bvh::TriBvh::build(&tri);
+    // Per vertex the three corners it reads and their shares.
+    let from: Vec<Option<[(usize, f64); 3]>> = crate::bake::parallel(low.verts.len(), |i| {
+        let h = bvh.closest_point(low.verts[i])?;
+        let c = &tri.faces[h.face_idx].verts;
+        let [a, b, d] = [0, 1, 2].map(|k| tri.verts[c[k]]);
+        let (e1, e2, q) = (b - a, d - a, h.point - a);
+        let (d00, d01, d11, d20, d21) = (e1.len_sq(), e1.dot(e2), e2.len_sq(), q.dot(e1), q.dot(e2));
+        let det = d00 * d11 - d01 * d01;
+        let (v, w) = if det <= d00 * d11 * 1e-12 { (0.0, 0.0) } else { ((d11 * d20 - d01 * d21) / det, (d00 * d21 - d01 * d20) / det) };
+        Some([(c[0], (1.0 - v - w).clamp(0.0, 1.0)), (c[1], v.clamp(0.0, 1.0)), (c[2], w.clamp(0.0, 1.0))])
+    });
+    for b in at::bones(high) {
+        // Triangulating keeps the vertices, so the original's weights fit the copy's corners.
+        let Some(w) = at::point_weights(high, &b.name) else { continue };
+        let mut g = crate::vgroups::Group::open(low, &b.name)?;
+        for (i, f) in from.iter().enumerate() {
+            let x: f64 = f.iter().flatten().map(|&(v, s)| w[v] * s).sum();
+            if x > 1e-6 {
+                g.set(i, x);
+            }
+        }
+        g.write(low);
+    }
+    at::set_bones(low, at::bones(high).to_vec());
+    Ok(())
+}
+
+/// `out` was made by appending `parts` in this order: give it their bones, one per name, and all
+/// their weights. A part without bones follows the first bone; their names are returned.
+pub fn join_rigs(out: &mut PolyMesh, parts: &[(&str, &PolyMesh)]) -> Result<Vec<String>, String> {
+    let mut bones: Vec<Bone> = Vec::new();
+    let mut loose = Vec::new();
+    for (n, m) in parts {
+        let own = at::bones(m);
+        if own.is_empty() {
+            loose.push(n.to_string());
+        }
+        for b in own {
+            let parent = b.parent.map(|p| own[p].name.as_str());
+            match bones.iter().find(|x| x.name == b.name) {
+                None => {
+                    let parent = parent.and_then(|p| bones.iter().position(|x| x.name == p));
+                    bones.push(Bone { parent, ..b.clone() });
+                }
+                Some(x) if (x.head - b.head).len() > 1e-6 || x.parent.map(|p| bones[p].name.as_str()) != parent => {
+                    return Err(format!("part '{n}' has a bone '{}' that sits elsewhere than in the parts before it; give all parts the same armature(bones=[...])", b.name));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    if bones.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut start = 0;
+    let mut weights: Vec<Vec<(usize, f64)>> = vec![Vec::new(); bones.len()];
+    for (_, m) in parts {
+        if at::bones(m).is_empty() {
+            weights[0].extend((0..m.verts.len()).map(|v| (start + v, 1.0)));
+        }
+        for (k, b) in bones.iter().enumerate() {
+            if at::bones(m).iter().any(|x| x.name == b.name) {
+                let w = at::point_weights(m, &b.name).unwrap_or_default();
+                weights[k].extend(w.iter().enumerate().filter(|x| *x.1 > 0.0).map(|(v, w)| (start + v, *w)));
+            }
+        }
+        start += m.verts.len();
+    }
+    for (b, list) in bones.iter().zip(&weights) {
+        let mut g = crate::vgroups::Group::open(out, &b.name)?;
+        list.iter().for_each(|&(v, w)| g.set(v, w));
+        g.write(out);
+    }
+    at::set_bones(out, bones);
+    Ok(loose)
+}
+
 /// When `to` is an affine image of `from` (a move, rotation, scale or mirror of the whole
 /// part), the map `(rows, t)`; `None` otherwise or when it is the identity.
 pub fn fit_affine(from: &[Vec3], to: &[Vec3]) -> Option<Rigid> {

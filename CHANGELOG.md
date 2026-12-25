@@ -2,11 +2,21 @@
 
 ## Unreleased
 
+- **Hand-laid cages:** `polyhedron(points, faces, tags=, weights=)` builds a mesh from its points and
+  faces, with named faces and bone weights, for characters whose edge loops are planned.
+- **Rigged game assets:** `game_ready()` keeps the bones and weights of a character on every level of
+  detail, and the `.glb` holds one skeleton that all levels and all parts share. Before, the levels
+  came out without bones.
+- **Soft colour changes:** `paint(..., mask="noise", softness=0.5)` fades the noise gradually, for skin,
+  shell and rock. The fixed narrow edge looked like camouflage at full texture size.
+
 ### Fixed
 
 - **Edge wear on small parts:** a face counted as a narrow, fully worn chamfer when it was narrower than
   the widest paint effect anywhere in the model (often `dirt`), so bolts, rails and grips came out
   covered in pale chips. Each layer now measures faces against its own width.
+- **Open shells in game assets:** the lower levels of a model with open surfaces (armour plates, leaves)
+  were reported as broken solids. They stay surfaces now.
 
 ## 0.7.0 (December 2026)
 

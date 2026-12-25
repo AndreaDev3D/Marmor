@@ -169,6 +169,22 @@ car                      one root node
 
 Write a `PIVOTS.md` next to the model whenever something moves: part, parent, motion, axis, range, pivot, all in the file's axes, and which parts the game has to drive itself.
 
+### A Character With Bones
+
+Parts with an `armature` keep it: every level gets the bones and weights, and all levels share one skeleton.
+
+```text
+crawler
+  crawler_LOD0, _LOD1, _LOD2   skinned meshes, one draw call each
+  crawler_armature             root > pelvis > spine > ...
+  crawler_collision            hulls in the rest pose
+```
+
+- Animate the bones once; the level that is shown follows. `joint` is for machines, bones for what bends. One asset can have both.
+- Every part must hold the same bones. A part without any follows the first bone, and the report names it.
+- The collision shape does not follow the bones. Put capsules on the bones in the engine.
+- Write a `RIG.md` instead of the `PIVOTS.md`. How to build the mesh: `marmor-organic`, section 7.
+
 ## 7. Into the Engine
 
 | Engine | Model | Texture files, if wanted | Know |

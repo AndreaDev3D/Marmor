@@ -727,7 +727,7 @@ fn axis_dir(v: &Val, ctx: &str) -> Result<Vec3, String> {
     }
 }
 
-/// `screw(...)` and `skin(...)`; placement (`rot=`, `at=`, `z0=`) is applied by the caller.
+/// `screw(...)`, `skin(...)` and `polyhedron(...)`; placement (`rot=`, `at=`, `z0=`) is applied by the caller.
 pub(super) fn primitive(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str, op_id: u32) -> Result<PolyMesh, String> {
     match name {
         "screw" => {
@@ -764,6 +764,45 @@ pub(super) fn primitive(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<St
             if m.surface {
                 p.scene.push_note("screw: open profile, the part is an open surface".to_string());
             }
+            Ok(m)
+        }
+        "polyhedron" => {
+            let missing = || format!("{ctx}: write polyhedron([(x, y, z), ...], [[0, 1, 2, 3], ...])");
+            let index = |v: &Val| whole_count(v.as_num(ctx)?, ctx);
+            let items = |v: &Val, what: &str| match v {
+                Val::List(l) => Ok(l.clone()),
+                _ => Err(format!("{ctx}: {what}")),
+            };
+            // A list of (name, [entries]) pairs, for tags= and weights=.
+            let named = |k: &str, what: &str| -> Result<Vec<(String, Vec<Val>)>, String> {
+                let Some(v) = kw.get(k) else { return Ok(Vec::new()) };
+                items(v, what)?
+                    .iter()
+                    .map(|e| match e {
+                        Val::List(l) if l.len() == 2 => Ok((l[0].as_str(ctx)?.trim().to_string(), items(&l[1], what)?)),
+                        _ => Err(format!("{ctx}: {what}")),
+                    })
+                    .collect()
+            };
+            let faces = items(arg(pos, kw, 1, &["faces"]).ok_or_else(missing)?, "faces is a list of index lists, e.g. [[0, 1, 2, 3], ...]")?;
+            let opts = marmor_core::polyhedron::Polyhedron {
+                points: arg(pos, kw, 0, &["points", "pts", "verts"]).ok_or_else(missing)?.as_vec3_list(ctx)?,
+                faces: faces.iter().map(|f| items(f, "each face is a list of point indices")?.iter().map(index).collect()).collect::<Result<_, _>>()?,
+                tags: named("tags", "tags is a list of (\"name\", [face, ...])")?.into_iter().map(|(n, l)| Ok((n, l.iter().map(index).collect::<Result<_, String>>()?))).collect::<Result<_, String>>()?,
+                weights: named("weights", "weights is a list of (\"bone\", [(point, weight), ...])")?
+                    .into_iter()
+                    .map(|(n, l)| {
+                        let pairs = l.iter().map(|e| match e {
+                            Val::List(p) if p.len() == 2 => Ok((index(&p[0])?, p[1].as_num(ctx)?)),
+                            _ => Err(format!("{ctx}: a weight is a (point, weight) pair")),
+                        });
+                        Ok((n, pairs.collect::<Result<_, String>>()?))
+                    })
+                    .collect::<Result<_, String>>()?,
+            };
+            let (m, r) = marmor_core::polyhedron::polyhedron(&opts, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+            let kind = if r.open_edges > 0 { format!("open surface, {} open edges", r.open_edges) } else { "solid".to_string() };
+            p.scene.push_note(format!("polyhedron: {} faces, {} quads, {kind}{}", m.faces.len(), r.quads, if r.turned { ", faces turned to look out" } else { "" }));
             Ok(m)
         }
         "skin" => {

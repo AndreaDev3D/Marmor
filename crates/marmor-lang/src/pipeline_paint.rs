@@ -32,7 +32,7 @@ pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
     Some(match op {
         "smart_mat" => &["name", "color", "wear", "rust", "dirt", "scratches", "dust", "seed", "scale", "faces", "tag", "metallic", "roughness"],
         "paint" => &[
-            "color", "metallic", "roughness", "emissive", "emissive_strength", "height", "opacity", "faces", "tag", "mask", "amount", "scale", "pattern", "width",
+            "color", "metallic", "roughness", "emissive", "emissive_strength", "height", "opacity", "faces", "tag", "mask", "amount", "softness", "scale", "pattern", "width",
             "angle", "mapping", "image", "stroke", "radius", "falloff", "seed", "weathered", "stretch",
         ],
         "edge_wear" => &["width", "amount", "irregularity", "reveal", "primer", "depth", "seed", "faces", "tag"],
@@ -333,6 +333,8 @@ fn paint_layer(p: &mut Parser, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &
         }
     };
     let world = matches!(kw.get("mapping"), Some(Val::Str(m)) if m.trim().eq_ignore_ascii_case("world"));
+    // Half the width of the edge between covered and bare, in the noise's own 0..1.
+    let soft = if kw.contains_key("softness") { 0.005 + 0.4 * num(kw, "softness", 0.0, 0.0, 1.0, ctx)? } else { 0.06 };
     let names: Vec<String> = match kw.get("mask") {
         None => Vec::new(),
         Some(Val::List(v)) => v.iter().map(|x| x.as_str(ctx).map(str::to_string)).collect::<Result<_, _>>()?,
@@ -346,7 +348,7 @@ fn paint_layer(p: &mut Parser, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &
         let cut = 0.93 - 0.86 * amount;
         let noise = |kind, octaves, lo, hi| Mask::Noise { kind, scale, stretch: [1.0; 3], grain, octaves, lo, hi, world, seed: s };
         let m = match key.to_ascii_lowercase().as_str() {
-            "noise" | "clouds" => noise(NoiseKind::Fbm, 5, cut - 0.06, cut + 0.06),
+            "noise" | "clouds" => noise(NoiseKind::Fbm, 5, cut - soft, cut + soft),
             "cells" => noise(NoiseKind::Cells, 1, 1.0 - amount - 0.01, 1.0 - amount + 0.01),
             "veins" => noise(NoiseKind::Ridged, 1, 1.0 - amount * 0.4, 1.0 - amount * 0.2),
             "cracks" => noise(NoiseKind::Cracks, 1, 1.0 - amount * 0.16, 1.0 - amount * 0.06),
@@ -365,6 +367,9 @@ fn paint_layer(p: &mut Parser, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &
             o => return Err(format!("{ctx}: unknown mask '{o}' (use noise, cells, veins, cracks, edges, cavities, crevices, ridges, occlusion, up, down, top, bottom; \"not up\" inverts)")),
         };
         l.masks.push(if not { Mask::Not(Box::new(m)) } else { m });
+    }
+    if kw.contains_key("softness") && !l.masks.iter().any(|m| matches!(m, Mask::Noise { kind: NoiseKind::Fbm, .. } ) || matches!(m, Mask::Not(b) if matches!(**b, Mask::Noise { kind: NoiseKind::Fbm, .. }))) {
+        return Err(format!("{ctx}: softness= sets the edge of mask=\"noise\"; for the edge of a stroke use falloff="));
     }
     if let Some(v) = text(kw, "pattern", ctx)? {
         let kind = PatternKind::parse(v).map_err(|e| format!("{ctx}: {e}"))?;

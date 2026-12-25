@@ -67,6 +67,7 @@ pub mod noise;
 pub mod modifiers;
 pub mod path;
 pub mod ops;
+pub mod polyhedron;
 pub mod primitives;
 pub mod primitive_uvs;
 pub mod region_match;

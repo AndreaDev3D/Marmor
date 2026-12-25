@@ -12,7 +12,7 @@ This file is the core: how to run it, the language, and the rules for every mode
 | The task | Skill |
 |---|---|
 | A machine part, device, housing, furniture, vehicle body; a boolean fails; a script is slow | `marmor-modeling` |
-| **Anything that grew or eroded:** trees, bark, plants, fruit, creatures, bones, rocks, ore; a shape looks too smooth or regular; the user asks to sculpt | `marmor-organic`: follow its steps in order |
+| **Anything that grew or eroded:** trees, bark, plants, fruit, creatures (also rigged ones), bones, rocks, ore; a shape looks too smooth or regular; the user asks to sculpt | `marmor-organic`: follow its steps in order |
 | The user gave a picture, turnaround sheet or blueprint | `marmor-reference` |
 | Good topology, quads, retopology, low poly, subdivision, bending parts | `marmor-topology` |
 | The user gave a texture, label or logo; unwrapping; stretched or mirrored pictures | `marmor-uv` |

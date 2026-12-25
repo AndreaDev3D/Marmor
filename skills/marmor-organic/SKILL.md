@@ -1,6 +1,6 @@
 ---
 name: marmor-organic
-description: The step-by-step workflow for organic objects in Marmor - trees, trunks, bark, roots, leaves, fruit, plants, creatures, bones, horns, rocks, ore, soil - anything that grew or eroded instead of being machined. Block out, sculpt a dense mesh with brush strokes, rebuild clean quads, bake the sculpt onto them, with a check after every step and a table that adapts the steps to the object. Use when the object is organic or natural, when a model looks too smooth, too regular or like plastic, or when the user asks to sculpt.
+description: The step-by-step workflow for organic objects in Marmor - trees, trunks, bark, roots, leaves, fruit, plants, creatures, bones, horns, rocks, ore, soil - anything that grew or eroded instead of being machined. Block out, sculpt a dense mesh with brush strokes, rebuild clean quads, bake the sculpt onto them, with a check after every step and a table that adapts the steps to the object. Also creatures and characters that get rigged: hand-laid cage, weights, one skeleton. Use when the object is organic or natural, when a model looks too smooth, too regular or like plastic, or when the user asks to sculpt or to rig a creature.
 ---
 
 # Organic Models: Block Out, Sculpt, Quads, Bake
@@ -28,7 +28,8 @@ Steps 2 and 3 decide the result. If the grey close-up looks like a smooth pipe o
 |---|---|---|---|
 | Tree, trunk, root, horn | Lobed, twisted sweeps melted together | Long cracks along the limb, plates between them, ringed knots | Grain along each limb, dark crevices |
 | Rock, ore, cliff | Hulls with flat faces, the gaps closed in the field (section 6) | Corners broken off along planes, a few cracks, fine noise. Ore goes inside the cracks | Light tops and edges, dark sides, dirt from below |
-| Creature, hand, bone | Limbs and joints as sweeps and balls, a larger `blend` | Muscles with `clay_strips`, folds with `crease`, soft `smooth` passes | Large soft patches, darker folds, no grain |
+| Creature, hand, bone that stands still | Limbs and joints as sweeps and balls, a larger `blend` | Muscles with `clay_strips`, folds with `crease`, soft `smooth` passes | Large soft patches (`softness=0.5`), darker folds, no grain |
+| Creature or character that gets animated | A cage laid by hand, with loops at the joints (section 7) | On the same cage, subdivided further | The same |
 | Leaf, petal, fruit, mushroom | `sheet`, `convex_hull`, `revolve` | Usually none | Pictures or patterns on the part's own UVs |
 | Robot, armour, space suit | Hard plates from sections and hulls with bevels (`marmor-modeling`); only the soft suit under them as a field | Folds that run from joint to joint on the suit | Suit: weave and dust. Plates: `marmor-texturing`. Joints: `marmor-game-assets`, section 5 |
 | Stylised, a few hundred triangles | A cage and `subsurf`: `marmor-topology` skill | None | Flat colours |
@@ -188,7 +189,64 @@ features(rock)
 
 **What a real one took:** a boulder 1.9 m wide from 13 blocks, 6 veins and 70 traced cracks at `voxel=0.88` cm, a cage of 8,828 quads, a 4096 px bake: 17,822 triangles in one draw call, 155 seconds.
 
-## 7. When It Does Not Look Right
+## 7. Creatures That Get Rigged
+
+An animated creature needs edge loops where it bends, and no remesh puts them there. So the order changes: **lay the cage by hand first, and let the same cage carry both meshes.** `cage | subsurf(1)` is the game mesh, `cage | subsurf(3)` or `(4)` is the sculpt, and nothing has to be shrinkwrapped.
+
+```marmor
+units("cm")
+def rig(p) = p | armature(bones=[("upper", (0,0,40), (0,0,20)), ("lower", (0,0,20), (0,0,0), "upper")], weights="none")
+_leg = revolve([(0,0), (4.6,0), (5.4,2), (4.4,8), (4.8,13), (4.6,16), (4.4,18), (4.4,20), (4.4,22), (4.7,24), (6.6,30), (7,35), (5.6,39.4), (0,40)], segs=8)
+  | vgroup("upper", expr="clamp(0.5 + (z - 20)/7, 0, 1)") | vgroup("lower", expr="clamp(0.5 - (z - 20)/7, 0, 1)")
+def fold(z) = [(4.5*cos(pi*k/8), 4.5*sin(pi*k/8), z + 0.25*sin(k)) for k in range(17)]
+def tendon(a) = [(5.4*cos(a), 5.4*sin(a), 23 + 1.5*k, 0.4 + 0.6*sin(pi*(k + 0.5)/9)) for k in range(9)]
+_high = _leg | subsurf(4)
+  | sculpt([tendon(0.5), tendon(2.4), tendon(4.3)], brush="draw", radius=1.6, strength=0.6)
+  | sculpt([fold(17.6), fold(19.2), fold(20.8), fold(22.4)], brush="draw_sharp", direction="subtract", radius=0.8, strength=0.7)
+  | smooth(180) | mat("hide", color="#5A3A31", roughness=0.55)
+  | paint("#7A5143", mask="noise", scale=4, softness=0.5, opacity=0.7)
+  | paint("#1D1210", mask="crevices", width=0.8, opacity=0.9)
+  | paint("#A5786A", mask="ridges", width=0.8, opacity=0.5)
+leg = _leg | subsurf(1) | smooth() | rig() | bake(from=_high, resolution=1024)
+_shell = revolve([(6.6,25), (8,24.6), (8.8,26), (9,31), (8.6,36), (7.6,38.4), (6.4,38.6), (7,36), (7.2,31), (6.8,27), (6.6,25)], segs=8)
+_shell_high = _shell | subsurf(4) | smooth() | mat("shell", color="#8F8776", roughness=0.6)
+  | paint("#AEA592", mask="noise", scale=9, softness=0.6, opacity=0.7) | paint("#241D18", stroke=[(5.3,-5.6,37), (6.2,-5.3,34), (5.3,-6.4,31), (5.9,-5.9,27)], radius=0.5, falloff=0.6, height=-0.2)
+shell = _shell | subsurf(1) | smooth() | vgroup("upper") | rig() | bake(from=_shell_high, resolution=512)
+game_ready(target_tris=6000, texture_size=1024, name="limb")
+```
+
+**The cage**
+
+- Write it with a short script of your own that prints `polyhedron(points, faces, tags=, weights=)`: rings of 8 points along each limb, half the body, then mirrored. Open a hole in the body where a limb starts and bridge its rim to the first ring, so skin and limb are one mesh.
+- **Rings at a joint:** four or five close together, turned step by step from one bone's direction to the next like the slices of an orange. Wide spacing elsewhere.
+- **Weights go on ring by ring**, by how far the ring is past the joint: 0.9/0.1, 0.65/0.35, 0.35/0.65, 0.1/0.9. `subsurf` blends them. Every point needs at least one bone, and three are enough.
+- **Hard shells over a joint** (armour, a gauntlet) end in a rim that turns inwards, with the soft joint coming out of the hole. Cut the rim away on the inside of the bend, or it goes into the next limb.
+- **What never bends is a part of its own** on one bone, weight 1: plates, skull, teeth, claws, blades. Overlap plates by a third, and push their front edge under the plate before, or skin shows between them.
+- `polyhedron` and `subsurf` do not accept a cage that crosses itself. Look for crossings on `subsurf(1)` and on the sculpt level: some only show there.
+
+**The bones**
+
+- One macro with the whole skeleton, and **the same bones on every part**: `def rig(p) = p | armature(bones=[...], weights="none")`. `game_ready` then keeps one skeleton for all parts and all levels.
+- A root on the ground, then hips, spine, chest, neck, head. Name sides `_L` and `_R`. Put each head exactly on the pivot of the joint, not on the skin.
+- The order is `cage | subsurf(1) | smooth() | rig() | bake(from=_high)`.
+
+**The sculpt and the paint**
+
+- 200,000 faces is the limit of one part. A body of 2,700 quads takes `subsurf(3)`. Cracks finer than that are paint with depth: `paint(..., stroke=, radius=, height=-0.12)`.
+- Strokes that make the skin pass through itself are refused as a whole. Try each set alone at 1, 0.75 and 0.5 of its strength and keep the strongest that works, then all sets together; the wide `flatten` strokes give way first.
+- Paint strokes count the distance in space: if the points hang above the skin, make `radius` larger than that gap, and lay parallel strokes closer than `radius`, or a stripe looks like a comb.
+- `softness=0.5` on every large `mask="noise"` layer. The default edge is for chipped paint and gives skin camouflage spots.
+- Blend the borders of the tags: one stroke along the border ring with `falloff=1` in the colour of the neighbour.
+
+**Test it before you hand it over**
+
+- `target_tris` above the sum of the parts, so that the first level keeps its quads and loops.
+- Pose it: jaw open, one step, one extreme bend of every joint. No fold, no shell inside another limb, feet on the ground.
+- Write a `RIG.md`: bones with parents, a safe range per joint, what each bone moves.
+
+**What a real one took:** a plated beast 1.8 m long, 27 parts, 52 bones, 3,000 cage faces for the skin and 3,700 for shells, teeth and claws; 23 parts sculpted; @@TOOK@@
+
+## 8. When It Does Not Look Right
 
 | Symptom | Cause | Do |
 |---|---|---|
@@ -196,7 +254,7 @@ features(rock)
 | Regular ribs all the way up | Cracks at equal angles and full length | Break them up, vary angle and length |
 | Saw teeth along a crack | Brush finer than the mesh | `subsurf` once more, or a larger radius |
 | `passes through itself` | Noise after the cracks | Noise first |
-| Camouflage spots | `cavities` on a sculpt | `crevices`, `ridges` |
+| Camouflage spots | `cavities` on a sculpt, or noise with a hard edge | `crevices`, `ridges`; `softness=0.5` |
 | Grain runs across a branch | One `stretch` for all limbs | A layer per limb |
 | Triangles in no order on the bark | The sculpt itself was simplified | Quads and a bake (section 4) |
 | Ore or crystals look laid on top | They stand above the rock | Into an open crack, wider than it, below its rim (section 6) |
