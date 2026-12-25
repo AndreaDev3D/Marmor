@@ -206,6 +206,7 @@ del("high")
 ```
 
 - **A remesh leaves the UVs in scraps**: they are carried over face by face, but the new faces do not follow the old islands. The bake notices and makes new ones; `uv="unwrap"` insists on that. Good in the `bake:` line: under about 20 islands covering over 45 %. If the high part wears pictures, the bake carries them over; without a bake they break along the old seams, and a warning says so.
+- **Trees, rocks, creatures:** `marmor-organic` has the whole chain from block-out to baked quads.
 - **Shade the low mesh smooth**, `smooth()`, on organic shapes. With `flat()` the face borders show as lines.
 - **Machined parts:** give the low mesh a one-segment bevel, then `smooth()`, then bake from the version with round bevels. This looked closest to the original at 144 triangles instead of 1,568. `smooth()` without the bevel puts dark gradients on flat faces.
 - **`cage=`** is the search distance, measured for you. `texels found no source surface` in the log means it is too short: raise it. If a surface picks up its neighbour, lower it.

@@ -12,6 +12,7 @@ macro_rules! skill {
 pub const SKILLS: &[(&str, &str)] = &[
     ("marmor", include_str!("../../../SKILL.md")),
     skill!("marmor-modeling"),
+    skill!("marmor-organic"),
     skill!("marmor-reference"),
     skill!("marmor-topology"),
     skill!("marmor-uv"),

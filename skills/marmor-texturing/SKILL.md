@@ -73,6 +73,20 @@ bake(resolution=1024)
 
 - **Paint chips that look real** are two strokes along the same ragged zigzag: a dark one, then a thinner light grey one on top. `falloff=0.1` gives a hard edge, 1 a soft stain. Hang chips from an edge. Three sharp ones beat an even haze of `edge_wear`.
 - **Rust runs** down from bolts, hinges and seams: `rust(source="tag:bolts", length=)`.
+- **Rust that looks sprayed on,** as in most concept drawings, is fine speckle that thickens towards the bottom. Stack layers with a small `scale`; one layer with a large `scale` looks like camouflage:
+
+```marmor
+units("cm")
+def low_rust(p, n=1) = p | paint("#B8805C", roughness=0.92, opacity=0.35, mask="bottom", amount=0.22)
+  | paint("#BE8560", roughness=0.9, opacity=0.45, mask=["bottom","noise"], amount=0.44, scale=0.5, seed=n)
+  | paint("#B8744C", roughness=0.92, opacity=0.5, mask=["bottom","not noise"], amount=0.26, scale=0.42, seed=n+2)
+  | paint("#9A5535", roughness=0.95, opacity=0.5, mask=["bottom","noise"], amount=0.32, scale=0.5, seed=n+4)
+shin = box(20, 18, 34, z0=0) | bevel(all, 1.6, 2) | smart_mat("painted_steel", color="#DAD2C1", wear=0.07) | low_rust()
+bake(resolution=1024)
+```
+
+- **Fine mechanics stay clean.** Hinges, pins and finger links get grey paint and a little dirt, no rust: at that size every spot reads as noise.
+- **`bottom` is measured on the whole part.** To tint only a nozzle or a foot, paint it before you `add(..., material_mode="transfer")` it.
 - **Stains and bands:** `paint(..., mask="bottom")`, `mask="cavities"`, or a list such as `mask=["noise", "not up"]`, which needs all of them.
 - **Patterns on round parts** need `mapping="cylindrical"`.
 - **Signs:** `face=` with a position (right, up) from the middle of that face, or a point (x, y, z) on a round part. The log warns when lettering is wider than its face.

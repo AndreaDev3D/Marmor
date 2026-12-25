@@ -1372,6 +1372,33 @@ pub fn make_sheet(
     Ok(m)
 }
 
+/// Gives a [`make_sheet`] solid UVs that follow its grid: U runs across each row, V from the first
+/// row to the last, both 0 to 1 and spaced by mean length, so a picture of a leaf, a petal or a
+/// flag bends with the sheet. Both sides show the same picture.
+pub fn sheet_uvs(m: &mut PolyMesh, grid: &[Vec<Vec3>], wrap_u: bool) {
+    let (rows, cols) = (grid.len(), grid.first().map_or(0, Vec::len));
+    let even = |steps: Vec<f64>| {
+        let total: f64 = steps.iter().sum();
+        let n = steps.len().max(1) as f64;
+        let mut at = vec![0.0f32];
+        let mut sum = 0.0;
+        for (i, s) in steps.iter().enumerate() {
+            sum += s;
+            at.push(if total > 1e-12 { (sum / total) as f32 } else { ((i + 1) as f64 / n) as f32 });
+        }
+        at
+    };
+    let across = if wrap_u { cols } else { cols.saturating_sub(1) };
+    let u = even((0..across).map(|c| grid.iter().map(|r| (r[(c + 1) % cols] - r[c]).len()).sum()).collect());
+    let v = even((1..rows).map(|r| (0..cols).map(|c| (grid[r][c] - grid[r - 1][c]).len()).sum()).collect());
+    for f in &mut m.faces {
+        // Vertices were added row by row, front then back.
+        let at: Vec<(usize, usize)> = f.verts.iter().map(|&k| (k / 2 / cols, k / 2 % cols)).collect();
+        let seam = wrap_u && at.iter().any(|p| p.1 == 0) && at.iter().any(|p| p.1 == cols - 1);
+        f.uvs = at.iter().map(|&(r, c)| [u[if seam && c == 0 { cols } else { c }], v[r]]).collect();
+    }
+}
+
 /// Watertight 3D-printable helical screw thread shaft aligned with Z (z in [0, pitch * turns]).
 /// Uses smooth trapezoidal V-thread radial displacement with clean entry/exit runout tapers.
 pub fn make_thread(

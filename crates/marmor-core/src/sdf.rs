@@ -62,6 +62,71 @@ pub struct SdfTexture {
     pub seed: u64,
 }
 
+fn grow(b: Aabb, d: f64) -> Aabb {
+    Aabb { min: b.min - Vec3::splat(d), max: b.max + Vec3::splat(d) }
+}
+
+fn join(a: Aabb, b: Aabb) -> Aabb {
+    Aabb { min: a.min.min(b.min), max: a.max.max(b.max) }
+}
+
+fn common(a: Aabb, b: Aabb) -> Option<Aabb> {
+    let r = Aabb { min: a.min.max(b.min), max: a.max.min(b.max) };
+    r.is_valid().then_some(r)
+}
+
+/// How far from the zero level a field must be exact.
+///
+/// Every blend above a shape asks for its own size more. Down a long chain of blends that adds
+/// up to the size of the model, although a value four blends away reaches the surface through
+/// four interpolations, each of which has already dropped to nothing: the blends' share stops at
+/// four times the largest.
+#[derive(Debug, Clone, Copy)]
+struct Band {
+    base: f64,
+    blends: f64,
+    most: f64,
+}
+
+impl Band {
+    fn width(self) -> f64 {
+        self.base + self.blends.fmin(self.most)
+    }
+    fn blend(self, k: f64) -> Self {
+        Self { blends: self.blends + k, ..self }
+    }
+    fn wider(self, d: f64) -> Self {
+        Self { base: self.base + d, ..self }
+    }
+}
+
+/// Fields of the parts, worked out ahead a few at a time on as many threads.
+struct Leaves<'a> {
+    todo: std::vec::IntoIter<(&'a Arc<PolyMesh>, f64)>,
+    ready: std::collections::VecDeque<PartField>,
+}
+
+/// One part's field on its own box of the grid, and the value everywhere else.
+struct PartField {
+    from: [usize; 3],
+    n: [usize; 3],
+    val: Vec<f64>,
+    need: f64,
+}
+
+/// Parts measured at once: each holds five numbers per node of its box while it is worked on.
+const PARTS_AT_ONCE: usize = 8;
+
+impl Leaves<'_> {
+    fn next(&mut self, g: &Grid) -> PartField {
+        if self.ready.is_empty() {
+            let batch: Vec<_> = self.todo.by_ref().take(PARTS_AT_ONCE).collect();
+            self.ready.extend(crate::bake::parallel(batch.len(), |i| part_field(batch[i].0, g, batch[i].1)));
+        }
+        self.ready.pop_front().expect("eval meets the parts in the order leaves() lists them")
+    }
+}
+
 impl Sdf {
     /// Leaf of a closed part; open surfaces and empty parts are refused.
     pub fn part(mesh: &PolyMesh) -> Result<Self, String> {
@@ -76,29 +141,76 @@ impl Sdf {
 
     /// Box the result could fill (`None` = empty).
     fn bounds(&self) -> Option<Aabb> {
-        let grow = |b: Aabb, d: f64| Aabb { min: b.min - Vec3::splat(d), max: b.max + Vec3::splat(d) };
+        self.reach().map(|(b, slack)| grow(b, slack))
+    }
+
+    /// A box and a slack such that every point where the field is `<= d` (any `d >= 0`) lies in
+    /// the box grown by `d + slack`.
+    ///
+    /// A blend of size `k` lowers the field by at most `k/4`, and only where both shapes are near:
+    /// within `k/4` of one and `1.25 k` of the other. So a union swells where its shapes meet and
+    /// nowhere else, however many limbs are chained; growing the whole box by `k` each time made
+    /// a tree of thirty twigs stand in a grid several times its size.
+    fn reach(&self) -> Option<(Aabb, f64)> {
+        let plain = |b: Aabb| Some((b, 0.0));
         match self {
-            Sdf::Part(m) => Some(m.aabb()),
+            Sdf::Part(m) => plain(m.aabb()),
             Sdf::Points(p, r) => {
                 let first = *p.first()?;
                 let (lo, hi) = p.iter().fold((first, first), |(lo, hi), q| (lo.min(*q), hi.max(*q)));
-                Some(grow(Aabb { min: lo, max: hi }, *r))
+                plain(grow(Aabb { min: lo, max: hi }, *r))
             }
             Sdf::Union(a, b, k) => match (a.bounds(), b.bounds()) {
-                (Some(x), Some(y)) => Some(grow(Aabb { min: x.min.min(y.min), max: x.max.max(y.max) }, *k)),
-                (x, y) => x.or(y),
+                (Some(x), Some(y)) => {
+                    let mut all = join(x, y);
+                    let mut slack = 0.0;
+                    if *k > 0.0 {
+                        for (p, q) in [(x, y), (y, x)] {
+                            match common(grow(p, 0.25 * k), grow(q, 1.25 * k)) {
+                                Some(c) => all = join(all, c),
+                                None => slack = 0.25 * k,
+                            }
+                        }
+                    }
+                    Some((all, slack))
+                }
+                (x, y) => x.or(y).and_then(plain),
             },
-            Sdf::Cut(a, _, k) => a.bounds().map(|b| grow(b, *k)),
-            Sdf::Intersect(a, b, _) => {
-                let (x, y) = (a.bounds()?, b.bounds()?);
-                let r = Aabb { min: x.min.max(y.min), max: x.max.min(y.max) };
-                r.is_valid().then_some(r)
+            // Cutting and intersecting only take away, blended or not.
+            Sdf::Cut(a, _, _) => a.reach(),
+            Sdf::Intersect(a, b, _) => common(a.bounds()?, b.bounds()?).and_then(plain),
+            Sdf::Offset(a, d) => a.bounds().and_then(|b| plain(grow(b, d.fmax(0.0)))),
+            Sdf::Shell(a, _) => a.reach(),
+            Sdf::Smooth(a, r) => a.bounds().and_then(|b| plain(grow(b, *r))),
+            Sdf::Displace(a, t) => a.bounds().and_then(|b| plain(grow(b, t.strength.abs()))),
+            Sdf::Expr(a, _, bound) => a.bounds().and_then(|b| plain(grow(b, bound.abs()))),
+        }
+    }
+
+    /// The largest blend size in the tree.
+    fn max_blend(&self) -> f64 {
+        match self {
+            Sdf::Part(_) | Sdf::Points(..) => 0.0,
+            Sdf::Union(a, b, k) | Sdf::Cut(a, b, k) | Sdf::Intersect(a, b, k) => a.max_blend().fmax(b.max_blend()).fmax(*k),
+            Sdf::Offset(a, _) | Sdf::Shell(a, _) | Sdf::Smooth(a, _) | Sdf::Displace(a, _) | Sdf::Expr(a, _, _) => a.max_blend(),
+        }
+    }
+
+    /// The parts of the tree in the order [`eval`] meets them, each with the band it must be
+    /// exact in.
+    fn leaves<'a>(&'a self, need: Band, out: &mut Vec<(&'a Arc<PolyMesh>, f64)>) {
+        match self {
+            Sdf::Part(m) => out.push((m, need.width())),
+            Sdf::Points(..) => {}
+            Sdf::Union(a, b, k) | Sdf::Cut(a, b, k) | Sdf::Intersect(a, b, k) => {
+                a.leaves(need.blend(*k), out);
+                b.leaves(need.blend(*k), out);
             }
-            Sdf::Offset(a, d) => a.bounds().map(|b| grow(b, d.fmax(0.0))),
-            Sdf::Shell(a, _) => a.bounds(),
-            Sdf::Smooth(a, r) => a.bounds().map(|b| grow(b, *r)),
-            Sdf::Displace(a, t) => a.bounds().map(|b| grow(b, t.strength.abs())),
-            Sdf::Expr(a, _, bound) => a.bounds().map(|b| grow(b, bound.abs())),
+            Sdf::Offset(a, d) => a.leaves(need.wider(d.abs()), out),
+            Sdf::Shell(a, t) => a.leaves(need.wider(*t), out),
+            Sdf::Smooth(a, r) => a.leaves(need.wider(2.0 * r), out),
+            Sdf::Displace(a, t) => a.leaves(need.wider(t.strength.abs()), out),
+            Sdf::Expr(a, _, bound) => a.leaves(need.wider(bound.abs()), out),
         }
     }
 
@@ -231,7 +343,11 @@ pub fn to_mesh(sdf: &Sdf, o: &ToMeshOpts, expr: &mut ExprEval, op_id: u32) -> Re
         return Err(format!("voxel {h:.4} needs a {}x{}x{} grid (at most {MAX_CELLS_PER_AXIS} cells per axis); use voxel >= {floor:.4}", n[0], n[1], n[2]));
     }
     let g = Grid { origin, h, n };
-    let mut val = eval(sdf, &g, 3.0 * h, expr)?;
+    let band = Band { base: 3.0 * h, blends: 0.0, most: 4.0 * sdf.max_blend() };
+    let mut todo = Vec::new();
+    sdf.leaves(band, &mut todo);
+    let mut parts = Leaves { todo: todo.into_iter(), ready: Default::default() };
+    let mut val = eval(sdf, &g, band, &mut parts, expr)?;
     // Keep the surface off grid nodes so every crossing is strict; the outer layer is outside.
     let eps = 1e-7 * h;
     for v in val.iter_mut() {
@@ -268,13 +384,13 @@ pub fn to_mesh(sdf: &Sdf, o: &ToMeshOpts, expr: &mut ExprEval, op_id: u32) -> Re
 
 /// Evaluate the tree on every grid node. `need` = how far from the zero level the values must be
 /// exact (everything further only needs the right sign).
-fn eval(sdf: &Sdf, g: &Grid, need: f64, expr: &mut ExprEval) -> Result<Vec<f64>, String> {
+fn eval(sdf: &Sdf, g: &Grid, need: Band, parts: &mut Leaves, expr: &mut ExprEval) -> Result<Vec<f64>, String> {
     Ok(match sdf {
-        Sdf::Part(m) => part_grid(m, g, need)?,
-        Sdf::Points(p, r) => points_grid(p, *r, g, need),
+        Sdf::Part(_) => parts.next(g).spread(g),
+        Sdf::Points(p, r) => points_grid(p, *r, g, need.width()),
         Sdf::Union(a, b, k) | Sdf::Cut(a, b, k) | Sdf::Intersect(a, b, k) => {
-            let va = eval(a, g, need + k, expr)?;
-            let vb = eval(b, g, need + k, expr)?;
+            let va = eval(a, g, need.blend(*k), parts, expr)?;
+            let vb = eval(b, g, need.blend(*k), parts, expr)?;
             let k = *k;
             va.iter()
                 .zip(&vb)
@@ -285,14 +401,14 @@ fn eval(sdf: &Sdf, g: &Grid, need: f64, expr: &mut ExprEval) -> Result<Vec<f64>,
                 })
                 .collect()
         }
-        Sdf::Offset(a, d) => eval(a, g, need + d.abs(), expr)?.into_iter().map(|v| v - d).collect(),
-        Sdf::Shell(a, t) => eval(a, g, need + t, expr)?.into_iter().map(|v| v.fmax(-(v + t))).collect(),
+        Sdf::Offset(a, d) => eval(a, g, need.wider(d.abs()), parts, expr)?.into_iter().map(|v| v - d).collect(),
+        Sdf::Shell(a, t) => eval(a, g, need.wider(*t), parts, expr)?.into_iter().map(|v| v.fmax(-(v + t))).collect(),
         Sdf::Smooth(a, r) => {
-            let v = eval(a, g, need + 2.0 * r, expr)?;
+            let v = eval(a, g, need.wider(2.0 * r), parts, expr)?;
             mean_filter(g, v, *r)
         }
         Sdf::Displace(a, t) => {
-            let mut v = eval(a, g, need + t.strength.abs(), expr)?;
+            let mut v = eval(a, g, need.wider(t.strength.abs()), parts, expr)?;
             for z in 0..g.n[2] {
                 for y in 0..g.n[1] {
                     for x in 0..g.n[0] {
@@ -305,10 +421,10 @@ fn eval(sdf: &Sdf, g: &Grid, need: f64, expr: &mut ExprEval) -> Result<Vec<f64>,
             v
         }
         Sdf::Expr(a, src, bound) => {
-            let mut v = eval(a, g, need + bound.abs(), expr)?;
+            let mut v = eval(a, g, need.wider(bound.abs()), parts, expr)?;
             // Only nodes near the zero level can change sign; far nodes keep the child's value
             // (the expression is promised to stay within `bound`).
-            let near = need + bound.abs();
+            let near = need.width() + bound.abs();
             for z in 0..g.n[2] {
                 for y in 0..g.n[1] {
                     for x in 0..g.n[0] {
@@ -369,9 +485,60 @@ fn smin(a: f64, b: f64, k: f64) -> f64 {
 
 /// Signed distance of a closed part on the grid: exact within `need` of its surface, `+-need`
 /// beyond (the sign is always exact: crossing parity along each grid line in x).
-fn part_grid(m: &Arc<PolyMesh>, g: &Grid, need: f64) -> Result<Vec<f64>, String> {
+///
+/// Only the nodes within `need` (and two cells) of the part's box can hold anything but `need`, so
+/// the work is done on that box of the grid alone: a scene of many small shapes costs what the
+/// shapes cost, not shapes x grid.
+fn part_field(m: &Arc<PolyMesh>, g: &Grid, need: f64) -> PartField {
+    let bb = m.aabb();
+    let reach = need + 3.0 * g.h;
+    let first = |v: f64, o: f64, k: usize| (((v - reach - o) / g.h).floor().fmax(0.0) as usize).min(k - 1);
+    let last = |v: f64, o: f64, k: usize| (((v + reach - o) / g.h).ceil().fmax(0.0) as usize).min(k - 1);
+    let from = [first(bb.min.x, g.origin.x, g.n[0]), first(bb.min.y, g.origin.y, g.n[1]), first(bb.min.z, g.origin.z, g.n[2])];
+    let to = [last(bb.max.x, g.origin.x, g.n[0]), last(bb.max.y, g.origin.y, g.n[1]), last(bb.max.z, g.origin.z, g.n[2])];
+    let part = SubGrid { g, from, n: std::array::from_fn(|k| to[k] - from[k] + 1) };
+    PartField { from, n: part.n, val: part_subgrid(m, &part, need), need }
+}
+
+impl PartField {
+    /// The field on the whole grid.
+    fn spread(self, g: &Grid) -> Vec<f64> {
+        let mut out = vec![self.need; g.len()];
+        for z in 0..self.n[2] {
+            for y in 0..self.n[1] {
+                let a = (z * self.n[1] + y) * self.n[0];
+                let b = g.idx(self.from[0], self.from[1] + y, self.from[2] + z);
+                out[b..b + self.n[0]].copy_from_slice(&self.val[a..a + self.n[0]]);
+            }
+        }
+        out
+    }
+}
+
+/// A box of nodes of a [`Grid`]; positions are the grid's own, so the values are too.
+struct SubGrid<'a> {
+    g: &'a Grid,
+    from: [usize; 3],
+    n: [usize; 3],
+}
+
+impl SubGrid<'_> {
+    fn len(&self) -> usize {
+        self.n[0] * self.n[1] * self.n[2]
+    }
+    fn idx(&self, x: usize, y: usize, z: usize) -> usize {
+        (z * self.n[1] + y) * self.n[0] + x
+    }
+    fn pos(&self, x: usize, y: usize, z: usize) -> Vec3 {
+        self.g.pos(self.from[0] + x, self.from[1] + y, self.from[2] + z)
+    }
+}
+
+fn part_subgrid(m: &Arc<PolyMesh>, g: &SubGrid, need: f64) -> Vec<f64> {
     let sampler = MeshSampler::from_arc(Arc::clone(m), None);
     let n = g.n;
+    let h = g.g.h;
+    let origin = g.g.origin;
     let mut val = vec![need; g.len()];
     // Signs.
     for z in 0..n[2] {
@@ -383,7 +550,7 @@ fn part_grid(m: &Arc<PolyMesh>, g: &Grid, need: f64) -> Result<Vec<f64>, String>
             }
             let mut k = 0usize;
             for x in 0..n[0] {
-                let px = g.origin.x + x as f64 * g.h;
+                let px = origin.x + (g.from[0] + x) as f64 * h;
                 while k < xs.len() && xs[k] <= px {
                     k += 1;
                 }
@@ -400,17 +567,17 @@ fn part_grid(m: &Arc<PolyMesh>, g: &Grid, need: f64) -> Result<Vec<f64>, String>
     let mut cp = vec![NONE; g.len()];
     let mut best = vec![f64::INFINITY; g.len()];
     let r = 2usize;
-    let cell = |v: f64, o: f64, k: usize, up: bool| -> usize {
-        let t = (v - o) / g.h;
+    let cell = |v: f64, axis: usize, up: bool| -> usize {
+        let t = (v - [origin.x, origin.y, origin.z][axis]) / h;
         let i = if up { t.ceil() + r as f64 } else { t.floor() - r as f64 };
-        (i.fmax(0.0) as usize).min(k - 1)
+        (i.fmax(0.0) as usize).saturating_sub(g.from[axis]).min(n[axis] - 1)
     };
     for t in &sampler.tris {
         let (a, b, c) = (m.verts[t.v[0]], m.verts[t.v[1]], m.verts[t.v[2]]);
         let (lo, hi) = (a.min(b).min(c), a.max(b).max(c));
-        for z in cell(lo.z, g.origin.z, n[2], false)..=cell(hi.z, g.origin.z, n[2], true) {
-            for y in cell(lo.y, g.origin.y, n[1], false)..=cell(hi.y, g.origin.y, n[1], true) {
-                for x in cell(lo.x, g.origin.x, n[0], false)..=cell(hi.x, g.origin.x, n[0], true) {
+        for z in cell(lo.z, 2, false)..=cell(hi.z, 2, true) {
+            for y in cell(lo.y, 1, false)..=cell(hi.y, 1, true) {
+                for x in cell(lo.x, 0, false)..=cell(hi.x, 0, true) {
                     let i = g.idx(x, y, z);
                     let p = g.pos(x, y, z);
                     let q = crate::bvh::closest_pt_on_tri(p, a, b, c);
@@ -423,8 +590,8 @@ fn part_grid(m: &Arc<PolyMesh>, g: &Grid, need: f64) -> Result<Vec<f64>, String>
             }
         }
     }
-    if need > (r as f64 - 0.5) * g.h {
-        let limit2 = (need + 2.0 * g.h) * (need + 2.0 * g.h);
+    if need > (r as f64 - 0.5) * h {
+        let limit2 = (need + 2.0 * h) * (need + 2.0 * h);
         let (sx, sy) = (1isize, n[0] as isize);
         let sz = (n[0] * n[1]) as isize;
         // The 13 neighbours before a node in x-fastest order, and their mirror images.
@@ -439,7 +606,7 @@ fn part_grid(m: &Arc<PolyMesh>, g: &Grid, need: f64) -> Result<Vec<f64>, String>
                 }
             }
         }
-        let rounds = 2 + (need / g.h / 8.0).ceil() as usize;
+        let rounds = 2 + (need / h / 8.0).ceil() as usize;
         for _ in 0..rounds.min(8) {
             let mut changed = false;
             for dir in [1isize, -1] {
@@ -482,7 +649,7 @@ fn part_grid(m: &Arc<PolyMesh>, g: &Grid, need: f64) -> Result<Vec<f64>, String>
             *v = if *v < 0.0 { -d } else { d };
         }
     }
-    Ok(val)
+    val
 }
 
 /// Separable box mean over radius `r`, twice (close to a Gaussian).
@@ -563,7 +730,7 @@ fn polygonize(g: &Grid, val: &mut [f64], op_id: u32) -> Result<PolyMesh, String>
         }
         m
     };
-    for _pass in 0..16 {
+    for _pass in 0..64 {
         let mut changed = false;
         for z in 1..nz - 2 {
             for y in 1..ny - 2 {
@@ -572,14 +739,18 @@ fn polygonize(g: &Grid, val: &mut [f64], op_id: u32) -> Result<PolyMesh, String>
                     if mask == 0 || mask == 255 {
                         continue;
                     }
-                    if !connected(mask, true) || !connected(mask, false) {
-                        for c in 0..8 {
-                            let i = corner(x, y, z, c);
-                            if !inside[i] {
-                                inside[i] = true;
-                                val[i] = -eps;
-                            }
-                        }
+                    // One corner at a time, the one the surface passes closest to: filling the whole
+                    // cell would leave a cube standing on every sharp ridge and thin twig.
+                    let mut mask = mask;
+                    while mask != 255 && (!connected(mask, true) || !connected(mask, false)) {
+                        let near = (0..8usize)
+                            .filter(|&c| (mask >> c) & 1 == 0)
+                            .min_by(|&a, &b| val[corner(x, y, z, a)].total_cmp(&val[corner(x, y, z, b)]))
+                            .unwrap_or(0);
+                        let i = corner(x, y, z, near);
+                        inside[i] = true;
+                        val[i] = -eps;
+                        mask |= 1 << near;
                         changed = true;
                     }
                 }

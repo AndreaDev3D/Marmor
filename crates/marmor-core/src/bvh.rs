@@ -341,6 +341,82 @@ impl TriBvh {
     }
 }
 
+/// A tree whose triangles can move: each one's box, and the boxes above it, follow.
+pub(crate) struct MovingBvh {
+    bvh: TriBvh,
+    /// The node above each node (the root's is itself) and the leaf holding each triangle.
+    parent: Vec<u32>,
+    leaf: Vec<u32>,
+}
+
+impl std::ops::Deref for MovingBvh {
+    type Target = TriBvh;
+    fn deref(&self) -> &TriBvh {
+        &self.bvh
+    }
+}
+
+impl MovingBvh {
+    pub(crate) fn new(bvh: TriBvh) -> MovingBvh {
+        let mut parent = vec![0u32; bvh.nodes.len()];
+        let mut leaf = vec![0u32; bvh.tris.len()];
+        for (i, n) in bvh.nodes.iter().enumerate() {
+            if n.count > 0 {
+                for &t in &bvh.indices[n.left as usize..(n.left + n.count) as usize] {
+                    leaf[t as usize] = i as u32;
+                }
+            } else {
+                parent[n.left as usize] = i as u32;
+                parent[n.right as usize] = i as u32;
+            }
+        }
+        MovingBvh { bvh, parent, leaf }
+    }
+
+    /// Puts triangle `t` at `p`; false if it has no area there (such a triangle is never in a tree).
+    pub(crate) fn set_tri(&mut self, t: usize, p: [Vec3; 3]) -> bool {
+        let cross = (p[1] - p[0]).cross(p[2] - p[0]);
+        let len = cross.len();
+        if !p.iter().all(|q| q.is_finite()) || !len.is_finite() || len < 1e-12 {
+            return false;
+        }
+        let aabb = Aabb { min: p[0].min(p[1]).min(p[2]), max: p[0].max(p[1]).max(p[2]) };
+        let b = &mut self.bvh;
+        let tri = &mut b.tris[t];
+        (tri.v0, tri.v1, tri.v2) = (p[0], p[1], p[2]);
+        tri.normal = cross / len;
+        tri.aabb = aabb;
+        tri.centroid = (p[0] + p[1] + p[2]) * (1.0 / 3.0);
+        b.root_aabb.include(aabb.min);
+        b.root_aabb.include(aabb.max);
+        let mut n = self.leaf[t] as usize;
+        loop {
+            let node = &b.nodes[n];
+            let mut bx = Aabb::empty();
+            if node.count > 0 {
+                for &i in &b.indices[node.left as usize..(node.left + node.count) as usize] {
+                    bx.include(b.tris[i as usize].aabb.min);
+                    bx.include(b.tris[i as usize].aabb.max);
+                }
+            } else {
+                for c in [node.left, node.right] {
+                    bx.include(b.nodes[c as usize].aabb.min);
+                    bx.include(b.nodes[c as usize].aabb.max);
+                }
+            }
+            if bx.min == node.aabb.min && bx.max == node.aabb.max {
+                break;
+            }
+            b.nodes[n].aabb = bx;
+            if n == 0 {
+                break;
+            }
+            n = self.parent[n] as usize;
+        }
+        true
+    }
+}
+
 #[inline]
 fn push_node(stack: &mut [u32; 128], sp: &mut usize, overflow: &mut Vec<u32>, node: u32) {
     if *sp < stack.len() {

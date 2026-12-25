@@ -253,3 +253,69 @@ pub fn thickness(bvh: &TriBvh, p: Vec3, n: Vec3, reach: f64, rays: u32, turn: f6
     }
     sum / (rays.max(1) as f64 * reach.fmax(1e-300))
 }
+
+/// How far each vertex stands above the surface averaged over about `reach`, as a fraction of
+/// `reach`: positive on ridges, negative in creases. The average is the surface after diffusing its
+/// points over that distance; a mesh coarser than `reach` has no relief at that size. The part's
+/// own roundness does not count: diffusion lifts an evenly curved surface by an amount that goes
+/// with the square of the distance, so a quarter of the lift over twice the distance is taken off.
+pub fn relief(m: &PolyMesh, reach: f64) -> Vec<f32> {
+    let n = m.verts.len();
+    let mut out = vec![0.0f32; n];
+    if reach.is_nan() || reach <= 0.0 || n == 0 {
+        return out;
+    }
+    // Neighbours along the edges, each once, in one list.
+    let mut pairs: Vec<(u32, u32)> = Vec::with_capacity(m.faces.len() * 8);
+    for f in &m.faces {
+        for (i, &a) in f.verts.iter().enumerate() {
+            let b = f.verts[(i + 1) % f.verts.len()];
+            pairs.push((a as u32, b as u32));
+            pairs.push((b as u32, a as u32));
+        }
+    }
+    pairs.sort_unstable();
+    pairs.dedup();
+    let mut start = vec![0usize; n + 1];
+    pairs.iter().for_each(|p| start[p.0 as usize + 1] += 1);
+    (0..n).for_each(|i| start[i + 1] += start[i]);
+    let around = |v: usize| pairs[start[v]..start[v + 1]].iter().map(|p| p.1 as usize);
+    // Mean square edge length round each vertex: one full step spreads a point that far.
+    let spread: Vec<f64> = (0..n).map(|v| around(v).map(|u| (m.verts[u] - m.verts[v]).len_sq()).sum::<f64>() / around(v).count().max(1) as f64).collect();
+    let mut sorted: Vec<f64> = spread.iter().copied().filter(|x| *x > 0.0).collect();
+    if sorted.is_empty() {
+        return out;
+    }
+    sorted.sort_by(f64::total_cmp);
+    let usual = sorted[sorted.len() / 2];
+    let steps = (reach * reach / (0.5 * usual)).ceil().clamp(1.0, 256.0);
+    let share: Vec<f64> = spread.iter().map(|s| if *s > 0.0 { (reach * reach / (steps * s)).fmin(0.5) } else { 0.0 }).collect();
+    let mut p = m.verts.clone();
+    let mut next = p.clone();
+    let mut near = Vec::new();
+    for step in 0..steps as usize * 4 {
+        if step == steps as usize {
+            near.clone_from(&p);
+        }
+        for v in 0..n {
+            if share[v] > 0.0 {
+                let mean = around(v).fold(Vec3::ZERO, |a, u| a + p[u]) / (start[v + 1] - start[v]) as f64;
+                next[v] = p[v] + (mean - p[v]) * share[v];
+            }
+        }
+        std::mem::swap(&mut p, &mut next);
+    }
+    let mut normal = vec![Vec3::ZERO; n];
+    for f in &m.faces {
+        let c = f.verts.iter().fold(Vec3::ZERO, |a, &v| a + m.verts[v]) / f.verts.len().max(1) as f64;
+        let k = f.verts.len();
+        let area = (0..k).fold(Vec3::ZERO, |a, i| a + (m.verts[f.verts[i]] - c).cross(m.verts[f.verts[(i + 1) % k]] - c));
+        f.verts.iter().for_each(|&v| normal[v] += area);
+    }
+    for v in 0..n {
+        let (at, up) = (m.verts[v], normal[v].normalized());
+        let (near, far) = ((at - near[v]).dot(up), (at - p[v]).dot(up));
+        out[v] = ((near - far * 0.25) * (4.0 / 3.0) / reach) as f32;
+    }
+    out
+}

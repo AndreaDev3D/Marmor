@@ -126,7 +126,7 @@ Confirm the second JSON line lists all 4 tools: `eval`, `inspect`, `tx`, and `ex
 
 ## 5. Install the Agent Skills (optional)
 
-Marmor ships eight Agent Skills: a core one (`marmor`) and one each for modeling, reference pictures, topology, UVs, texturing, environments and game assets. The agent loads only the ones a task needs. Ask the person whether they want them installed:
+Marmor ships nine Agent Skills: a core one (`marmor`) and one each for modeling, organic shapes, reference pictures, topology, UVs, texturing, environments and game assets. The agent loads only the ones a task needs. Ask the person whether they want them installed:
 
 - **Project-local:** `.claude/skills/` when the project has a `.claude` folder, otherwise `.agents/skills/`
 - **User-global:** `~/.claude/skills` or `~/.agents/skills` (requires explicit approval since it is outside the workspace)
@@ -141,7 +141,7 @@ marmor skills --install ~/.agents/skills   # another folder
 
 It writes `<folder>/<skill>/SKILL.md` for each skill, replaces older versions of the same files and touches nothing else.
 
-**Check:** `marmor skills` (or `npx -y marmor-3d skills`) lists eight skills, and `head -n 2 .agents/skills/marmor-uv/SKILL.md` shows `name: marmor-uv`. Agents find new skills when a new session starts.
+**Check:** `marmor skills` (or `npx -y marmor-3d skills`) lists nine skills, and `head -n 2 .agents/skills/marmor-uv/SKILL.md` shows `name: marmor-uv`. Agents find new skills when a new session starts.
 
 ---
 

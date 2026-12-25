@@ -1,0 +1,204 @@
+---
+name: marmor-organic
+description: The step-by-step workflow for organic objects in Marmor - trees, trunks, bark, roots, leaves, fruit, plants, creatures, bones, horns, rocks, ore, soil - anything that grew or eroded instead of being machined. Block out, sculpt a dense mesh with brush strokes, rebuild clean quads, bake the sculpt onto them, with a check after every step and a table that adapts the steps to the object. Use when the object is organic or natural, when a model looks too smooth, too regular or like plastic, or when the user asks to sculpt.
+---
+
+# Organic Models: Block Out, Sculpt, Quads, Bake
+
+Machined shapes come from cuts and bevels. Grown and eroded shapes need a different order of work: get the big form right, brush the surface on a dense mesh, rebuild clean quads, then bake the brushwork onto them. **Follow these steps for every organic object**, and adapt them with the table below. Option lists: `marmor spec --topic procedural` (distance fields), `--topic sculpt`, `--topic remesh`, `--topic painting`.
+
+## 1. The Workflow
+
+| Step | Do | Go on only when |
+|---|---|---|
+| 1. Read the reference | Split the object: what grew or eroded (this skill), what was built (`marmor-modeling`). Note which way bark, cracks and fibres run, and where the swellings, forks and scars are | You can say in one sentence what makes the surface look alive |
+| 2. Block out | The big form only, as a distance field or a few solids. No detail | The outline matches the reference from two sides, seen in plain grey |
+| 3. Sculpt the high mesh | Large swellings, deep cracks, fine cracks, knots or chips, in that order (section 3) | A plain grey close-up already shows which material it is, without colour |
+| 4. Paint the high mesh | Three to five soft layers that follow the relief: grooves dark, ridges light, grain along the limb (section 5) | No stripes, no camouflage spots |
+| 5. Build the low mesh | Quads from the smooth block-out, pulled onto the big swellings (section 4) | All quads, poles under about 5 %, no sliver, the outline still right |
+| 6. Bake high to low | `bake(from=_high)`: colour, normals, roughness, occlusion | 0 % of the texels without a source; a close-up looks like the high mesh |
+| 7. Add the thin parts | Leaves, twigs, stalks, rootlets as separate light parts | Their feet disappear in the bigger limb |
+| 8. Export and show | `game_ready(...)` for a game asset | You have looked at the model, a close-up, and the close-up again with `+wire` |
+
+Steps 2 and 3 decide the result. If the grey close-up looks like a smooth pipe or a melted candle, no texture will save it: go back. Keep the picture of every step, so the user can see how it got there and choose an earlier one.
+
+**Adapt it to the object:**
+
+| Object | Block out | Sculpt | Paint |
+|---|---|---|---|
+| Tree, trunk, root, horn | Lobed, twisted sweeps melted together | Long cracks along the limb, plates between them, ringed knots | Grain along each limb, dark crevices |
+| Rock, ore, cliff | Hulls with flat faces, the gaps closed in the field (section 6) | Corners broken off along planes, a few cracks, fine noise. Ore goes inside the cracks | Light tops and edges, dark sides, dirt from below |
+| Creature, hand, bone | Limbs and joints as sweeps and balls, a larger `blend` | Muscles with `clay_strips`, folds with `crease`, soft `smooth` passes | Large soft patches, darker folds, no grain |
+| Leaf, petal, fruit, mushroom | `sheet`, `convex_hull`, `revolve` | Usually none | Pictures or patterns on the part's own UVs |
+| Robot, armour, space suit | Hard plates from sections and hulls with bevels (`marmor-modeling`); only the soft suit under them as a field | Folds that run from joint to joint on the suit | Suit: weave and dust. Plates: `marmor-texturing`. Joints: `marmor-game-assets`, section 5 |
+| Stylised, a few hundred triangles | A cage and `subsurf`: `marmor-topology` skill | None | Flat colours |
+
+**Sculpt only what the reference shows.** A stylised picture with painted lines often needs strokes of paint, not brushwork.
+
+**What a real one took:** a tree 40 cm high, 21 limbs and scars in one field at `voxel=0.15` cm, 190,000 quads after `subsurf(1)`, 441 brush strokes in five calls (5 seconds), a cage of 5,778 quads, a 4096 px bake. The whole planter came to 37,886 triangles in 66 seconds.
+
+## 2. Block Out: Melt the Limbs
+
+```marmor
+def lobed(n, a) = [((1 + a*cos(2*pi*i/4))*cos(2*pi*i/(4*n)), (1 + a*cos(2*pi*i/4))*sin(2*pi*i/(4*n))) for i in range(4*n)]
+trunk = sdf(sweep(lobed(6, 0.1), [(0,0,-0.1), (0.04,0.02,0.35), (-0.05,0,0.8), (0.03,0.03,1.3), (0.12,0,1.75)], r=[0.3,0.2,0.17,0.13,0.07], twist=55))
+  | sdf_union(sweep(lobed(5, 0.1), [(-0.03,0,0.75), (-0.3,0.05,1.05), (-0.5,0.02,1.2), (-0.8,0.08,1.5)], r=[0.12,0.1,0.085,0.05], twist=60), blend=0.09)
+  | sdf_union(sweep(lobed(4, 0.12), [(0,0,0.4), (0.2,-0.05,0.13), (0.42,-0.16,0.03), (0.72,-0.2,-0.06)], r=[0.12,0.12,0.08,0.05], twist=35), blend=0.1)
+  | sdf_union(sweep(lobed(4, 0.12), [(0,0,0.4), (-0.18,-0.12,0.14), (-0.34,-0.3,0.04), (-0.5,-0.56,-0.06)], r=[0.12,0.12,0.08,0.05], twist=-35), blend=0.1)
+  | sdf_union(sweep(lobed(4, 0.12), [(0,0,0.4), (-0.03,0.2,0.13), (0.06,0.42,0.03), (0.02,0.7,-0.06)], r=[0.12,0.12,0.08,0.05], twist=35), blend=0.1)
+  | sdf_union(icosphere(0.12, subdivs=2, at=(0.1,-0.08,0.62)), blend=0.07)
+  | to_mesh(voxel=0.035, threshold=0)
+```
+
+What makes it look grown:
+
+- **No straight tapers.** Give every limb four to seven points and move each a little sideways and every radius up or down by about 10 %.
+- **A lobed profile with `twist`** instead of a circle: the muscles of the trunk run round it.
+- **`blend` about half the radius of the thinner limb.** Less leaves a crease, more swallows the limb.
+- **Start a branch inside the trunk**, not on its surface, and let roots end below the soil.
+- **Old scars:** a ball half sunk into the limb, with a small blend.
+- `threshold=0` keeps the size; the default grows the shape. `voxel` about a quarter of the thinnest radius. A warning about coarse voxels is fine for a first look.
+
+A chain of `add(b, blend=)` or a `skin()` over a skeleton does the same for two limbs, but both fail where three limbs meet close together. The field never does.
+
+## 3. Sculpt: the Order Matters
+
+1. `smooth_verts(0.5, 2)` takes the steps of the voxels away.
+2. `subsurf(1)` or `(2)`: **the brush radius must be at least three edge lengths**, or the strokes tear into saw teeth.
+3. A **weak** `displace` with noise, for unevenness. After the cracks it is refused, because the walls of a crack pass through each other.
+4. Broad swellings first (`draw`), then deep cracks, then fine ones (`draw_sharp`, `direction="subtract"`), then knots.
+5. `smooth_verts(0.35, 1)` takes the sharpness of the tool away.
+
+- **One call per brush**, with all its strokes in a list: `sculpt([[...], [...]], brush=...)`. 160 strokes on 190,000 faces take about 2 seconds.
+- **A fourth number per point scales the pressure.** Let it rise and fall along the stroke, so cracks begin and end thin.
+- **Depth is about strength² x radius.** `radius=0.05, strength=0.75` cuts 0.028 deep.
+- Points need not lie exactly on the surface, they snap to it.
+- **Cracks run nearly parallel to the limb**, wander a little, break off and start again. Crossing lines look like a net. Stop them where one limb enters another.
+- Generate the strokes with a short script of your own (Python, JavaScript) from the same limb points: walk along the limb, put each point at an angle round it, vary the angle slowly. Fixed `seed`s keep it repeatable.
+- **A knot:** a ring of `draw` strokes, a second larger ring, then one `draw` dab with `direction="subtract"` in the middle.
+
+## 4. Clean Quads That Carry the Sculpt
+
+```marmor
+_raw = sdf(sweep([(1.1,0),(0.7,0.7),(0,1.1),(-0.7,0.7),(-1.1,0),(-0.7,-0.7),(0,-1.1),(0.7,-0.7)], [(0,0,0), (0.05,0,0.4), (-0.05,0,0.8), (0.03,0,1.2)], r=[0.26,0.2,0.18,0.15], twist=40))
+  | sdf_union(icosphere(0.1, subdivs=2, at=(0.12,-0.12,0.7)), blend=0.08) | to_mesh(voxel=0.04, threshold=0)
+def line(a, w) = [((0.3-0.13*k/9)*cos(a + w*sin(k*1.3+a*5)), (0.3-0.13*k/9)*sin(a + w*sin(k*1.3+a*5)), 0.12+0.98*k/9, 0.35+0.65*sin(pi*(k+0.5)/10)) for k in range(10)]
+_high = _raw | smooth_verts(0.5, 2) | subsurf(2) | displace(0.012, "marmor_noise", scale=0.2, seed=3)
+  | sculpt([line(2*pi*i/9 + 0.35, 0.06) for i in range(9)], brush="draw", radius=0.08, strength=0.45)
+  | sculpt([line(2*pi*i/9, 0.08) for i in range(9)], brush="draw_sharp", direction="subtract", radius=0.05, strength=0.75)
+  | sculpt([line(2*pi*i/14 + 0.2, 0.1) for i in range(14)], brush="draw_sharp", direction="subtract", radius=0.03, strength=0.7)
+  | smooth_verts(0.35, 1)
+  | mat("bark", color="#7C6454", roughness=0.9)
+  | paint("#A38A77", roughness=0.9, opacity=0.45, mask="noise", amount=0.35, scale=0.02, stretch=(0, 0, 6))
+  | paint("#3E2F28", roughness=0.95, opacity=0.85, mask="crevices", width=0.03)
+  | paint("#B59C88", roughness=0.85, opacity=0.6, mask="ridges", width=0.03)
+_cage = _raw | smooth_verts(0.5, 6) | remesh(mode="quad", faces=420, preserve_sharp=120)
+_lump = _high | smooth_verts(0.5, 14)
+trunk = _cage | shrinkwrap(_lump) | smooth() | bake(from=_high, resolution=1024)
+features(trunk)
+```
+
+- **Remesh the smooth field, not the sculpt.** On the sculpt the quads follow every crack. `game_ready` alone also works, but leaves dense triangles without order.
+- **`preserve_sharp=120`** stops the remesh from pinning loops to the last bumps of the surface.
+- **Leave thin twigs and rootlets out of the field** you remesh. One thin twig makes the whole layout fall back to paired triangles (the log then says `paired`). Add them as separate `tube`s with their foot in the bark.
+- **`shrinkwrap(_lump)`**, a strongly smoothed copy of the sculpt, moves the big swellings into the outline. The cracks stay in the normal map.
+- **Check** `features(trunk)`: poles under about 5 %, no slivers. Then look at it with `view="iso+wire"`.
+- In a game asset, bake each sculpt onto its cage like this first, then call `game_ready(...)` with a `target_tris` above the sum of the parts. Then the quads of LOD0 stay as they are.
+
+## 5. Paint Grown Surfaces
+
+| You want | Layer |
+|---|---|
+| Dark cracks, dirt in the folds | `mask="crevices", width=` the width of a crack |
+| Worn or dry high lines | `mask="ridges", width=` the same |
+| Fibres, bark grain | `mask="noise", scale=` thickness, `stretch=(x,y,z)` along the limb; the length of the vector is the elongation, 4 to 8 |
+| Grain along limbs that point different ways | One such layer per limb, each with its own `stretch` and `faces="x>0.2 and z>0.8"` |
+| Large colour changes | `mask="noise"` with a `scale` of about a limb's width, `opacity` 0.4 to 0.6 |
+
+- `cavities` and `edges` look for hard edges. On a sculpt they give camouflage spots. Use the two masks above.
+- Keep three to five layers with an `opacity` of 0.4 to 0.7 and colours close together. One strong layer looks like stripes.
+
+**Leaves.** `sheet(..., uv=true)` gives the leaf its own UVs, from the first row to the last and from side to side. A picture of one leaf then fills it once, veins included: `paint(image="leaf.png", mapping="uv", faces="tag:front")`. Without a picture use a pattern:
+
+```marmor
+leaf = sheet([[(-0.01,0,0), (0,0,-0.004), (0.01,0,0)], [(-0.09,0.12,0.05), (0,0.13,0.03), (0.09,0.12,0.05)], [(-0.11,0.28,0.07), (0,0.29,0.04), (0.11,0.28,0.07)], [(-0.06,0.44,0.03), (0,0.45,0.01), (0.06,0.44,0.03)], [(-0.005,0.56,-0.05), (0,0.56,-0.052), (0.005,0.56,-0.05)]], t=0.006, uv=true)
+  | mat("leaf", color="#5F7F55", roughness=0.6)
+  | paint("#86A266", pattern="stripes", scale=0.16, width=0.25, angle=35, mapping="uv", opacity=0.6, faces="tag:front")
+  | paint("#46573F", roughness=0.75, faces="tag:back")
+stalk = tube([(0,0.01,0), (0,-0.08,-0.03), (0,-0.16,-0.1)], r=[0.007,0.009,0.013]) | mat("stalk", color="#6E554B", roughness=0.85)
+bake(resolution=512)
+```
+
+Fold the leaf along its middle row, bend it down towards the tip, and make two or three different leaves instead of copying one twenty times.
+
+## 6. Rocks, Ore and Minerals
+
+Rock breaks along planes, so it starts from flat faces, not from limbs. The steps are the same: blocks, sculpt, quads, bake.
+
+```marmor
+_a = convex_hull([(-0.9,-0.5,-0.1), (-0.1,-0.75,-0.1), (0,0.6,-0.1), (-0.8,0.6,-0.1), (-1,-0.1,0.45), (-0.75,-0.45,0.8), (-0.2,-0.6,0.85), (-0.05,0.3,1.05), (-0.7,0.4,0.95)], planar=true) | bevel(all, 0.02, 1, angle=28)
+_b = convex_hull([(0.05,-0.8,-0.1), (0.8,-0.55,-0.1), (0.9,0.5,-0.1), (0,0.6,-0.1), (0.12,-0.62,0.6), (0.6,-0.5,0.65), (0.95,0,0.4), (0.7,0.45,0.75), (0.1,0.35,0.9)], planar=true) | bevel(all, 0.02, 1, angle=28)
+_blocks = sdf(_a) | sdf_union(_b, blend=0.01)
+_shut = _blocks | to_mesh(voxel=0.04, threshold=0.16)
+_rock = _blocks | sdf_union(sdf(_shut) | sdf_offset(-0.2) | sdf_displace(0.03, "noise", scale=5, seed=2), blend=0.01)
+def vein(d) = [(0.02,-0.72-0.05*d,0.1), (-0.02,-0.68-0.05*d,0.32), (0.03,-0.62-0.05*d,0.55), (0,-0.42,0.74+0.05*d), (0.03,-0.15,0.84+0.05*d), (0.02,0.12,0.9+0.05*d)]
+def lump(r, a) = icosphere(r, subdivs=1) | scale(1, 1.5, 0.95) | displace(0.35*r, "marmor_noise", scale=0.9/r, seed=a) | rot(37*a, 61*a, 23*a)
+_ore = lump(0.1, 1) | move(0.02,-0.6,0.16) | add(lump(0.11, 2), at=[(-0.02,-0.58,0.28), (0.01,-0.32,0.74)]) | add(lump(0.12, 3), at=[(0.01,-0.54,0.42), (0.03,-0.16,0.76)])
+  | add(lump(0.15, 5), at=[(0.02,-0.45,0.58)]) | add(lump(0.09, 7), at=[(0.03,-0.02,0.8), (0.02,0.08,0.83)])
+_open = _rock | sdf_cut(tube(vein(-0.6), r=[0.05,0.07,0.08,0.09,0.07,0.04], cap="round"), blend=0.01) | sdf_cut(tube(vein(1), r=[0.04,0.06,0.07,0.08,0.06,0.04], cap="round"), blend=0.01)
+_floor = box(4, 4, 1, at=(0, 0, -0.5))
+_raw = _open | sdf_cut(tube([(-0.5,-0.62,0.2), (-0.45,-0.6,0.5), (-0.52,-0.5,0.8), (-0.4,-0.1,0.95)], r=[0.01,0.022,0.022,0.01]), blend=0.01) | sdf_displace(0.012, "noise", scale=9, seed=4) | sdf_cut(_floor) | to_mesh(voxel=0.02, threshold=0)
+_high = _raw | smooth_verts(0.3, 1) | add(_ore | tag("all", "ore"))
+  | mat("rock", color="#64605A", roughness=0.93)
+  | paint("#ABA196", roughness=0.9, opacity=0.7, mask="up", amount=0.55)
+  | paint("#474440", roughness=0.95, opacity=0.5, mask="noise", amount=0.4, scale=0.12)
+  | paint("#7F452C", roughness=0.96, opacity=0.6, mask="noise", amount=0.45, scale=0.05, stroke=[(-1,-0.4,0), (0,-0.8,0), (0.9,-0.4,0)], radius=0.35, falloff=1)
+  | paint("#C2B9AD", roughness=0.88, opacity=0.4, mask="ridges", width=0.02)
+  | paint("#B4603A", metallic=0.7, roughness=0.42, faces="tag:ore")
+  | paint("#E5996C", metallic=0.7, roughness=0.36, opacity=0.6, mask="noise", amount=0.4, scale=0.05, faces="tag:ore")
+  | paint("#1C1410", roughness=0.97, opacity=0.9, mask="crevices", width=0.04, stroke=vein(0), radius=0.14, falloff=0.4)
+_plain = _open | sdf_union(sdf(_ore), blend=0.1) | sdf_cut(_floor) | to_mesh(voxel=0.03, threshold=0)
+_cage = _plain | smooth_verts(0.5, 8) | remesh(mode="quad", faces=3500, preserve_sharp=120)
+rock = _cage | shrinkwrap(_plain) | smooth_verts(0.4, 3) | smooth() | bake(from=_high, resolution=1024)
+features(rock)
+```
+
+**Blocks**
+
+- One `convex_hull([...], planar=true)` per block of the drawing. Measure its corners in the front, side and top view and give all corners of one drawn face the same plane. Take the hidden side as the same outline pulled towards the middle.
+- **Close the gaps between the blocks in the field:** mesh the blocks grown (`threshold=0.16`), shrink that by a little more (`sdf_offset(-0.2)`) and join it with the blocks. The gaps fill up to a shallow valley, the outer faces stay flat. A large `blend` instead turns the rock into dough.
+- **Chips are planes too:** cut corners and stretches of the edges off the block's own point list. Round dabs look like bullet holes, strong dents like meat. Do not run a wide `scrape` along every edge, it takes the edges away.
+- Unevenness with `sdf_displace`, cracks as thin tubes with `sdf_cut`, the flat bottom with `sdf_cut(box)`, all in the field. The same steps on the finished mesh are often refused, because the walls of a groove pass through each other.
+- Hairlines are paint with depth: `paint(..., stroke=, radius=, height=-0.003)`. Give them small kinks and thin ends, a straight line looks like a pen.
+
+**Veins, ore, crystals: they are inside the rock, and a crack shows them**
+
+- **Never lay a tube on the surface.** It looks like a pipe or a worm, whatever its colour.
+- Open the crack: one `sdf_cut(tube)` with its middle below the surface, so that the walls stand steep, and a second one further out, so that no skin of rock stays over it.
+- Fill it with broken lumps that are **wider than the crack** and whose tops lie **below its rim**. The rock then draws the outline of the vein. Vary the width, pinch it here and there, let it end thin.
+- Where veins meet, let them swell into a cluster of lumps. One single cut stone looks like a gem in a ring.
+- Join rock and ore into one mesh (`add(_ore | tag("all", "ore"))`) **before** painting, then paint the ore with `faces="tag:ore"`. The quads run over both, so nothing can float or sink in at a distance.
+- A dark contact line (`crevices` along the vein) and a stain on the rock beside it (`stroke=` with a large `radius` and `mask="noise"`) do more than a brighter metal.
+
+**Quads and paint**
+
+- Remesh a calm copy (`_plain`): the open rock with the ore melted in, without cracks and noise. If the remesh or the `shrinkwrap` passes through itself, make the grooves of this copy wider and rounder, or change `faces` by a third.
+- `smooth_verts(0.4, 3)` after the `shrinkwrap` opens the last pinched quads.
+- Light tops (`mask="up"`), darker sides, thin light edges (`ridges`). Dirt and rust from below as a `stroke` round the foot with `falloff=1`; a limit like `faces="z<17"` leaves a hard line. Put stains where the drawing has them, one dab each, not evenly everywhere.
+
+**What a real one took:** a boulder 1.9 m wide from 13 blocks, 6 veins and 70 traced cracks at `voxel=0.88` cm, a cage of 8,828 quads, a 4096 px bake: 17,822 triangles in one draw call, 155 seconds.
+
+## 7. When It Does Not Look Right
+
+| Symptom | Cause | Do |
+|---|---|---|
+| Looks like a pipe with a bark texture | Straight tapers, round profile | Wander, lobes, twist, scars (section 2) |
+| Regular ribs all the way up | Cracks at equal angles and full length | Break them up, vary angle and length |
+| Saw teeth along a crack | Brush finer than the mesh | `subsurf` once more, or a larger radius |
+| `passes through itself` | Noise after the cracks | Noise first |
+| Camouflage spots | `cavities` on a sculpt | `crevices`, `ridges` |
+| Grain runs across a branch | One `stretch` for all limbs | A layer per limb |
+| Triangles in no order on the bark | The sculpt itself was simplified | Quads and a bake (section 4) |
+| Ore or crystals look laid on top | They stand above the rock | Into an open crack, wider than it, below its rim (section 6) |
+| Rock looks like dough or meat | Round brushes, large `blend` | Flat breaks, `blend` near zero (section 6) |
+| A band or strap sinks into the bark | It was placed on the smooth radius | Place it from the limb's own point and radius plus the height of the bark |

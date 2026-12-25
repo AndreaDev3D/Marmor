@@ -25,7 +25,7 @@ Add to your MCP client config (Claude Code, Cursor, Codex, Antigravity, etc.) â€
 }
 ```
 
-> Also see [`docs/agent-setup.md`](docs/agent-setup.md) for an agent-driven interactive setup runbook and [`SKILL.md`](SKILL.md) for the core Agent Skill. The topic skills in [`skills/`](skills) go deeper: `marmor-modeling`, `marmor-reference` (working from a picture), `marmor-topology`, `marmor-uv` (custom textures), `marmor-texturing`, `marmor-environments` (large buildings, trim sheets) and `marmor-game-assets`. Read one with `marmor skills uv`; `marmor skills --install` copies all of them to where agents look.
+> Also see [`docs/agent-setup.md`](docs/agent-setup.md) for an agent-driven interactive setup runbook and [`SKILL.md`](SKILL.md) for the core Agent Skill. The topic skills in [`skills/`](skills) go deeper: `marmor-modeling`, `marmor-organic` (trees, plants, rocks, creatures: sculpt, quads, bake), `marmor-reference` (working from a picture), `marmor-topology`, `marmor-uv` (custom textures), `marmor-texturing`, `marmor-environments` (large buildings, trim sheets) and `marmor-game-assets`. Read one with `marmor skills uv`; `marmor skills --install` copies all of them to where agents look.
 
 ### Exposed Tools
 | Tool | Purpose |

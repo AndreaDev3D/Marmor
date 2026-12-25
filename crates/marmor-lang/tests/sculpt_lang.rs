@@ -316,3 +316,42 @@ fn pen_pressure_points_curves_and_options() {
         assert!(e.contains(want), "{src}: {e}");
     }
 }
+
+/// A stroke finds the surface and the vertices round it as the strokes before it left them:
+/// several strokes in one call give what one call a stroke gives.
+#[test]
+fn strokes_in_one_call_build_on_each_other() {
+    let strokes: Vec<String> = (0..14)
+        .map(|i| {
+            let a = 0.45 * f64::from(i);
+            let p = |k: f64| format!("({:.4},{:.4},{:.4})", (a + k).fcos() * 0.9, (a + k).fsin() * 0.9, -0.5 + 0.08 * f64::from(i) + 0.2 * k);
+            format!("[{},{},{}]", p(0.0), p(0.3), p(0.6))
+        })
+        .collect();
+    for (brush, extra) in [("draw", ""), ("draw_sharp", ", direction=\"subtract\""), ("inflate", ""), ("smooth", ""), ("clay_strips", ""), ("draw", ", symmetry=\"x\"")] {
+        let one = |s: &str| format!(" | sculpt([{s}], brush=\"{brush}\", radius=0.2, strength=0.4{extra})");
+        let base = "= box(1.6, 1.6, 1.6) | subsurf(5)";
+        let s = run(&format!("a {base}{}\nb {base}{}", one(&strokes.join(",")), strokes.iter().map(|x| one(x)).collect::<String>()));
+        let (a, b) = (part(&s, "a"), part(&s, "b"));
+        assert_eq!(a.verts.len(), b.verts.len(), "{brush}{extra}");
+        let far = a.verts.iter().zip(&b.verts).map(|(p, q)| (*p - *q).len()).fold(0.0, f64::fmax);
+        assert!(far < 1e-9, "{brush}{extra}: {far}");
+        assert!(a.verts.iter().zip(&part(&run(&format!("c {base}")), "c").verts).any(|(p, q)| (*p - *q).len() > 0.01), "{brush}{extra} did nothing");
+    }
+}
+
+/// Many strokes on a fine surface: the work goes by what a dab touches, not by the whole surface.
+#[test]
+fn many_small_strokes_on_a_fine_surface() {
+    let strokes: Vec<String> = (0..600)
+        .map(|i| {
+            let (a, z) = (0.7 * f64::from(i), -0.95 + 1.9 * f64::from(i) / 600.0);
+            let r = (1.0 - z * z).sqrt();
+            format!("[({:.4},{:.4},{:.4}),({:.4},{:.4},{:.4})]", r * a.fcos(), r * a.fsin(), z, r * (a + 0.1).fcos(), r * (a + 0.1).fsin(), z)
+        })
+        .collect();
+    let s = run(&format!("a = icosphere(1, subdivs=6) | sculpt([{}], brush=\"draw\", radius=0.05, strength=0.5)", strokes.join(",")));
+    let m = part(&s, "a");
+    let up = m.verts.iter().filter(|p| p.len() > 1.002).count();
+    assert!(up > 2000 && m.verts.iter().all(|p| p.len() > 0.99 && p.len() < 1.08), "{up}");
+}

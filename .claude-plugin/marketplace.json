@@ -6,7 +6,7 @@
     {
       "name": "marmor",
       "source": "./",
-      "description": "Headless 3D modeling for AI agents: the Marmor MCP server and eight skills for modeling, topology, UVs, texturing, environments and game assets."
+      "description": "Headless 3D modeling for AI agents: the Marmor MCP server and nine skills for modeling, organic shapes, topology, UVs, texturing, environments and game assets."
     }
   ]
 }

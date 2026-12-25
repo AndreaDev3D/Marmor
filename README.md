@@ -100,7 +100,7 @@ Marmor is designed for drop-in agent use via **MCP**, **CLI**, **Agent Skills**,
   Run `curl -fsSL https://raw.githubusercontent.com/AndreaDev3D/Marmor/main/docs/agent-setup.md`, read all of it, and set up Marmor for me.
   ```
 - **Agent setup runbook:** [`docs/agent-setup.md`](docs/agent-setup.md)
-- **Agent Skills:** a core skill ([`SKILL.md`](SKILL.md)) and seven topics ([`skills/`](skills)): modeling, reference pictures, topology, UVs and custom textures, texturing, environments, game assets. Install them with `npx -y marmor-3d skills --install`, or in Claude Code together with the MCP server: `/plugin install marmor --marketplace AndreaDev3D/Marmor`
+- **Agent Skills:** a core skill ([`SKILL.md`](SKILL.md)) and eight topics ([`skills/`](skills)): modeling, organic shapes, reference pictures, topology, UVs and custom textures, texturing, environments, game assets. Install them with `npx -y marmor-3d skills --install`, or in Claude Code together with the MCP server: `/plugin install marmor --marketplace AndreaDev3D/Marmor`
 - **Machine-readable index:** [`llms.txt`](llms.txt)
 - **Full agent integration guide:** [`AGENTS.md`](AGENTS.md)
 - **Constrained-decoding grammar:** [`grammar/marmor_pipe.gbnf`](grammar/marmor_pipe.gbnf) (`marmor spec --gbnf`)

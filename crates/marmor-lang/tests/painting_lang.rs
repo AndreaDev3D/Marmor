@@ -2,6 +2,7 @@
 
 use marmor_core::bake::{bake, BakeOptions, MaskCache, UvMode};
 use marmor_core::bvh::closest_pt_on_tri;
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
 use marmor_core::paint_presets::PRESET_NAMES;
@@ -265,6 +266,23 @@ fn game_ready_builds_lods_and_collision_within_budget() {
 }
 
 #[test]
+fn a_game_asset_keeps_flat_plates_flat_beside_their_bevels() {
+    let s = run("a = box(2,1,0.4) | bevel(all,0.03,2) | smart_mat(\"painted_steel\")\ngame_ready(target_tris=1000, texture_size=256, lods=[1.0,0.5], name=\"plate\", collision=\"none\", ao_rays=4)");
+    for level in ["plate_LOD0", "plate_LOD1"] {
+        let m = s.get_part(level).expect(level);
+        let normals = m.compute_corner_normals();
+        let mut flat = 0.0;
+        for f in (0..m.faces.len()).filter(|&f| m.face_area(f) > 0.1) {
+            let n = m.face_normal(f);
+            let lean = normals[f].iter().map(|c| c.dot(n).clamp(-1.0, 1.0).facos().to_degrees()).fold(0.0, Fmath::fmax);
+            assert!(lean < 4.0, "{level}: a corner of a plate leans {lean:.1} degrees");
+            flat += m.face_area(f);
+        }
+        assert!(flat > 4.0, "{level}: only {flat} of the surface was checked");
+    }
+}
+
+#[test]
 fn a_game_asset_keeps_its_moving_parts_on_their_pivots() {
     let s = run("body = box(2,4,1,at=(0,0,1)) | smart_mat(\"painted_steel\")\nseat = box(0.5,0.5,0.5,at=(0,0,1.7))\nhub = box(0.2,0.2,0.2,at=(1.2,-1,0.5))\nwheel = cyl(0.5,0.3,axis=x,at=(1.5,-1,0.5))\nglass = box(1,0.02,0.5,at=(0,-1,1.8)) | mat(\"glass\", color=(1,1,1,0.3))\njoint(\"hub\", \"body\", \"revolute\", axis=\"z\", limits=(-30,30), pivot=(1.5,-1,0.5))\njoint(\"wheel\", \"hub\", \"revolute\", axis=\"x\", pivot=(1.5,-1,0.5))\ngame_ready(target_tris=1000, texture_size=256, lods=[1.0,0.5], name=\"car\", ao_rays=4)");
     let glb = s.export_scene_glb_bytes(true).expect("glb");
@@ -517,4 +535,70 @@ fn see_through_surfaces_blend_farthest_first_at_every_pixel() {
     let y = 128 + 6;
     let c = (20..80).map(|x| img.get(x, y)).find(|c| c[2] < 200 && c[1] < 100).unwrap_or_else(|| panic!("{:?}", (20..80).map(|x| img.get(x, y)).collect::<Vec<_>>()));
     assert!(c[0] > c[2], "red is in front: {c:?}");
+}
+
+#[test]
+fn crevices_and_ridges_follow_sculpted_relief() {
+    // A groove and a ridge drawn on a smooth ball: neither has a sharp edge.
+    let line = |y: f64| format!("[{}]", (0..9).map(|i| format!("({},{y},{})", -0.4 + 0.1 * f64::from(i), 1.0)).collect::<Vec<_>>().join(","));
+    let s = run(&format!(
+        "a = icosphere(1, subdivs=6) | sculpt([{}], brush=\"draw\", direction=\"subtract\", radius=0.12, strength=0.7) | sculpt([{}], brush=\"draw\", radius=0.12, strength=0.7)
+         | mat(\"m\", color=(1,1,1)) | paint((0,0,0), mask=\"crevices\", width=0.12, amount=0.9) | paint((1,0,0), mask=\"ridges\", width=0.12, amount=0.9)\nbake(resolution=512)",
+        line(-0.3),
+        line(0.3)
+    ));
+    let m = s.get_part("a").unwrap();
+    let img = maps(m).base_color.as_ref().unwrap();
+    let on = |y: f64| {
+        let y = y / (1.0f64 + y * y).sqrt();
+        let z = (1.0 - y * y).sqrt();
+        at(m, img, [0.0, y, z], [0.0, y, z])
+    };
+    let (groove, ridge, plain) = (on(-0.3), on(0.3), on(0.0));
+    assert!(groove[0] < 60, "{groove:?}");
+    assert!(ridge[0] > 200 && ridge[1] < 60, "{ridge:?}");
+    assert!(plain[0] > 220 && plain[1] > 220, "{plain:?}");
+}
+
+#[test]
+fn stretched_noise_runs_along_its_grain() {
+    let s = run("a = box(4,4,0.1) | mat(\"m\", color=(0,0,0)) | paint((1,1,1), mask=\"noise\", amount=0.5, scale=0.15, stretch=(8,8,0))\nbake(resolution=1024)");
+    let m = s.get_part("a").unwrap();
+    let img = maps(m).base_color.as_ref().unwrap();
+    // Changes between light and dark on the way along the grain and across it.
+    let changes = |dy: f64| {
+        let v: Vec<bool> = (0..120).map(|i| { let t = -1.2 + 0.02 * f64::from(i); at(m, img, [t, t * dy, 0.05], [0.0, 0.0, 1.0])[0] > 128 }).collect();
+        v.windows(2).filter(|w| w[0] != w[1]).count()
+    };
+    let (along, across) = (changes(1.0), changes(-1.0));
+    assert!(across > 8 && along * 3 < across, "{along} along, {across} across");
+    assert!(fails("a = box(1,1,1) | paint(\"#FFFFFF\", mask=\"noise\", stretch=(0,0,0.5))").contains("along the grain"));
+}
+
+#[test]
+fn one_paint_layer_takes_several_strokes() {
+    let s = run("a = box(4,4,0.1) | mat(\"m\", color=(0,0,0)) | paint((1,1,1), stroke=[[(-1,-1,0.05),(1,-1,0.05)],[(-1,1,0.05),(1,1,0.05)],[(0,0,0.05)]], radius=0.2)\nbake(resolution=512)");
+    let m = s.get_part("a").unwrap();
+    let img = maps(m).base_color.as_ref().unwrap();
+    let on = |x: f64, y: f64| at(m, img, [x, y, 0.05], [0.0, 0.0, 1.0])[0] > 128;
+    assert!(on(0.5, -1.0) && on(0.5, 1.0) && on(0.0, 0.0));
+    // The strokes are not joined to each other.
+    assert!(!on(0.0, 0.5) && !on(1.0, 0.0) && !on(0.0, -0.5));
+}
+
+#[test]
+fn a_picture_on_a_sheet_follows_its_own_uvs() {
+    let grid = "[[(-1,-1,0),(0,-1,0.2),(1,-1,0)],[(-1,0,0),(0,0,0.4),(1,0,0)],[(-1,1,0),(0,1,0.2),(1,1,0)]]";
+    let s = run(&format!("a = sheet({grid}, t=0.05, uv=true)"));
+    let m = s.get_part("a").unwrap();
+    // Across the sheet is U and along it is V, corner to corner of the picture.
+    let front: Vec<usize> = (0..m.faces.len()).filter(|&f| m.face_normal(f).z > 0.5).collect();
+    assert_eq!(front.len(), 4);
+    for f in front {
+        for (v, uv) in m.faces[f].verts.iter().zip(&m.faces[f].uvs) {
+            let p = m.verts[*v];
+            assert!((f64::from(uv[0]) - (p.x + 1.0) / 2.0).abs() < 0.06 && (f64::from(uv[1]) - (p.y + 1.0) / 2.0).abs() < 0.06, "{p:?} {uv:?}");
+        }
+    }
+    assert!(fails("a = sphere(1, calc_uvs=false) | paint(\"#FFFFFF\", pattern=\"grid\", mapping=\"uv\")").contains("UV"));
 }

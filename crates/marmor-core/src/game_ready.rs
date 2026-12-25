@@ -247,6 +247,8 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             m.marks = Default::default();
             // Smooth shading over the simplified shape; the normal map restores the hard detail.
             m.smooth_angle_deg = Some(m.smooth_angle_deg.unwrap_or(40.0).fmax(40.0));
+            // Large faces lead, so a plate stays flat beside its small bevel instead of leaning into it.
+            m.weighted_normals = true;
             m
         });
         let mut b = o.bake.clone();
@@ -300,6 +302,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         let mut joined = PolyMesh::new();
         for m in meshes.iter().take(fixed.len()) {
             joined.smooth_angle_deg = m.smooth_angle_deg;
+            joined.weighted_normals = m.weighted_normals;
             joined.append_mesh(m);
         }
         ao::carry_second_set(&mut joined, &meshes[..fixed.len()].iter().collect::<Vec<_>>());

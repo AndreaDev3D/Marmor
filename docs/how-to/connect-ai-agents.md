@@ -72,12 +72,13 @@ Agents with terminal access (Claude Code, Codex, `boat.dev`, E2B, Modal, Daytona
 
 ## Install the agent skills
 
-Skills are short guides that an agent loads when a task needs them. They work with or without MCP. Marmor has a core skill and seven topics:
+Skills are short guides that an agent loads when a task needs them. They work with or without MCP. Marmor has a core skill and eight topics:
 
 | Skill | Teaches |
 |---|---|
 | [`marmor`](../../SKILL.md) | Interface, language, rules for every model, index of the others |
 | [`marmor-modeling`](../../skills/marmor-modeling/SKILL.md) | Shapes, booleans, housings, panels, fits, fast scripts |
+| [`marmor-organic`](../../skills/marmor-organic/SKILL.md) | The workflow for trees, plants, rocks and creatures: block out, sculpt, quads, bake |
 | [`marmor-reference`](../../skills/marmor-reference/SKILL.md) | Building from a picture and measuring the match |
 | [`marmor-topology`](../../skills/marmor-topology/SKILL.md) | Quads, edge loops, retopology, clean-up after booleans |
 | [`marmor-uv`](../../skills/marmor-uv/SKILL.md) | Unwrapping, and fitting a supplied texture, label or atlas |

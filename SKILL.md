@@ -1,6 +1,6 @@
 ---
 name: marmor
-description: Create, inspect, render and export watertight 3D models from short scripts with Marmor, a headless 3D engine. Use when a task involves 3D models or CAD - mechanical parts, gears, enclosures, props, vehicles, buildings, booleans, lofts, pipes, threads, textured or weathered PBR materials, texture baking, UV unwrapping, topology, game-ready assets with LODs and collision for Unity, Unreal, Godot or three.js - or needs .glb, .step, .3mf, .stl, .obj or .blend files, .png previews, wireframe pictures or dimensioned .svg blueprints. This is the core - the interface, the language and an index of the topic skills (marmor-modeling, marmor-reference, marmor-topology, marmor-uv, marmor-texturing, marmor-environments, marmor-game-assets).
+description: Create, inspect, render and export watertight 3D models from short scripts with Marmor, a headless 3D engine. Use when a task involves 3D models or CAD - mechanical parts, gears, enclosures, props, vehicles, buildings, trees, plants, rocks, creatures, booleans, lofts, pipes, threads, textured or weathered PBR materials, texture baking, UV unwrapping, topology, game-ready assets with LODs and collision for Unity, Unreal, Godot or three.js - or needs .glb, .step, .3mf, .stl, .obj or .blend files, .png previews, wireframe pictures or dimensioned .svg blueprints. This is the core - the interface, the language and an index of the topic skills (marmor-modeling, marmor-organic, marmor-reference, marmor-topology, marmor-uv, marmor-texturing, marmor-environments, marmor-game-assets).
 ---
 
 # Marmor: Headless 3D Modeling
@@ -12,6 +12,7 @@ This file is the core: how to run it, the language, and the rules for every mode
 | The task | Skill |
 |---|---|
 | A machine part, device, housing, furniture, vehicle body; a boolean fails; a script is slow | `marmor-modeling` |
+| **Anything that grew or eroded:** trees, bark, plants, fruit, creatures, bones, rocks, ore; a shape looks too smooth or regular; the user asks to sculpt | `marmor-organic`: follow its steps in order |
 | The user gave a picture, turnaround sheet or blueprint | `marmor-reference` |
 | Good topology, quads, retopology, low poly, subdivision, bending parts | `marmor-topology` |
 | The user gave a texture, label or logo; unwrapping; stretched or mirrored pictures | `marmor-uv` |
@@ -19,7 +20,7 @@ This file is the core: how to run it, the language, and the rules for every mode
 | Buildings, halls, streets, terrain, trim sheets; big surfaces look blurred up close | `marmor-environments` |
 | Game-ready export, LODs, collision, moving parts, vehicles, engine import | `marmor-game-assets` |
 
-If a skill is not installed, print it: `marmor skills uv` or `npx -y marmor-3d skills uv`. `marmor skills --install` puts all of them where the agent looks for skills. Most assets need two or three: a car from a drawing is `reference`, `modeling`, `texturing` and `game-assets`.
+If a skill is not installed, print it: `marmor skills uv` or `npx -y marmor-3d skills uv`. `marmor skills --install` puts all of them where the agent looks for skills. Most assets need two or three: a car from a drawing is `reference`, `modeling`, `texturing` and `game-assets`; a tree in a metal planter is `reference`, `organic` for the tree, `modeling` for the planter, and `game-assets`.
 
 ## 1. Choose Your Interface
 

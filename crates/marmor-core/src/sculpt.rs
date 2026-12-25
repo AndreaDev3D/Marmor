@@ -580,6 +580,82 @@ struct Surf {
     /// during a scripted stroke (the stroke-start normals serve), and the first pass of a stroke
     /// reads the stroke-start positions in all its smoothing iterations (see `smooth_dab`).
     mesh_mode: bool,
+    /// Where the vertices are, for finding those near a dab without looking at them all.
+    grid: Grid,
+    /// Vertices moved since the last snapshot (each once), so the next stroke refreshes only them.
+    touched: Vec<usize>,
+    is_touched: Vec<bool>,
+    /// The whole surface may have changed (a brush that rewrites it, or topology edits).
+    all_touched: bool,
+}
+
+/// Vertices sorted into cubic cells. The cells hold where each vertex was when the grid was made;
+/// `drift` bounds how far any has moved since, so a search looks that much farther out.
+struct Grid {
+    cell: f64,
+    min: Vec3,
+    dims: [usize; 3],
+    start: Vec<u32>,
+    items: Vec<u32>,
+    at: Vec<Vec3>,
+    drift: f64,
+    /// The drift when the grid was made (stroke-start positions of a surface already moved).
+    base: f64,
+}
+
+impl Grid {
+    /// No grid: a search looks at every vertex.
+    fn none() -> Grid {
+        Grid { cell: 1.0, min: Vec3::ZERO, dims: [1; 3], start: Vec::new(), items: Vec::new(), at: Vec::new(), drift: 0.0, base: 0.0 }
+    }
+
+    fn new(v: &[Vec3], orig: &[Vec3], cell: f64) -> Grid {
+        let (mut lo, mut hi) = (Vec3::splat(f64::INFINITY), Vec3::splat(f64::NEG_INFINITY));
+        for p in v.iter().filter(|p| p.is_finite()) {
+            (lo, hi) = (lo.min(*p), hi.max(*p));
+        }
+        if !lo.is_finite() || !hi.is_finite() {
+            (lo, hi) = (Vec3::ZERO, Vec3::ZERO);
+        }
+        let ext = hi - lo;
+        let mut cell = cell.fmax(ext.x.fmax(ext.y).fmax(ext.z) / 512.0).fmax(1e-12);
+        let dims_at = |c: f64| [ext.x, ext.y, ext.z].map(|e| (e / c) as usize + 1);
+        while dims_at(cell).iter().product::<usize>() > 4 * v.len() + 64 {
+            cell *= 1.25;
+        }
+        let dims = dims_at(cell);
+        let mut g = Grid { cell, min: lo, dims, start: vec![0; dims.iter().product::<usize>() + 1], items: vec![0; v.len()], at: v.to_vec(), drift: 0.0, base: 0.0 };
+        let of: Vec<usize> = v.iter().map(|p| g.index([g.coord(p.x, 0), g.coord(p.y, 1), g.coord(p.z, 2)])).collect();
+        for &c in &of {
+            g.start[c + 1] += 1;
+        }
+        for c in 1..g.start.len() {
+            g.start[c] += g.start[c - 1];
+        }
+        let mut next = g.start.clone();
+        for (i, &c) in of.iter().enumerate() {
+            g.items[next[c] as usize] = i as u32;
+            next[c] += 1;
+        }
+        g.base = v.iter().zip(orig).map(|(a, b)| (*a - *b).len()).fold(0.0, f64::fmax);
+        g.drift = g.base;
+        g
+    }
+
+    /// The cell along one axis, clamped to the grid.
+    fn coord(&self, x: f64, axis: usize) -> usize {
+        let lo = [self.min.x, self.min.y, self.min.z][axis];
+        (((x - lo) / self.cell).fmax(0.0) as usize).min(self.dims[axis] - 1)
+    }
+
+    fn index(&self, c: [usize; 3]) -> usize {
+        (c[2] * self.dims[1] + c[1]) * self.dims[0] + c[0]
+    }
+
+    /// Too far out of date to be worth searching: vertices moved half a cell, or many were added.
+    fn stale(&self, n: usize) -> bool {
+        self.drift > self.base + 0.5 * self.cell || n > self.at.len() + self.at.len() / 8 + 64
+    }
 }
 
 impl Surf {
@@ -615,9 +691,44 @@ impl Surf {
             fsrc,
             vf,
             mesh_mode: !tri,
+            grid: Grid::none(),
+            touched: Vec::new(),
+            is_touched: vec![false; n],
+            all_touched: true,
         };
         s.snapshot();
         s
+    }
+
+    /// Moves vertex `v` by `d`.
+    fn shift(&mut self, v: usize, d: Vec3) {
+        self.place(v, self.v[v] + d);
+    }
+
+    /// Puts vertex `v` at `p`; every single-vertex move goes through here.
+    fn place(&mut self, v: usize, p: Vec3) {
+        self.v[v] = p;
+        if let Some(q) = self.grid.at.get(v) {
+            self.grid.drift = self.grid.drift.fmax((p - *q).len());
+        }
+        if !self.is_touched[v] {
+            self.is_touched[v] = true;
+            self.touched.push(v);
+        }
+    }
+
+    /// Replaces every position.
+    fn replace(&mut self, v: Vec<Vec3>) {
+        self.v = v;
+        self.all_touched = true;
+        self.grid = Grid::none();
+    }
+
+    /// Makes the search grid ready for dabs of radius `r`.
+    fn ready(&mut self, r: f64) {
+        if self.grid.at.is_empty() || self.grid.stale(self.v.len()) {
+            self.grid = Grid::new(&self.v, &self.orig, r);
+        }
     }
 
     /// The current surface as a mesh (positions and live faces; for snapping stroke points).
@@ -632,7 +743,28 @@ impl Surf {
         m
     }
 
+    /// Starts a stroke: the positions and normals of now become the stroke-start ones.
     fn snapshot(&mut self) {
+        if !self.all_touched {
+            for &v in &self.touched {
+                self.orig[v] = self.v[v];
+            }
+            // Only the corners of a face with a moved vertex have a new normal.
+            let mut round: Vec<usize> = self.touched.iter().flat_map(|&v| self.vf[v].iter()).flat_map(|&f| self.faces[f].iter().copied()).collect();
+            round.sort_unstable();
+            round.dedup();
+            for v in round {
+                self.orig_n[v] = if self.mesh_mode { crate::sculpt_boundary::blender_vertex_normal(&self.v, &self.faces, &self.vf[v], v) } else { self.vnormal(v) };
+            }
+            for v in self.touched.drain(..) {
+                self.is_touched[v] = false;
+            }
+            return;
+        }
+        self.all_touched = false;
+        self.touched.clear();
+        self.is_touched = vec![false; self.v.len()];
+        self.grid = Grid::none();
         self.orig = self.v.clone();
         self.orig_n = if self.mesh_mode {
             // Blender's vertex normals (corner-angle weighted).
@@ -714,12 +846,31 @@ impl Surf {
         let p = if orig { &self.orig } else { &self.v };
         let r2 = rad * rad;
         let mut out = Vec::new();
-        for (i, q) in p.iter().enumerate() {
-            let d2 = (*q - c).len_sq();
+        let mut test = |i: usize| {
+            let d2 = (p[i] - c).len_sq();
             if d2 < r2 && self.live(i) {
                 out.push((i, d2.sqrt()));
             }
+        };
+        let g = &self.grid;
+        if g.at.is_empty() {
+            (0..p.len()).for_each(test);
+            return out;
         }
+        let reach = (rad + g.drift) * (1.0 + 1e-9);
+        let lo = [g.coord(c.x - reach, 0), g.coord(c.y - reach, 1), g.coord(c.z - reach, 2)];
+        let hi = [g.coord(c.x + reach, 0), g.coord(c.y + reach, 1), g.coord(c.z + reach, 2)];
+        for z in lo[2]..=hi[2] {
+            for y in lo[1]..=hi[1] {
+                let (a, b) = (g.index([lo[0], y, z]), g.index([hi[0], y, z]));
+                for &i in &g.items[g.start[a] as usize..g.start[b + 1] as usize] {
+                    test(i as usize);
+                }
+            }
+        }
+        // Vertices that topology edits added since.
+        (g.at.len()..p.len()).for_each(test);
+        out.sort_unstable_by_key(|x| x.0);
         out
     }
 
@@ -735,6 +886,8 @@ impl Surf {
         self.orig_n.push(on);
         self.mask.push(m);
         self.vf.push(SmallVec::new());
+        self.is_touched.push(true);
+        self.all_touched = true;
         self.v.len() - 1
     }
 
@@ -839,8 +992,11 @@ impl Surf {
             self.vf[a].push(f);
         }
         self.vf[b].clear();
-        self.v[a] = m;
+        self.place(a, m);
         self.orig[a] = (self.orig[a] + self.orig[b]) * 0.5;
+        if let Some(q) = self.grid.at.get(a) {
+            self.grid.drift = self.grid.drift.fmax((self.orig[a] - *q).len());
+        }
         self.orig_n[a] = (self.orig_n[a] + self.orig_n[b]).normalized();
         self.mask[a] = 0.5 * (self.mask[a] + self.mask[b]);
         true
@@ -889,6 +1045,8 @@ impl Surf {
     /// than `0.4 * detail` (Blender's thresholds), on edges that pass within `reach`. Returns the
     /// number of splits and collapses. `refine` says which of the two run.
     fn dyntopo(&mut self, c: Vec3, reach: f64, detail: f64, refine: Refine) -> usize {
+        // Faces come and go: the next stroke looks at the whole surface again.
+        self.all_touched = true;
         let mut edits = 0usize;
         let r2 = reach * reach;
         let inside = |s: &Surf, e: (usize, usize)| seg_dist2(c, s.v[e.0], s.v[e.1]) <= r2;
@@ -1154,8 +1312,67 @@ fn smooth_dab(sf: &mut Surf, c: Vec3, r: f64, strength: f64, falloff: Falloff, h
             sf.v = l;
         }
         for (v, m) in moves {
-            sf.v[v] += m;
+            sf.shift(v, m);
         }
+    }
+}
+
+/// A quad's two triangles as Blender splits it.
+fn quad_triangles(at: &[Vec3], v: &[usize]) -> [[usize; 3]; 2] {
+    let p = |i: usize| at[v[i]];
+    let flip = (p(1) - p(0)).cross(p(2) - p(0)).dot((p(3) - p(0)).cross(p(2) - p(0))) > 0.0;
+    if flip { [[v[0], v[1], v[3]], [v[1], v[2], v[3]]] } else { [[v[0], v[1], v[2]], [v[0], v[2], v[3]]] }
+}
+
+/// The surface that stroke points snap to. It is kept from one stroke to the next: only the
+/// triangles round the vertices a stroke moved are put in their new place.
+struct Snap {
+    bvh: crate::bvh::MovingBvh,
+    /// The first triangle of each face; `None` when the tree cannot be kept (a polygon with more
+    /// than four sides may be cut up differently once it moves, a triangle without area is left
+    /// out of the tree).
+    first: Option<Vec<u32>>,
+}
+
+impl Snap {
+    fn new(m: &PolyMesh) -> Snap {
+        let tris = blender_triangles(m);
+        let bvh = TriBvh::build(&tris);
+        let whole = bvh.len() == tris.faces.len() && m.faces.iter().all(|f| f.verts.len() <= 4);
+        let first = whole.then(|| {
+            let mut n = 0;
+            m.faces
+                .iter()
+                .map(|f| {
+                    let at = n;
+                    n += f.verts.len() as u32 - 2;
+                    at
+                })
+                .collect()
+        });
+        Snap { bvh: crate::bvh::MovingBvh::new(bvh), first }
+    }
+
+    /// The same surface after the moves in `sf.touched`, or `None` if it must be made anew.
+    fn moved(mut self, sf: &Surf) -> Option<Snap> {
+        let first = self.first.as_ref()?;
+        // Moving most of a surface costs more than sorting it again.
+        if first.len() != sf.faces.len() || sf.touched.len() * 4 > sf.v.len() {
+            return None;
+        }
+        let mut faces: Vec<usize> = sf.touched.iter().flat_map(|&v| sf.vf[v].iter().copied()).collect();
+        faces.sort_unstable();
+        faces.dedup();
+        for f in faces {
+            let (v, t0) = (&sf.faces[f], first[f] as usize);
+            let q = if v.len() == 4 { quad_triangles(&sf.v, v) } else { [[v[0], v[1], v[2]]; 2] };
+            for (k, t) in q.iter().take(v.len() - 2).enumerate() {
+                if !self.bvh.set_tri(t0 + k, t.map(|i| sf.v[i])) {
+                    return None;
+                }
+            }
+        }
+        Some(self)
     }
 }
 
@@ -1168,11 +1385,8 @@ fn blender_triangles(m: &PolyMesh) -> PolyMesh {
     for (fi, f) in m.faces.iter().enumerate() {
         let v = &f.verts;
         if v.len() == 4 {
-            let p = |i: usize| m.verts[v[i]];
-            let flip = (p(1) - p(0)).cross(p(2) - p(0)).dot((p(3) - p(0)).cross(p(2) - p(0))) > 0.0;
-            let tris = if flip { [[0, 1, 3], [1, 2, 3]] } else { [[0, 1, 2], [0, 2, 3]] };
-            for t in tris {
-                out.add_face(t.iter().map(|&i| v[i]).collect::<Vec<usize>>(), 0, None);
+            for t in quad_triangles(&m.verts, v) {
+                out.add_face(t.to_vec(), 0, None);
             }
         } else {
             for t in m.triangulate_face(fi) {
@@ -1243,7 +1457,7 @@ fn pose_stroke(sf: &mut Surf, o: &SculptOpts, stroke: &[Vec3], p0: Vec3, face: u
     // the second step on; the first step's drag is zero, so only the later ones use it.
     let s = s * sp::symmetry_feather(stroke[0], o.radius, symm);
     let (out, _) = sp::pose(&inp, &po, &sf.mask, &deltas, s, roll, &|t| falloff.weight(t))?;
-    sf.v = out;
+    sf.replace(out);
     Ok(())
 }
 
@@ -1269,7 +1483,7 @@ fn boundary_stroke(sf: &mut Surf, o: &SculptOpts, stroke: &[Vec3], p0: Vec3, act
             o.radius
         ));
     }
-    sf.v = out;
+    sf.replace(out);
     Ok(())
 }
 
@@ -1299,7 +1513,8 @@ fn cloth_stroke(sf: &mut Surf, o: &SculptOpts, stroke: &[Vec3], pressure: &[f64]
     // Per step: the pressure term of the strength and the radius (Blender's cache.radius; the
     // stroke-start radius stays the initial one).
     let steps: Vec<(f64, f64)> = pressure.iter().map(|&p| (press.strength(p), press.radius(o.radius, p, 1.0))).collect();
-    sf.v = scl::cloth(&inp, &co, stroke, &steps, p0, s, &|t| falloff.weight(t));
+    let out = scl::cloth(&inp, &co, stroke, &steps, p0, s, &|t| falloff.weight(t));
+    sf.replace(out);
     Ok(())
 }
 
@@ -1426,17 +1641,24 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
     let feather = |loc: Vec3| crate::sculpt_pose::symmetry_feather(loc, r, symm);
     let mut dabs = 0usize;
     let cavity = am.cavity.map(|inv| cavity_factors(&sf, am.cavity_factor, inv));
+    let mut snap: Option<Snap> = None;
 
     for (si, stroke) in strokes.iter().enumerate() {
-        sf.snapshot();
         // Stroke points snap to the surface as it is when the stroke starts (Blender raycasts
-        // the current surface).
-        let cur = if si == 0 { mesh.clone() } else { sf.current() };
-        let bvh = TriBvh::build(&cur);
-        // Stroke points land on Blender's triangles of the surface (a non-planar quad is split as
-        // Blender splits it), where Blender's ray hits them.
-        let snap = TriBvh::build(&blender_triangles(&cur));
-        let hit = |p: Vec3| snap.closest_point(p).map(|h| (h.point, h.normal.normalized())).unwrap_or((p, Vec3::Z));
+        // the current surface). They land on Blender's triangles of it (a non-planar quad is split
+        // as Blender splits it), where Blender's ray hits them.
+        let kept = if sf.all_touched { None } else { snap.take().and_then(|s| s.moved(&sf)) };
+        sf.snapshot();
+        sf.ready(r);
+        let whole = matches!(brush, Brush::Boundary | Brush::Pose);
+        let cur = if kept.is_some() && !whole { None } else { Some(if si == 0 { mesh.clone() } else { sf.current() }) };
+        let snap = &*snap.insert(match (kept, &cur) {
+            (Some(s), _) => s,
+            (None, Some(m)) => Snap::new(m),
+            (None, None) => unreachable!("a surface is made when none was kept"),
+        });
+        let bvh = if let (true, Some(m)) = (whole, &cur) { TriBvh::build(m) } else { TriBvh::build(&PolyMesh::new()) };
+        let hit = |p: Vec3| snap.bvh.closest_point(p).map(|h| (h.point, h.normal.normalized())).unwrap_or((p, Vec3::Z));
         let (p0, n0) = hit(stroke[0]);
         if am.any() {
             let starts: Vec<Vec3> = passes.iter().map(|m| mirror(p0, *m)).collect();
@@ -1498,7 +1720,7 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
                     }
                     for (v, dist) in sf.near(c, r, true) {
                         let f = sf.mask[v] * weight(dist / r);
-                        sf.v[v] += d * (bs * f / n as f64);
+                        sf.shift(v, d * (bs * f / n as f64));
                     }
                 }
             }
@@ -1523,7 +1745,7 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
                         let d = if brush == Brush::Thumb { d - an * d.dot(an) } else { d };
                         for (v, dist) in sf.near(c, r, true) {
                             let f = sf.mask[v] * weight(dist / r);
-                            sf.v[v] += d * (bs * f);
+                            sf.shift(v, d * (bs * f));
                         }
                     }
                     Brush::ElasticDeform => {
@@ -1547,7 +1769,7 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
                                 u += w[i] * k;
                             }
                             let fade = u * cc / den;
-                            sf.v[v] += d * (fade * bs * 20.0 * sf.mask[v]);
+                            sf.shift(v, d * (fade * bs * 20.0 * sf.mask[v]));
                         }
                     }
                     Brush::Rotate => {
@@ -1556,7 +1778,7 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
                         for (v, dist) in sf.near(c, r, true) {
                             let f = sf.mask[v] * weight(dist / r);
                             let base = sf.v[v] - sf.orig[v];
-                            sf.v[v] = c + rotate_about(sf.orig[v] - c, an, ang * f) + base;
+                            sf.place(v, c + rotate_about(sf.orig[v] - c, an, ang * f) + base);
                         }
                     }
                     _ => unreachable!(),
@@ -1619,6 +1841,7 @@ pub fn sculpt(mesh: &PolyMesh, strokes: &[Vec<Vec3>], o: &SculptOpts, smooth_sho
             }
             let vn0 = if brush == Brush::SnakeHook { n0 } else { hit(c0).1 };
             let mut main: Option<(Vec3, Vec3)> = None;
+            sf.ready(r);
             for m in stroke_passes {
                 let (c, gd, vn) = (mirror(c0, *m), mirror(gd0, *m), mirror(vn0, *m));
                 if let Some(d) = detail {
@@ -1814,7 +2037,7 @@ fn dab(sf: &mut Surf, brush: Brush, x: &DabCtx, layer: &mut [f64], smooth_shown:
                     continue;
                 }
                 let f = sf.mask[v] * zf * w(d);
-                sf.v[v] += offset * f;
+                sf.shift(v, offset * f);
             }
         }
         Brush::Flatten | Brush::Fill | Brush::Scrape => {
@@ -1859,7 +2082,7 @@ fn dab(sf: &mut Surf, brush: Brush, x: &DabCtx, layer: &mut [f64], smooth_shown:
                 if lz < 0.0 && dp != 0.0 && dp != 1.0 {
                     f *= dp;
                 }
-                sf.v[v] += an * (-r * strength * f * lz);
+                sf.shift(v, an * (-r * strength * f * lz));
             }
         }
         Brush::Pinch => {
@@ -1867,18 +2090,18 @@ fn dab(sf: &mut Surf, brush: Brush, x: &DabCtx, layer: &mut [f64], smooth_shown:
             for (v, d) in sf.near(c, r, false) {
                 let f = sf.mask[v] * w(d / r) * bs;
                 let to = c - sf.v[v];
-                sf.v[v] += (xa * to.dot(xa) + an * to.dot(an)) * f;
+                sf.shift(v, (xa * to.dot(xa) + an * to.dot(an)) * f);
             }
         }
         Brush::Nudge => {
             let offset = an.cross(gd).cross(an) * bs;
             for (v, d) in sf.near(c, r, false) {
-                sf.v[v] += offset * (sf.mask[v] * w(d / r));
+                sf.shift(v, offset * (sf.mask[v] * w(d / r)));
             }
         }
         Brush::SnakeHook => {
             for (v, d) in sf.near(c - gd, r, false) {
-                sf.v[v] += gd * (bs * sf.mask[v] * w(d / r));
+                sf.shift(v, gd * (bs * sf.mask[v] * w(d / r)));
             }
         }
         Brush::Layer => {
@@ -1891,7 +2114,7 @@ fn dab(sf: &mut Surf, brush: Brush, x: &DabCtx, layer: &mut [f64], smooth_shown:
                 *l = (*l + f * bs * (1.05 - l.abs())).clamp(-1.0, 1.0);
                 let target = sf.orig[v] + sf.orig_n[v] * (height * *l);
                 let step = (target - sf.v[v]) * f;
-                sf.v[v] += step;
+                sf.shift(v, step);
             }
         }
         _ => {
@@ -1974,7 +2197,7 @@ fn dab(sf: &mut Surf, brush: Brush, x: &DabCtx, layer: &mut [f64], smooth_shown:
                     }
                     _ => Vec3::ZERO,
                 };
-                sf.v[v] += t;
+                sf.shift(v, t);
             }
         }
     }
@@ -2231,7 +2454,7 @@ fn smear_displacement(sf: &mut Surf, limit: &[Vec3], c: Vec3, gd: Vec3, r: f64, 
         moves.push((v, limit[v] + dv + (acc / ws - dv) * f));
     }
     for (v, p) in moves {
-        sf.v[v] = p;
+        sf.place(v, p);
     }
 }
 

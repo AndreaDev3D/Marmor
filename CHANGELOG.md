@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- **Skills for AI agents:** the single `SKILL.md` is now a core skill plus seven topics in
-  [`skills/`](skills): modeling, working from a reference picture, topology, UVs and custom
+- **Skills for AI agents:** the single `SKILL.md` is now a core skill plus eight topics in
+  [`skills/`](skills): modeling, organic shapes, working from a reference picture, topology, UVs and custom
   textures, texturing, environments and game assets. `marmor skills` lists them, prints one or
   copies all to where agents look (`--install`), in the native program and in npm. The repository
   is also a Claude Code plugin marketplace. Every recipe in the skills is tested.
@@ -24,6 +24,14 @@
   render, `+tris` for the triangles an engine draws, `+clay`, or `+density` for a colour map of
   texture sharpness. `marmor render --eye X,Y,Z --look X,Y,Z` takes a first-person picture, and
   `--mode blur` colours what would look blurred from there.
+- **Organic shapes:** a distance field turns into a smooth mesh without grid marks, and faster.
+  Sculpt strokes only touch what lies under the brush, and `stroke=[[...], [...]]` takes many
+  strokes in one call. The paint masks `crevices` and `ridges` find the grooves and raised lines
+  of a sculpt (`width=`), and `stretch=(x, y, z)` draws noise out along a limb.
+- `sheet(..., uv=true)` gives a leaf or petal its own UVs, and `mapping="uv"` paints on them.
+- **Flat plates stay flat in game assets:** `game_ready()` weights its shading by face area at
+  every level. Before, it replaced the shading of the model, and a plate with a small bevel looked
+  slightly puffy or creased.
 - `game_ready()`: automatic lower levels keep parts that would lose their shape, such as plain
   walls; flat parts no longer stop `collision="convex_parts"`; textures are compressed on all
   cores.

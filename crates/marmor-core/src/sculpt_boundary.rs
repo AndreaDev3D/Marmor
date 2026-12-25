@@ -106,36 +106,58 @@ fn normalize(v: Vec3) -> Vec3 {
     }
 }
 
+/// A face's normal as Blender takes it for vertex normals.
+fn blender_face_normal(pos: &[Vec3], f: &[usize]) -> Vec3 {
+    let k = f.len();
+    normalize(match k {
+        3 => (pos[f[0]] - pos[f[1]]).cross(pos[f[1]] - pos[f[2]]),
+        4 => (pos[f[0]] - pos[f[2]]).cross(pos[f[1]] - pos[f[3]]),
+        _ => {
+            let mut s = Vec3::ZERO;
+            for i in 0..k {
+                let (a, b) = (pos[f[i]], pos[f[(i + 1) % k]]);
+                s += Vec3::new((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y));
+            }
+            s
+        }
+    })
+}
+
+/// The angle Blender weighs corner `i` of a face with.
+fn corner_angle(pos: &[Vec3], f: &[usize], i: usize) -> f64 {
+    let (k, v) = (f.len(), f[i]);
+    let a = normalize(pos[f[(i + k - 1) % k]] - pos[v]);
+    let b = normalize(pos[f[(i + 1) % k]] - pos[v]);
+    safe_acos_approx(a.dot(b))
+}
+
 /// Blender's vertex normals (`mesh::normals_calc_verts`): face normals weighted by the corner
 /// angle through `math::safe_acos_approx`.
 pub(crate) fn blender_vertex_normals(pos: &[Vec3], faces: &[SmallVec<[usize; 4]>]) -> Vec<Vec3> {
     let mut out = vec![Vec3::ZERO; pos.len()];
     for f in faces {
-        let k = f.len();
-        if k < 3 {
+        if f.len() < 3 {
             continue;
         }
-        let n = match k {
-            3 => (pos[f[0]] - pos[f[1]]).cross(pos[f[1]] - pos[f[2]]),
-            4 => (pos[f[0]] - pos[f[2]]).cross(pos[f[1]] - pos[f[3]]),
-            _ => {
-                let mut s = Vec3::ZERO;
-                for i in 0..k {
-                    let (a, b) = (pos[f[i]], pos[f[(i + 1) % k]]);
-                    s += Vec3::new((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y));
-                }
-                s
-            }
-        };
-        let n = normalize(n);
-        for i in 0..k {
-            let v = f[i];
-            let a = normalize(pos[f[(i + k - 1) % k]] - pos[v]);
-            let b = normalize(pos[f[(i + 1) % k]] - pos[v]);
-            out[v] += n * safe_acos_approx(a.dot(b));
+        let n = blender_face_normal(pos, f);
+        for (i, &v) in f.iter().enumerate() {
+            out[v] += n * corner_angle(pos, f, i);
         }
     }
     out.into_iter().map(normalize).collect()
+}
+
+/// One vertex's normal, from the faces round it in rising order: the same bits as
+/// `blender_vertex_normals` gives it.
+pub(crate) fn blender_vertex_normal(pos: &[Vec3], faces: &[SmallVec<[usize; 4]>], round: &[usize], v: usize) -> Vec3 {
+    let mut out = Vec3::ZERO;
+    for f in round.iter().map(|&f| &faces[f]).filter(|f| f.len() >= 3) {
+        let n = blender_face_normal(pos, f);
+        for i in (0..f.len()).filter(|&i| f[i] == v) {
+            out += n * corner_angle(pos, f, i);
+        }
+    }
+    normalize(out)
 }
 
 /// Blender's `math::safe_acos_approx`.

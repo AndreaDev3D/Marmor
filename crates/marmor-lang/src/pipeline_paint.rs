@@ -33,7 +33,7 @@ pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
         "smart_mat" => &["name", "color", "wear", "rust", "dirt", "scratches", "dust", "seed", "scale", "faces", "tag", "metallic", "roughness"],
         "paint" => &[
             "color", "metallic", "roughness", "emissive", "emissive_strength", "height", "opacity", "faces", "tag", "mask", "amount", "scale", "pattern", "width",
-            "angle", "mapping", "image", "stroke", "radius", "falloff", "seed", "weathered",
+            "angle", "mapping", "image", "stroke", "radius", "falloff", "seed", "weathered", "stretch",
         ],
         "edge_wear" => &["width", "amount", "irregularity", "reveal", "primer", "depth", "seed", "faces", "tag"],
         "dirt" => &["amount", "cavities", "bottom", "radius", "color", "seed", "faces", "tag"],
@@ -65,7 +65,7 @@ pub(super) fn max_positional(op: &str) -> Option<usize> {
 pub(super) fn usage(op: &str) -> Option<&'static str> {
     Some(match op {
         "smart_mat" => "smart_mat(\"painted_steel\", color=, wear=0..1, rust=, dirt=, scratches=, dust=, seed=0, scale=part diagonal, faces=)",
-        "paint" => "paint(color=, metallic=, roughness=, emissive=, height=, opacity=1, faces=sel, mask=\"noise\"|\"cells\"|\"veins\"|\"cracks\"|\"edges\"|\"cavities\"|\"occlusion\"|\"up\"|\"down\"|\"top\"|\"bottom\"|[...], amount=0.5, scale=, pattern=, width=, angle=, mapping=, image=, stroke=[(x,y,z),...], radius=, falloff=)",
+        "paint" => "paint(color=, metallic=, roughness=, emissive=, height=, opacity=1, faces=sel, mask=\"noise\"|\"cells\"|\"veins\"|\"cracks\"|\"edges\"|\"cavities\"|\"crevices\"|\"ridges\"|\"occlusion\"|\"up\"|\"down\"|\"top\"|\"bottom\"|[...], amount=0.5, scale=, stretch=(x,y,z), pattern=, width=, angle=, mapping=, image=, stroke=[(x,y,z),...] or a list of strokes, radius=, falloff=)",
         "edge_wear" => "edge_wear(width=, amount=0.4, irregularity=0.7, reveal=\"steel\"|colour, primer=true, depth=, seed=0, faces=)",
         "dirt" => "dirt(amount=0.4, cavities=0.85, bottom=0.45, radius=, color=, seed=0, faces=)",
         "dust" => "dust(amount=0.4, direction=(0,0,1), scale=, color=, seed=0, faces=)",
@@ -204,6 +204,9 @@ pub(super) fn dispatch(p: &mut Parser, mesh: &PolyMesh, op: &str, pos: &[Val], k
             }
             _ => kw,
         };
+        if matches!(kw.get("mapping"), Some(Val::Str(m)) if m.trim().eq_ignore_ascii_case("uv")) && mesh.faces.iter().all(|f| f.uvs.is_empty()) {
+            return Err(format!("{ctx}: mapping=\"uv\" needs UVs and this part has none: build it with sheet(rows, uv=true), or add unwrap() or uv_project() first"));
+        }
         let mut out = mesh.clone();
         let tag = Tag { space: paint::ensure_space(&mut out).map_err(|e| format!("{ctx}: {e}"))?, seed: seed(kw, ctx)?, preset: false };
         let diag = diagonal(&out);
@@ -317,6 +320,18 @@ fn paint_layer(p: &mut Parser, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &
     let amount = num(kw, "amount", 0.5, 0.0, 1.0, ctx)?;
     let scale = length(kw, "scale", diag * 0.1, ctx)?;
     let s = tag.seed ^ 0x9a17;
+    // Features drawn out along a direction, as many times as the vector is long.
+    let grain = match kw.get("stretch") {
+        None => None,
+        Some(v) => {
+            let v = v.as_vec3(ctx)?;
+            let k = v.len();
+            if !(1.0..=100.0).contains(&k) {
+                return Err(format!("{ctx}: stretch= points along the grain and is as long as the features are drawn out, 1..100, e.g. (0,0,6) for fibres 6 times longer than wide, upright"));
+            }
+            Some((v / k, k))
+        }
+    };
     let world = matches!(kw.get("mapping"), Some(Val::Str(m)) if m.trim().eq_ignore_ascii_case("world"));
     let names: Vec<String> = match kw.get("mask") {
         None => Vec::new(),
@@ -329,7 +344,7 @@ fn paint_layer(p: &mut Parser, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &
             None => (false, name.trim()),
         };
         let cut = 0.93 - 0.86 * amount;
-        let noise = |kind, octaves, lo, hi| Mask::Noise { kind, scale, stretch: [1.0; 3], octaves, lo, hi, world, seed: s };
+        let noise = |kind, octaves, lo, hi| Mask::Noise { kind, scale, stretch: [1.0; 3], grain, octaves, lo, hi, world, seed: s };
         let m = match key.to_ascii_lowercase().as_str() {
             "noise" | "clouds" => noise(NoiseKind::Fbm, 5, cut - 0.06, cut + 0.06),
             "cells" => noise(NoiseKind::Cells, 1, 1.0 - amount - 0.01, 1.0 - amount + 0.01),
@@ -337,12 +352,17 @@ fn paint_layer(p: &mut Parser, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &
             "cracks" => noise(NoiseKind::Cracks, 1, 1.0 - amount * 0.16, 1.0 - amount * 0.06),
             "edges" => Mask::EdgeWear { width: length(kw, "width", diag * 0.011, ctx)?, amount, irregularity: 0.0, seed: s },
             "cavities" | "cavity" => Mask::Dirt { radius: scale * 0.3, amount, cavities: 1.0, bottom: 0.0, seed: s },
+            // How deep or high counts, as a share of the width: from a sixth of it down to nothing.
+            k @ ("crevices" | "ridges") => {
+                let lo = 0.16 * (1.0 - amount);
+                Mask::Relief { reach: length(kw, "width", diag * 0.011, ctx)?, below: k == "crevices", lo, hi: lo + 0.1 }
+            }
             "occlusion" | "ao" => Mask::Occlusion { lo: 0.6 - 0.6 * amount, hi: 1.0 - 0.6 * amount },
             "up" => Mask::Facing { dir: Vec3::Z, lo: 0.9 - amount, hi: 1.0 - 0.5 * amount },
             "down" => Mask::Facing { dir: Vec3::new(0.0, 0.0, -1.0), lo: 0.9 - amount, hi: 1.0 - 0.5 * amount },
             "top" => Mask::Gradient { dir: Vec3::Z, from: 1.0 - amount - 0.1, to: 1.0 - amount + 0.1 },
             "bottom" => Mask::Gradient { dir: Vec3::Z, from: amount + 0.1, to: amount - 0.1 },
-            o => return Err(format!("{ctx}: unknown mask '{o}' (use noise, cells, veins, cracks, edges, cavities, occlusion, up, down, top, bottom; \"not up\" inverts)")),
+            o => return Err(format!("{ctx}: unknown mask '{o}' (use noise, cells, veins, cracks, edges, cavities, crevices, ridges, occlusion, up, down, top, bottom; \"not up\" inverts)")),
         };
         l.masks.push(if not { Mask::Not(Box::new(m)) } else { m });
     }
@@ -352,23 +372,41 @@ fn paint_layer(p: &mut Parser, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &
     }
     if let Some(v) = text(kw, "image", ctx)? {
         let t = p.scene.load_texture(v).map_err(|e| format!("{ctx}: {e}"))?;
-        l.image = Some((t, mapping(kw, Mapping::Triplanar, ctx)?, scale));
+        let on = mapping(kw, Mapping::Triplanar, ctx)?;
+        // On the part's own UVs the picture fills the square once unless a size is given.
+        l.image = Some((t, on, if on == Mapping::Uv && !kw.contains_key("scale") { 1.0 } else { scale }));
     }
     if let Some(v) = kw.get("stroke") {
         let r = length(kw, "radius", diag * 0.02, ctx)?;
-        let Val::List(items) = v else { return Err(format!("{ctx}: stroke must be a list of points (x, y, z) or (x, y, z, pressure)")) };
-        let items = if matches!(items.first(), Some(Val::Num(_))) { std::slice::from_ref(v) } else { items.as_slice() };
-        if items.len() > 2000 {
-            return Err(format!("{ctx}: a stroke may have at most 2000 points"));
+        let bad = || format!("{ctx}: stroke must be a list of points (x, y, z) or (x, y, z, pressure), or a list of such strokes");
+        let Val::List(items) = v else { return Err(bad()) };
+        let numbers = |v: &Val| matches!(v, Val::List(c) if matches!(c.first(), Some(Val::Num(_))));
+        // One point, one stroke, or several strokes.
+        let strokes: Vec<&[Val]> = if numbers(v) {
+            vec![std::slice::from_ref(v)]
+        } else if items.first().is_some_and(numbers) {
+            vec![items.as_slice()]
+        } else {
+            items.iter().map(|s| match s { Val::List(q) if !q.is_empty() => Ok(q.as_slice()), _ => Err(bad()) }).collect::<Result<_, _>>()?
+        };
+        if strokes.is_empty() {
+            return Err(bad());
         }
-        let points = items
-            .iter()
-            .map(|q| match q {
-                Val::List(c) if c.len() == 4 => Ok((Vec3::new(c[0].as_num(ctx)?, c[1].as_num(ctx)?, c[2].as_num(ctx)?), r * c[3].as_num(ctx)?.clamp(0.0, 1.0))),
-                q => Ok((q.as_vec3(ctx)?, r)),
+        if strokes.iter().map(|s| s.len()).sum::<usize>() > 2000 {
+            return Err(format!("{ctx}: the strokes of one layer may have at most 2000 points together"));
+        }
+        let lines = strokes
+            .into_iter()
+            .map(|s| {
+                s.iter()
+                    .map(|q| match q {
+                        Val::List(c) if c.len() == 4 => Ok((Vec3::new(c[0].as_num(ctx)?, c[1].as_num(ctx)?, c[2].as_num(ctx)?), r * c[3].as_num(ctx)?.clamp(0.0, 1.0))),
+                        q => Ok((q.as_vec3(ctx)?, r)),
+                    })
+                    .collect::<Result<Vec<_>, String>>()
             })
             .collect::<Result<Vec<_>, String>>()?;
-        l.masks.push(Mask::Stroke { points, falloff: num(kw, "falloff", 0.3, 0.0, 1.0, ctx)? });
+        l.masks.push(Mask::Stroke { lines, falloff: num(kw, "falloff", 0.3, 0.0, 1.0, ctx)? });
     }
     if l.color.is_none() && l.image.is_none() && l.metallic.is_none() && l.roughness.is_none() && l.emissive.is_none() && l.height == 0.0 {
         return Err(format!("{ctx}: nothing to paint; give color=, image=, metallic=, roughness=, emissive= or height="));

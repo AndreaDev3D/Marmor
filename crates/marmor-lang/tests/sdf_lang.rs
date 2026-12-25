@@ -1,5 +1,6 @@
 //! `sdf(...)` values, the `sdf_*` operations, `to_mesh` and `offset` (parity backlog N3).
 
+use marmor_core::fmath::Fmath;
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -118,4 +119,30 @@ fn sdf_points_is_a_union_of_balls() {
     assert!(vol(&s, "blobs") > 0.8);
     assert!(err("a = sdf_points([(0,0,0)], 0) | to_mesh()").contains("> 0"));
     assert!(err("a = sdf_points(3, 0.1)").contains("needs points"));
+}
+
+/// A thin rod across the grid stays round: where two sides of it share a voxel, the surface gains
+/// no corner of the voxel.
+#[test]
+fn thin_slanted_rods_have_no_warts() {
+    let s = run("a = sdf(tube([(0,0,0),(3,1.7,2.3)], r=0.13)) | sdf_union(tube([(0,0,0),(-2.2,2.6,1.1)], r=0.12), blend=0.1) | to_mesh(voxel=0.09, threshold=0)");
+    let m = s.get_part("a").expect("test fixture is valid");
+    let off = |p: marmor_core::math::Vec3, q: marmor_core::math::Vec3| {
+        let t = (p.dot(q) / q.dot(q)).clamp(0.0, 1.0);
+        (p - q * t).len()
+    };
+    let v = marmor_core::math::Vec3::new;
+    let far = m.verts.iter().map(|p| off(*p, v(3.0, 1.7, 2.3)).fmin(off(*p, v(-2.2, 2.6, 1.1)))).fold(0.0, f64::fmax);
+    // The rod's radius and less than half a voxel, plus the blend's fillet at the joint.
+    assert!(far < 0.13 + 0.045 + 0.05, "{far}");
+    assert!(vol(&s, "a") > 0.0);
+}
+
+/// Each shape is measured only near itself; the surface is the same as when a far shape is there.
+#[test]
+fn far_shapes_do_not_change_the_surface() {
+    let near = "sdf(sphere(0.5)) | sdf_union(box(1.4,0.3,0.3), blend=0.15)";
+    let s = run(&format!("a = {near} | to_mesh(voxel=0.05, threshold=0)\nb = {near} | sdf_union(sphere(0.2, at=(3,0,0))) | to_mesh(voxel=0.05, threshold=0)\nc = sdf(sphere(0.2, at=(3,0,0))) | to_mesh(voxel=0.05, threshold=0)"));
+    let ball = vol(&s, "c");
+    assert!((vol(&s, "b") - ball - vol(&s, "a")).abs() < 0.0015, "{} {}", vol(&s, "a"), vol(&s, "b") - ball);
 }

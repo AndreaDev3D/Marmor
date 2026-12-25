@@ -1064,7 +1064,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "extrude2d" => &["points", "pts", "z0", "z1", "holes", "rot", "rotate", "at", "center", "calc_uvs"],
         "pipe" | "hollow_cyl" => &["r_out", "ro", "outer", "r", "r_in", "ri", "inner", "h", "height", "len", "length", "segs", "segments", "axis", "rot", "rotate", "at", "center", "z0"],
         "loft" => &["sections", "profiles", "segs", "segments", "thickness", "t", "wall", "align", "exact", "rot", "rotate", "at", "center", "z0", "calc_uvs"],
-        "sheet" => &["rows", "grid", "points", "pts", "thickness", "t", "wall", "wrap_u", "closed", "rot", "rotate", "at", "center", "z0"],
+        "sheet" => &["rows", "grid", "points", "pts", "thickness", "t", "wall", "wrap_u", "closed", "uv", "rot", "rotate", "at", "center", "z0"],
         "thread" | "helix" => &["r_minor", "r_min", "r_in", "r0", "r", "r_major", "r_maj", "r_out", "r1", "pitch", "p", "turns", "n", "segs", "segments", "rot", "rotate", "at", "center", "z0"],
         "sweep" => &["profile", "path", "closed", "scale_end", "taper", "twist", "twist_deg", "r", "radius", "tilt", "corners", "rot", "rotate", "at", "center", "z0", "calc_uvs"],
         "text3d" | "text" => &[
@@ -2841,8 +2841,12 @@ impl<'a> Parser<'a> {
                     .map(|v| v.as_bool(&ctx))
                     .transpose()?
                     .unwrap_or(false);
-                marmor_core::primitives::make_sheet(&grid, thickness, wrap_u, op_id)
-                    .map_err(|e| format!("{ctx}: {e}"))?
+                let mut m = marmor_core::primitives::make_sheet(&grid, thickness, wrap_u, op_id)
+                    .map_err(|e| format!("{ctx}: {e}"))?;
+                if kw.get("uv").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false) {
+                    marmor_core::primitives::sheet_uvs(&mut m, &grid, wrap_u);
+                }
+                m
             }
             "thread" | "helix" => {
                 let r_min = get_num_any(0, &["r_minor", "r_min", "r_in", "r0", "r"], None)?;

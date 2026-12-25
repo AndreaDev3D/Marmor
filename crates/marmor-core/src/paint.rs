@@ -149,8 +149,9 @@ pub enum NoiseKind {
 /// Where a layer shows, 0..1.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mask {
-    /// `smoothstep(lo, hi, noise)`; `lo > hi` inverts.
-    Noise { kind: NoiseKind, scale: f64, stretch: [f64; 3], octaves: u8, lo: f64, hi: f64, world: bool, seed: u64 },
+    /// `smoothstep(lo, hi, noise)`; `lo > hi` inverts. `grain`: a direction along which the features
+    /// are that many times longer (wood fibres along a branch).
+    Noise { kind: NoiseKind, scale: f64, stretch: [f64; 3], grain: Option<(Vec3, f64)>, octaves: u8, lo: f64, hi: f64, world: bool, seed: u64 },
     /// A repeating 2D pattern of period `scale`, turned by `angle` degrees; `width` is its filled share.
     Pattern { kind: PatternKind, scale: f64, angle: f64, width: f64, mapping: Mapping },
     /// Chips along outward (convex) edges, at most `width` wide.
@@ -165,14 +166,17 @@ pub enum Mask {
     Scratches { density: f64, length: f64, width: f64, seed: u64 },
     /// A placed image; its alpha is the mask and its colour replaces the layer's.
     Decal(Decal),
-    /// Brush stroke: a poly path with a radius per point.
-    Stroke { points: Vec<(Vec3, f64)>, falloff: f64 },
+    /// Brush strokes: poly paths with a radius per point.
+    Stroke { lines: Vec<Vec<(Vec3, f64)>>, falloff: f64 },
     /// 0 at `from` to 1 at `to`, measured along `dir` as fractions of the item's extent.
     Gradient { dir: Vec3, from: f64, to: f64 },
     /// Facing `dir`: smoothstep of the cosine between `lo` and `hi`.
     Facing { dir: Vec3, lo: f64, hi: f64 },
     /// Occlusion (1 = fully occluded), from `lo` to `hi`.
     Occlusion { lo: f64, hi: f64 },
+    /// The relief of a sculpted surface: where it lies below (`below`) or stands above its own
+    /// average over `reach`, from `lo` to `hi` as fractions of `reach`.
+    Relief { reach: f64, below: bool, lo: f64, hi: f64 },
     /// Everything the inner mask leaves out.
     Not(Box<Mask>),
 }
@@ -238,6 +242,25 @@ pub struct Site<'a> {
     pub foot: f64,
     /// Length after which the paint repeats along x, y and z, for textures that tile (0: never).
     pub tile: [f64; 3],
+    pub relief: Relief<'a>,
+}
+
+/// How far the surface stands above its own average round a site, for each reach that the item's
+/// paint asks for.
+#[derive(Clone, Copy)]
+pub struct Relief<'a> {
+    pub reaches: &'a [f64],
+    /// The triangle's corner values, one entry a reach.
+    pub at: &'a [[f32; 3]],
+    /// Where in the triangle the site is.
+    pub b: [f64; 3],
+}
+
+impl Relief<'_> {
+    fn get(&self, reach: f64) -> f64 {
+        let k = self.reaches.iter().position(|r| *r == reach);
+        k.and_then(|k| self.at.get(k)).map_or(0.0, |v| (0..3).map(|c| v[c] as f64 * self.b[c]).sum())
+    }
 }
 
 /// `size` changed as little as possible so that a whole number of them (times `unit`) fits in
@@ -415,8 +438,17 @@ impl Mask {
     fn eval(&self, s: &Site<'_>) -> (f64, Option<[f32; 3]>) {
         let plain = |v: f64| (v.clamp(0.0, 1.0), None);
         match self {
-            Mask::Noise { kind, scale, stretch, octaves, lo, hi, world, seed } => {
-                let p = if *world { s.p } else { s.rest };
+            Mask::Noise { kind, scale, stretch, grain, octaves, lo, hi, world, seed } => {
+                let mut p = if *world { s.p } else { s.rest };
+                let mut stretch = *stretch;
+                if let Some((d, k)) = grain {
+                    if s.tile == [0.0; 3] {
+                        p += *d * (p.dot(*d) * (1.0 / k - 1.0));
+                    } else {
+                        // A texture that repeats can only be longer along one of its own axes.
+                        stretch[dominant(*d)] *= k;
+                    }
+                }
                 let (q, period) = s.cells(p, stretch.map(|k| scale * k));
                 // Whole factors between octaves are what lets them repeat together.
                 let step = |k: f64| if period == [0; 3] { k } else { 2.0 };
@@ -579,19 +611,21 @@ impl Mask {
                 }
                 (a, Some([c[0], c[1], c[2]].map(crate::export::srgb_to_linear)))
             }
-            Mask::Stroke { points, falloff } => {
+            Mask::Stroke { lines, falloff } => {
                 let mut v = 0.0f64;
                 let at = |d: f64, r: f64| {
                     if r <= 0.0 { 0.0 } else { 1.0 - smoothstep(1.0 - falloff.clamp(0.01, 1.0), 1.0, d / r) }
                 };
-                if let [(p, r)] = points.as_slice() {
-                    v = at((s.rest - *p).len(), *r);
-                }
-                for w in points.windows(2) {
-                    let ((a, ra), (b, rb)) = (w[0], w[1]);
-                    let ab = b - a;
-                    let t = ((s.rest - a).dot(ab) / ab.len_sq().fmax(1e-300)).clamp(0.0, 1.0);
-                    v = v.fmax(at((s.rest - a - ab * t).len(), ra + (rb - ra) * t));
+                for points in lines {
+                    if let [(p, r)] = points.as_slice() {
+                        v = v.fmax(at((s.rest - *p).len(), *r));
+                    }
+                    for w in points.windows(2) {
+                        let ((a, ra), (b, rb)) = (w[0], w[1]);
+                        let ab = b - a;
+                        let t = ((s.rest - a).dot(ab) / ab.len_sq().fmax(1e-300)).clamp(0.0, 1.0);
+                        v = v.fmax(at((s.rest - a - ab * t).len(), ra + (rb - ra) * t));
+                    }
                 }
                 plain(v)
             }
@@ -603,7 +637,19 @@ impl Mask {
             }
             Mask::Facing { dir, lo, hi } => plain(smoothstep(*lo, *hi, s.n.dot(*dir))),
             Mask::Occlusion { lo, hi } => plain(smoothstep(*lo, *hi, s.occlusion)),
+            Mask::Relief { reach, below, lo, hi } => {
+                let v = s.relief.get(*reach);
+                plain(smoothstep(*lo, *hi, if *below { -v } else { v }))
+            }
             Mask::Not(m) => plain(1.0 - m.eval(s).0),
+        }
+    }
+
+    fn relief_reach(&self) -> Option<f64> {
+        match self {
+            Mask::Relief { reach, .. } => Some(*reach),
+            Mask::Not(m) => m.relief_reach(),
+            _ => None,
         }
     }
 
@@ -724,6 +770,11 @@ impl Paint {
     /// Farthest any mask looks for edges.
     pub fn edge_reach(&self) -> f64 {
         self.layers.iter().flat_map(|l| &l.masks).fold(0.0, |r, m| r.fmax(m.scale_edges()))
+    }
+
+    /// Every reach over which a mask measures the relief.
+    pub fn relief_reaches(&self) -> impl Iterator<Item = f64> + '_ {
+        self.layers.iter().flat_map(|l| &l.masks).filter_map(|m| m.relief_reach())
     }
 
     pub fn needs_occlusion(&self) -> bool {

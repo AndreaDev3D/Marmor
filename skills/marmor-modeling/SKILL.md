@@ -12,10 +12,10 @@ The language itself is in the core `marmor` skill. This one is about how to buil
 | Shape | Use | Not |
 |---|---|---|
 | Anything with a constant outline (plate, bracket, side of a frame, gasket) | `extrude2d(outline, z0, z1, holes=)`, up to 32 holes | A box with many cuts |
-| Anything turned (knob, bottle, wheel, lens, nozzle) | `revolve([(r, z), ...], segs=)` with the whole profile, steps and grooves included | A stack of cylinders joined by `add` |
+| Anything turned (knob, bottle, wheel, lens, nozzle) | `revolve([(r, z), ...], segs=)` with the whole profile, steps and grooves included. For a ring, repeat the first point at the end, or the profile closes on the axis | A stack of cylinders joined by `add` |
 | Body or housing whose section changes (car body, grip, hull, helmet) | `loft` with sections of the same point count, so corners run through as lines | Many boxes |
 | Cable, hose, rail, handle, frame of tubes | `tube(fillet_path(points, r), r=)` | One `cyl` per straight |
-| Soft joints, organic lumps | `add(b, blend=r)`, `sdf` (`--topic procedural`) | A bevel on a boolean seam |
+| Soft joints, organic lumps (anything that grew or eroded: `marmor-organic`) | `add(b, blend=r)`, `sdf` (`--topic procedural`) | A bevel on a boolean seam |
 | Rows of the same thing | `at=[...]` in one `cut` or `add`, or `array`, `radial` | One line per bolt |
 
 ## 2. Order of Operations
@@ -26,7 +26,7 @@ The language itself is in the core `marmor` skill. This one is about how to buil
 4. **Openings and pockets**, all cuts of one kind in one call.
 5. **Bosses, ribs, small add-ons.**
 6. **Small edge bevel over everything**, last: `bevel(sharp, 0.4, 2)`. Real objects have no sharp edges, and light needs them to draw a highlight.
-7. `average_normals(mode="face_area")`: keeps big faces flat beside small bevels.
+7. `average_normals(mode="face_area")`: keeps big faces flat beside small bevels. `game_ready()` does this by itself.
 8. Materials or paint.
 
 A bevel before the cuts leaves the new edges sharp; a large one after the cuts runs into the holes. If a bevel is too wide for a corner, the log says `clamped to ...`: make it smaller, or bevel fewer edges, `bevel("sharp and z>0.1", ...)`.

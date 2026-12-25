@@ -57,11 +57,11 @@ fn fbm(scale: f64, octaves: u8, lo: f64, hi: f64, seed: u64) -> Mask {
 }
 
 fn stretched(scale: f64, stretch: [f64; 3], octaves: u8, lo: f64, hi: f64, seed: u64) -> Mask {
-    Mask::Noise { kind: NoiseKind::Fbm, scale, stretch, octaves, lo, hi, world: false, seed }
+    Mask::Noise { kind: NoiseKind::Fbm, scale, stretch, grain: None, octaves, lo, hi, world: false, seed }
 }
 
 fn noise(kind: NoiseKind, scale: f64, lo: f64, hi: f64, seed: u64) -> Mask {
-    Mask::Noise { kind, scale, stretch: [1.0; 3], octaves: 1, lo, hi, world: false, seed }
+    Mask::Noise { kind, scale, stretch: [1.0; 3], grain: None, octaves: 1, lo, hi, world: false, seed }
 }
 
 /// Paint worn off outward edges: a primer ring (when given) and the bare material inside it.

@@ -300,6 +300,8 @@ struct Tri {
     item: u32,
     /// First entry of the triangle's paint spaces in `Surface::rest`.
     rest: u32,
+    /// First entry of the triangle's relief in `Surface::relief`.
+    relief: u32,
 }
 
 /// The painted model: every triangle of every item, with its materials.
@@ -307,6 +309,9 @@ struct Surface {
     tris: Vec<Tri>,
     /// Corner positions per paint space, `MAX space + 1` entries a triangle, in `Tri::rest` order.
     rest: Vec<[Vec3; 3]>,
+    /// The reaches that each item's paint measures relief over, and the corner values per triangle.
+    reaches: Vec<Vec<f64>>,
+    relief: Vec<[f32; 3]>,
     mats: Vec<Material>,
     bounds: Vec<Aabb>,
     edges: EdgeField,
@@ -323,7 +328,7 @@ fn lerp3(v: &[Vec3; 3], b: [f64; 3]) -> Vec3 {
 
 impl Surface {
     fn build(items: &[&PolyMesh], paired: bool) -> Result<Self, String> {
-        let mut s = Self { tris: Vec::new(), rest: Vec::new(), mats: Vec::new(), bounds: Vec::new(), edges: EdgeField::build(&[], 0.0), bvh: TriBvh::build(&PolyMesh::new()), own: Vec::new(), diag: 1.0, tile: [0.0; 3] };
+        let mut s = Self { tris: Vec::new(), rest: Vec::new(), reaches: Vec::new(), relief: Vec::new(), mats: Vec::new(), bounds: Vec::new(), edges: EdgeField::build(&[], 0.0), bvh: TriBvh::build(&PolyMesh::new()), own: Vec::new(), diag: 1.0, tile: [0.0; 3] };
         let mut soup = PolyMesh::new();
         let mut all = Aabb::empty();
         let mut reach = 0.0f64;
@@ -336,6 +341,11 @@ impl Surface {
             let spaces = m.materials.iter().filter_map(|x| x.paint.as_ref()).flat_map(|p| &p.layers).map(|l| l.space + 1).max().unwrap_or(0);
             reach = m.materials.iter().filter_map(|x| x.paint.as_ref()).fold(reach, |r, p| r.fmax(p.edge_reach()));
             let stored: Vec<Option<Vec<Vec3>>> = (0..spaces).map(|q| paint::space_positions(m, q)).collect();
+            let mut reaches: Vec<f64> = m.materials.iter().filter_map(|x| x.paint.as_ref()).flat_map(|p| p.relief_reaches()).collect();
+            reaches.sort_by(f64::total_cmp);
+            reaches.dedup();
+            let relief: Vec<Vec<f32>> = reaches.iter().map(|r| crate::geomask::relief(m, *r)).collect();
+            s.reaches.push(reaches);
             let first = crate::attributes::corner_offsets(m);
             let normals = m.compute_corner_normals();
             let tris = m.export_triangles()?;
@@ -351,6 +361,8 @@ impl Surface {
                 for t in tris[fi].iter() {
                     let p = t.map(|c| m.verts[f.verts[c]]);
                     let rest = s.rest.len() as u32;
+                    let at = s.relief.len() as u32;
+                    s.relief.extend(relief.iter().map(|v| t.map(|c| v[f.verts[c]])));
                     for q in &stored {
                         s.rest.push(q.as_ref().map_or(p, |q| t.map(|c| q[first[fi] + c])));
                     }
@@ -362,6 +374,7 @@ impl Surface {
                         mat: base + (f.mat_id as u32).min(m.materials.len().max(1) as u32 - 1),
                         item: k as u32,
                         rest,
+                        relief: at,
                     });
                     let add = |to: &mut PolyMesh| {
                         let v = to.verts.len();
@@ -403,6 +416,10 @@ impl Surface {
             occlusion,
             foot,
             tile: self.tile,
+            relief: {
+                let reaches = &self.reaches[t.item as usize];
+                paint::Relief { reaches, at: &self.relief[t.relief as usize..t.relief as usize + reaches.len()], b }
+            },
         }
     }
 

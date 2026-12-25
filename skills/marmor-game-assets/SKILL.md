@@ -110,7 +110,48 @@ game_ready(target_tris=6000, texture_size=512, name="car")
 - **Off-road tyres:** add tread blocks one ring at a time, with a gap between rings. Blocks that touch make the tyre non-manifold.
 - **Check with the wheels turned:** full lock in both directions at full bump and full droop, against body and bumper.
 
-## 5. What Is in the File
+## 5. Robots and Machines With Limbs
+
+Build every joint as a machine would have it, not as two shells that meet: **a motor drum or tongue on one piece, a fork on the next, a pin through both.** It looks right from every side and turns without cutting into anything.
+
+```marmor
+units("cm")
+tilt = 20
+sx = 16
+ex = sx + 26 * sin(rad(tilt))
+ez = 140 - 26 * cos(rad(tilt))
+def drum(r, w) = cyl(r, w, segs=32) | rotate(0, 90, 0)
+def eye(r, l, t) = cyl(r, t, segs=32) | rotate(0, 90, 0) | add(box(t, 1.6 * r, l) | move(0, 0, -l / 2))
+def hang(p, x, z) = p | rotate(0, -tilt, 0) | move(x, 0, z)
+def link(l) = box(2.4, 2.4, l - 1.4) | move(0, 0, -(l + 1.4) / 2) | add(cyl(1.2, 2.4, segs=20) | rotate(0, 90, 0) | move(0, 0, -l))
+  | cut(box(1.3, 6, 3.6) | move(0, 0, -l - 0.4)) | bevel(sharp, 0.12, 1) | add(eye(1.1, 2.2, 1.1)) | add(drum(0.6, 2.7) | move(0, 0, -l))
+torso = box(24, 18, 40) | move(0, 0, 130) | bevel(all, 1.5, 2) | smart_mat("painted_steel", color="#DAD2C1", wear=0.1)
+upper_arm_L = hang(box(9, 10, 16) | bevel(all, 0.8, 2) | move(0, 0, -11) | add(drum(4.6, 8)) | add(cyl(3.6, 12) | move(0, 0, -20)) | add(drum(4.6, 7) | move(0, 0, -26)), sx, 140) | smart_mat("painted_steel", color="#DAD2C1", wear=0.1)
+forearm_L = hang(box(12, 10, 15) | bevel(all, 0.8, 2) | move(0, 0, -14) | add(eye(4.2, 9, 1.8), at=[(-4.7,0,0), (4.7,0,0)]) | add(drum(1.6, 13)) | add(eye(2, 0.1, 9) | move(0, 0, -23)) | add(box(9, 3, 3) | move(0, 0, -22)), ex, ez) | smart_mat("blackened_steel")
+finger_L = hang(link(6) | move(0, 0, -25.2), ex, ez) | smart_mat("blackened_steel")
+finger_tip_L = hang(link(5) | move(0, 0, -31.2), ex, ez) | smart_mat("blackened_steel")
+upper_arm_R = upper_arm_L | scale(-1, 1, 1)
+joint("upper_arm_L", "torso", "revolute", axis=(cos(rad(tilt)), 0, sin(rad(tilt))), limits=(-70, 40), pivot=(sx, 0, 140))
+joint("forearm_L", "upper_arm_L", "revolute", axis=(cos(rad(tilt)), 0, sin(rad(tilt))), limits=(-70, 3), pivot=(ex, 0, ez))
+joint("finger_L", "forearm_L", "revolute", axis=(cos(rad(tilt)), 0, sin(rad(tilt))), limits=(-70, 20), pivot=(ex + 25.2 * sin(rad(tilt)), 0, ez - 25.2 * cos(rad(tilt))))
+joint("finger_tip_L", "finger_L", "revolute", axis=(cos(rad(tilt)), 0, sin(rad(tilt))), limits=(-70, 5), pivot=(ex + 31.2 * sin(rad(tilt)), 0, ez - 31.2 * cos(rad(tilt))))
+joint("upper_arm_R", "torso", "revolute", axis=(cos(rad(tilt)), 0, -sin(rad(tilt))), limits=(-70, 40), pivot=(-sx, 0, 140))
+game_ready(target_tris=8000, texture_size=1024, cage=0.25, ao_distance=14, name="robot")
+```
+
+- **Model each piece hanging from its joint at the origin,** then tilt and move it. The hinge axis tilts with it.
+- **Mirror the other side** with `scale(-1, 1, 1)`. Its axis is `(x, -y, -z)` of the first side, and the same angles then give the same pose.
+- **One motion per joint.** A shoulder is a turntable (swing), then a fork with a pin (raise); a neck that turns above the elbow (twist); a disc and a fork at the wrist (turn, bend). A finger is three links in slots of one knuckle block. A thumb swivels between two lugs, then has two hinges.
+- **Layers along a shaft,** from the middle out: drum, 3 mm gap, fork, cap, bolt. Pieces that ride on the same shaft (knee cap, shoulder pad) get their own layer.
+- **Gaps:** round the end of a link about its pin. The next link starts 3 to 5 mm outside that circle, so it can fold to 90°.
+- **Armour** must stay clear of the neighbour's corner over the whole swing: cut the inside of the elbow back at a slant, the back of the knee likewise.
+- **`cage=` and `ao_distance=` are in script units.** In centimetres 0.25 and 14 suit a person-sized robot.
+- **Not the reference at any price.** Where a drawing shows a joint that cannot turn, build one that can and say so.
+- **Test the unpainted build:** turn each joint through its range and look for parts that enter others. Also list what overlaps at rest: only pins in their holes may.
+- **Cost:** each moving part is one draw call. Two full hands are 30 of them; for a crowd, give the fingers fewer links.
+- **Jets and thrusters:** nozzle and fan are parts of their own (`revolute` about x and z). Put the flame on the nozzle node in the engine, and keep the legs out of the exhaust.
+
+## 6. What Is in the File
 
 ```text
 car                      one root node
@@ -128,7 +169,7 @@ car                      one root node
 
 Write a `PIVOTS.md` next to the model whenever something moves: part, parent, motion, axis, range, pivot, all in the file's axes, and which parts the game has to drive itself.
 
-## 6. Into the Engine
+## 7. Into the Engine
 
 | Engine | Model | Texture files, if wanted | Know |
 |---|---|---|---|
@@ -138,7 +179,7 @@ Write a `PIVOTS.md` next to the model whenever something moves: part, parent, mo
 
 `.glb` has the textures inside, so the folders are only for people who build their own materials. They need the native program, not the npm one.
 
-## 7. Check Before You Hand It Over
+## 8. Check Before You Hand It Over
 
 1. **The report line:** triangles, draw calls, `silhouette match` 99 % or more, `WT=ok NM=0` for every part. `ERR` or `WT=BAD` on the finished asset means two surfaces share an edge; the file is written all the same without `--strict`.
 2. **A picture at rest and one in action:** render `--view iso`, then a copy of the script with the parts turned by `about(...)` instead of `joint`, everything open and steered.
