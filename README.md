@@ -22,7 +22,7 @@ Marmor replaces headless Blender's 3D mesh modeling, boolean, and studio-preview
 | **Peak memory, one part** | 189 MiB | **8 MiB** | **24× less** |
 | **MCP tool listing** | — | **~1,700 `o200k` tokens** (4 tools, Native = WASM) | |
 
-<sub>Measured on 17 December 2026 with Marmor 0.4.5 and Blender 5.1.0 on one Windows 11 PC (Intel i7-8700) that was also compiling other code, so absolute times are on the slow side. Every run is a fresh process on both sides; the two programs ran alternately, 24 runs per part each. Native sizes are the release builds of `marmor`: 9.5 MB (macOS, Apple silicon), 11.5 MB (macOS, Intel), 12.5 MB (Linux x86_64), 15.1 MB (Windows). Marmor's install size is that of 0.7.0.</sub>
+<sub>Measured on 17 December 2026 with Marmor 0.4.5 and Blender 5.1.0 on one Windows 11 PC (Intel i7-8700) that was also compiling other code, so absolute times are on the slow side. Every run is a fresh process on both sides; the two programs ran alternately, 24 runs per part each. Native sizes are the release builds of `marmor` 0.7.0: 11.3 MB (macOS, Apple silicon), 13.2 MB (macOS, Intel), 14.1 MB (Linux x86_64), 17.1 MB (Windows).</sub>
 
 The original author also compared how well language models use each tool. Those runs were made on Forma 0.4 and have not been repeated on Marmor: 79.1% of tasks passed with `bpy` against 95.5% with the pipe language, using 3.49× fewer completion tokens. Details are in [Benchmarks](#benchmarks).
 
