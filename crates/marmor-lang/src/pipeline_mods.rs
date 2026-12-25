@@ -456,7 +456,7 @@ fn axis_letters(s: &str, ctx: &str) -> Result<Vec<char>, String> {
     let mut out = Vec::new();
     for c in s.chars() {
         let c = c.to_ascii_lowercase();
-        if !matches!(c, 'x' | 'y' | 'z') {
+        if !matches!(c, 'x'..='z') {
             return Err(format!("{ctx}: invalid mirror axis '{s}' (use x, y, z or a combination like \"xy\")"));
         }
         if !out.contains(&c) {

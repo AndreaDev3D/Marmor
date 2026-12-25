@@ -1713,7 +1713,7 @@ pub fn array_radial_ex_bounded(
         return Err("radial array radius must be finite".into());
     }
     let ax = axis.to_ascii_lowercase();
-    if !matches!(ax, 'x' | 'y' | 'z') {
+    if !matches!(ax, 'x'..='z') {
         return Err(format!("invalid radial array axis '{axis}' (use x, y, or z)"));
     }
     const MAX_TOTAL: usize = 256;

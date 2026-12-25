@@ -1058,7 +1058,7 @@ impl MaskMap {
                     weight += w;
                 }
             }
-            (weight > 1e-6).then(|| (sum / weight) as f64)
+            (weight > 1e-6).then_some((sum / weight) as f64)
         };
         mean(true).or_else(|| mean(false)).unwrap_or(0.0)
     }

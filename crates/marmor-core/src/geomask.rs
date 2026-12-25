@@ -236,7 +236,7 @@ pub fn open_sky(bvh: &TriBvh, p: Vec3, n: Vec3, ng: Vec3, reach: f64, gap: f64, 
             sum += k * (2.0 - k);
         }
     }
-    (count > 0 && shut as f64 <= count as f64 * 0.6).then(|| sum / count as f64)
+    (count > 0 && shut as f64 <= count as f64 * 0.6).then_some(sum / count as f64)
 }
 
 /// Mean distance through the material behind `p`, up to `reach`, as a share of `reach`.

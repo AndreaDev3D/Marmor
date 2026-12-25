@@ -249,7 +249,7 @@ fn parse_unary<T: Combinable>(toks: &[SelTok], pos: &mut usize, src: &str) -> Re
 fn parse_coord_test(s: &str) -> Option<Result<(char, bool, f64), String>> {
     let mut it = s.chars();
     let axis = it.next()?.to_ascii_lowercase();
-    if !matches!(axis, 'x' | 'y' | 'z') {
+    if !matches!(axis, 'x'..='z') {
         return None;
     }
     let rest = it.as_str();

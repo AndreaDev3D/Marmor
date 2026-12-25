@@ -725,7 +725,7 @@ impl OffLine {
     /// where it crosses the line; `None` when the ray runs along it or away from it.
     fn along(self, a: f64) -> Option<f64> {
         let d = a.fsin() - self.m * a.fcos();
-        (d > 1e-9).then(|| self.c / d).filter(|t| *t > 0.0)
+        (d > 1e-9).then_some(self.c / d).filter(|t| *t > 0.0)
     }
 }
 
@@ -5363,7 +5363,7 @@ fn uniform_offset(mesh: &PolyMesh, bev: &HashSet<(usize, usize)>, offs: &HashMap
         lo = lo.fmin(o);
         hi = hi.fmax(o);
     }
-    (len > 0.0 && (any || hi <= 1.25 * lo)).then(|| sum / len)
+    (len > 0.0 && (any || hi <= 1.25 * lo)).then_some(sum / len)
 }
 
 type Runner<'a> = &'a dyn Fn(f64) -> Result<PolyMesh, Fail>;
