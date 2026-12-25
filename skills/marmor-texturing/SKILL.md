@@ -54,6 +54,8 @@ bake(resolution=512)
 
 A plain `mat("name", color=, roughness=, metallic=)` also takes every weathering op. That is better than a smart material for flat plastic, screens and light covers.
 
+**Red chips?** `painted_steel` puts a dark red primer around worn edges, and at `wear` up to 0.1 the primer is all you see. For grey steel chips add `| edge_wear(0.08, primer=false)`: it replaces the wear of the material.
+
 ## 4. Your Own Layers
 
 Later layers cover earlier ones.

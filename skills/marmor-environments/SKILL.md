@@ -52,7 +52,7 @@ texel_density()
 The sample:
 - **Longer and higher than `size`.** An upright sample is seen from the front, a flat one from above.
 - **Joints, ribs and bolts repeat after `size`:** spacing 0.25, 0.5 or 1 for a 2 m sheet, with one on each edge of the picture. Noise and straight patterns are fitted for you; angled stripes are not, so use `scale = size * cos(angle) / n` with a whole `n`.
-- **No dirt gradient on upright samples:** `smart_mat(..., dirt=0) | dirt(0.3, bottom=0)`. The usual bottom dirt draws a line at every repeat.
+- **No dirt gradient on upright samples:** `smart_mat(..., dirt=0) | dirt(0.3, bottom=0)`. The usual bottom dirt draws a line at every repeat. The exception is a wall lower than the sheet: `size=4` on a container 2.9 m high never repeats upwards, so its sheet may carry rust at the foot and streaks below the top. Use `offset=(x, 0)`, sideways only, and height 0 of the model is the foot of the picture.
 - From the user's own picture: `tile_sheet("brick", color_map="brick.png", size=2)`; `size` is the width it shows in reality.
 
 Hiding the repeat, cheapest first:
@@ -164,6 +164,7 @@ clearance(_walk, room_collision)
 - **A finished wall with a hole:** cut it up afterwards, `left = _whole | intersect(box(...))`, the same for `right` and `top`. Sheets and paint stay on the pieces, and the cuts do not show.
 - **Stairs** as one part become a ramp, which is what you want. Flat `plane` parts, such as floor markings, get no hull; the report lists them. Something to stand on needs thickness.
 - **Floors:** one part per storey, or slabs that touch exactly; `marmor lint` reports cracks as `GRAZING_GAP`.
+- **Sills and steps:** at most 0.25 m, or the player stops there; many controllers climb 0.3 m by default. A container on a pallet base has a sill of 0.34 m: add a ramp, or say so when you hand it over.
 - **Doors that open:** separate parts with a `joint` (core skill). Leave room for handle and trim, and put the hinge at the outer face of a deep frame.
 
 ## 6. A Large Hall: Draw Calls and Levels

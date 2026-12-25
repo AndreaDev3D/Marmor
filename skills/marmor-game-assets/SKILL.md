@@ -34,14 +34,14 @@ game_ready(target_tris=20000, texture_size=2048, lods=[1.0, 0.45, 0.18], collisi
 
 | Argument | Choose |
 |---|---|
-| `target_tris` | Everything together, moving parts included. A model below it keeps its own mesh |
+| `target_tris` | Everything together, moving parts included. A model below it keeps its own mesh, so set it a little above your count if the first level must stay exactly as built |
 | `lods` | Shares of that. Parts that would lose their shape keep more, so the last level can end above its share. If it still falls apart, raise it to 0.25 or 0.3 |
 | `collision` | `"convex"` one hull: props, vehicles. `"convex_parts"` a hull per part: anything with an opening. `"box"`: walls and crates. `"none"`: you make your own |
 | `cage` | How far to look for paint. 0.004 (metres) when panels, lettering or a cabin lie close behind each other, or colours bleed through |
 | `ao_distance` | 0.25 for a car, or its cabin turns black |
 | `ao_map`, `ao_map_size` | Only for models with repeating sheets: one small shadow map for the whole model on the second UV set, on by default. `false` for kit pieces. See `marmor-environments`, section 8 |
 | `focus`, `focus_scale` | Screens, dials and labels: up to 16 times the pixels |
-| `remove_hidden=true` | Drops faces nothing can see. Not for parts that open |
+| `remove_hidden=true` | Drops whole parts that cannot be seen from outside, not single faces. Not for models that open |
 
 While working use `texture_size=512` and one level, `lods=[1.0]`; run the full call at the end.
 
@@ -173,7 +173,7 @@ Write a `PIVOTS.md` next to the model whenever something moves: part, parent, mo
 
 | Engine | Model | Texture files, if wanted | Know |
 |---|---|---|---|
-| Unity | `.glb`, with the glTFast package | `out/unity.textures`, `out/unity_hdrp.textures` | Tested. The importer mirrors x: the car's left is -X there, and the y and z parts of a rotation axis change sign. Build the `LODGroup` from the `_LODn` names |
+| Unity | `.glb`, with the glTFast package | `out/unity.textures`, `out/unity_hdrp.textures` | Tested. The importer mirrors x: the car's left is -X there, and the y and z parts of a rotation axis change sign. A joint that turns by `a` about the script's +X, +Y or +Z is `Quaternion.Euler(a,0,0)`, `(0,0,a)` or `(0,-a,0)` there; open one door and look before you trust it. Build the `LODGroup` from the `_LODn` names |
 | Unreal | `.glb` | `out/unreal.textures` (green-down normals, ORM) | Check one steering and one door direction after import |
 | Godot, three.js | `.glb` | `out/godot.textures`, `out/three.textures` | Same axes as the file |
 

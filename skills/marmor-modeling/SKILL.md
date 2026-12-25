@@ -11,7 +11,7 @@ The language itself is in the core `marmor` skill. This one is about how to buil
 
 | Shape | Use | Not |
 |---|---|---|
-| Anything with a constant outline (plate, bracket, side of a frame, gasket) | `extrude2d(outline, z0, z1, holes=)`, up to 32 holes | A box with many cuts |
+| Anything with a constant outline (plate, bracket, side of a frame, gasket) | `extrude2d(outline, z0, z1, holes=)`, up to 32 holes. A pegboard or a perforated pipe: drill them all with one `cut(cyl(...), at=[...])` | A box with many cuts |
 | Anything turned (knob, bottle, wheel, lens, nozzle) | `revolve([(r, z), ...], segs=)` with the whole profile, steps and grooves included. For a ring, repeat the first point at the end, or the profile closes on the axis | A stack of cylinders joined by `add` |
 | Body or housing whose section changes (car body, grip, hull, helmet) | `loft` with sections of the same point count, so corners run through as lines | Many boxes |
 | Cable, hose, rail, handle, frame of tubes | `tube(fillet_path(points, r), r=)` | One `cyl` per straight |
@@ -109,7 +109,7 @@ _n = path_length(_path)
 ## 8. Many Parts, Fast Scripts
 
 - **One name per thing** that has its own material, moves, or may be hidden: `case`, `door`, `key_play`. Helpers start with `_`.
-- **Unite small pieces with each other first**, about seven at a time, then add the result to the big body once. Six bolts added one by one to a 20,000-triangle ball took four times as long as one joined group, and the difference grows with every bolt.
+- **Unite small pieces with each other first**, about seven at a time, then add the result to the big body once. Six bolts added one by one to a 20,000-triangle ball took four times as long as one joined group, and the difference grows with every bolt. A machine of 300 pieces: 50 seconds one by one, 7 in groups of 14.
 - **Holes:** all in one `cut(..., at=[...])`. 100 small holes in a plate take under 2 seconds, 300 about 17. For a large grille paint the holes, or use a cut-out strip (`marmor-environments` skill).
 - **Segments by size:** 12 for bolts, 16 to 24 for knobs, 32 to 48 for what the eye rests on.
 - A script may make 2,048 macro calls. Generate long scripts with a small program of your own, and keep one macro per finish.

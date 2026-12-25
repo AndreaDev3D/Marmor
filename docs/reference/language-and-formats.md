@@ -1074,7 +1074,7 @@ game_ready(target_tris=600, texture_size=512, lods=[1.0, 0.4], name="drum")
   - `ao_map=false` leaves it out. `ao_map_size=` sets its side (64 to 4096, at most 2048 on the server and in WASM); by default it aims at 32 px per metre and takes up to 2048 px. Lower LODs get smaller ones.
   - `ao_strength=1` (0 to 1) says how much of it shows, `ao_distance=` how far away a surface still shades: a fifth of the model by default, and at most 2.5 m.
 - `focus=` and `focus_scale=` work as in `bake()`.
-- `remove_hidden=true` drops faces nothing can see. `keep_source=true` keeps the original parts.
+- `remove_hidden=true` drops whole parts that cannot be seen from outside. `keep_source=true` keeps the original parts.
 - Copies made with `inst` are refused; use `array(..., union=false)` or separate parts.
 
 The same script gives the same pixels every time. Bake last: edits to the shape after a bake keep the old images.
