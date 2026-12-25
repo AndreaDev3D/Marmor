@@ -22,9 +22,23 @@ struct Seg {
     n: Vec3,
     item: u32,
     convex: bool,
-    strength: f64,
-    /// Half the narrower face of a rounded edge: points this near are on it.
-    slack: f64,
+    /// Half the narrower of the two faces.
+    half: f64,
+    /// Bend radius of a rounded edge, 0 for a sharp one.
+    radius: f64,
+}
+
+impl Seg {
+    /// `(strength 0..1, slack)` for a mask `reach` wide. Points within the slack lie on a face so
+    /// narrow that all of it belongs to the edge.
+    fn at(&self, reach: f64) -> (f64, f64) {
+        if self.radius > 0.0 {
+            (1.0 - crate::paint::smoothstep(2.0 * reach, 8.0 * reach, self.radius), self.half.fmin(reach))
+        } else {
+            // A chamfer or a coarse bevel wears across its whole narrow face.
+            (1.0, if self.half < reach { self.half } else { 0.0 })
+        }
+    }
 }
 
 /// Nearest sharp edges, within a fixed reach.
@@ -78,8 +92,8 @@ impl EdgeField {
             if dir.len_sq() < 0.5 {
                 continue;
             }
-            let (convex, n, strength, slack) = match fs.as_slice() {
-                [(f, _)] => (true, normals[*f], 1.0, 0.0),
+            let (convex, n, half, radius) = match fs.as_slice() {
+                [(f, _)] => (true, normals[*f], 0.0, 0.0),
                 [(f, fwd), (g, _)] => {
                     let (n1, n2) = (normals[*f], normals[*g]);
                     let along = if *fwd { dir } else { -dir };
@@ -90,21 +104,14 @@ impl EdgeField {
                     }
                     let width = |f: usize| m.faces[f].verts.iter().fold(0.0f64, |w, &v| w.fmax((m.verts[v] - a).cross(dir).len()));
                     let w = width(*f).fmin(width(*g));
-                    let (strength, slack) = if angle >= SHARP_DEG.to_radians() {
-                        // A chamfer or a coarse bevel wears across its whole narrow face.
-                        (1.0, if w < 2.0 * self.reach { w * 0.5 } else { 0.0 })
-                    } else {
-                        let radius = w / angle;
-                        (1.0 - crate::paint::smoothstep(2.0 * self.reach, 8.0 * self.reach, radius), w * 0.5)
-                    };
-                    if strength <= 0.0 {
-                        continue;
-                    }
-                    (turn > 0.0, (n1 + n2).normalized(), strength, slack.fmin(self.reach))
+                    (turn > 0.0, (n1 + n2).normalized(), w * 0.5, if angle >= SHARP_DEG.to_radians() { 0.0 } else { w / angle })
                 }
                 _ => continue,
             };
-            self.segs.push(Seg { a, b, n, item, convex, strength, slack });
+            let seg = Seg { a, b, n, item, convex, half, radius };
+            if seg.at(self.reach).0 > 0.0 {
+                self.segs.push(seg);
+            }
         }
     }
 
@@ -115,7 +122,7 @@ impl EdgeField {
 
     /// File a segment in every cell within reach of it, so a lookup reads one cell.
     fn insert(&mut self, i: usize) {
-        let (a, b, r) = (self.segs[i].a, self.segs[i].b, self.reach + self.segs[i].slack);
+        let (a, b, r) = (self.segs[i].a, self.segs[i].b, self.reach + self.segs[i].at(self.reach).1);
         let steps = ((b - a).len() / self.cell).ceil().fmax(1.0) as usize;
         for s in 0..steps {
             let (p, q) = (a.lerp(b, s as f64 / steps as f64), a.lerp(b, (s + 1) as f64 / steps as f64));
@@ -143,14 +150,19 @@ impl EdgeField {
             if s.item != item || s.convex != convex || s.n.dot(n) < 0.12 {
                 continue;
             }
+            // Measured with this mask's own reach: the field may be built for a much wider one.
+            let (strength, slack) = s.at(reach);
+            if strength <= 0.0 {
+                continue;
+            }
             let ab = s.b - s.a;
             let t = ((p - s.a).dot(ab) / ab.len_sq().fmax(1e-300)).clamp(0.0, 1.0);
-            let d = ((p - s.a - ab * t).len() - s.slack).fmax(0.0);
+            let d = ((p - s.a - ab * t).len() - slack).fmax(0.0);
             // A weak edge counts as if it were farther away.
-            let k = d + (1.0 - s.strength) * reach;
+            let k = d + (1.0 - strength) * reach;
             if k < score {
                 score = k;
-                best = (d, s.strength);
+                best = (d, strength);
             }
         }
         best

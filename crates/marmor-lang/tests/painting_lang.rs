@@ -135,6 +135,17 @@ fn wear_reaches_real_edges_only_and_ignores_triangulation() {
     }
 }
 
+/// A wide mask elsewhere on the part must not turn its faces into chamfers for a narrow one.
+#[test]
+fn a_wide_dirt_radius_does_not_spread_narrow_edge_wear_over_the_faces() {
+    let s = run("a = box(1,0.3,0.3) | mat(\"m\", color=\"#205020\") | dirt(0.001, radius=0.4) | edge_wear(1.0, width=0.02, irregularity=0, reveal=\"#ffffff\", primer=false) | bake(resolution=512, ao_rays=0)");
+    let m = s.get_part("a").expect("a");
+    for x in [-0.3, 0.0, 0.2] {
+        assert!(near(color(m, [x, -0.15, 0.0], FRONT), [0x20, 0x50, 0x20, 255], 6), "worn in the middle of a face: {:?}", color(m, [x, -0.15, 0.0], FRONT));
+    }
+    assert!(near(color(m, [0.0, -0.15, 0.147], FRONT), [255; 4], 12), "edge not worn: {:?}", color(m, [0.0, -0.15, 0.147], FRONT));
+}
+
 #[test]
 fn an_inner_corner_collects_dirt_but_does_not_wear() {
     let s = run("a = box(2,2,1) | cut(box(1,1,1), at=(0,0,0.7)) | mat(\"m\", color=\"#c0c0c0\") | bake(resolution=512, maps=[\"curvature\",\"ao\"])");

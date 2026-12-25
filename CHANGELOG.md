@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Edge wear on small parts:** a face counted as a narrow, fully worn chamfer when it was narrower than
+  the widest paint effect anywhere in the model (often `dirt`), so bolts, rails and grips came out
+  covered in pale chips. Each layer now measures faces against its own width.
+
 ## 0.7.0 (December 2026)
 
 Large buildings stay sharp up close, organic models are sculpted and baked, and agents get a
