@@ -10,7 +10,7 @@ A quick look at what works today, what's up next, and where to jump in. See [`CO
 - **Textures & game assets:** image textures, 24 procedural materials, weathering, decals and lettering, your own textures, trim sheets and texel density, CPU texture baking, and `game_ready()` with LODs, a collision shape and moving parts on their pivots.
 - **Agent Skills:** a core skill and eight topics in [`skills/`](skills), installed with `marmor skills --install`.
 - **3D Printing Addon (`marmor-print` Tier 1):** Opt-in workspace crate (`crates/marmor-print`, excluded from `default-members` — `0 bytes` core impact) with 18 printer profiles, 9 materials, 6 heat-set insert specs, 9 pure-Rust DFM checks, 4-view DFM heatmap PNGs, auto-orientation, Deflate AMS/MMU `.3mf` + mm `.step` export, opt-in `--mcp` server, offline research RAG KB (`research/`), and a 222-test E2E suite (`tests/e2e/`).
-- **Distribution:** 9–15 MB native CLI/MCP (`static-release`), ~6.1 MB WASM npm package (`marmor-3d`), and opt-in `marmor-server`.
+- **Distribution:** 11–17 MB native CLI/MCP (`static-release`), ~6.1 MB WASM npm package (`marmor-3d`), and opt-in `marmor-server`.
 
 ## Up Next
 

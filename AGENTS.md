@@ -1,6 +1,6 @@
 # Using Marmor with AI Agents
 
-Marmor is a 9–15 MB native (~6.1 MB WASM) pure-Rust headless 3D polyhedral modeling engine built so any LLM or coding agent can create, inspect, and export watertight 3D models in milliseconds with minimal token overhead.
+Marmor is a 11–17 MB native (~6.1 MB WASM) pure-Rust headless 3D polyhedral modeling engine built so any LLM or coding agent can create, inspect, and export watertight 3D models in milliseconds with minimal token overhead.
 
 ---
 

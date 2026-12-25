@@ -5,7 +5,7 @@ description: Create, inspect, render and export watertight 3D models from short 
 
 # Marmor: Headless 3D Modeling
 
-Marmor is a pure-Rust 3D modeling engine for AI agents (9–15 MB native, ~6.1 MB WASM). It turns a compact script language (`Marmor-Pipe`) into strict, watertight geometry, in milliseconds for small parts, without a GPU or Blender.
+Marmor is a pure-Rust 3D modeling engine for AI agents (11–17 MB native, ~6.1 MB WASM). It turns a compact script language (`Marmor-Pipe`) into strict, watertight geometry, in milliseconds for small parts, without a GPU or Blender.
 
 This file is the core: how to run it, the language, and the rules for every model. **Load the topic skill for the task before you start**; each one holds tested recipes and the mistakes that cost the most time.
 

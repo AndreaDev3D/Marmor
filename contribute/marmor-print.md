@@ -106,7 +106,7 @@ Dragging a `marmor-print`-exported `.3mf` into **Bambu Studio, OrcaSlicer, or Pr
 
 ```mermaid
 flowchart LR
-    Core["marmor-core + marmor-lang\n(unchanged core crates)"] --> CLI["marmor (9–15 MB)\nGit-style dispatch: marmor print ..."]
+    Core["marmor-core + marmor-lang\n(unchanged core crates)"] --> CLI["marmor (11–17 MB)\nGit-style dispatch: marmor print ..."]
     Core --> MCP["marmor-mcp (~1,700 tok)\n0 extra tokens"]
     Core --> WASM["marmor-3d (~6.1 MB WASM)\n0 extra bytes"]
     Core -. "opt-in crate\n(excluded from default-members)" .-> Print["marmor-print (standalone binary)\nCLI + --mcp (~380 tok) + --features print"]

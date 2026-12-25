@@ -1,6 +1,6 @@
 # Marmor
 
-> A 9–15 MB native / ~6.1 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — Unix CLI, WASM library, and minimal-schema MCP server. Single static binary, zero GPU required, strict watertight solid verification, ~26 ms cold-start eval + export (median, Windows).
+> A 11–17 MB native / ~6.1 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — Unix CLI, WASM library, and minimal-schema MCP server. Single static binary, zero GPU required, strict watertight solid verification, ~26 ms cold-start eval + export (median, Windows).
 
 ## Repository Map
 
@@ -26,7 +26,7 @@
 ## Quick Commands
 
 ```bash
-# Build release binaries (9–15 MB stripped native with the static-release profile)
+# Build release binaries (11–17 MB stripped native with the static-release profile)
 cargo build --release
 
 # Print the concise language spec (~1,150 o200k tokens) or formal GBNF grammar

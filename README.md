@@ -2,7 +2,7 @@
 
 > Marmor is a modified version of [Forma](https://github.com/wrong-nebula/sculta) by wrong-nebula (upstream is now called Sculta), under the same GPL-3.0-or-later licence. See [NOTICE](NOTICE) for what changed.
 
-**A 9–15 MB native / ~6.1 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
+**A 11–17 MB native / ~6.1 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
 
 <p align="center">
   <picture>
@@ -18,11 +18,11 @@ Marmor replaces headless Blender's 3D mesh modeling, boolean, and studio-preview
 | Metric | Headless Blender 5.1 (`bpy`) | **Marmor** | Difference |
 |---|---:|---:|---:|
 | **Start, build a part, export `.glb`** (median of 12 parts) | 1,886 ms | **26 ms** | **72× faster** (33× to 96× by part) |
-| **Install size** | 1,020 MB | **9–15 MB** native (**~6.1 MB** WASM) | **68× smaller** on Windows |
+| **Install size** | 1,020 MB | **11–17 MB** native (**~6.1 MB** WASM) | **60× smaller** on Windows |
 | **Peak memory, one part** | 189 MiB | **8 MiB** | **24× less** |
 | **MCP tool listing** | — | **~1,700 `o200k` tokens** (4 tools, Native = WASM) | |
 
-<sub>Measured on 17 December 2026 with Marmor 0.4.5 and Blender 5.1.0 on one Windows 11 PC (Intel i7-8700) that was also compiling other code, so absolute times are on the slow side. Every run is a fresh process on both sides; the two programs ran alternately, 24 runs per part each. Native sizes are the release builds of `marmor`: 9.5 MB (macOS, Apple silicon), 11.5 MB (macOS, Intel), 12.5 MB (Linux x86_64), 15.1 MB (Windows).</sub>
+<sub>Measured on 17 December 2026 with Marmor 0.4.5 and Blender 5.1.0 on one Windows 11 PC (Intel i7-8700) that was also compiling other code, so absolute times are on the slow side. Every run is a fresh process on both sides; the two programs ran alternately, 24 runs per part each. Native sizes are the release builds of `marmor`: 9.5 MB (macOS, Apple silicon), 11.5 MB (macOS, Intel), 12.5 MB (Linux x86_64), 15.1 MB (Windows). Marmor's install size is that of 0.7.0.</sub>
 
 The original author also compared how well language models use each tool. Those runs were made on Forma 0.4 and have not been repeated on Marmor: 79.1% of tasks passed with `bpy` against 95.5% with the pipe language, using 3.49× fewer completion tokens. Details are in [Benchmarks](#benchmarks).
 
@@ -70,7 +70,7 @@ section(flange, 0.0)
 EOF
 ```
 
-### Option 2 — Build Native Rust Binary (9–15 MB with `--profile static-release`)
+### Option 2 — Build Native Rust Binary (11–17 MB with `--profile static-release`)
 
 ```bash
 git clone https://github.com/AndreaDev3D/Marmor.git
@@ -156,7 +156,7 @@ const png = await renderPng(`flange = box(4, 2, 0.4) | cut(cyl(0.5, 1))`, 512);
 
 ## Where Marmor Runs (Edge, Cloud, Agent VMs & Air-Gapped Sandboxes)
 
-Because `wasm/marmor.wasm` is a **~6.1 MB zero-import WebAssembly module** (zero WASI, zero top-level `node:*` imports) and the static builds are single LTO binaries (**9–15 MB** depending on the platform; no GPU, about 8 MB RAM for a small part), Marmor runs almost anywhere:
+Because `wasm/marmor.wasm` is a **~6.1 MB zero-import WebAssembly module** (zero WASI, zero top-level `node:*` imports) and the static builds are single LTO binaries (**11–17 MB** depending on the platform; no GPU, about 8 MB RAM for a small part), Marmor runs almost anywhere:
 
 | Environment | Providers / Runtimes | How to Run |
 |---|---|---|
