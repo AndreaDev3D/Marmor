@@ -8,6 +8,7 @@
 //!   marmor draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]
 //!   marmor inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>
 //!   marmor spec [--dialect pipe|compact] [--topic TOPIC] [--gbnf]
+//!   marmor skills [NAME] | marmor skills --install [DIR]
 //!   marmor version | --version | -V
 
 use marmor_core::{LintOptions, MeshInvariants, Scene, Unit};
@@ -18,6 +19,8 @@ use marmor_lang::{
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process;
+
+mod skills;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -30,10 +33,12 @@ fn print_help() {
            marmor lint [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n\
            marmor render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n\
            marmor render ... --view VIEW --scale PX_PER_UNIT --size WxH [--center X,Y,Z | --origin-px PX,PY] [--right AX --up AX] [--mode shaded|mask] [--bg studio|white|transparent] --out view.png\n\
+           marmor render ... --eye X,Y,Z --look X,Y,Z [--fov 60] --size WxH [--mode blur] --out view.png\n\
            marmor fit --ref calibration.json [--tol PX] [--parts a,b] [--out fit.png] [--overlay-scale 2] [--no-overlay] [--json] [--validate] [file|-]\n\
            marmor draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            marmor inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
-           marmor spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking] [--gbnf]\n\
+           marmor spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling] [--gbnf]\n\
+           marmor skills [NAME] | marmor skills --install [DIR]   guides for AI agents: list, print, install\n\
            marmor version | --version | -V\n\
            marmor --help\n\
          \n\
@@ -43,11 +48,15 @@ fn print_help() {
            --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend); eval takes it\n\
                                  several times (one file each: --out a.3mf --out b.step)\n\
            --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
-           --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n\
+           --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad); overlays follow\n\
+                                 with +: iso+wire (mesh lines), +tris (triangles), +clay (no materials),\n\
+                                 +density or +density=512 (texture pixels per metre)\n\
            --size PX             Preview PNG size in pixels (default: 512)\n\
            --scale PX_PER_UNIT   Measured, pixel-registered ortho camera (render / eval --render): needs --view\n\
                                  front|back|right|left|top|bottom (or --right/--up axes) and --size WxH;\n\
                                  --center X,Y,Z = model point at the image centre (or --origin-px of the model origin)\n\
+           --eye X,Y,Z           Stand there and look at --look X,Y,Z, as in a first-person game; --fov 60 is the\n\
+                                 angle from top to bottom; --mode blur shows where images are magnified\n\
            --mode mask           Flat silhouette instead of studio shading;  --bg transparent: alpha background\n\
            --ref JSON            (fit) Reference calibration: per view image, crop, origin_px, px_per_unit, right/up\n\
                                  axes, traced outline/outline_px polylines or a mask image (see marmor spec --topic fit)\n\
@@ -60,7 +69,7 @@ fn print_help() {
          \n\
          EXAMPLES:\n\
            marmor eval --scene --out scene.glb --render preview.png scene.marmor\n\
-           marmor spec --topic deform     # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes, materials, painting, baking\n\
+           marmor spec --topic deform     # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes, materials, painting, baking, tiling\n\
            marmor fit --ref ref.json --out fit.png --tol 2 model.marmor\n\
          \n\
          EXIT CODES:\n\
@@ -73,6 +82,7 @@ fn print_help() {
 }
 
 fn main() {
+    marmor_core::power::full_speed();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
         print_help();
@@ -82,6 +92,16 @@ fn main() {
     match args[0].as_str() {
         "version" | "--version" | "-V" => {
             println!("marmor {VERSION}");
+            return;
+        }
+        "skills" | "skill" => {
+            match skills::run(&args[1..]) {
+                Ok(text) => println!("{text}"),
+                Err((code, e)) => {
+                    eprintln!("ERR: {e}");
+                    process::exit(code);
+                }
+            }
             return;
         }
         "spec" => {
@@ -104,7 +124,7 @@ fn main() {
                     }
                     "--topic" | "-t" => {
                         if i + 1 >= args.len() {
-                            eprintln!("ERR: --topic requires value (bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking)");
+                            eprintln!("ERR: --topic requires value (bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling)");
                             process::exit(2);
                         }
                         topic = Some(args[i + 1].clone());
@@ -325,8 +345,18 @@ fn main() {
                 cam_json.insert(args[i].trim_start_matches('-').into(), serde_json::json!(args[i + 1]));
                 i += 2;
             }
+            "--eye" | "--look" => {
+                need(i, "X,Y,Z (model units)");
+                cam_json.insert(args[i].trim_start_matches('-').into(), serde_json::json!(nums(&args[i + 1], 3, &args[i])));
+                i += 2;
+            }
+            "--fov" => {
+                need(i, "degrees from the top to the bottom of the picture");
+                cam_json.insert("fov".into(), serde_json::json!(nums(&args[i + 1], 1, "--fov")[0]));
+                i += 2;
+            }
             "--mode" => {
-                need(i, "shaded|mask");
+                need(i, "shaded|mask|wire|tris|clay|density=PX_PER_METRE");
                 cam_json.insert("mode".into(), serde_json::json!(args[i + 1]));
                 i += 2;
             }
@@ -512,14 +542,20 @@ fn main() {
         }
     }
 
+    let by_eye = cam_json.contains_key("eye") || cam_json.contains_key("look");
+    // `--mode wire` on an ordinary preview is the same as `--view iso+wire`.
+    if let (false, 1, Some(mode)) = (by_eye, cam_json.len(), cam_json.get("mode").and_then(|m| m.as_str()).filter(|m| !matches!(*m, "shaded" | "mask"))) {
+        render_view = format!("{render_view}+{}", mode.trim_start_matches("shaded+"));
+        cam_json.clear();
+    }
     let measured: Option<marmor_core::render::MeasuredSpec> = if cam_json.is_empty() {
         None
     } else {
-        if !cam_json.contains_key("scale") {
-            eprintln!("ERR: measured render flags (--center/--origin-px/--right/--up/--mode/--bg) need --scale PX_PER_UNIT");
+        if !cam_json.contains_key("scale") && !by_eye {
+            eprintln!("ERR: measured render flags (--center/--origin-px/--right/--up/--mode mask/--bg) need --scale PX_PER_UNIT");
             process::exit(2);
         }
-        if !cam_json.contains_key("right") && !cam_json.contains_key("up") {
+        if !by_eye && !cam_json.contains_key("right") && !cam_json.contains_key("up") {
             if !view_given {
                 eprintln!("ERR: measured render (--scale) needs --view front|back|right|left|top|bottom or --right/--up axes");
                 process::exit(2);
@@ -527,7 +563,7 @@ fn main() {
             cam_json.insert("view".into(), serde_json::json!(render_view));
         }
         let Some(raw) = render_size_raw.as_deref() else {
-            eprintln!("ERR: measured render (--scale) needs --size WxH (or N for square) in pixels");
+            eprintln!("ERR: a render with --scale or --eye needs --size WxH (or N for square) in pixels");
             process::exit(2);
         };
         let wh = if raw.contains(['x', 'X', ',']) { nums(raw, 2, "--size") } else { vec![nums(raw, 1, "--size")[0]; 2] };

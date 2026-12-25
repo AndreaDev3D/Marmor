@@ -209,6 +209,36 @@ pub fn occlusion(bvh: &TriBvh, p: Vec3, n: Vec3, reach: f64, rays: u32, turn: f6
     sum / rays.max(1) as f64
 }
 
+/// [`occlusion`] for a map that must look right around things that lie on the surface. `n` is the
+/// shading normal and `ng` the face's own: rays below the face do not count. `None` when most of
+/// the view is blocked closer than `gap` or from inside a solid: nobody can see that spot.
+#[expect(clippy::too_many_arguments, reason = "a point, two normals and the ray settings")]
+pub fn open_sky(bvh: &TriBvh, p: Vec3, n: Vec3, ng: Vec3, reach: f64, gap: f64, rays: u32, turn: f64) -> Option<f64> {
+    let (t, b) = basis(n);
+    let from = p + ng * (reach * 1e-4);
+    let (mut sum, mut count, mut shut) = (0.0, 0u32, 0u32);
+    // Every second ray first: when all of them reach the sky, the others would too.
+    for i in (0..rays).step_by(2).chain((1..rays).step_by(2)) {
+        if i == 1 && count >= 4 && sum == 0.0 {
+            return Some(0.0);
+        }
+        let u = (i as f64 + 0.5) / rays as f64;
+        let (s, c) = (std::f64::consts::TAU * (radical(i) + turn)).fsin_cos();
+        let r = u.sqrt();
+        let dir = t * (r * c) + b * (r * s) + n * (1.0 - u).fmax(0.0).sqrt();
+        if dir.dot(ng) <= 1e-6 {
+            continue;
+        }
+        count += 1;
+        if let Some(h) = bvh.raycast_range(from, dir, 1e-7, reach, None) {
+            shut += u32::from(h.t < gap || h.normal.dot(dir) > 0.0);
+            let k = 1.0 - h.t / reach;
+            sum += k * (2.0 - k);
+        }
+    }
+    (count > 0 && shut as f64 <= count as f64 * 0.6).then(|| sum / count as f64)
+}
+
 /// Mean distance through the material behind `p`, up to `reach`, as a share of `reach`.
 pub fn thickness(bvh: &TriBvh, p: Vec3, n: Vec3, reach: f64, rays: u32, turn: f64) -> f64 {
     let (t, b) = basis(n);

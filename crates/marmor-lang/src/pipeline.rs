@@ -33,10 +33,12 @@ mod attr_ops;
 mod tex_ops;
 #[path = "pipeline_paint.rs"]
 mod paint_ops;
+#[path = "pipeline_sheet.rs"]
+mod sheet_ops;
 
 /// Usage line of a painting or baking op, for error hints.
 pub(crate) fn paint_usage(op: &str) -> Option<&'static str> {
-    paint_ops::usage(op)
+    paint_ops::usage(op).or_else(|| sheet_ops::usage(op))
 }
 
 #[path = "pipeline_curves.rs"]
@@ -502,7 +504,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
     if let Some(n) = attr_ops::max_positional(op_name) {
         return Some(n);
     }
-    if let Some(n) = paint_ops::max_positional(op_name) {
+    if let Some(n) = paint_ops::max_positional(op_name).or_else(|| sheet_ops::max_positional(op_name)) {
         return Some(n);
     }
     Some(match op_name {
@@ -629,6 +631,25 @@ fn origin_use_note(op: &str, pos: &[Val], kw: &HashMap<String, Val>, origin: Vec
     (uses && !global).then(|| format!("{op}: about the part origin ({:.4}, {:.4}, {:.4}), as Blender's object origin", origin.x, origin.y, origin.z))
 }
 
+/// What a simplifying op did to the part's size and volume, when either moved by over 2 percent.
+fn shape_change_note(op: &str, size: marmor_core::math::Vec3, vol: f64, out: &PolyMesh) -> Option<String> {
+    const TOLD: f64 = 0.02;
+    let now = out.aabb().size();
+    let moved = |a: f64, b: f64| if a.abs() > 1e-9 { b / a - 1.0 } else { 0.0 };
+    let mut told: Vec<String> = [("x", size.x, now.x), ("y", size.y, now.y), ("z", size.z, now.z)]
+        .into_iter()
+        .filter(|&(_, a, b)| moved(a, b).abs() > TOLD)
+        .map(|(n, a, b)| format!("size {n} {a:.3} -> {b:.3} ({:+.0}%)", 100.0 * moved(a, b)))
+        .collect();
+    if !out.surface {
+        let v = moved(vol, out.signed_volume().abs());
+        if v.abs() > TOLD {
+            told.push(format!("volume {:+.0}%", 100.0 * v));
+        }
+    }
+    (!told.is_empty()).then(|| format!("{op}() changed the shape: {}", told.join(", ")))
+}
+
 fn attach_topic_usage_hint(name: &str, err: String) -> String {
     if let Some(usage) = crate::op_usage_hint(name) {
         if !err.contains("usage:") {
@@ -725,6 +746,7 @@ fn material_maps(
     maps.uv.scale = pair("uv_scale", [1.0, 1.0])?;
     maps.uv.offset = pair("uv_offset", [0.0, 0.0])?;
     maps.uv.rotate_deg = num("uv_rotate", 0.0, -36000.0, 36000.0)?;
+    maps.shared = kw.get("shared").map(|v| v.as_bool(ctx)).transpose()?.unwrap_or(false);
     let cutoff = num("alpha_cutoff", 0.5, 0.0, 1.0)?;
     maps.alpha = match kw.get("alpha_mode").map(|v| v.as_str(ctx)).transpose()? {
         Some("opaque") => AlphaMode::Opaque,
@@ -746,6 +768,77 @@ fn material_maps(
         }
     }
     Ok(Some(std::sync::Arc::new(maps)))
+}
+
+/// The material a `mat(...)` call describes (also the images of a sheet).
+fn material_from(scene: &mut Scene, mesh: &PolyMesh, kw: &HashMap<String, Val>, pos: &[Val], faces: Option<&[usize]>, ctx: &str) -> Result<marmor_core::Material, String> {
+    let mname = kw.get("name").or_else(|| pos.first()).map(|v| v.as_str(ctx)).transpose()?.unwrap_or("mat").to_string();
+    let mut rgba = if let Some(cv) = kw.get("color").or_else(|| pos.get(1)) {
+        cv.as_rgba(ctx)?
+    } else {
+        // An image is multiplied by the scalar value, so without one the image is used as it is.
+        if kw.contains_key("color_map") { [1.0; 4] } else { [0.78, 0.80, 0.84, 1.0] }
+    };
+    let orm = kw.contains_key("orm_map");
+    let metallic = kw.get("metallic").or_else(|| kw.get("m")).or_else(|| pos.get(2)).map(|v| v.as_num(ctx)).transpose()?.unwrap_or(if orm || kw.contains_key("metallic_map") { 1.0 } else { 0.0 }) as f32;
+    let roughness = kw.get("roughness").or_else(|| kw.get("r")).or_else(|| pos.get(3)).map(|v| v.as_num(ctx)).transpose()?.unwrap_or(if orm || kw.contains_key("roughness_map") { 1.0 } else { 0.5 }) as f32;
+    if let Some(av) = kw.get("alpha").or_else(|| kw.get("opacity")).or_else(|| kw.get("a")).or_else(|| pos.get(4)) {
+        rgba[3] = av.as_num(ctx)? as f32;
+    }
+    rgba = [
+        rgba[0].clamp(0.0, 1.0),
+        rgba[1].clamp(0.0, 1.0),
+        rgba[2].clamp(0.0, 1.0),
+        rgba[3].clamp(0.0, 1.0),
+    ];
+    let emissive = if let Some(ev) = kw.get("emissive") {
+        let v = if matches!(ev, Val::Str(_)) {
+            let c = ev.as_rgba(ctx)?;
+            [c[0], c[1], c[2]]
+        } else {
+            let v = ev.as_vec3(ctx)?;
+            [v.x as f32, v.y as f32, v.z as f32]
+        };
+        v.map(|c| c.clamp(0.0, 1.0))
+    } else if kw.contains_key("emissive_map") {
+        [1.0, 1.0, 1.0]
+    } else {
+        [0.0, 0.0, 0.0]
+    };
+    let emissive_strength = kw
+        .get("emissive_strength")
+        .map(|v| v.as_num(ctx))
+        .transpose()?
+        .unwrap_or(1.0) as f32;
+    let transmission = kw
+        .get("transmission")
+        .map(|v| v.as_num(ctx))
+        .transpose()?
+        .unwrap_or(0.0) as f32;
+    let ior = kw
+        .get("ior")
+        .map(|v| v.as_num(ctx))
+        .transpose()?
+        .unwrap_or(1.5) as f32;
+    let double_sided = kw
+        .get("double_sided")
+        .map(|v| v.as_bool(ctx))
+        .transpose()?
+        .unwrap_or(false);
+    let maps = material_maps(scene, mesh, kw, rgba[3], faces, ctx)?;
+    Ok(marmor_core::Material {
+        name: mname,
+        color: rgba,
+        metallic: metallic.clamp(0.0, 1.0),
+        roughness: roughness.clamp(0.0, 1.0),
+        emissive,
+        emissive_strength: emissive_strength.fmax(0.0),
+        transmission: transmission.clamp(0.0, 1.0),
+        ior: ior.clamp(1.0, 3.0),
+        double_sided,
+        maps,
+        paint: None,
+    })
 }
 
 /// Assign `mat` to `faces` (all faces when `None`); untouched faces keep their material (slot 0
@@ -896,6 +989,8 @@ fn is_builtin_name(name: &str) -> bool {
         || attr_ops::OPS.contains(&name)
         || paint_ops::OPS.contains(&name)
         || paint_ops::CALLS.contains(&name)
+        || sheet_ops::OPS.contains(&name)
+        || sheet_ops::CALLS.contains(&name)
         || matches!(name, "def" | "for" | "in" | "range")
         || is_reserved_constant(name)
 }
@@ -912,6 +1007,7 @@ pub fn known_pipe_ops() -> Vec<&'static str> {
         .chain(uv_ops::OPS)
         .chain(attr_ops::OPS)
         .chain(paint_ops::OPS)
+        .chain(sheet_ops::OPS)
         .chain(attr_ops::VGROUP_DEFORMERS)
         .chain(curve_ops::PATH_PIPE_OPS)
         .copied()
@@ -926,7 +1022,7 @@ pub fn known_pipe_ops() -> Vec<&'static str> {
 #[doc(hidden)]
 pub fn known_calls() -> Vec<&'static str> {
     let mut v: Vec<&'static str> =
-        CALL_NAMES.iter().chain(paint_ops::CALLS).chain(curve_ops::CALLS).chain(deform_ops::FUNCS).copied().chain(proc_ops::known()).collect();
+        CALL_NAMES.iter().chain(paint_ops::CALLS).chain(sheet_ops::CALLS).chain(curve_ops::CALLS).chain(deform_ops::FUNCS).copied().chain(proc_ops::known()).collect();
     v.sort_unstable();
     v.dedup();
     v
@@ -996,7 +1092,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
     if let Some(k) = attr_ops::allowed_kwargs(op_name) {
         return Some(k);
     }
-    if let Some(k) = paint_ops::allowed_kwargs(op_name) {
+    if let Some(k) = paint_ops::allowed_kwargs(op_name).or_else(|| sheet_ops::allowed_kwargs(op_name)) {
         return Some(k);
     }
     Some(match op_name {
@@ -1046,6 +1142,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
             "ao_strength",
             "alpha_mode",
             "alpha_cutoff",
+            "shared",
             "uv_scale",
             "uv_offset",
             "uv_rotate",
@@ -1160,6 +1257,8 @@ struct Parser<'a> {
     uv_unset_stmt: Vec<(usize, String, usize)>,
     /// The same per part, noted once per part at the end of the script: (part, faces, ops).
     uv_unset_parts: Vec<(String, usize, Vec<String>)>,
+    /// How many `inst` sets without `name=` each part has had in this script.
+    inst_unnamed: HashMap<String, usize>,
 }
 
 impl<'a> Parser<'a> {
@@ -1989,7 +2088,7 @@ impl<'a> Parser<'a> {
         if let Some(res) = proc_ops::call(self, name, &pos, &kw, arg_names, line, &ctx) {
             return res;
         }
-        if let Some(res) = paint_ops::call(self, name, &pos, &kw, &ctx) {
+        if let Some(res) = paint_ops::call(self, name, &pos, &kw, &ctx).or_else(|| sheet_ops::call(self, name, &pos, &kw, &ctx)) {
             return res;
         }
         // Selector functions (`in_sphere((x,0,1), r)`, `grow(top, 2)`, `loop((0,0,1))`) called in
@@ -2386,12 +2485,16 @@ impl<'a> Parser<'a> {
                     .map(|s| s.trim_start_matches('_'))
                     .filter(|s| !s.is_empty())
                     .unwrap_or("inst");
-                let inst_name = kw
-                    .get("name")
-                    .map(|v| v.as_str(&ctx))
-                    .transpose()?
-                    .unwrap_or(default_name)
-                    .to_string();
+                let inst_name = match kw.get("name") {
+                    Some(v) => v.as_str(&ctx)?.to_string(),
+                    // A second unnamed set of the same part in one script gets a name of its own;
+                    // running the script again still replaces the first.
+                    None => {
+                        let n = self.inst_unnamed.entry(default_name.to_string()).or_insert(0);
+                        *n += 1;
+                        if *n == 1 { default_name.to_string() } else { format!("{default_name}_{n}") }
+                    }
+                };
                 let transforms: Vec<marmor_core::instancing::Trs> = (0..n)
                     .map(|i| {
                         marmor_core::instancing::Trs::from_translation_rot_deg_scale(
@@ -2441,7 +2544,7 @@ impl<'a> Parser<'a> {
                 let out = self.apply_pipe_op(base, name, rest, kw, line)?;
                 return Ok(Val::Mesh(out));
             }
-            n if uv_ops::OPS.contains(&n) || attr_ops::OPS.contains(&n) || paint_ops::OPS.contains(&n) => {
+            n if uv_ops::OPS.contains(&n) || attr_ops::OPS.contains(&n) || paint_ops::OPS.contains(&n) || sheet_ops::OPS.contains(&n) => {
                 // Functional form of the UV / normals ops: seam(part, "top_rim").
                 if !matches!(pos.first(), Some(Val::Mesh(_))) {
                     return Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)"));
@@ -2929,6 +3032,8 @@ impl<'a> Parser<'a> {
         let origin_in = mesh.origin;
         let first_in = mesh.verts.first().copied();
         let origin_note = origin_use_note(op_name, &pos, &kw, origin_in);
+        let mapped = op_name == "remesh" && mesh.materials.iter().any(|m| m.maps.is_some()) && marmor_core::marks_layers::has_active_uvs(&mesh);
+        let shape_in = matches!(op_name, "remesh" | "decimate" | "lod").then(|| (mesh.aabb().size(), mesh.signed_volume().abs()));
         // Seams, sharp marks, UV maps and custom normals follow the part (marmor_core::marks).
         let carry = marmor_core::marks::MarksCarry::take(&mesh);
         // ... and through topology changes as hidden layers of the attribute carry.
@@ -3000,6 +3105,12 @@ impl<'a> Parser<'a> {
         if let Some(note) = origin_note {
             self.scene.push_note(note);
         }
+        if mapped {
+            self.scene.push_warning(format!("line {line}: | remesh(): the new faces do not follow the old UV islands, so the image textures break along the old seams; run uv_tile(), uv_fit() or unwrap() after it, or remesh before mat()"));
+        }
+        if let Some(note) = shape_in.and_then(|(size, vol)| shape_change_note(op_name, size, vol, &out)) {
+            self.scene.push_note(format!("line {line}: | {note}"));
+        }
         // A boolean inside the op could not build a clean result: say where, and refuse under strict.
         if let Some(p) = folded {
             let msg = format!("line {line}: | {op_name}(): the {}", crate::folded_boolean_message(p, contact));
@@ -3053,7 +3164,7 @@ impl<'a> Parser<'a> {
         if let Some(res) = attr_ops::dispatch(self, &mesh, op_name, &pos, &kw, &ctx, op_id) {
             return res;
         }
-        if let Some(res) = paint_ops::dispatch(self, &mesh, op_name, &pos, &kw, &ctx) {
+        if let Some(res) = paint_ops::dispatch(self, &mesh, op_name, &pos, &kw, &ctx).or_else(|| sheet_ops::dispatch(self, &mesh, op_name, &pos, &kw, &ctx)) {
             return res;
         }
         match op_name {
@@ -3541,74 +3652,8 @@ impl<'a> Parser<'a> {
                 Ok(mesh)
             }
             "mat" | "material" => {
-                let mname = kw.get("name").or_else(|| pos.first()).map(|v| v.as_str(&ctx)).transpose()?.unwrap_or("mat").to_string();
-                let mut rgba = if let Some(cv) = kw.get("color").or_else(|| pos.get(1)) {
-                    cv.as_rgba(&ctx)?
-                } else {
-                    // An image is multiplied by the scalar value, so without one the image is used as it is.
-                    if kw.contains_key("color_map") { [1.0; 4] } else { [0.78, 0.80, 0.84, 1.0] }
-                };
-                let orm = kw.contains_key("orm_map");
-                let metallic = kw.get("metallic").or_else(|| kw.get("m")).or_else(|| pos.get(2)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(if orm || kw.contains_key("metallic_map") { 1.0 } else { 0.0 }) as f32;
-                let roughness = kw.get("roughness").or_else(|| kw.get("r")).or_else(|| pos.get(3)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(if orm || kw.contains_key("roughness_map") { 1.0 } else { 0.5 }) as f32;
-                if let Some(av) = kw.get("alpha").or_else(|| kw.get("opacity")).or_else(|| kw.get("a")).or_else(|| pos.get(4)) {
-                    rgba[3] = av.as_num(&ctx)? as f32;
-                }
-                rgba = [
-                    rgba[0].clamp(0.0, 1.0),
-                    rgba[1].clamp(0.0, 1.0),
-                    rgba[2].clamp(0.0, 1.0),
-                    rgba[3].clamp(0.0, 1.0),
-                ];
-                let emissive = if let Some(ev) = kw.get("emissive") {
-                    let v = if matches!(ev, Val::Str(_)) {
-                        let c = ev.as_rgba(&ctx)?;
-                        [c[0], c[1], c[2]]
-                    } else {
-                        let v = ev.as_vec3(&ctx)?;
-                        [v.x as f32, v.y as f32, v.z as f32]
-                    };
-                    v.map(|c| c.clamp(0.0, 1.0))
-                } else if kw.contains_key("emissive_map") {
-                    [1.0, 1.0, 1.0]
-                } else {
-                    [0.0, 0.0, 0.0]
-                };
-                let emissive_strength = kw
-                    .get("emissive_strength")
-                    .map(|v| v.as_num(&ctx))
-                    .transpose()?
-                    .unwrap_or(1.0) as f32;
-                let transmission = kw
-                    .get("transmission")
-                    .map(|v| v.as_num(&ctx))
-                    .transpose()?
-                    .unwrap_or(0.0) as f32;
-                let ior = kw
-                    .get("ior")
-                    .map(|v| v.as_num(&ctx))
-                    .transpose()?
-                    .unwrap_or(1.5) as f32;
-                let double_sided = kw
-                    .get("double_sided")
-                    .map(|v| v.as_bool(&ctx))
-                    .transpose()?
-                    .unwrap_or(false);
                 let face_filter = material_faces(&mesh, &kw, &ctx)?;
-                let maps = material_maps(self.scene, &mesh, &kw, rgba[3], face_filter.as_deref(), &ctx)?;
-                let mat = marmor_core::Material {
-                    name: mname,
-                    color: rgba,
-                    metallic: metallic.clamp(0.0, 1.0),
-                    roughness: roughness.clamp(0.0, 1.0),
-                    emissive,
-                    emissive_strength: emissive_strength.fmax(0.0),
-                    transmission: transmission.clamp(0.0, 1.0),
-                    ior: ior.clamp(1.0, 3.0),
-                    double_sided,
-                    maps,
-                    paint: None,
-                };
+                let mat = material_from(self.scene, &mesh, &kw, &pos, face_filter.as_deref(), &ctx)?;
                 assign_material_to(self.scene, &mut mesh, mat, face_filter, &ctx);
                 Ok(mesh)
             }
@@ -4186,6 +4231,7 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
         multires_recent: Vec::new(),
         uv_unset_stmt: Vec::new(),
         uv_unset_parts: Vec::new(),
+        inst_unnamed: HashMap::new(),
     };
     p.run()
 }

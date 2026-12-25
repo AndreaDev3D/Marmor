@@ -124,23 +124,24 @@ Confirm the second JSON line lists all 4 tools: `eval`, `inspect`, `tx`, and `ex
 
 ---
 
-## 5. Install the Agent Skill (`SKILL.md`, optional)
+## 5. Install the Agent Skills (optional)
 
-Marmor ships a compact Agent Skill ([`SKILL.md`](https://raw.githubusercontent.com/AndreaDev3D/Marmor/main/SKILL.md)) with verified recipes and token-efficient modeling rules. Ask the person whether they want it installed:
+Marmor ships eight Agent Skills: a core one (`marmor`) and one each for modeling, reference pictures, topology, UVs, texturing, environments and game assets. The agent loads only the ones a task needs. Ask the person whether they want them installed:
 
-- **Project-local:** `.agents/skills/marmor/SKILL.md`
-- **User-global:** `~/.agents/skills/marmor/SKILL.md` (requires explicit approval since it is outside the workspace)
+- **Project-local:** `.claude/skills/` when the project has a `.claude` folder, otherwise `.agents/skills/`
+- **User-global:** `~/.claude/skills` or `~/.agents/skills` (requires explicit approval since it is outside the workspace)
 
-Install with:
+Install with either program:
 
 ```sh
-mkdir -p .agents/skills/marmor
-curl -fsSL https://raw.githubusercontent.com/AndreaDev3D/Marmor/main/SKILL.md -o .agents/skills/marmor/SKILL.md
+npx -y marmor-3d skills --install      # Path A
+marmor skills --install                # Path B
+marmor skills --install ~/.agents/skills   # another folder
 ```
 
-(On Path B, you may copy `~/src/marmor/SKILL.md` instead of curling.)
+It writes `<folder>/<skill>/SKILL.md` for each skill, replaces older versions of the same files and touches nothing else.
 
-**Check:** `head -n 5 .agents/skills/marmor/SKILL.md` shows `name: marmor`.
+**Check:** `marmor skills` (or `npx -y marmor-3d skills`) lists eight skills, and `head -n 2 .agents/skills/marmor-uv/SKILL.md` shows `name: marmor-uv`. Agents find new skills when a new session starts.
 
 ---
 

@@ -14,6 +14,7 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 | `render` | Yes | Yes | Evaluate a script and render a software PNG preview (`--out preview.png` required; pass `--scene` for all parts). |
 | `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
 | `spec` | Yes | Yes | Print the compiled `Marmor-Pipe` or `Marmor-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
+| `skills [NAME]` | Yes | Yes | List the guides for AI agents, print one (`skills uv`), or copy all with `skills --install [DIR]` (default `.claude/skills` if the folder has a `.claude`, else `.agents/skills`). |
 | `mcp` | Separate binary (`marmor-mcp`) | Yes (`marmor-3d mcp` / `marmor-3d-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
 | `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`marmor 0.6.0`). |
 | `help` / `--help` / `-h` | Yes | Yes | Print usage summary. |
@@ -31,8 +32,9 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 | `--scene` | Disabled | Yes | Yes | Export/render/draw ALL named parts together (`.glb`/`.blend` nodes, multi-object `.obj`/`.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg`). Without `--scene`, only the last-modified part exports (a stderr `NOTE:` warns when `parts > 1`). |
 | `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge). |
 | `--render <path.png>` | None | Yes | Yes | Render PNG preview alongside `eval`. |
-| `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. |
+| `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. Add `+wire` (mesh over the picture), `+tris`, `+clay` or `+density[=512]`, for example `iso+wire`. |
 | `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). |
+| `--eye X,Y,Z`, `--look X,Y,Z`, `--fov <deg>` | None, None, `60` | Yes | No | First-person camera for `render`, with `--size WxH` and `--mode shaded\|wire\|tris\|clay\|density\|blur`. See [Wireframe, density and first-person pictures](language-and-formats.md#wireframe-density-and-first-person-pictures). |
 | `--draw <path.svg>` | None | Yes | Yes | Emit 3-view orthographic SVG engineering drawing. |
 | `[file\|-]` | stdin | Yes | Yes | Script file path; reads stdin when omitted or `-`. |
 
@@ -50,7 +52,7 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 
 ### `spec`
 
-- Both CLIs: `spec [--dialect pipe|compact] [--topic <bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking>] [--gbnf]` (also accepts topic as a positional argument, e.g. `marmor spec deform`).
+- Both CLIs: `spec [--dialect pipe|compact] [--topic <bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling>] [--gbnf]` (also accepts topic as a positional argument, e.g. `marmor spec deform`).
 
 ## Exit codes
 

@@ -262,8 +262,18 @@ fn quad_remesh(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String
         } else {
             format!("triangle pairing ({})", rep.fallback)
         },
-        if rep.retries > 0 { format!(" (faces={faces} folded through a thin feature; remeshed finer)") } else { String::new() }
+        if rep.retries > 0 { format!(" (faces={faces} was too coarse for a thin feature; remeshed finer)") } else { String::new() }
     ));
+    if let Some(at) = rep.lost_at {
+        p.scene.push_warning(format!(
+            "{ctx}: the quads are too large for a feature near ({:.3}, {:.3}, {:.3}), which is gone: the old surface reaches {:.4} from the new one, {:.1} quad edges. Give more faces=, remesh that feature as a part of its own, or thicken it",
+            at.x,
+            at.y,
+            at.z,
+            rep.max_dev,
+            rep.max_dev / rep.edge_length
+        ));
+    }
     if rep.kept_sharp > 0 {
         // Blender's QuadriFlow rounds these edges (by about 0.1 on a module-0.2 gear's teeth);
         // a smooth cross field folds over them, so they are kept as layout lines.

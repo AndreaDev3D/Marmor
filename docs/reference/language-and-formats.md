@@ -200,6 +200,7 @@ Query via `marmor spec --topic <name>`, `npx marmor-3d spec --topic <name>`, `GE
 | `materials` | `materials`, `material`, `mat`, `textures`, `texture`, `pbr` | Image textures of `mat`: colour, opacity, normal, roughness, metallic, AO / ORM, emissive and clearcoat maps, alpha modes, UV placement (see [Image textures](#image-textures)). |
 | `painting` | `painting`, `paint`, `smart_mat`, `weathering`, `decal`, `decals` | Procedural materials, weathering, custom layers and decals, painted in 3D without UVs (see [Painting](#painting)). |
 | `baking` | `baking`, `bake`, `game_ready`, `mesh_maps` | Turning paint into images, high to low baking, LODs and collision shapes, texture files per engine (see [Baking and game-ready assets](#baking-and-game-ready-assets)). |
+| `tiling` | `tiling`, `sheets`, `trim`, `texel` | Sharp textures at real size: `texel_density`, `tile_sheet`, `trim_sheet`, `uv_tile`, `uv_trim`, `uv_fit`, wireframe and density pictures, the first-person camera (see [Tiles, trim sheets and texel density](#tiles-trim-sheets-and-texel-density)). |
 | `modifiers` | `modifiers`, `modifier`, `generate` | Blender's Generate modifiers: `merge`, `mirror` options, `symmetrize`, `array` options, `wireframe`, `screw`, `skin`, `poke`, `tris_to_quads`, `beautify`, `decimate` modes, `edge_split`, `remesh` modes (see [Generate modifiers](#generate-modifiers)). |
 | `topo` | `topo`, `topology`, `loops` | Edit-mode topology: `loop_cut`, `subdivide_edge_ring`, `offset_edge_loops`, `edge_slide`, `vert_slide`, `spin`, paths as loose edges, bridge options, `face_from`, `rip_edge`, trim tools, open `imprint` lines, `connect`, `groove` (see [Edit-mode topology](#edit-mode-topology)). |
 | `sculpt` | `sculpt`, `sculpting`, `multires`, `brush`, `brushes` | Multiresolution: `multires`, `multires_level`, `apply_base`, `rebuild_subdiv`, `unsubdivide`, `multires_apply` (see [Multiresolution](#multiresolution)). |
@@ -981,7 +982,7 @@ crate = box(1, 1, 1)
 - **UVs:** primitives have them. Give other parts UVs with `unwrap()`, `smart_project()` or `uv_project()`, before or after `mat`. `mat` warns when the faces it paints have none.
 - **Files:** a path is read like `load()` reads a mesh. The server and WASM have no file access and use attached assets (at most 32); the npm commands attach the images a script names. Decoded images may take 512 MB in a scene, or 128 MB without file access.
 - **Output:** `.glb` and `.blend` embed the images, each once per file. Images reach the file unchanged unless they had to be packed: separate metallic and roughness images (with AO, if given) become one PNG, and so do colour and opacity. `.obj`, `.stl`, `.3mf` and `.step` carry no images.
-- **Import:** `load("x.glb")` reads PNG and JPEG images stored in the file and the UVs they use. It leaves out images in other formats, images linked by URI, and an image on a different UV set from the material's first one. All images take the first one's placement, and samplers are read as repeating.
+- **Import:** `load("x.glb")` reads PNG and JPEG images stored in the file and the UVs they use. It leaves out images in other formats, images linked by URI, and an image on a different UV set from the material's first one, except an occlusion map on the second set. All images take the first one's placement, and samplers are read as repeating.
 - **Preview:** the PNG preview shows colour, opacity, normal, AO and emissive images, and gives textured parts highlights and reflections from their metallic and roughness values. It does not show clearcoat. Parts without images look as they always did.
 
 ## Painting
@@ -1067,6 +1068,9 @@ game_ready(target_tris=600, texture_size=512, lods=[1.0, 0.4], name="drum")
 - In the `.glb` one node named after the asset holds the LODs, the collision shape, the glass and the moving parts. A joint to a merged part hangs on that node.
 - `cage=` is how far the bake looks for the original surface. Set it small (`0.004` for a car in metres) when surfaces lie close behind each other. Lower LODs look further by themselves.
 - Glass and other see-through parts keep their mesh and material, and cast no occlusion on what is behind or inside them.
+- **Ambient occlusion map:** when parts wear [shared sheets](#tiles-trim-sheets-and-texel-density), the corners and contacts of the whole model are baked into one small image on a second UV set, where every face has its own place. The `.glb` reads it through `occlusionTexture.texCoord = 1`; an engine can use the same UVs for baked light. A sheet's own fine occlusion moves into its colour. Baked props keep the occlusion of their atlas, and a moving part shades only itself.
+  - `ao_map=false` leaves it out. `ao_map_size=` sets its side (64 to 4096, at most 2048 on the server and in WASM); by default it aims at 32 px per metre and takes up to 2048 px. Lower LODs get smaller ones.
+  - `ao_strength=1` (0 to 1) says how much of it shows, `ao_distance=` how far away a surface still shades: a fifth of the model by default, and at most 2.5 m.
 - `focus=` and `focus_scale=` work as in `bake()`.
 - `remove_hidden=true` drops faces nothing can see. `keep_source=true` keeps the original parts.
 - Copies made with `inst` are refused; use `array(..., union=false)` or separate parts.
@@ -1085,7 +1089,54 @@ Export to a folder whose name ends in `.textures` to get the images as files. Th
 | `godot.textures`, `three.textures`, `gltf.textures` | BaseColor, Normal, ORM |
 | `separate.textures` | BaseColor, Normal, AO, Roughness, Metallic |
 
-Emissive and the maps from `maps=` are added when there are any.
+Emissive and the maps from `maps=` are added when there are any. An occlusion map on the second UV set is always a file of its own, `<name>_AO_UV2.png`: it does not fit into an image that is read with the first set.
+
+## Tiles, trim sheets and texel density
+
+A baked texture is spread over the whole model, so a building gets few pixels per metre and looks blurred close up. Shared textures that repeat keep it sharp. A texture looks sharp from `935 / (pixels per metre)` metres away, on a screen of 1080 lines with a 60 degree view from top to bottom: 512 px per metre from 1.8 m, 256 from 3.7 m.
+
+```text
+_w = box(1.3, 0.2, 1.3) | smart_mat("concrete", scale=2)
+_r = box(1.3, 0.05, 0.12) | bevel(sharp, 0.01, 2) | smart_mat("painted_steel", color="#B8862B")
+tile_sheet("concrete", "_w", size=1, resolution=512)
+trim_sheet("metal", ["_r"], size=1, resolution=512)
+wall = box(6, 0.3, 3, z0=0) | uv_tile("concrete")
+rail = box(6, 0.1, 0.12, z0=1, at=(0, -0.2, 0)) | uv_trim("metal", "r")
+texel_density()
+```
+
+| Statement | Meaning |
+|---|---|
+| `tile_sheet("name", "_part", size=, resolution=)` | Photographs the middle `size` x `size` of a painted part as a texture that repeats both ways. An upright part is seen from the front, a flat one from above. Paint is fitted to repeat; modelled joints have to repeat after `size` themselves. |
+| `trim_sheet("name", ["_a", "_b"], size=, resolution=)` | Each part, modelled along x at real size, becomes a horizontal strip that repeats along its length. The first is at the top. `cutout=true` turns the gaps into holes. |
+| `tile_sheet("name", color_map="brick.png", normal_map=, orm_map=, ..., size=2)` | The same from your own pictures. `size` is the real width the picture shows. |
+| `trim_sheet("name", color_map="metal.png", strips=[("rail", 0, 128), ("panel", 140, 600)], size=2)` | Your own trim sheet; each strip is its name and its first and last pixel row, counted from the top. |
+| `texel_density()`, `texel_density(["a", "b"])` | Reports the pixels per metre of the scene or of some parts, and names the lowest. |
+
+| Operation | Meaning |
+|---|---|
+| `uv_tile("concrete", faces=, scale=1, turn=0, offset=(0,0), up=, wrap="auto", tint=)` | Lays the texture on at real size, by position in the model, so that neighbours continue each other. Round bodies are unrolled with the seam at the back. `uv_tile(size=2)` does it for a picture the part already has. |
+| `uv_trim("metal", "rail", faces=, along="long", flip=false, real=false, offset=0, up=, wrap=, tint=)` | The strip fills the width of each surface and runs along it. `real=true` keeps its real size, `along` is `"long"`, `"level"` or `"up"`. |
+| `uv_fit("front", px=(x,y,w,h), fit="stretch", turn=0, flip=false, group="each", image=, up=, wrap=)` | A rectangle of a picture on each selected surface: labels, screens, signs. `px` counts pixels from the picture's top left, `region=((u0,v0),(u1,v1))` is the same in UV units, neither means the whole picture. `fit` is `"stretch"`, `"cover"` or `"contain"`. |
+| `texel_density(512, faces=, texture=2048)` | Scales each UV island about its own middle to that density. |
+
+- `bake()` and `game_ready()` leave surfaces on a sheet as they are, on every level of detail, and bake only the rest. `mat(..., shared=true)` asks the same for any picture material.
+- Paint or a decal on a part that wears a sheet sends that part back into the bake. The log names such parts.
+- `tint="#ccbbaa"` multiplies the sheet's colour. Each tint is one more material.
+- On a tilted cylinder or beam the picture follows the part; `up=(x,y,z)` names another direction.
+
+### Wireframe, density and first-person pictures
+
+Add `+wire`, `+tris`, `+clay` or `+density` to any `view`, in the command line's `--view` and in MCP's `view`:
+
+| View | Shows |
+|---|---|
+| `iso+wire` | The finished picture with the mesh's own edges over it |
+| `iso+tris` | The same with the triangles an engine draws |
+| `iso+clay` | The mesh over plain grey, without textures |
+| `iso+density`, `iso+density=512` | Pixels per metre as colours: green on target, orange half, red a quarter or less, blue double, violet four times |
+
+A camera at eye height shows what a player sees: `--eye X,Y,Z --look X,Y,Z --fov 60 --size 1280x720 --mode shaded`, in MCP `camera: {eye: [x,y,z], look: [x,y,z], fov: 60, size: [1280,720], mode: "shaded"}`. `mode` is `shaded`, `wire`, `tris`, `clay`, `density` or `blur`; `blur` colours each pixel by how far its texture is enlarged there, green for sharp and red for blurred, and reports the shares.
 
 ## Normals tools
 

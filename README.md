@@ -100,7 +100,7 @@ Marmor is designed for drop-in agent use via **MCP**, **CLI**, **Agent Skills**,
   Run `curl -fsSL https://raw.githubusercontent.com/AndreaDev3D/Marmor/main/docs/agent-setup.md`, read all of it, and set up Marmor for me.
   ```
 - **Agent setup runbook:** [`docs/agent-setup.md`](docs/agent-setup.md)
-- **LLM Agent Skill:** [`SKILL.md`](SKILL.md)
+- **Agent Skills:** a core skill ([`SKILL.md`](SKILL.md)) and seven topics ([`skills/`](skills)): modeling, reference pictures, topology, UVs and custom textures, texturing, environments, game assets. Install them with `npx -y marmor-3d skills --install`, or in Claude Code together with the MCP server: `/plugin install marmor --marketplace AndreaDev3D/Marmor`
 - **Machine-readable index:** [`llms.txt`](llms.txt)
 - **Full agent integration guide:** [`AGENTS.md`](AGENTS.md)
 - **Constrained-decoding grammar:** [`grammar/marmor_pipe.gbnf`](grammar/marmor_pipe.gbnf) (`marmor spec --gbnf`)
@@ -163,7 +163,7 @@ Because `wasm/marmor.wasm` is a **~5.9 MB zero-import WebAssembly module** (zero
 | **Edge & Browsers** | Cloudflare Workers, Vercel Edge, Netlify Edge, Deno Deploy, Supabase Edge Functions, Fastly Compute, Chrome/Safari/Firefox | Zero-boilerplate on Cloudflare Workers (`workerd` auto-imports `marmor.wasm`); `marmor-3d/edge` + `marmor-3d/marmor.wasm` (or `fetch()`) everywhere else |
 | **Serverless & Containers** | AWS Lambda (`x86_64` & Graviton `aarch64`), ECS/Fargate, App Runner, Cloudflare Containers, Google Cloud Run, Fly.io, Azure, Railway, Render | `npm install marmor-3d` on Node runtimes, static `musl` binary, or the ~17 MB `FROM scratch` [`Dockerfile`](Dockerfile) (`marmor-server`) |
 | **Agent VMs & Notebooks** | `boat.dev`, Modal, E2B, Daytona, Google Colab, Kaggle, Codespaces, Gitpod | `npx -y marmor-3d`, `cargo build --release`, or static Linux binary |
-| **No-Network Sandboxes** | ChatGPT VM (Code Interpreter / Custom GPTs), air-gapped AWS Lambda & containers | Upload `marmor-sandbox-linux-x86_64.zip` from GitHub Releases (static `marmor` + zero-dep [`sandbox/marmor.py`](sandbox/marmor.py) + `SKILL.md`) |
+| **No-Network Sandboxes** | ChatGPT VM (Code Interpreter / Custom GPTs), air-gapped AWS Lambda & containers | Upload `marmor-sandbox-linux-x86_64.zip` from GitHub Releases (static `marmor` + zero-dep [`sandbox/marmor.py`](sandbox/marmor.py) + `SKILL.md` and `skills/`) |
 
 ### Cloudflare Workers / Edge / Browsers
 
@@ -194,7 +194,7 @@ const engine = await loadMarmor(fetch("/marmor.wasm"));
 
 ### No-Network Sandboxes (ChatGPT VM & AWS Lambda Python)
 
-GitHub Releases include static `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` binaries (`marmor` CLI and `marmor-server`) plus a single-file offline kit (`marmor-sandbox-linux-x86_64.zip` containing `marmor`, [`sandbox/marmor.py`](sandbox/marmor.py), and `SKILL.md`). `sandbox/marmor.py` automatically copies the binary to `/tmp/marmor` with `chmod +x` when mounted on a `noexec` volume (such as `/mnt/data` in ChatGPT's VM):
+GitHub Releases include static `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` binaries (`marmor` CLI and `marmor-server`) plus a single-file offline kit (`marmor-sandbox-linux-x86_64.zip` containing `marmor`, [`sandbox/marmor.py`](sandbox/marmor.py), `SKILL.md` and the topic skills in `skills/`). `sandbox/marmor.py` automatically copies the binary to `/tmp/marmor` with `chmod +x` when mounted on a `noexec` volume (such as `/mnt/data` in ChatGPT's VM):
 
 ```python
 import sys, zipfile

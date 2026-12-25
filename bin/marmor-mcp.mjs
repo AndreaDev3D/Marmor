@@ -38,12 +38,12 @@ function buildToolsSchema(specPipe) {
           size: { type: "integer" },
           view: {
             type: "string",
-            enum: ["quad", "front", "back", "right", "left", "top", "iso"],
+            description: "quad|front|back|right|left|top|iso, plus +wire|+tris|+clay|+density",
           },
           camera: {
             type: "object",
             description:
-              "Measured ortho PNG: {view|right+up, center:[x,y,z]|origin_px, scale:px/unit, size:[w,h], mode:shaded|mask, background:transparent}",
+              "Measured ortho PNG: {view|right+up, center:[x,y,z]|origin_px, scale:px/unit, size:[w,h], mode:shaded|mask, background:transparent}; first person: {eye,look,fov,size,mode} (topic tiling)",
           },
         },
         required: ["code"],
@@ -57,7 +57,7 @@ function buildToolsSchema(specPipe) {
         properties: {
           topic: {
             type: "string",
-            enum: ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking"],
+            enum: ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking", "tiling"],
             description: "Spec topic.",
           },
           part: { type: "string" },
@@ -91,7 +91,7 @@ function buildToolsSchema(specPipe) {
           part: { type: "string" },
           scene: { type: "boolean", description: "All parts." },
           size: { type: "integer", description: "PNG px." },
-          view: { type: "string", description: "quad|front|back|right|left|top|iso" },
+          view: { type: "string", description: "See eval.view." },
           camera: { type: "object", description: "Measured ortho PNG (see eval.camera)." },
         },
       },

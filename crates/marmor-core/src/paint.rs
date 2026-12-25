@@ -13,7 +13,7 @@ use crate::fmath::Fmath;
 use crate::geomask::EdgeField;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Material, PolyMesh};
-use crate::noise::{fbm, perlin3, voronoi, VoronoiFeature};
+use crate::noise::{fbm_tiled, perlin3_tiled, voronoi_tiled, Period, VoronoiFeature};
 use crate::texture::Texture;
 use std::sync::Arc;
 
@@ -236,6 +236,18 @@ pub struct Site<'a> {
     pub occlusion: f64,
     /// Size of one sample on the surface: masks blur over it instead of aliasing.
     pub foot: f64,
+    /// Length after which the paint repeats along x, y and z, for textures that tile (0: never).
+    pub tile: [f64; 3],
+}
+
+/// `size` changed as little as possible so that a whole number of them (times `unit`) fits in
+/// `tile`, and that number.
+fn fitted(size: f64, tile: f64, unit: f64) -> (f64, i64) {
+    if tile <= 0.0 {
+        return (size, 0);
+    }
+    let n = (tile / (size * unit)).round().clamp(1.0, 1e6);
+    (tile / (n * unit), n as i64)
 }
 
 fn dominant(n: Vec3) -> usize {
@@ -259,20 +271,48 @@ fn plane(p: Vec3, axis: usize) -> [f64; 2] {
 }
 
 impl Site<'_> {
+    /// `p` in noise cells of `size`, and the repeat in cells.
+    fn cells(&self, p: Vec3, size: [f64; 3]) -> (Vec3, Period) {
+        if self.tile == [0.0; 3] {
+            return (Vec3::new(p.x / size[0], p.y / size[1], p.z / size[2]), [0; 3]);
+        }
+        let [x, y, z] = std::array::from_fn(|k| fitted(size[k], self.tile[k], 1.0));
+        (Vec3::new(p.x / x.0, p.y / y.0, p.z / z.0), [x.1, y.1, z.1])
+    }
+
+    /// Fractal noise of the paint space with features of `size`.
+    fn fbm(&self, size: f64, octaves: usize, roughness: f64, seed: u64) -> f64 {
+        if self.tile == [0.0; 3] {
+            return fbm_tiled(self.rest / size, octaves, roughness, seed, [0; 3]);
+        }
+        let (q, period) = self.cells(self.rest, [size; 3]);
+        fbm_tiled(q, octaves, roughness, seed, period)
+    }
+
+    /// Repeat lengths along the two coordinates [`plane`] gives across `axis`.
+    fn plane_tile(&self, axis: usize) -> [f64; 2] {
+        match axis {
+            0 => [self.tile[1], self.tile[2]],
+            1 => [self.tile[0], self.tile[2]],
+            _ => [self.tile[0], self.tile[1]],
+        }
+    }
+
     /// Weighted average of `f` over the 2D coordinates `mapping` gives this point.
-    fn mapped<const K: usize>(&self, mapping: Mapping, mut f: impl FnMut([f64; 2]) -> [f64; K]) -> [f64; K] {
+    /// (with the repeat lengths of the two coordinates).
+    fn mapped<const K: usize>(&self, mapping: Mapping, mut f: impl FnMut([f64; 2], [f64; 2]) -> [f64; K]) -> [f64; K] {
         let (p, n) = if mapping == Mapping::World { (self.p, self.n) } else { (self.rest, self.rest_n) };
         match mapping {
-            Mapping::Uv => f([self.uv[0] as f64, self.uv[1] as f64]),
-            Mapping::Box => f(plane(p, dominant(n))),
+            Mapping::Uv => f([self.uv[0] as f64, self.uv[1] as f64], [0.0; 2]),
+            Mapping::Box => f(plane(p, dominant(n)), self.plane_tile(dominant(n))),
             Mapping::Cylindrical => {
                 if n.z.abs() > 0.8 {
-                    return f([p.x, p.y]);
+                    return f([p.x, p.y], [0.0; 2]);
                 }
                 let c = self.bounds.center();
                 let s = self.bounds.size();
                 let r = (s.x + s.y) * 0.25;
-                f([(p.y - c.y).fatan2(p.x - c.x) * r, p.z])
+                f([(p.y - c.y).fatan2(p.x - c.x) * r, p.z], [0.0; 2])
             }
             Mapping::Triplanar | Mapping::World => {
                 let w = [n.x, n.y, n.z].map(|c| {
@@ -284,7 +324,7 @@ impl Site<'_> {
                 for (axis, wa) in w.iter().enumerate() {
                     let wa = wa / sum;
                     if wa > 0.01 {
-                        let v = f(plane(p, axis));
+                        let v = f(plane(p, axis), self.plane_tile(axis));
                         for k in 0..K {
                             out[k] += v[k] * wa;
                         }
@@ -307,8 +347,19 @@ fn line(d: f64, half: f64, foot: f64) -> f64 {
     ((half - d) / f + 0.5).clamp(0.0, 1.0)
 }
 
-/// A pattern of period 1 at `(x, y)`; `foot` is the sample size in the same units.
-fn pattern(kind: PatternKind, x: f64, y: f64, width: f64, foot: f64) -> f64 {
+/// Sizes after which a pattern repeats, in its own scale.
+fn pattern_repeat(kind: PatternKind) -> [f64; 2] {
+    match kind {
+        PatternKind::Hex => [1.0, 3f64.sqrt()],
+        PatternKind::Weave | PatternKind::TreadPlate => [2.0, 2.0],
+        PatternKind::Planks => [1.0, 5.0],
+        _ => [1.0, 1.0],
+    }
+}
+
+/// A pattern of period 1 at `(x, y)`; `foot` is the sample size in the same units. `columns`:
+/// planks across the repeat of a texture that tiles (0: no repeat).
+fn pattern(kind: PatternKind, x: f64, y: f64, width: f64, foot: f64, columns: i64) -> f64 {
     match kind {
         PatternKind::Stripes => line(wrap(x).abs(), width * 0.5, foot),
         PatternKind::Checker => {
@@ -343,7 +394,8 @@ fn pattern(kind: PatternKind, x: f64, y: f64, width: f64, foot: f64) -> f64 {
         }
         PatternKind::Planks => {
             let col = x.floor();
-            let off = cell_rand(col as i64, 0, 1, 7);
+            let col = if columns > 0 { (col as i64).rem_euclid(columns) } else { col as i64 };
+            let off = cell_rand(col, 0, 1, 7);
             line(0.5 - wrap(x + 0.5).abs(), width * 0.25, foot).fmax(line(0.5 - wrap(y * 0.2 + off).abs(), width * 0.05, foot * 0.2))
         }
         PatternKind::TreadPlate => {
@@ -365,24 +417,35 @@ impl Mask {
         match self {
             Mask::Noise { kind, scale, stretch, octaves, lo, hi, world, seed } => {
                 let p = if *world { s.p } else { s.rest };
-                let q = Vec3::new(p.x / (scale * stretch[0]), p.y / (scale * stretch[1]), p.z / (scale * stretch[2]));
+                let (q, period) = s.cells(p, stretch.map(|k| scale * k));
+                // Whole factors between octaves are what lets them repeat together.
+                let step = |k: f64| if period == [0; 3] { k } else { 2.0 };
+                let twice = period.map(|c| c * 2);
                 let v = match kind {
                     // Octaves finer than a sample only add noise to the bake.
                     NoiseKind::Fbm => {
                         let min = stretch.iter().fold(f64::INFINITY, |a, b| a.fmin(*b));
                         let fine = (scale * min / s.foot.fmax(1e-12)).fmax(1.0).flog2().floor() as usize + 1;
-                        spread(fbm(q, (*octaves as usize).min(fine), 0.55, *seed))
+                        spread(fbm_tiled(q, (*octaves as usize).min(fine), 0.55, *seed, period))
                     }
-                    NoiseKind::Ridged => 1.0 - (perlin3(q, *seed) + 0.4 * perlin3(q * 2.1, seed ^ 5)).abs() * 1.6,
-                    NoiseKind::Cells => voronoi(q, VoronoiFeature::Cell, *seed),
-                    NoiseKind::Cracks => 1.0 - voronoi(q + warp(q, *seed) * 0.35, VoronoiFeature::Edge, *seed),
+                    NoiseKind::Ridged => 1.0 - (perlin3_tiled(q, *seed, period) + 0.4 * perlin3_tiled(q * step(2.1), seed ^ 5, twice)).abs() * 1.6,
+                    NoiseKind::Cells => voronoi_tiled(q, VoronoiFeature::Cell, *seed, period),
+                    NoiseKind::Cracks => 1.0 - voronoi_tiled(q + warp(q * step(1.7), *seed, twice) * 0.35, VoronoiFeature::Edge, *seed, period),
                 };
                 plain(if lo <= hi { smoothstep(*lo, *hi, v) } else { 1.0 - smoothstep(*hi, *lo, v) })
             }
             Mask::Pattern { kind, scale, angle, width, mapping } => {
                 let (sin, cos) = angle.to_radians().fsin_cos();
                 let foot = if *mapping == Mapping::Uv { 0.0 } else { s.foot / scale };
-                let [v] = s.mapped(*mapping, |[x, y]| [pattern(*kind, (x * cos + y * sin) / scale, (y * cos - x * sin) / scale, *width, foot)]);
+                // Turned by a quarter, x and y change places; other angles cannot repeat.
+                let quarter = (angle / 90.0).round();
+                let square = (angle - quarter * 90.0).abs() < 1e-6;
+                let [v] = s.mapped(*mapping, |[x, y], tile| {
+                    let tile = if !square { [0.0; 2] } else if quarter.rem_euclid(2.0) == 1.0 { [tile[1], tile[0]] } else { tile };
+                    let unit = pattern_repeat(*kind);
+                    let ((sx, columns), (sy, _)) = (fitted(*scale, tile[0], unit[0]), fitted(*scale, tile[1], unit[1]));
+                    [pattern(*kind, (x * cos + y * sin) / sx, (y * cos - x * sin) / sy, *width, foot, columns)]
+                });
                 plain(v)
             }
             Mask::EdgeWear { width, amount, irregularity, seed } => {
@@ -394,8 +457,8 @@ impl Mask {
                     return plain(0.0);
                 }
                 // Long stretches wear more than others; within them, chips with ragged borders.
-                let broad = spread(fbm(s.rest / (width * 9.0), 2, 0.5, *seed)) - 0.5;
-                let chips = spread(fbm(s.rest / (width * 1.3), 4, 0.6, seed ^ 0x51)) - 0.5;
+                let broad = spread(s.fbm(width * 9.0, 2, 0.5, *seed)) - 0.5;
+                let chips = spread(s.fbm(width * 1.3, 4, 0.6, seed ^ 0x51)) - 0.5;
                 let v = 0.55 * strength * (1.0 - d / width) + irregularity * (0.9 * broad + 1.1 * chips) + 0.02;
                 let cut = 0.95 - 0.95 * amount;
                 let soft = (s.foot / width).clamp(0.03, 0.5);
@@ -411,7 +474,7 @@ impl Mask {
                 if v <= 0.01 {
                     return plain(0.0);
                 }
-                let grime = spread(fbm(s.rest / (radius * 1.6), 5, 0.6, *seed));
+                let grime = spread(s.fbm(radius * 1.6, 5, 0.6, *seed));
                 plain((v * (0.35 + 1.3 * grime) * amount * 1.8).clamp(0.0, 0.96))
             }
             Mask::Dust { up, amount, scale, seed } => {
@@ -419,7 +482,7 @@ impl Mask {
                 if f <= 0.0 {
                     return plain(0.0);
                 }
-                let v = spread(fbm(s.rest / *scale, 4, 0.55, *seed));
+                let v = spread(s.fbm(*scale, 4, 0.55, *seed));
                 plain(f * amount * (0.45 + 0.9 * v))
             }
             Mask::Streaks { sources, dir, length, amount, seed } => {
@@ -453,12 +516,16 @@ impl Mask {
                 }
                 let r = sources.first().map_or(1.0, |s| s.1);
                 let across = s.rest - *dir * (s.rest.dot(*dir) * 0.9);
-                let n = spread(fbm(across / (r * 0.35), 4, 0.6, *seed));
+                let (q, period) = s.cells(across, [r * 0.35; 3]);
+                let n = spread(fbm_tiled(q, 4, 0.6, *seed, period));
                 plain(smoothstep(0.0, 0.7, v * (0.4 + 1.2 * n)) * amount)
             }
             Mask::Scratches { density, length, width, seed } => {
                 let axis = dominant(s.rest_n);
-                let [x, y] = plane(s.rest, axis).map(|c| c / length);
+                let tile = s.plane_tile(axis).map(|t| fitted(*length, t, 1.0));
+                let [x, y] = plane(s.rest, axis);
+                let (x, y) = (x / tile[0].0, y / tile[1].0);
+                let cell = |v: i64, n: i64| if n > 0 { v.rem_euclid(n) } else { v };
                 let (cx, cy) = (x.floor() as i64, y.floor() as i64);
                 let half = 0.5 * width / length;
                 let foot = s.foot / length;
@@ -466,9 +533,10 @@ impl Mask {
                 let mut v = 0.0f64;
                 for j in cy - 1..=cy + 1 {
                     for i in cx - 1..=cx + 1 {
-                        let count = per_cell.floor() as u64 + u64::from(cell_rand(i, j, 90 + axis as u64, *seed) < per_cell.fract());
+                        let (wi, wj) = (cell(i, tile[0].1), cell(j, tile[1].1));
+                        let count = per_cell.floor() as u64 + u64::from(cell_rand(wi, wj, 90 + axis as u64, *seed) < per_cell.fract());
                         for k in 0..count.min(8) {
-                            let r = |q: u64| cell_rand(i, j, q + 7 * k + 100 * axis as u64, *seed);
+                            let r = |q: u64| cell_rand(wi, wj, q + 7 * k + 100 * axis as u64, *seed);
                             let (ox, oy) = (i as f64 + r(1), j as f64 + r(2));
                             // Mostly along one direction, as from handling, some across.
                             let a = (r(3) - 0.5) * if r(4) < 0.7 { 0.9 } else { std::f64::consts::PI } + 0.6;
@@ -505,7 +573,7 @@ impl Mask {
                 let mut a = c[3] as f64;
                 if d.wear > 0.0 && a > 0.0 {
                     let g = d.size[0].fmin(d.size[1]) * 0.35;
-                    let k = spread(fbm(s.rest / g, 5, 0.65, d.seed));
+                    let k = spread(s.fbm(g, 5, 0.65, d.seed));
                     let cut = d.wear * 0.95;
                     a *= smoothstep(cut - 0.06, cut + 0.06, k);
                 }
@@ -557,8 +625,8 @@ impl Mask {
     }
 }
 
-fn warp(p: Vec3, seed: u64) -> Vec3 {
-    Vec3::new(perlin3(p * 1.7, seed ^ 11), perlin3(p * 1.7, seed ^ 12), perlin3(p * 1.7, seed ^ 13))
+fn warp(p: Vec3, seed: u64, period: Period) -> Vec3 {
+    Vec3::new(perlin3_tiled(p, seed ^ 11, period), perlin3_tiled(p, seed ^ 12, period), perlin3_tiled(p, seed ^ 13, period))
 }
 
 /// The image reduction at which one texel is about one sample.
@@ -601,7 +669,10 @@ impl Layer {
             if a > 1e-4 {
                 let lod = if *mapping == Mapping::Uv { 0 } else { texel_lod(t, [*scale; 2], s.foot) };
                 let aspect = t.size().map_or(1.0, |(w, h)| h as f64 / w as f64);
-                let c = s.mapped(*mapping, |[x, y]| t.sample([(x / scale) as f32, (y / (scale * aspect)) as f32], lod).map(f64::from));
+                let c = s.mapped(*mapping, |[x, y], tile| {
+                    let (w, h) = (fitted(*scale, tile[0], 1.0).0, fitted(*scale * aspect, tile[1], 1.0).0);
+                    t.sample([(x / w) as f32, (y / h) as f32], lod).map(f64::from)
+                });
                 a *= c[3];
                 tint = Some([c[0], c[1], c[2]].map(|v| crate::export::srgb_to_linear(v as f32)));
             }

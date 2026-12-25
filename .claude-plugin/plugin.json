@@ -1,0 +1,13 @@
+{
+  "name": "marmor",
+  "version": "0.6.0",
+  "description": "Headless 3D modeling for AI agents: the Marmor MCP server and eight skills for modeling, topology, UVs, texturing, environments and game assets.",
+  "author": { "name": "AndreaDev3D" },
+  "homepage": "https://github.com/AndreaDev3D/Marmor",
+  "repository": "https://github.com/AndreaDev3D/Marmor",
+  "license": "GPL-3.0-or-later",
+  "skills": ["."],
+  "mcpServers": {
+    "marmor": { "command": "npx", "args": ["-y", "-p", "marmor-3d", "marmor-3d-mcp"] }
+  }
+}

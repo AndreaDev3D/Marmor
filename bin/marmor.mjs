@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * marmor-3d CLI — cross-platform pure-WASM headless 3D polyhedral modeling engine.
- * Supports: eval, render, draw, spec, mcp, version, --help
+ * Supports: eval, render, draw, spec, skills, mcp, version, --help
  */
 
 import { readFileSync } from "node:fs";
@@ -9,6 +9,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { loadMarmor } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
+import { runSkills } from "./skills.mjs";
 
 const VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
@@ -22,7 +23,8 @@ function printHelp() {
       `  marmor-3d lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  marmor-3d render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n` +
       `  marmor-3d draw [--scene] --out blueprint.svg [file|-]\n` +
-      `  marmor-3d spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking] [--gbnf]\n` +
+      `  marmor-3d spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling] [--gbnf]\n` +
+      `  marmor-3d skills [NAME] | skills --install [DIR]   (guides for AI agents: modeling, topology, uv, texturing, ...)\n` +
       `  marmor-3d mcp\n` +
       `  marmor-3d version | --version | -V\n\n` +
       `KEY OPTIONS:\n` +
@@ -30,7 +32,8 @@ function printHelp() {
       `                        (default without --scene exports ONLY the last-modified part)\n` +
       `  --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend)\n` +
       `  --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n` +
-      `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad)\n` +
+      `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad), plus\n` +
+      `                        +wire (mesh over the picture), +tris, +clay, +density, e.g. iso+wire\n` +
       `  --size PX             Preview PNG size in pixels (default: 512)\n` +
       `  --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n` +
       `  --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n` +
@@ -39,7 +42,7 @@ function printHelp() {
       `  --json                Emit machine-readable JSON observation to stdout\n\n` +
       `EXAMPLES:\n` +
       `  marmor-3d eval --scene --out scene.glb --render preview.png scene.marmor\n` +
-      `  marmor-3d spec --topic deform   # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes, materials, painting, baking\n\n` +
+      `  marmor-3d spec --topic deform   # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes, materials, painting, baking, tiling\n\n` +
       `EXIT CODES:\n` +
       `  0  Success\n` +
       `  1  Script, I/O, or export error\n` +
@@ -86,6 +89,17 @@ async function main() {
     return;
   }
 
+  if (cmd === "skills" || cmd === "skill") {
+    try {
+      process.stdout.write(runSkills(args.slice(1)) + "\n");
+    } catch (err) {
+      if (!err?.code) usageErr(err instanceof Error ? err.message : String(err));
+      process.stderr.write(`ERR: ${err.message}\n`);
+      process.exit(1);
+    }
+    return;
+  }
+
   const engine = await loadMarmor();
 
   if (cmd === "spec") {
@@ -97,7 +111,7 @@ async function main() {
       if (a === "--dialect" || a === "-d") {
         dialect = requireVal(args, i++, a, "value (pipe|compact)");
       } else if (a === "--topic" || a === "-t") {
-        topic = requireVal(args, i++, a, "value (bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking)");
+        topic = requireVal(args, i++, a, "value (bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling)");
       } else if (a === "--gbnf") {
         gbnf = true;
       } else if (a.startsWith("-")) {

@@ -1,0 +1,156 @@
+---
+name: marmor-texturing
+description: Painting and baking realistic materials in Marmor - painted metal, rust, dirt, scratches, paint chips, wood, stone, lettering, decals, screens, glass - and turning them into PBR textures. Teaches how strong wear should be, how to match the colours and age of a reference picture, how to get razor-sharp print, how to bake detail from a high model onto a low one, and how to check the result. Use when the user wants a model to look real, used, weathered, rusty, dirty or branded, asks for textures, materials, PBR maps, decals, logos or signs, or says the paint is too rusty, too clean, flat or blurry.
+---
+
+# Texturing: Paint, Weather, Bake
+
+Model first, paint second, bake last. Paint is computed in 3D, so nothing needs an unwrap. Option lists: `marmor spec --topic painting`, `--topic baking`, `--topic materials` (MCP: `inspect({topic: "painting"})`).
+
+## 1. Which Way to Texture
+
+| Situation | Use |
+|---|---|
+| Props, vehicles, machines up to a few metres | Paint, then `bake()` or `game_ready()`: this skill |
+| Walls, floors, roofs, anything a player walks along | Repeating textures: `marmor-environments` skill. One baked texture on a building is always blurred |
+| The user hands over a picture, a PBR set or a label | `marmor-uv` skill |
+| Detail that is too fine for the final mesh | Bake it from a high model, section 6 |
+
+## 2. How Worn? Read the Reference First
+
+The most common mistake is too much damage. Look at the reference and decide, area by area: how much bare metal on the edges, how much rust and where. Then choose:
+
+| Look | `wear` | `rust` | `dirt` | `scratches` | What you see |
+|---|---|---|---|---|---|
+| Fresh | 0.05 | 0 | 0.1 | 0 | Clean paint, faintly darker in the corners |
+| Used | 0.25 | 0.05 | 0.25 | 0.2 | Chipped edges, one or two rust spots |
+| Neglected | 0.45 | 0.25 | 0.45 | 0.4 | Bare metal along every edge, rust patches in the open |
+| Wreck | 0.8 | 0.7 | 0.7 | 0.6 | More rust than paint |
+
+```marmor
+def body(x) = box(1, 0.6, 1) | bevel(all, 0.05, 2) | add(box(0.6, 0.1, 0.6) | bevel(all, 0.03, 2) | move(0, -0.32, 0)) | move(x, 0, 0)
+def paintwork(p, w=0.25, r=0.05, d=0.25, s=0.2, n=1) = p | smart_mat("painted_steel", color="#3F6B8A", wear=w, rust=r, dirt=d, scratches=s, seed=n)
+fresh = body(-0.6) | paintwork(0.05, 0, 0.1, 0)
+used = body(0.6) | paintwork(n=2)
+bake(resolution=512)
+```
+
+- **Always give the numbers.** Left out, each material uses its own defaults, and those are already worn: `painted_steel` gets bare edges all round.
+- **One macro per finish**, as `paintwork` above. A big model then stays consistent, and "less rust" is one change.
+- **Vary `seed`** between parts that stand side by side, or they carry the same spots.
+- **Colours:** take them from a lit, clean area of the reference as `"#RRGGBB"`. Dirt and occlusion darken paint further, so start slightly lighter than the picture.
+- **Rust goes low and where water stands:** sills, wheel arches, under bolts. Give those parts their own, rustier macro call and keep doors and roof almost clean.
+- **Bevel hard edges first.** Wear and highlights need a face to sit on.
+- `scale=` sets the size of the pattern and defaults to the part's diagonal. Give the same `scale` to parts of very different size, or a small bracket gets tiny grain beside a big door.
+
+## 3. The Materials
+
+| Group | Names | Note |
+|---|---|---|
+| Painted, coated | `painted_steel`, `hard_plastic`, `soft_plastic`, `rubber`, `ceramic` | Take any `color=` |
+| Bare metal | `brushed_aluminium`, `galvanized_steel`, `blackened_steel`, `chrome`, `worn_brass`, `rusted_iron`, `oxidized_copper` | `rusted_iron` and `oxidized_copper` are mostly corroded by default |
+| Stone, ground | `concrete`, `brick`, `granite`, `sandstone`, `cracked_stone`, `mossy_rock`, `copper_ore` | `brick` courses follow `scale` |
+| Other | `weathered_wood`, `leather`, `fabric`, `carbon_fiber`, `glass` | Wood grain runs upwards on a part; turn the part after painting if it should not |
+
+A plain `mat("name", color=, roughness=, metallic=)` also takes every weathering op. That is better than a smart material for flat plastic, screens and light covers.
+
+## 4. Your Own Layers
+
+Later layers cover earlier ones.
+
+```marmor
+_bolt = cyl(0.025, 0.03, segs=6) | rot(90, 0, 0) | tag("all", "bolts")
+door = box(1.2, 0.1, 1.6) | bevel(all, 0.02, 2) | mat("paint", color="#C9C2AC", roughness=0.55)
+  | add(_bolt, at=[(-0.5, -0.06, 0.7), (0.5, -0.06, 0.7), (-0.5, -0.06, -0.3), (0.5, -0.06, -0.3)])
+  | paint("#8E3B2A", mask="bottom", amount=0.25)
+  | edge_wear(0.2) | dirt(0.3) | rust(source="tag:bolts", amount=0.5, length=0.35)
+  | paint("#26282A", stroke=[(-0.6,-0.05,-0.1), (-0.55,-0.05,-0.08), (-0.6,-0.05,-0.05), (-0.535,-0.05,-0.02), (-0.6,-0.05,0.02), (-0.57,-0.05,0.05), (-0.6,-0.05,0.08)], radius=0.02, falloff=0.1)
+  | paint("#A9ABAA", metallic=0.8, roughness=0.35, stroke=[(-0.6,-0.05,-0.09), (-0.565,-0.05,-0.075), (-0.6,-0.05,-0.05), (-0.55,-0.05,-0.02), (-0.6,-0.05,0.015), (-0.585,-0.05,0.045), (-0.6,-0.05,0.07)], radius=0.015, falloff=0.1)
+  | decal("hazard_stripes", face="front", position=(0, -0.62), size=(1.0, 0.14), wear=0.3)
+  | text_decal("BAY 07", face="front", size=0.14, position=(0, 0.3), color="#33383B", wear=0.2)
+bake(resolution=1024)
+```
+
+- **Paint chips that look real** are two strokes along the same ragged zigzag: a dark one, then a thinner light grey one on top. `falloff=0.1` gives a hard edge, 1 a soft stain. Hang chips from an edge. Three sharp ones beat an even haze of `edge_wear`.
+- **Rust runs** down from bolts, hinges and seams: `rust(source="tag:bolts", length=)`.
+- **Stains and bands:** `paint(..., mask="bottom")`, `mask="cavities"`, or a list such as `mask=["noise", "not up"]`, which needs all of them.
+- **Patterns on round parts** need `mapping="cylindrical"`.
+- **Signs:** `face=` with a position (right, up) from the middle of that face, or a point (x, y, z) on a round part. The log warns when lettering is wider than its face.
+- **Join, then paint**, or paint each piece and join with `add(b, material_mode="transfer")`. A plain `add(b)` gives `b` the paint of the target. A cut made after joining shows the first piece's colour inside every hole, so cut each piece first.
+- **At most 8 positions per part:** paint added, part moved, paint added again counts as two. Keep the part still and place the layers instead.
+
+## 5. Sharp Lettering, Screens and Gauges
+
+A decal is as sharp as the baked texture: at 200 px per metre a 2 cm letter is 4 pixels high. Choose by size:
+
+| Print | Use |
+|---|---|
+| Letters over about 20 pixels high (size x px per metre) | `text_decal` |
+| A few small parts that carry print: screen, dial, label | `focus=["screen", "dial"], focus_scale=4` in `bake` or `game_ready`: four times the pixels per metre there |
+| Key labels, scale marks, icons that must be razor-sharp | Thin geometry: `text3d` or `extrude2d`, 0.1 to 0.2 mm thick, a hair in front of the surface |
+| The user's own artwork | `mat(color_map=, shared=true) \| uv_fit(...)`: `marmor-uv` skill |
+
+```marmor
+units("mm")
+panel = box(90, 6, 50) | bevel(all, 1, 2) | smart_mat("hard_plastic", color="#3A3E42", wear=0.1, dirt=0.2)
+screen = box(50, 1, 24, at=(-14, -3.3, 6)) | mat("screen", color="#0B1512", roughness=0.15)
+  | paint("#5BE3A5", emissive="#5BE3A5", pattern="grid", scale=4, width=0.06, opacity=0.35)
+  | text_decal("48.2", face="front", size=11, color="#A8FFD2", font="plain")
+key = box(16, 3, 10, at=(28, -4, -14)) | bevel(all, 0.8, 2) | smart_mat("soft_plastic", color="#D9D4C5", wear=0.05)
+key_print = text3d("PLAY", 3, 0.12) | rot(90, 0, 0) | align(x, center, 28) | align(y, max, -5.53) | align(z, center, -14) | mat("print", color="#2B2B2B")
+bake(resolution=512, focus=["screen"], focus_scale=4)
+```
+
+The gap of 0.03 mm behind `key_print` cannot be seen and avoids a failed boolean. For a glowing screen give the bright layers `emissive=`; they come out as an emission map.
+
+## 6. Bake
+
+| | `bake()` | `game_ready()` |
+|---|---|---|
+| Result | The scene with one texture set | The same plus LODs, a collision shape and a report |
+| Use for | Pictures, renders, one level | Anything that goes into an engine: `marmor-game-assets` skill |
+
+Either one is the **last** statement. Until then previews show plain colours and the log says `paint on ... is not baked yet`. An edit to the shape after the bake keeps the old picture.
+
+- **Work small, finish large.** Judge the look at 512 or 1024. The final 2048 or 4096 px bake runs once.
+- **How large?** Look at `px per unit` in the `bake:` line. In a game sharpness starts at `935 / (pixels per metre)` metres: 300 px per m is fine for a car seen from 3 m, not for a radio in the player's hands.
+- **`ao_distance=`** is how far one surface shades another. Set about 0.25 m for car interiors, or they turn black.
+- **`cage=`** is how far the bake looks for a surface. With layers close behind each other (lettering, panels over a shell) use 0.004 m, or a part shows the colour of what lies behind it.
+
+**From high to low:** paint and model the detail on one mesh, then read it onto a simple one in the same place.
+
+```marmor
+high = box(2, 0.3, 1.4) | bevel(all, 0.05, 3) | cut(box(0.8, 0.1, 0.6), at=(0, -0.15, 0)) | bevel("sharp", 0.015, 2)
+  | cut(cyl(0.03, 0.06) | rot(90, 0, 0), at=[(-0.8, -0.15, 0.5), (0.8, -0.15, 0.5), (-0.8, -0.15, -0.5), (0.8, -0.15, -0.5)])
+  | smart_mat("painted_steel", color="#7A4B2C", wear=0.25, rust=0.1, dirt=0.3)
+low = box(2, 0.3, 1.4) | bevel(all, 0.05, 1) | smooth() | bake(from=high, resolution=1024, uv="unwrap")
+del("high")
+```
+
+In the `bake:` line, `covering` should be over 45 %; `uv="unwrap"` makes new UVs when the simple shape brought poor ones. Holes and grooves survive as shading. The outline does not, so keep in the low mesh what shows against the sky. How to make the low mesh: `marmor-topology` skill.
+
+## 7. Glass, Light and Liquid
+
+- **Glass** keeps its own material and is not baked: `mat("glass", color=(0.8, 0.9, 0.95), alpha=0.25, roughness=0.05)`, or `transmission=0.9, ior=1.5` for renderers that bend light. It casts no shade on what is behind it.
+- **Liquid** is a part of its own, slightly smaller than the inside of the vessel.
+- **Lamps:** `mat("lamp", color=, emissive=, emissive_strength=3)`. They glow and light nothing; the engine needs a real light there.
+- Model what is behind the glass. An empty dark box behind a windscreen is what makes a model look fake.
+
+## 8. Check It
+
+1. **One large picture**, `--view iso --size 1024` (MCP: `view: "iso", size: 1024`), next to the reference. The four-view preview is too small for texture. Compare: overall brightness, amount of rust, where it sits, lettering.
+2. **The part people look at most**, from close by: `marmor render --scene --eye 0,-1.2,1.4 --look 0,0,1.2 --size 1280x720 --out close.png model.marmor`. The same with `--mode blur` colours every pixel: green is sharp, red is blurred.
+3. **The log:** `not baked yet`, `wider than its face` and `do not fit` are real faults.
+4. `mesh_maps(show="curvature")` in a copy of the script shows where wear will settle; `show="ao"` shows where dirt will.
+
+| You see | Cause | Fix |
+|---|---|---|
+| Plain colours, no wear | No bake | `bake()` as last statement |
+| Everything looks like scrap | Strengths over 0.5, or defaults | Numbers from section 2 |
+| Wear only on some edges | Those edges are not bevelled | `bevel` before painting |
+| Same spots on neighbours | Same `seed` | One seed per part |
+| Colour of the part behind shines through | Search distance too long | `cage=0.004` |
+| Black interior | Occlusion reaches too far | `ao_distance=0.25` |
+| Lettering is mush | Too few pixels | Section 5 |
+| A joined piece lost its colour | Plain `add` | `material_mode="transfer"` |
+| `islands do not fit` | Thousands of tiny parts | A larger texture, even for a draft |

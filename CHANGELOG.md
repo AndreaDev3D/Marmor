@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+- **Skills for AI agents:** the single `SKILL.md` is now a core skill plus seven topics in
+  [`skills/`](skills): modeling, working from a reference picture, topology, UVs and custom
+  textures, texturing, environments and game assets. `marmor skills` lists them, prints one or
+  copies all to where agents look (`--install`), in the native program and in npm. The repository
+  is also a Claude Code plugin marketplace. Every recipe in the skills is tested.
+- **Large surfaces that stay sharp up close:** `tile_sheet()` and `trim_sheet()` bake a material
+  or a set of strips once and `uv_tile()` / `uv_trim()` repeat them at their real size, so a wall
+  of 20 m is as sharp as a crate. `game_ready()` keeps those parts out of the atlas and stores
+  each sheet once. See
+  [Tiles, trim sheets and texel density](docs/reference/language-and-formats.md#tiles-trim-sheets-and-texel-density).
+- **Shadows for large models:** `game_ready()` bakes the ambient occlusion of a model with
+  repeating textures into one small map on a second UV set (`occlusionTexture.texCoord = 1`), so
+  its corners and contacts are dark while its walls stay sharp. The set has no overlaps, so an
+  engine can bake its light on it too. `ao_map=false` leaves it out.
+- **Texel density:** `texel_density()` reports pixels per metre for every part and the distance
+  from which it looks sharp; `texel_density(512)` in a pipe sets it.
+- **Your own textures:** `uv_fit()` puts a picture, or a rectangle of it in pixels, on chosen faces
+  the right way up and undistorted; `mat(..., shared=true)` keeps it out of the bake.
+- **Overlay pictures:** add `+wire` to any view (`iso+wire`) for the mesh over the finished
+  render, `+tris` for the triangles an engine draws, `+clay`, or `+density` for a colour map of
+  texture sharpness. `marmor render --eye X,Y,Z --look X,Y,Z` takes a first-person picture, and
+  `--mode blur` colours what would look blurred from there.
+- `game_ready()`: automatic lower levels keep parts that would lose their shape, such as plain
+  walls; flat parts no longer stop `collision="convex_parts"`; textures are compressed on all
+  cores.
+- A bake makes new UVs when a remesh has left the old ones in scraps, and a remesh warns when it
+  breaks up an image texture.
+- `load()` keeps the UVs of a `.glb` without images and of an `.obj`, so a texture that comes as a
+  separate file goes where it was painted.
+- Joining or cutting a part no longer stretches the texture on the flat faces next to the join.
+  This also corrects the default UV map, so untextured models can export slightly different UVs
+  there; their shape is unchanged.
+- Two unnamed `inst` copies of the same part no longer replace each other.
+
 ## 0.6.0 (December 2026)
 
 Marmor can now paint a model, bake its textures and turn it into a game asset, in one script and

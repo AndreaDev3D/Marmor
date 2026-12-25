@@ -64,15 +64,37 @@ Expected result: two JSON-RPC response lines where `id: 2` lists `eval`, `inspec
 
 ## Option B: Drive Marmor from a shell-capable agent or VM (`boat.dev`, E2B, Modal)
 
-Agents with terminal access (Claude Code, Codex, `boat.dev`, E2B, Modal, Daytona) can use the drop-in [`SKILL.md`](../../SKILL.md) file directly with no MCP configuration:
+Agents with terminal access (Claude Code, Codex, `boat.dev`, E2B, Modal, Daytona) can use Marmor with no MCP configuration:
 
-1. Copy [`SKILL.md`](../../SKILL.md) into your agent's skill directory (or keep it at the repository root).
+1. [Install the agent skills](#install-the-agent-skills), so the agent knows the language and the workflow.
 2. Instruct the agent to fetch the compiled language reference once with `npx marmor-3d spec` (or `marmor spec` natively) and run every script through `eval --strict`.
 3. Inspect the exit code in automation: `0` means valid geometry, `3` means strict invariant failure (`WT!=ok` or `NM>0`).
 
+## Install the agent skills
+
+Skills are short guides that an agent loads when a task needs them. They work with or without MCP. Marmor has a core skill and seven topics:
+
+| Skill | Teaches |
+|---|---|
+| [`marmor`](../../SKILL.md) | Interface, language, rules for every model, index of the others |
+| [`marmor-modeling`](../../skills/marmor-modeling/SKILL.md) | Shapes, booleans, housings, panels, fits, fast scripts |
+| [`marmor-reference`](../../skills/marmor-reference/SKILL.md) | Building from a picture and measuring the match |
+| [`marmor-topology`](../../skills/marmor-topology/SKILL.md) | Quads, edge loops, retopology, clean-up after booleans |
+| [`marmor-uv`](../../skills/marmor-uv/SKILL.md) | Unwrapping, and fitting a supplied texture, label or atlas |
+| [`marmor-texturing`](../../skills/marmor-texturing/SKILL.md) | Paint, wear, lettering, baking |
+| [`marmor-environments`](../../skills/marmor-environments/SKILL.md) | Buildings and terrain that stay sharp up close, trim sheets, modular kits |
+| [`marmor-game-assets`](../../skills/marmor-game-assets/SKILL.md) | LODs, collision, moving parts, vehicles, engine import |
+
+| Agent | Install |
+|---|---|
+| Any, in the project folder | `npx -y marmor-3d skills --install` (or `marmor skills --install`); add a folder to choose where |
+| Claude Code, as a plugin with the MCP server | `/plugin install marmor --marketplace AndreaDev3D/Marmor` (before Claude Code 2.1.275: `/plugin marketplace add AndreaDev3D/Marmor`, then `/plugin install marmor@marmor`) |
+| Any, with the `skills` installer | `npx skills add AndreaDev3D/Marmor --full-depth` (without `--full-depth` it finds only the core skill) |
+| No installation | The agent reads one with `marmor skills uv` or `npx -y marmor-3d skills uv` |
+
 ## Option C: Air-gapped / no-network sandboxes (ChatGPT VM & Custom GPTs)
 
-In offline containers without outbound internet (such as ChatGPT Code Interpreter), upload `marmor-sandbox-linux-x86_64.zip` from GitHub Releases (contains static `musl` `marmor`, zero-dep [`sandbox/marmor.py`](../../sandbox/marmor.py), and `SKILL.md`):
+In offline containers without outbound internet (such as ChatGPT Code Interpreter), upload `marmor-sandbox-linux-x86_64.zip` from GitHub Releases (contains static `musl` `marmor`, zero-dep [`sandbox/marmor.py`](../../sandbox/marmor.py), `SKILL.md` and the topic skills in `skills/`):
 
 ```python
 import sys, zipfile

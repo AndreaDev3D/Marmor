@@ -146,6 +146,11 @@ impl TriBvh {
         min_t: f64,
         skip_face: Option<usize>,
     ) -> Option<RayHit> {
+        self.raycast_range(origin, dir, min_t, f64::INFINITY, skip_face)
+    }
+
+    /// Nearest hit closer than `max_t`; what lies farther away is not even looked at.
+    pub fn raycast_range(&self, origin: Vec3, dir: Vec3, min_t: f64, max_t: f64, skip_face: Option<usize>) -> Option<RayHit> {
         if self.nodes.is_empty() || !origin.is_finite() || !dir.is_finite() {
             return None;
         }
@@ -160,7 +165,7 @@ impl TriBvh {
             1e-7
         };
 
-        let mut best_t = f64::INFINITY;
+        let mut best_t = max_t;
         let mut best_hit: Option<RayHit> = None;
 
         ray_aabb_tmin(origin, d, &self.nodes[0].aabb, best_t, 1e-7)?;

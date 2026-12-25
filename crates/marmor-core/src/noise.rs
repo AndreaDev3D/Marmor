@@ -81,8 +81,26 @@ fn grad(h: u64, x: f64, y: f64, z: f64) -> f64 {
     (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
 }
 
+/// Lattice cells after which noise repeats along x, y and z (0: never).
+pub type Period = [i64; 3];
+
+/// Lattice cell `(x, y, z)` within the repeat.
+#[inline]
+fn wrapped(c: [i64; 3], period: Period) -> [i64; 3] {
+    if period == [0; 3] {
+        return c;
+    }
+    std::array::from_fn(|k| if period[k] > 0 { c[k].rem_euclid(period[k]) } else { c[k] })
+}
+
 /// Improved Perlin gradient noise, about `-1..1`, zero at every integer lattice point.
 pub fn perlin3(p: Vec3, seed: u64) -> f64 {
+    perlin3_tiled(p, seed, [0; 3])
+}
+
+/// [`perlin3`] that repeats exactly after `period` cells.
+#[inline]
+pub fn perlin3_tiled(p: Vec3, seed: u64, period: Period) -> f64 {
     if !p.is_finite() {
         return 0.0;
     }
@@ -91,8 +109,9 @@ pub fn perlin3(p: Vec3, seed: u64) -> f64 {
     let (x, y, z) = (p.x - xf, p.y - yf, p.z - zf);
     let (u, v, w) = (fade(x), fade(y), fade(z));
     let g = |dx: i64, dy: i64, dz: i64| {
+        let [cx, cy, cz] = wrapped([ix.wrapping_add(dx), iy.wrapping_add(dy), iz.wrapping_add(dz)], period);
         grad(
-            hash3(ix.wrapping_add(dx), iy.wrapping_add(dy), iz.wrapping_add(dz), seed),
+            hash3(cx, cy, cz, seed),
             x - dx as f64,
             y - dy as f64,
             z - dz as f64,
@@ -111,10 +130,15 @@ pub const MAX_OCTAVES: usize = 16;
 /// Fractal (fBm) Perlin noise in `0..1` (0.5 on average): `octaves` layers, each at twice the
 /// frequency and `roughness` times the amplitude of the one before.
 pub fn fbm(p: Vec3, octaves: usize, roughness: f64, seed: u64) -> f64 {
+    fbm_tiled(p, octaves, roughness, seed, [0; 3])
+}
+
+/// [`fbm`] that repeats exactly after `period` cells of its first octave.
+pub fn fbm_tiled(p: Vec3, octaves: usize, roughness: f64, seed: u64, period: Period) -> f64 {
     let octaves = octaves.clamp(1, MAX_OCTAVES);
     let (mut sum, mut norm, mut amp, mut freq) = (0.0, 0.0, 1.0, 1.0);
     for o in 0..octaves {
-        sum += amp * perlin3(p * freq, seed.wrapping_add(o as u64));
+        sum += amp * perlin3_tiled(p * freq, seed.wrapping_add(o as u64), period.map(|c| c << o));
         norm += amp;
         amp *= roughness;
         freq *= 2.0;
@@ -151,6 +175,11 @@ impl VoronoiFeature {
 /// Voronoi (Worley) noise with one jittered feature point per unit cell, Euclidean distance.
 /// Distances are in cell units (F1 is usually 0..1).
 pub fn voronoi(p: Vec3, feature: VoronoiFeature, seed: u64) -> f64 {
+    voronoi_tiled(p, feature, seed, [0; 3])
+}
+
+/// [`voronoi`] that repeats exactly after `period` cells.
+pub fn voronoi_tiled(p: Vec3, feature: VoronoiFeature, seed: u64, period: Period) -> f64 {
     if !p.is_finite() {
         return 0.0;
     }
@@ -160,7 +189,8 @@ pub fn voronoi(p: Vec3, feature: VoronoiFeature, seed: u64) -> f64 {
         for dy in -1..=1i64 {
             for dx in -1..=1i64 {
                 let (cx, cy, cz) = (ix.wrapping_add(dx), iy.wrapping_add(dy), iz.wrapping_add(dz));
-                let h = hash3(cx, cy, cz, seed ^ 0x7F4A_7C15_9E37_79B9);
+                let [wx, wy, wz] = wrapped([cx, cy, cz], period);
+                let h = hash3(wx, wy, wz, seed ^ 0x7F4A_7C15_9E37_79B9);
                 let fp = Vec3::new(cx as f64 + unit(h), cy as f64 + unit(mix(h ^ 1)), cz as f64 + unit(mix(h ^ 2)));
                 let d = (p - fp).len_sq();
                 if d < f1 {

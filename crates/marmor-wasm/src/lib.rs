@@ -140,7 +140,7 @@ pub extern "C" fn marmor_spec(dialect: u32, gbnf: u32) -> u32 {
     STATE.with(|st| st.borrow_mut().set_ok_str(text))
 }
 
-/// Return progressive on-demand domain spec for `topic` (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking`).
+/// Return progressive on-demand domain spec for `topic` (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling`).
 ///
 /// # Safety
 ///
@@ -599,7 +599,7 @@ pub unsafe extern "C" fn marmor_session_export_png_view(
             Err(e) => return s.set_err(e.to_string()),
         };
         let sz = if size == 0 { 512 } else { size as usize };
-        match marmor_core::render::render_view_png_bytes(&mesh, sz, &view) {
+        match marmor_core::render::render_view_png_bytes_in(&mesh, sz, &view, scene.unit) {
             Ok(bytes) => s.set_ok_bytes(bytes),
             Err(e) => s.set_err(e),
         }

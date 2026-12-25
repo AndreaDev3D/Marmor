@@ -136,7 +136,10 @@ export interface MarmorObservation {
   text: string;
 }
 
-/** Measured, pixel-registered orthographic camera (MCP `camera`, CLI `--center/--scale/--size`). */
+/**
+ * Measured, pixel-registered orthographic camera (MCP `camera`, CLI `--center/--scale/--size`),
+ * or a player's view with `eye` and `look` (CLI `--eye/--look/--fov`).
+ */
 export interface MarmorMeasuredCamera {
   /** Named axis: `front|back|right|left|top|bottom` (or give `right` + `up`). */
   view?: "front" | "back" | "right" | "left" | "top" | "bottom" | string;
@@ -155,8 +158,17 @@ export interface MarmorMeasuredCamera {
   size?: number | [number, number];
   width?: number;
   height?: number;
-  /** `shaded` (default) or `mask` (flat silhouette). */
-  mode?: "shaded" | "mask";
+  /**
+   * `shaded` (default) or `mask` (flat silhouette). Overlays, joined with `+`: `wire`, `tris`,
+   * `clay`, `density`, `density=512`; and with `eye` also `blur` (how blurred textures look).
+   */
+  mode?: "shaded" | "mask" | string;
+  /** First-person camera instead of the measured one: where the viewer's eye is (model units). */
+  eye?: [number, number, number];
+  /** What the eye looks at. */
+  look?: [number, number, number];
+  /** Vertical field of view in degrees (default 60). */
+  fov?: number;
   /** `studio` (default), `white`, or `transparent`. */
   background?: "studio" | "white" | "transparent";
   transparent?: boolean;
@@ -249,7 +261,7 @@ export interface ExportOptions extends EvalOptions {
   scene?: boolean;
   /** Render resolution in pixels for PNG exports (default `512`). */
   size?: number;
-  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`). */
+  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`, plus overlays: `iso+wire`, `+tris`, `+clay`, `+density`). */
   view?: MarmorRenderView | string;
 }
 
@@ -290,9 +302,9 @@ export class MarmorSession {
   exportBytes(format: MarmorExportFormat, opts?: { part?: string; size?: number; view?: MarmorRenderView | string }): Uint8Array;
   /** Export all named scene parts as bytes (`.glb` default; also `.obj`, `.3mf`, `.stl`, `.step`, `.svg`, `.png`). */
   exportSceneBytes(format?: MarmorExportFormat): Uint8Array;
-  /** Render a studio PNG preview (`quad|front|back|right|left|top|iso`) of all named scene parts combined. */
+  /** Render a studio PNG preview (`quad|front|back|right|left|top|iso`, plus overlays such as `iso+wire`) of all named scene parts combined. */
   exportScenePngBytes(size?: number, view?: MarmorView | string): Uint8Array;
-  /** Render a named view (`quad|front|back|right|left|top|iso`) PNG for a part or the full scene. */
+  /** Render a named view (`quad|front|back|right|left|top|iso`, plus overlays such as `iso+wire`) PNG for a part or the full scene. */
   exportViewPngBytes(opts?: { part?: string; size?: number; view?: MarmorView | string; scene?: boolean }): Uint8Array;
   /** Render with a measured, pixel-registered orthographic camera (same object as MCP `camera`). */
   renderMeasuredPngBytes(camera: MarmorMeasuredCamera | string, opts?: { part?: string; scene?: boolean }): Uint8Array;
@@ -314,7 +326,7 @@ export class MarmorEngine {
   constructor(instance: WebAssembly.Instance);
   /** Return the compact language reference or formal GBNF grammar. */
   spec(opts?: EngineSpecOptions): string;
-  /** Return an on-demand domain spec (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking`). */
+  /** Return an on-demand domain spec (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling`). */
   specTopic(topic: string): string;
   /** Create a new stateful modeling session. */
   createSession(): MarmorSession;
@@ -336,5 +348,5 @@ export function renderPng(code: string, size?: number, opts?: ExportOptions): Pr
 export function drawSvg(code: string, opts?: ExportOptions): Promise<string>;
 /** Return the compact language reference or formal GBNF grammar. */
 export function getSpec(opts?: SpecOptions): Promise<string>;
-/** Return an on-demand domain spec (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking`). */
+/** Return an on-demand domain spec (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling`). */
 export function getSpecTopic(topic: string, opts?: TopicOptions): Promise<string>;

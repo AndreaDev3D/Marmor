@@ -86,8 +86,8 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
-                    "view": { "type": "string", "enum": ["quad", "front", "back", "right", "left", "top", "iso"] },
-                    "camera": { "type": "object", "description": "Measured ortho PNG: {view|right+up, center:[x,y,z]|origin_px, scale:px/unit, size:[w,h], mode:shaded|mask, background:transparent}" }
+                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso, plus +wire|+tris|+clay|+density" },
+                    "camera": { "type": "object", "description": "Measured ortho PNG: {view|right+up, center:[x,y,z]|origin_px, scale:px/unit, size:[w,h], mode:shaded|mask, background:transparent}; first person: {eye,look,fov,size,mode} (topic tiling)" }
                 },
                 "required": ["code"]
             }
@@ -134,7 +134,7 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer", "description": "PNG px." },
-                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso" },
+                    "view": { "type": "string", "description": "See eval.view." },
                     "camera": { "type": "object", "description": "Measured ortho PNG (see eval.camera)." }
                 }
             }
@@ -675,6 +675,7 @@ fn write_line(out: &io::Stdout, payload: &Value) -> bool {
 }
 
 fn main() {
+    marmor_core::power::full_speed();
     let log_path = parse_log_path_from(std::env::args().skip(1), std::env::var("MARMOR_MCP_LOG").ok());
     let stdin = io::stdin();
     let stdout = io::stdout();
@@ -808,7 +809,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking"])
+            json!(["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking", "tiling"])
         );
         // Every topic the schema offers resolves.
         for t in marmor_lang::SPEC_TOPICS {
@@ -872,7 +873,7 @@ mod tests {
         assert!(
             export["inputSchema"]["properties"]["view"]["description"]
                 .as_str()
-                .is_some_and(|d| d.contains("quad") && d.contains("iso"))
+                .is_some_and(|d| d.contains("eval.view"))
         );
         assert_eq!(export["inputSchema"]["properties"]["paths"]["type"], json!("array"));
 
@@ -1154,7 +1155,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         std::fs::create_dir_all(&tmp_dir).unwrap();
         let log_file = tmp_dir.join("fuzz_session.jsonl");
         let views = ["quad", "front", "back", "right", "left", "top", "iso"];
-        let topics = ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking"];
+        let topics = ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking", "tiling"];
 
         let mut rng: u64 = 0x5A6E_4721_CAFE_BEEF;
         let mut next_u64 = || -> u64 {
@@ -1414,10 +1415,11 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         let eval_tool = tools.iter().find(|t| t["name"] == "eval").unwrap();
         assert_eq!(eval_tool["inputSchema"]["properties"]["part"]["type"], json!("string"));
         assert!(eval_tool["inputSchema"]["properties"]["out"]["description"].as_str().is_some());
-        assert_eq!(
-            eval_tool["inputSchema"]["properties"]["view"]["enum"],
-            json!(["quad", "front", "back", "right", "left", "top", "iso"])
-        );
+        // Views take an overlay after a plus, so they are described, not enumerated.
+        let views = eval_tool["inputSchema"]["properties"]["view"]["description"].as_str().unwrap();
+        for v in ["quad", "front", "back", "right", "left", "top", "iso", "+wire", "+tris", "+clay", "+density"] {
+            assert!(views.contains(v), "{v} missing from: {views}");
+        }
 
         let tmp_dir = std::env::temp_dir().join(format!("marmor-mcp-ax-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp_dir);

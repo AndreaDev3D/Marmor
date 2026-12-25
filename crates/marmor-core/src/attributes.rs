@@ -1373,6 +1373,7 @@ impl AttrCarry {
                     }
                 }
             }
+            let mut tris = None;
             for (ci, &v) in f.verts.iter().enumerate() {
                 let oi = off[fi] + ci;
                 if !matches!(corners[oi], Res::None) {
@@ -1403,6 +1404,23 @@ impl AttrCarry {
                         w.push((map[ci], 1.0));
                         corners[oi] = Res::Face { src: *si, face: j, w };
                         continue;
+                    }
+                    // Flat pieces joined again: the face reaches over several old ones but names only
+                    // one. Outside that one, read the old face that lies under this corner.
+                    if best.as_ref().is_some_and(|(d, _)| *d > eps_on) {
+                        let tris = tris.get_or_insert_with(|| out.triangulate_face_corners(fi));
+                        if let Some(t) = tris.iter().find(|t| t.contains(&ci)) {
+                            let mid = (out.verts[f.verts[t[0]]] + out.verts[f.verts[t[1]]] + out.verts[f.verts[t[2]]]) * (1.0 / 3.0);
+                            let inside = self.read_at(out.verts[v] + (mid - out.verts[v]) * 1e-3);
+                            if let Some((si, fj, d2)) = self.global_nearest(inside, &contributing) {
+                                let s = &self.srcs[si];
+                                let (d, w) = face_weights(&s.mesh, fj, s.off, pt);
+                                if d2 <= eps_on && d <= eps_on {
+                                    corners[oi] = Res::Face { src: si, face: fj, w };
+                                    continue;
+                                }
+                            }
+                        }
                     }
                     if let Some((d, r)) = best {
                         let far = vlen[v].fmax(diag * 1e-4);

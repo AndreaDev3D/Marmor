@@ -95,6 +95,8 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
     let mut any_lib = false;
     let mut cur_mtl: Option<String> = None;
     let mut face_mtl: Vec<Option<String>> = Vec::new();
+    let mut raw_uvs: Vec<[f32; 2]> = Vec::new();
+    let mut face_uvs: Vec<Vec<Option<[f32; 2]>>> = Vec::new();
 
     for line in text.lines() {
         let l = line.trim();
@@ -127,6 +129,12 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
                 "off" | "0" => None,
                 g => Some(g.parse::<u32>().unwrap_or(1)),
             };
+        } else if tag == "vt" {
+            let mut c = [0.0f32; 2];
+            for (k, slot) in c.iter_mut().enumerate() {
+                *slot = parts.next().and_then(|s| s.parse().ok()).filter(|v: &f32| v.is_finite()).ok_or(format!("OBJ vt {k}: needs 2 numbers"))?;
+            }
+            raw_uvs.push(c);
         } else if tag == "vn" {
             let mut c = [0.0f64; 3];
             for (k, slot) in c.iter_mut().enumerate() {
@@ -138,6 +146,7 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
                 return Err(format!("OBJ exceeds max face budget ({MAX_IMPORT_FACES})"));
             }
             let mut corner_n: Vec<(usize, Option<usize>)> = Vec::new();
+            let mut corner_t: Vec<Option<[f32; 2]>> = Vec::new();
             for tok in parts {
                 let idx_str = tok.split('/').next().unwrap_or("");
                 // `v/vt/vn` or `v//vn`: the normal index (1-based, negative = from the end).
@@ -169,8 +178,13 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
                     return Err(format!("OBJ vertex index {raw_idx} out of range"));
                 }
                 corner_n.push((vi, n_idx));
+                corner_t.push(tok.split('/').nth(1).and_then(|s| s.parse::<isize>().ok()).and_then(|r| {
+                    let i = if r > 0 { r as usize - 1 } else { raw_uvs.len().checked_sub(r.unsigned_abs()).filter(|_| r < 0)? };
+                    raw_uvs.get(i).copied()
+                }));
             }
             raw_faces.push(corner_n);
+            face_uvs.push(corner_t);
             face_groups.push(cur_group);
             face_mtl.push(cur_mtl.clone());
         }
@@ -187,21 +201,26 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
     // Faces: repeated corners (after the weld) dropped; faces left with fewer than 3 skipped.
     let mut kept: Vec<ObjFace> = Vec::new();
     let (groups_all, mtl_all) = (std::mem::take(&mut face_groups), std::mem::take(&mut face_mtl));
-    for ((f, g), m) in raw_faces.iter().zip(groups_all).zip(mtl_all) {
+    let mut kept_uvs: Vec<Vec<[f32; 2]>> = Vec::new();
+    for (((f, g), m), t) in raw_faces.iter().zip(groups_all).zip(mtl_all).zip(&face_uvs) {
         let mut face_verts: SmallVec<[usize; 4]> = SmallVec::new();
+        let mut uvs: Vec<Option<[f32; 2]>> = Vec::with_capacity(f.len());
         let mut corner_n: Vec<(usize, Option<usize>)> = Vec::with_capacity(f.len());
-        for &(vi, n) in f {
+        for (&(vi, n), t) in f.iter().zip(t) {
             let r = rep[vi];
             if face_verts.last().copied() != Some(r) {
                 face_verts.push(r);
+                uvs.push(*t);
             }
             corner_n.push((r, n));
         }
         if face_verts.len() >= 3 && face_verts.first() == face_verts.last() {
             face_verts.pop();
+            uvs.pop();
         }
         if face_verts.len() >= 3 {
             kept.push((face_verts, corner_n, g, m));
+            kept_uvs.push(uvs.into_iter().collect::<Option<Vec<_>>>().unwrap_or_default());
         }
     }
     let mut used = vec![false; raw_verts.len()];
@@ -216,8 +235,9 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
             map[vi] = mesh.add_vert(p);
         }
     }
-    for (fv, cn, g, m) in kept {
-        mesh.add_face(fv.iter().map(|&r| map[r]).collect::<SmallVec<[usize; 4]>>(), 0, Some("imported"));
+    for ((fv, cn, g, m), uvs) in kept.into_iter().zip(kept_uvs) {
+        let f = mesh.add_face(fv.iter().map(|&r| map[r]).collect::<SmallVec<[usize; 4]>>(), 0, Some("imported"));
+        mesh.faces[f].uvs = uvs;
         face_normals.push(cn.into_iter().map(|(r, n)| (map[r], n)).collect());
         face_groups.push(g);
         face_mtl.push(m);
@@ -504,6 +524,10 @@ impl GlbImages<'_> {
 /// material's textures share one UV set and transform here: the first texture's (one on another
 /// UV set is left out). `None` when the material has nothing beyond its scalar values.
 fn glb_material_maps(mval: &Value, images: &mut GlbImages<'_>) -> Option<(MaterialMaps, usize)> {
+    // One occlusion map for the whole model on the second set, beside textures on the first.
+    let second = |v: Option<&Value>| v.is_some_and(|v| v.get("texCoord").and_then(|t| t.as_u64()) == Some(1) && v.get("extensions").is_none());
+    let others = ["normalTexture", "emissiveTexture"].map(|k| mval.get(k)).into_iter().chain(["baseColorTexture", "metallicRoughnessTexture"].map(|k| mval.get("pbrMetallicRoughness").and_then(|p| p.get(k))));
+    let ao_apart = second(mval.get("occlusionTexture")) && !others.into_iter().any(second);
     let pbr = mval.get("pbrMetallicRoughness");
     let cc = mval.get("extensions").and_then(|e| e.get("KHR_materials_clearcoat"));
     let mut maps = MaterialMaps::default();
@@ -520,7 +544,9 @@ fn glb_material_maps(mval: &Value, images: &mut GlbImages<'_>) -> Option<(Materi
     maps.base_color = slot(pbr.and_then(|p| p.get("baseColorTexture")));
     maps.metallic_roughness = slot(pbr.and_then(|p| p.get("metallicRoughnessTexture")));
     maps.normal = slot(mval.get("normalTexture"));
-    maps.occlusion = slot(mval.get("occlusionTexture"));
+    if !ao_apart {
+        maps.occlusion = slot(mval.get("occlusionTexture"));
+    }
     maps.emissive = slot(mval.get("emissiveTexture"));
     maps.clearcoat_map = slot(cc.and_then(|c| c.get("clearcoatTexture")));
     maps.normal_strength = num(mval.get("normalTexture"), "scale", 1.0);
@@ -534,6 +560,10 @@ fn glb_material_maps(mval: &Value, images: &mut GlbImages<'_>) -> Option<(Materi
     };
     let (set, uv) = placed.unwrap_or_default();
     maps.uv = uv;
+    if ao_apart {
+        maps.occlusion = mval.get("occlusionTexture").and_then(|t| t.get("index")?.as_u64()).and_then(|i| images.get(i as usize));
+        maps.occlusion_uv2 = maps.occlusion.is_some();
+    }
     let plain = !maps.has_textures() && maps.clearcoat == 0.0 && !matches!(maps.alpha, AlphaMode::Mask(_));
     (!plain).then_some((maps, set))
 }
@@ -740,6 +770,8 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
     let mut images = GlbImages { gltf: &gltf, bin, cache: HashMap::new(), budget: crate::texture::MAX_LIVE_PIXELS_SANDBOX };
     // UV set read by each textured material slot.
     let mut uv_sets: HashMap<u16, usize> = HashMap::new();
+    // The second UV map per face, for materials whose occlusion image is laid out on it.
+    let mut second: Vec<Vec<[f32; 2]>> = Vec::new();
 
     for (mesh_idx, world_m) in mesh_instances {
         let Some(mobj) = meshes_arr.get(mesh_idx) else { continue };
@@ -886,10 +918,14 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                     Some(slot)
                 });
 
-            // UVs come in only where a texture needs them.
-            let uvs: Option<Vec<[f32; 2]>> = mat_slot
-                .and_then(|s| uv_sets.get(&s))
+            // The UV set the texture reads; without a texture the first, for one that comes later.
+            let uvs: Option<Vec<[f32; 2]>> = Some(mat_slot.and_then(|s| uv_sets.get(&s)).copied().unwrap_or(0))
                 .and_then(|set| prim.get("attributes")?.get(format!("TEXCOORD_{set}"))?.as_u64())
+                .and_then(|a| read_glb_uvs(&gltf, bin, a as usize))
+                .filter(|v| v.len() == pos_count);
+            let uvs2: Option<Vec<[f32; 2]>> = mat_slot
+                .filter(|s| out.materials.get(*s as usize).is_some_and(|m| m.maps.as_ref().is_some_and(|x| x.occlusion_uv2)))
+                .and_then(|_| prim.get("attributes")?.get("TEXCOORD_1")?.as_u64())
                 .and_then(|a| read_glb_uvs(&gltf, bin, a as usize))
                 .filter(|v| v.len() == pos_count);
 
@@ -957,6 +993,11 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                         let order = if flip_winding { [0, 2, 1] } else { [0, 1, 2] };
                         out.faces[fi].uvs = order.iter().map(|&k| uv[corners[k]]).collect();
                     }
+                    if let Some(uv) = &uvs2 {
+                        let order = if flip_winding { [0, 2, 1] } else { [0, 1, 2] };
+                        second.resize(fi, Vec::new());
+                        second.push(order.iter().map(|&k| uv[corners[k]]).collect());
+                    }
                 }
             }
         }
@@ -965,7 +1006,15 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
     if out.faces.is_empty() {
         return Err("GLB contained no triangle meshes".into());
     }
+    let first = out.faces[0].verts[0];
     ensure_outward_winding_if_closed(&mut out);
+    if !second.is_empty() {
+        second.resize(out.faces.len(), Vec::new());
+        if out.faces[0].verts[0] != first {
+            second.iter_mut().for_each(|c| c.reverse());
+        }
+        crate::marks::set_second_uvs(&mut out, crate::bake::ao::UV_MAP, second);
+    }
     Ok(out)
 }
 

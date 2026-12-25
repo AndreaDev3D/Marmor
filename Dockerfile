@@ -5,6 +5,8 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY grammar ./grammar
+COPY SKILL.md ./
+COPY skills ./skills
 RUN RUSTFLAGS="--remap-path-prefix=/root=/home -C target-feature=+crt-static" \
     cargo build --locked --profile static-release -p marmor-server -p marmor-cli
 

@@ -411,6 +411,24 @@ pub fn uv_layers_for_export(mesh: &PolyMesh) -> Vec<Vec<Vec<[f32; 2]>>> {
         .collect()
 }
 
+/// The second UV map (`TEXCOORD_1`), when the first is the active one.
+pub fn second_uvs(mesh: &PolyMesh) -> Option<&[Vec<[f32; 2]>]> {
+    let second = mesh.marks.uv_maps.get(1).filter(|m| mesh.marks.active_uv == 0 && m.uvs.len() == mesh.faces.len())?;
+    marks_valid(mesh).then_some(&second.uvs[..])
+}
+
+/// Store `uvs` (per face, per corner) as the second UV map; the active map stays the first.
+pub fn set_second_uvs(mesh: &mut PolyMesh, name: &str, uvs: Vec<Vec<[f32; 2]>>) {
+    refresh(mesh);
+    let maps = &mut mesh.marks.uv_maps;
+    if maps.is_empty() {
+        maps.push(UvMap { name: DEFAULT_UV_MAP.into(), uvs: Vec::new() });
+        mesh.marks.active_uv = 0;
+    }
+    maps.truncate(1);
+    maps.push(UvMap { name: name.into(), uvs });
+}
+
 // ---------------------------------------------------------------------------------------------
 // Face frames for custom normals
 // ---------------------------------------------------------------------------------------------

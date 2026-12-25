@@ -155,6 +155,7 @@ struct SceneSnapshot {
     last_modified: Option<String>,
     op_counter: u32,
     unit: Unit,
+    sheets: BTreeMap<String, Arc<crate::sheet::Sheet>>,
 }
 
 /// Full transactional savepoint for `eval_script`, isolated from `undo_stack` and `snapshots`
@@ -204,6 +205,8 @@ pub struct Scene {
     pub eval_warnings: Vec<String>,
     pub textures: crate::texture::TextureCache,
     pub bake_masks: crate::bake::MaskCache,
+    /// Tiles and trim sheets by name.
+    pub sheets: BTreeMap<String, Arc<crate::sheet::Sheet>>,
 }
 
 impl Default for Scene {
@@ -238,6 +241,7 @@ impl Scene {
             eval_warnings: Vec::new(),
             textures: Default::default(),
             bake_masks: Default::default(),
+            sheets: BTreeMap::new(),
         }
     }
 
@@ -488,7 +492,7 @@ impl Scene {
         view: &str,
     ) -> Result<(), SceneError> {
         let mesh = self.merged_mesh(part_opt)?;
-        crate::render::render_view_png(&mesh, path, size, view).map_err(SceneError::OpFailed)
+        crate::render::render_view_png_in(&mesh, path, size, view, self.unit).map_err(SceneError::OpFailed)
     }
 
     /// Render a 2x2 studio quad preview PNG of ALL named parts in the scene combined.
@@ -500,7 +504,7 @@ impl Scene {
     /// Render a named view (`quad|front|back|right|left|top|iso`) of ALL named parts in the scene combined.
     pub fn render_preview_scene_view(&self, path: &Path, size: usize, view: &str) -> Result<(), SceneError> {
         let mesh = self.merged_scene_mesh()?;
-        crate::render::render_view_png(&mesh, path, size, view).map_err(SceneError::OpFailed)
+        crate::render::render_view_png_in(&mesh, path, size, view, self.unit).map_err(SceneError::OpFailed)
     }
 
     /// Render a named view (`quad|front|back|right|left|top|iso`) of a single part (or last modified part) to PNG bytes.
@@ -511,7 +515,7 @@ impl Scene {
         view: &str,
     ) -> Result<Vec<u8>, SceneError> {
         let mesh = self.merged_mesh(part_opt)?;
-        crate::render::render_view_png_bytes(&mesh, size, view).map_err(SceneError::OpFailed)
+        crate::render::render_view_png_bytes_in(&mesh, size, view, self.unit).map_err(SceneError::OpFailed)
     }
 
     /// Render a 2x2 studio quad preview PNG of ALL named parts in the scene directly to in-memory bytes.
@@ -546,8 +550,7 @@ impl Scene {
         spec: &crate::render::MeasuredSpec,
     ) -> Result<Vec<u8>, SceneError> {
         let mesh = if scene { self.merged_scene_mesh()? } else { self.merged_mesh(part_opt)? };
-        crate::render::render_measured_png_bytes(&mesh, &spec.camera, spec.mode, spec.transparent)
-            .map_err(SceneError::OpFailed)
+        crate::render::render_spec_png_bytes(&mesh, spec, self.unit).map_err(SceneError::OpFailed)
     }
 
     /// Measure the scene against calibrated reference drawings (see [`crate::fit`]).
@@ -566,7 +569,7 @@ impl Scene {
 
     pub fn render_preview_scene_view_bytes(&self, size: usize, view: &str) -> Result<Vec<u8>, SceneError> {
         let mesh = self.merged_scene_mesh()?;
-        crate::render::render_view_png_bytes(&mesh, size, view).map_err(SceneError::OpFailed)
+        crate::render::render_view_png_bytes_in(&mesh, size, view, self.unit).map_err(SceneError::OpFailed)
     }
 
     pub fn export_blueprint_svg(&self, path: &Path, part_opt: Option<&str>) -> Result<(), SceneError> {
@@ -816,6 +819,7 @@ impl Scene {
             last_modified: self.last_modified.clone(),
             op_counter: self.op_counter,
             unit: self.unit,
+            sheets: self.sheets.clone(),
         }
     }
 
@@ -852,6 +856,7 @@ impl Scene {
         self.op_counter = tx.pre_snapshot.op_counter;
         self.revision = tx.pre_revision;
         self.unit = tx.pre_snapshot.unit;
+        self.sheets = tx.pre_snapshot.sheets;
         self.snapshots = tx.snapshots;
         self.undo_stack = tx.undo_stack;
         self.query_notes.clear();
@@ -896,6 +901,7 @@ impl Scene {
         self.op_counter = snap.op_counter;
         self.revision += 1;
         self.unit = snap.unit;
+        self.sheets = snap.sheets;
         self.query_notes.clear();
         self.eval_warnings.clear();
         Ok(())
@@ -912,6 +918,7 @@ impl Scene {
         self.op_counter = snap.op_counter;
         self.revision += 1;
         self.unit = snap.unit;
+        self.sheets = snap.sheets;
         self.query_notes.clear();
         self.eval_warnings.clear();
         Ok(())
@@ -1171,7 +1178,7 @@ impl Scene {
 
     /// Lower levels of detail and the collision shape of a game asset: left out of previews and
     /// single-mesh exports, where they would sit on top of LOD0.
-    fn is_secondary(&self, name: &str) -> bool {
+    pub fn is_secondary(&self, name: &str) -> bool {
         let stem = name.strip_suffix("_collision").or_else(|| crate::rig::lower_level(name));
         stem.is_some_and(|s| self.parts.contains_key(&format!("{s}_LOD0"))) || self.is_level_of_moving_part(name)
     }
@@ -1720,7 +1727,9 @@ impl Scene {
             return Err(SceneError::EmptyScene);
         }
         let mut out: Option<PolyMesh> = None;
+        let mut joined: Vec<&PolyMesh> = Vec::new();
         for (_, p) in self.parts.iter().filter(|(n, _)| !self.is_secondary(n)) {
+            joined.push(&p.mesh);
             match &mut out {
                 None => out = Some((*p.mesh).clone()),
                 Some(acc) => acc.append_mesh(&p.mesh),
@@ -1728,6 +1737,7 @@ impl Scene {
         }
         for inst_list in self.instances.values() {
             for inst in inst_list {
+                joined.push(&inst.mesh);
                 let transformed = inst.trs.transform_mesh(&inst.mesh);
                 match &mut out {
                     None => out = Some(transformed),
@@ -1735,7 +1745,9 @@ impl Scene {
                 }
             }
         }
-        out.ok_or(SceneError::EmptyScene)
+        let mut out = out.ok_or(SceneError::EmptyScene)?;
+        crate::bake::ao::carry_second_set(&mut out, &joined);
+        Ok(out)
     }
 
     /// Return the requested part, or the last modified part (avoiding exporting leaked temp operands).

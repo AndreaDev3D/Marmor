@@ -100,6 +100,13 @@ impl Texture {
         Self { name: name.into(), mime: "image/png", key: fnv(&bytes), bytes, image: Some(img), mips: OnceLock::new() }
     }
 
+    /// Encode a map of one value per pixel as a greyscale PNG texture.
+    pub fn from_grey(name: &str, width: usize, height: usize, grey: &[u8]) -> Self {
+        let bytes = crate::render::encode_png_grey(width as u32, height as u32, grey);
+        let img = RgbaImage { width, height, rgba: grey.iter().flat_map(|&g| [g, g, g, 255]).collect() };
+        Self { name: name.into(), mime: "image/png", key: fnv(&bytes), bytes, image: Some(img), mips: OnceLock::new() }
+    }
+
     /// Content hash.
     pub fn key(&self) -> u64 {
         self.key
@@ -260,6 +267,9 @@ pub struct MaterialMaps {
     pub base_color: Option<Arc<Texture>>,
     pub metallic_roughness: Option<Arc<Texture>>,
     pub occlusion: Option<Arc<Texture>>,
+    /// The occlusion image is laid out on the second UV map (one map for the whole model, see
+    /// [`crate::bake::ao`]); `uv` does not apply to it.
+    pub occlusion_uv2: bool,
     pub normal: Option<Arc<Texture>>,
     pub emissive: Option<Arc<Texture>>,
     pub clearcoat_map: Option<Arc<Texture>>,
@@ -269,6 +279,9 @@ pub struct MaterialMaps {
     pub clearcoat_roughness: f32,
     pub alpha: AlphaMode,
     pub uv: UvTransform,
+    /// The images belong to a sheet that many surfaces share (tiles, trims), so a bake leaves the
+    /// faces that wear it alone.
+    pub shared: bool,
     /// Baked data maps that glTF has no slot for (height, curvature, thickness, ...), written by the
     /// texture export only.
     pub extra: Vec<(String, Arc<Texture>)>,
@@ -280,6 +293,7 @@ impl Default for MaterialMaps {
             base_color: None,
             metallic_roughness: None,
             occlusion: None,
+            occlusion_uv2: false,
             normal: None,
             emissive: None,
             clearcoat_map: None,
@@ -289,6 +303,7 @@ impl Default for MaterialMaps {
             clearcoat_roughness: 0.0,
             alpha: AlphaMode::Opaque,
             uv: UvTransform::default(),
+            shared: false,
             extra: Vec::new(),
         }
     }
@@ -304,6 +319,28 @@ impl MaterialMaps {
     /// True when any image is set, so the faces need UVs.
     pub fn has_textures(&self) -> bool {
         self.textures().next().is_some()
+    }
+
+    /// The colour image darkened where the occlusion image (on the same UVs) is dark. `None` when
+    /// that image is white all over or cannot be read.
+    pub(crate) fn colour_with_cavities(&self) -> Option<Texture> {
+        let ao = self.occlusion.as_ref()?.image()?;
+        if ao.rgba.chunks_exact(4).all(|p| p[0] >= 250) {
+            return None;
+        }
+        let base = match &self.base_color {
+            Some(t) => Some(t.image()?),
+            None => None,
+        };
+        // Light is multiplied, so the display value takes the 2.2th root.
+        let dim: [f32; 256] = std::array::from_fn(|i| (1.0 - self.ao_strength * (1.0 - i as f32 / 255.0)).clamp(0.0, 1.0).fpowf(1.0 / 2.2));
+        let (w, h) = common_size(&[base, Some(ao)]);
+        let img = compose(w, h, |x, y| {
+            let c = base.map_or([255; 4], |i| pixel_at(i, x, y, w, h));
+            let k = dim[red_at(Some(ao), x, y, w, h) as usize];
+            [0, 1, 2, 3].map(|i| if i == 3 { c[3] } else { (c[i] as f32 * k).round() as u8 })
+        });
+        Some(Texture::from_image(self.base_color.as_ref().map_or("cavities", |t| &t.name), img))
     }
 
     /// Content key: equal maps give equal keys.
@@ -540,6 +577,10 @@ pub fn profile_files(name: &str, m: &MaterialMaps, profile: Profile) -> Vec<(Str
     for (kind, t) in &m.extra {
         raw(kind, t);
     }
+    // Laid out on the second UV set, so it cannot share an image with the others.
+    if let Some(t) = m.occlusion.as_ref().filter(|_| m.occlusion_uv2) {
+        raw("AO_UV2", t);
+    }
     let mut put = |suffix: &str, w: usize, h: usize, px: &dyn Fn(usize, usize) -> [u8; 4]| {
         out.push((format!("{name}_{suffix}.png"), Texture::from_image(suffix, compose(w, h, px)).bytes));
     };
@@ -549,7 +590,7 @@ pub fn profile_files(name: &str, m: &MaterialMaps, profile: Profile) -> Vec<(Str
             [c[0], 255 - c[1], c[2], 255]
         });
     }
-    let (mr, ao) = (m.metallic_roughness.as_ref().and_then(|t| t.image()), m.occlusion.as_ref().and_then(|t| t.image()));
+    let (mr, ao) = (m.metallic_roughness.as_ref().and_then(|t| t.image()), m.occlusion.as_ref().filter(|_| !m.occlusion_uv2).and_then(|t| t.image()));
     if mr.is_none() && ao.is_none() {
         return out;
     }

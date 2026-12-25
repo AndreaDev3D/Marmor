@@ -18,6 +18,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+pub mod ao;
+mod unfold;
+
 /// Smallest and largest texture side.
 pub const MIN_SIDE: usize = 16;
 pub const MAX_SIDE: usize = 8192;
@@ -88,6 +91,8 @@ pub enum UvMode {
     Keep,
     /// Always unwrap again.
     Unwrap,
+    /// The targets were laid out for this bake: take their UVs as they are.
+    Given,
 }
 
 #[derive(Debug, Clone)]
@@ -114,6 +119,10 @@ pub struct BakeOptions {
     pub focus_scale: f64,
     /// The same per target, filled in from `focus` by the callers that know the part names (empty: 1).
     pub boost: Vec<f64>,
+    /// Length after which paint repeats along x, y and z (0: never), for textures that tile.
+    pub tile: [f64; 3],
+    /// Where the source has a gap the texture is cut out instead of filled.
+    pub cutout: bool,
 }
 
 impl BakeOptions {
@@ -129,7 +138,7 @@ impl BakeOptions {
 
 impl Default for BakeOptions {
     fn default() -> Self {
-        Self { name: "atlas".into(), resolution: 1024, padding: None, samples: 4, rays: 24, ao_distance: None, maps: Vec::new(), uv: UvMode::Auto, cage: None, paired: false, focus: Vec::new(), focus_scale: 3.0, boost: Vec::new() }
+        Self { name: "atlas".into(), resolution: 1024, padding: None, samples: 4, rays: 24, ao_distance: None, maps: Vec::new(), uv: UvMode::Auto, cage: None, paired: false, focus: Vec::new(), focus_scale: 3.0, boost: Vec::new(), tile: [0.0; 3], cutout: false }
     }
 }
 
@@ -201,6 +210,16 @@ pub(crate) fn parallel<T: Send>(n: usize, work: impl Fn(usize) -> T + Sync) -> V
 /// See-through materials keep their own look: one opaque texture cannot stand in for them.
 pub fn is_see_through(m: &Material) -> bool {
     m.transmission > 1e-3 || m.color[3] < 0.999 || m.maps.as_ref().is_some_and(|x| x.alpha != crate::texture::AlphaMode::Opaque)
+}
+
+/// A surface of a shared sheet (tiles, trims) with nothing painted over it.
+pub fn wears_sheet(m: &Material) -> bool {
+    m.paint.is_none() && m.maps.as_ref().is_some_and(|x| x.shared && x.has_textures())
+}
+
+/// Faces of this material keep it in a bake: glass, and what wears a shared sheet.
+pub fn is_kept(m: &Material) -> bool {
+    is_see_through(m) || wears_sheet(m)
 }
 
 fn material_of(m: &PolyMesh, fi: usize) -> Option<&Material> {
@@ -295,6 +314,7 @@ struct Surface {
     /// One BVH per item with its first triangle, when targets read only their own item.
     own: Vec<(TriBvh, u32)>,
     diag: f64,
+    tile: [f64; 3],
 }
 
 fn lerp3(v: &[Vec3; 3], b: [f64; 3]) -> Vec3 {
@@ -303,7 +323,7 @@ fn lerp3(v: &[Vec3; 3], b: [f64; 3]) -> Vec3 {
 
 impl Surface {
     fn build(items: &[&PolyMesh], paired: bool) -> Result<Self, String> {
-        let mut s = Self { tris: Vec::new(), rest: Vec::new(), mats: Vec::new(), bounds: Vec::new(), edges: EdgeField::build(&[], 0.0), bvh: TriBvh::build(&PolyMesh::new()), own: Vec::new(), diag: 1.0 };
+        let mut s = Self { tris: Vec::new(), rest: Vec::new(), mats: Vec::new(), bounds: Vec::new(), edges: EdgeField::build(&[], 0.0), bvh: TriBvh::build(&PolyMesh::new()), own: Vec::new(), diag: 1.0, tile: [0.0; 3] };
         let mut soup = PolyMesh::new();
         let mut all = Aabb::empty();
         let mut reach = 0.0f64;
@@ -382,6 +402,7 @@ impl Surface {
             edges: &self.edges,
             occlusion,
             foot,
+            tile: self.tile,
         }
     }
 
@@ -486,6 +507,11 @@ fn uvs_usable(m: &PolyMesh, faces: &[usize]) -> Result<(), String> {
             return Err("some faces have no area in the UV map".into());
         }
     }
+    // Scraps of an old layout, as a remesh leaves them, waste nearly the whole image.
+    let islands = crate::marks::uv_islands(m).len();
+    if islands > 64 && islands * 3 > faces.len() {
+        return Err(format!("the UV map is in {islands} pieces for {} faces", faces.len()));
+    }
     let (over, _) = crate::uv_tools::overlaps(m, Some(faces));
     if over.is_empty() { Ok(()) } else { Err(format!("{} faces overlap in the UV map", over.len())) }
 }
@@ -499,7 +525,7 @@ struct Island {
 }
 
 fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, side: usize, pad: usize) -> Result<Atlas, String> {
-    if targets.len() == 1 && o.uv != UvMode::Unwrap {
+    if targets.len() == 1 && !matches!(o.uv, UvMode::Unwrap | UvMode::Given) {
         match uvs_usable(targets[0], &faces[0]) {
             Ok(()) => {
                 let m = targets[0];
@@ -513,6 +539,10 @@ fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, sid
             Err(e) if o.uv == UvMode::Keep => return Err(format!("uv=\"keep\": {e}")),
             Err(_) => {}
         }
+    } else if o.uv == UvMode::Given {
+        let uvs = targets.iter().zip(faces).map(|(m, fs)| { let mut v = vec![None; m.faces.len()]; fs.iter().for_each(|&f| v[f] = Some(m.faces[f].uvs.clone())); v }).collect();
+        let island = targets.iter().enumerate().map(|(k, m)| vec![k as u32; m.faces.len()]).collect();
+        return Ok(Atlas { uvs, island, islands: targets.len(), unwrapped: false });
     } else if o.uv == UvMode::Keep {
         return Err("uv=\"keep\" works for one part at a time; several parts share a new atlas".into());
     }
@@ -522,7 +552,12 @@ fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, sid
         islands.extend(r?);
     }
     let pad = if o.padding.is_some() { pad } else { default_padding(islands.len(), side) };
-    let place = pack(&islands, side, pad)?;
+    place_islands(targets, faces, &islands, side, pad)
+}
+
+/// Pack `islands` and write down where every face went.
+fn place_islands(targets: &[&PolyMesh], faces: &[Vec<usize>], islands: &[Island], side: usize, pad: usize) -> Result<Atlas, String> {
+    let place = pack(islands, side, pad)?;
     let mut uvs: Vec<Vec<Option<Vec<[f32; 2]>>>> = targets
         .iter()
         .zip(faces)
@@ -821,7 +856,7 @@ impl Cell {
 }
 
 /// Triangles touching each band of rows.
-fn bands(cells: &[Cell], side: usize, rows: usize) -> Vec<Vec<u32>> {
+fn band_cells(cells: &[Cell], side: usize, rows: usize) -> Vec<Vec<u32>> {
     let mut out = vec![Vec::new(); side.div_ceil(rows)];
     for (i, c) in cells.iter().enumerate() {
         if let Some([_, _, y0, y1]) = c.span(side, 0, side) {
@@ -839,7 +874,7 @@ struct Hit {
 }
 
 /// The source surface seen from a point of target `k`.
-fn project(src: &Surface, k: u32, p: Vec3, n: Vec3, cage: f64) -> Option<Hit> {
+fn project(src: &Surface, k: u32, p: Vec3, n: Vec3, cage: f64, near: bool) -> Option<Hit> {
     let (bvh, first) = src.own.get(k as usize).map_or((&src.bvh, 0), |o| (&o.0, o.1 as usize));
     let hit = |face: usize, at: Vec3| {
         let face = face + first;
@@ -864,7 +899,8 @@ fn project(src: &Surface, k: u32, p: Vec3, n: Vec3, cage: f64) -> Option<Hit> {
         from = from - n * step;
         left -= step;
     }
-    let c = bvh.closest_point(p)?;
+    // `near`: beside an opening, take the surface next to it.
+    let c = bvh.closest_point(p).filter(|_| near)?;
     (c.dist <= cage && c.normal.dot(n) > 0.0).then(|| hit(c.face_idx, c.point))
 }
 
@@ -919,7 +955,7 @@ fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, reach: f64, rays
         .map(|c| Cell { p: c.p, n: c.n, tangent: c.tangent, px: c.px.map(|q| [q[0] * k, q[1] * k]), same: c.same, target: c.target, island: c.island, foot: c.foot / k })
         .collect();
     let rows = 8;
-    let bins = bands(&small, side, rows);
+    let bins = band_cells(&small, side, rows);
     let parts = parallel(bins.len(), |bi| {
         let y0 = bi * rows;
         let y1 = (y0 + rows).min(side);
@@ -941,7 +977,7 @@ fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, reach: f64, rays
                     let q = lerp3(&c.p, w);
                     inside[i] = m;
                     let n = lerp3(&c.n, w).normalized();
-                    let q = if c.same.is_some() { q } else { project(src, c.target, q, n, cage).map_or(q, |h| lerp3(&src.tris[h.tri as usize].p, h.b)) };
+                    let q = if c.same.is_some() { q } else { project(src, c.target, q, n, cage, true).map_or(q, |h| lerp3(&src.tris[h.tri as usize].p, h.b)) };
                     let turn = paint::cell_rand(x as i64, y as i64, 1, 0xA0);
                     let occ = if rays > 0 { geomask::occlusion(occluders, q, n, reach, rays, turn) } else { 0.0 };
                     let th = if want_thickness { geomask::thickness(&src.bvh, q, n, reach, rays.max(8), turn) } else { 1.0 };
@@ -1081,12 +1117,13 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     if pad * 8 > side {
         return Err(format!("padding {pad} is too large for a {side} px texture"));
     }
-    let faces: Vec<Vec<usize>> = targets.iter().map(|m| (0..m.faces.len()).filter(|&f| !material_of(m, f).is_some_and(is_see_through)).collect()).collect();
+    let faces: Vec<Vec<usize>> = targets.iter().map(|m| (0..m.faces.len()).filter(|&f| !material_of(m, f).is_some_and(is_kept)).collect()).collect();
     if faces.iter().all(|f| f.is_empty()) {
-        return Err("nothing to bake: every face is see-through (glass keeps its own material)".into());
+        return Err("nothing to bake: every face is see-through (glass keeps its own material) or wears a shared sheet".into());
     }
     let atlas = build_atlas(targets, &faces, o, side, pad)?;
-    let src = Surface::build(source.unwrap_or(targets), o.paired && source.is_some())?;
+    let mut src = Surface::build(source.unwrap_or(targets), o.paired && source.is_some())?;
+    src.tile = o.tile;
     let cage = match (o.cage, source) {
         (Some(c), _) => c,
         (None, Some(high)) => fitting_cage(targets, high, src.diag),
@@ -1168,7 +1205,7 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     let curve = o.maps.contains(&MapKind::Curvature).then(|| EdgeField::build(curve_items, curve_reach));
 
     let rows = 16;
-    let bins = bands(&cells, side, rows);
+    let bins = band_cells(&cells, side, rows);
     let misses = AtomicUsize::new(0);
     let accs: Vec<Vec<Acc>> = parallel(bins.len(), |bi| {
         let y0 = bi * rows;
@@ -1206,7 +1243,7 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                         let n = lerp3(&c.n, b).normalized();
                         let (tri, sb) = match c.same {
                             Some(t) => (t, b),
-                            None => match project(&src, c.target, lerp3(&c.p, b), n, cage) {
+                            None => match project(&src, c.target, lerp3(&c.p, b), n, cage, !o.cutout) {
                                 Some(h) => (h.tri, h.b),
                                 None => {
                                     missed += usize::from(a.n == 0);
@@ -1262,26 +1299,35 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     }
     let near = nearest_covered(&covered, side, side);
 
-    let image = |f: &dyn Fn(&Acc) -> [u8; 3]| -> RgbaImage {
-        let mut rgba = Vec::with_capacity(side * side * 4);
-        for &i in &near {
-            let [r, g, b] = f(&accs[(i as usize).min(accs.len() - 1)]);
-            rgba.extend_from_slice(&[r, g, b, 255]);
-        }
-        RgbaImage { width: side, height: side, rgba }
+    let image = |f: &(dyn Fn(&Acc) -> [u8; 3] + Sync)| -> RgbaImage {
+        let bands: Vec<&[u32]> = near.chunks(side * rows).collect();
+        let px = parallel(bands.len(), |i| {
+            bands[i]
+                .iter()
+                .flat_map(|&i| {
+                    let [r, g, b] = f(&accs[(i as usize).min(accs.len() - 1)]);
+                    [r, g, b, 255]
+                })
+                .collect::<Vec<u8>>()
+        });
+        RgbaImage { width: side, height: side, rgba: px.concat() }
     };
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let base_name = o.name.as_str();
-    let tex = |suffix: &str, img: RgbaImage| Arc::new(Texture::from_image(&format!("{base_name}_{suffix}"), img));
+    // The finished images; compressing them takes long, so it waits until all can go at once.
+    let mut made: Vec<(&'static str, RgbaImage)> = Vec::new();
     let mean = |a: &Acc, v: f32| v / a.n.max(1) as f32;
     let mut maps = MaterialMaps { ..Default::default() };
-    maps.base_color = Some(tex("BaseColor", image(&|a| a.color.map(|v| byte(linear_to_srgb(mean(a, v)))))));
-    let orm = tex("ORM", image(&|a| [byte(1.0 - mean(a, a.occlusion)), byte(mean(a, a.mr[1])), byte(mean(a, a.mr[0]))]));
-    maps.occlusion = (o.rays > 0).then(|| Arc::clone(&orm));
-    maps.metallic_roughness = Some(orm);
+    let mut color = image(&|a| a.color.map(|v| byte(linear_to_srgb(mean(a, v)))));
+    if o.cutout && covered.iter().any(|c| !c) {
+        color.rgba.chunks_exact_mut(4).zip(&covered).filter(|(_, c)| !**c).for_each(|(p, _)| p[3] = 0);
+        maps.alpha = crate::texture::AlphaMode::Mask(0.5);
+    }
+    made.push(("BaseColor", color));
+    made.push(("ORM", image(&|a| [byte(1.0 - mean(a, a.occlusion)), byte(mean(a, a.mr[1])), byte(mean(a, a.mr[0]))])));
     let bent = accs.iter().any(|a| a.n > 0 && (a.normal[0].abs() + a.normal[1].abs()) / a.n as f32 > 0.004);
     if bent || o.maps.contains(&MapKind::Normal) {
-        maps.normal = Some(tex("Normal", image(&|a| {
+        made.push(("Normal", image(&|a| {
             let n = Vec3::new(a.normal[0] as f64, a.normal[1] as f64, a.normal[2] as f64).normalized();
             let n = if n.len_sq() > 0.5 { n } else { Vec3::Z };
             n.to_f32_array().map(|v| byte(v * 0.5 + 0.5))
@@ -1291,7 +1337,7 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     let glow = brightest > 1e-4;
     let strength = brightest.fmax(1.0);
     if glow {
-        maps.emissive = Some(tex("Emissive", image(&|a| a.emissive.map(|v| byte(linear_to_srgb(mean(a, v) / strength))))));
+        made.push(("Emissive", image(&|a| a.emissive.map(|v| byte(linear_to_srgb(mean(a, v) / strength))))));
     }
     // Data maps.
     let bb = src.bounds.iter().fold(Aabb::empty(), |mut b, x| {
@@ -1342,7 +1388,26 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                 std::array::from_fn(|k| (60.0 + 190.0 * paint::cell_rand(t.mat as i64, t.item as i64, k as u64, 77)) as u8)
             }),
         };
-        maps.extra.push((kind.name().to_string(), tex(kind.name(), img)));
+        made.push((kind.name(), img));
+    }
+    let made: Vec<(&'static str, Mutex<Option<RgbaImage>>)> = made.into_iter().map(|(n, i)| (n, Mutex::new(Some(i)))).collect();
+    let packed = parallel(made.len(), |i| {
+        let img = made[i].1.lock().unwrap_or_else(|e| e.into_inner()).take();
+        img.map(|img| Arc::new(Texture::from_image(&format!("{base_name}_{}", made[i].0), img)))
+    });
+    for (i, t) in packed.into_iter().enumerate() {
+        // The first ones fill the material's own slots, in the order they were made above.
+        let Some(t) = t else { continue };
+        match made[i].0 {
+            "BaseColor" if i == 0 => maps.base_color = Some(t),
+            "ORM" if i == 1 => {
+                maps.occlusion = (o.rays > 0).then(|| Arc::clone(&t));
+                maps.metallic_roughness = Some(t);
+            }
+            "Normal" => maps.normal = Some(t),
+            "Emissive" => maps.emissive = Some(t),
+            n => maps.extra.push((n.to_string(), t)),
+        }
     }
 
     let material = Material {

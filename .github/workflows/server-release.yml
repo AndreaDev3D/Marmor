@@ -48,8 +48,9 @@ jobs:
           cp "$out/marmor" dist/sandbox/marmor
           cp sandbox/marmor.py dist/sandbox/marmor.py
           cp SKILL.md dist/sandbox/SKILL.md
+          cp -r skills dist/sandbox/skills
           chmod +x dist/sandbox/marmor
-          (cd dist/sandbox && zip -9 "../../marmor-sandbox-linux-${{ matrix.arch }}.zip" marmor marmor.py SKILL.md)
+          (cd dist/sandbox && zip -9 -r "../../marmor-sandbox-linux-${{ matrix.arch }}.zip" marmor marmor.py SKILL.md skills)
 
       - name: Smoke test x86_64 static binary & offline sandbox kit
         if: matrix.arch == 'x86_64'

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, statSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, statSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,9 +15,23 @@ import {
   getSpecTopic as getEdgeSpecTopic,
 } from "../lib/edge.mjs";
 
+import { SKILLS } from "../bin/skills.mjs";
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
 const tmp = mkdtempSync(join(tmpdir(), "marmor-npm-test-"));
+
+/** Run node with `input` on stdin; resolves with everything it printed, whatever the exit code. */
+function runWithInput(args, input) {
+  return new Promise((resolve) => {
+    const p = spawn(process.execPath, args);
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (out += d));
+    p.on("close", () => resolve(out));
+    p.stdin.end(input);
+  });
+}
 
 try {
   // 1. JS / WASM ESM Library API
@@ -308,28 +322,45 @@ section(flange, 0.0)
   assert.ok(!cleanOut.includes("lint["), `eval --critique must stay silent on a clean scene, got:\n${cleanOut}`);
   console.log("PASS 3/5: CLI bin/marmor.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg)");
 
-  // 3. Test every recipe inside SKILL.md via npm WASM CLI + verify packaged docs/llms.txt links (#102, #103)
-  const skillMd = readFileSync(join(ROOT, "SKILL.md"), "utf-8");
-  const recipes = [...skillMd.matchAll(/```marmor\r?\n([\s\S]*?)\r?\n```/g)].map((m) => m[1]);
-  assert.equal(recipes.length, 7, "SKILL.md has 7 recipes");
+  // 3. Test every recipe of every skill via npm WASM CLI + verify packaged docs/llms.txt links (#102, #103)
+  const skillFiles = SKILLS.map((n) => (n === "marmor" ? "SKILL.md" : `skills/${n}/SKILL.md`));
+  assert.deepEqual(readdirSync(join(ROOT, "skills")).sort(), SKILLS.filter((n) => n !== "marmor").sort(), "every folder in skills/ is listed");
+  const recipes = skillFiles.flatMap((f) =>
+    [...readFileSync(join(ROOT, f), "utf-8").matchAll(/```marmor\r?\n([\s\S]*?)\r?\n```/g)].map((m) => [f, m[1]])
+  );
+  assert.equal(recipes.filter(([f]) => f === "SKILL.md").length, 6, "SKILL.md has 6 recipes");
   const docsReadme = readFileSync(join(ROOT, "docs", "README.md"), "utf-8");
-  assert.ok(docsReadme.includes("seven smoke-tested `Marmor-Pipe` recipes"), "docs/README.md recipe count matches SKILL.md");
+  assert.ok(docsReadme.includes("six smoke-tested `Marmor-Pipe` recipes"), "docs/README.md recipe count matches SKILL.md");
   const pkgJson = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
   assert.ok(pkgJson.files.includes("docs/"), "package.json files must include docs/ so llms.txt links resolve");
+  assert.ok(pkgJson.files.includes("skills/"), "package.json files must include skills/");
   const llmsTxt = readFileSync(join(ROOT, "llms.txt"), "utf-8");
   const docsLinks = [...llmsTxt.matchAll(/\]\((docs\/[^)]+)\)/g)].map((m) => m[1]);
   assert.ok(docsLinks.length >= 6, "llms.txt links docs/ pages");
   for (const rel of docsLinks) {
     assert.ok(statSync(join(ROOT, rel)).isFile(), `llms.txt link target missing: ${rel}`);
   }
-  for (let i = 0; i < recipes.length; i++) {
-    const out = execFileSync(process.execPath, [cli, "eval", "--strict"], {
-      input: recipes[i],
-      encoding: "utf-8",
-    });
-    assert.ok(out.includes("WT=ok") && out.includes("NM=0"), `SKILL.md recipe ${i + 1} failed: ${out}`);
+  // Small textures here: the native tests run them at full size, and WASM bakes on one core.
+  const failed = [];
+  const queue = recipes.map(([file, code]) => [file, code.replace(/\b(resolution|texture_size)=\d+/g, "$1=256").replace(/\bgame_ready\(/g, "game_ready(ao_map_size=256, ")]);
+  await Promise.all(
+    Array.from({ length: 4 }, async () => {
+      for (let next = queue.shift(); next; next = queue.shift()) {
+        const [file, code] = next;
+        const out = await runWithInput([cli, "eval", "--strict"], code);
+        if (!out.includes("WT=ok") || !out.includes("NM=0")) failed.push(`${file}: ${out.slice(0, 600)}\n${code.slice(0, 300)}`);
+      }
+    })
+  );
+  assert.deepEqual(failed, [], "every skill recipe builds a watertight model");
+  const listed = execFileSync(process.execPath, [cli, "skills"], { encoding: "utf-8" });
+  assert.ok(SKILLS.every((n) => listed.includes(n)), listed);
+  assert.ok(execFileSync(process.execPath, [cli, "skills", "uv"], { encoding: "utf-8" }).includes("name: marmor-uv"));
+  execFileSync(process.execPath, [cli, "skills", "--install", join(tmp, "agent")], { encoding: "utf-8" });
+  for (const [i, n] of SKILLS.entries()) {
+    assert.equal(readFileSync(join(tmp, "agent", n, "SKILL.md"), "utf-8"), readFileSync(join(ROOT, skillFiles[i]), "utf-8"));
   }
-  console.log(`PASS 4/5: SKILL.md (${recipes.length}/${recipes.length} recipes verified on WASM CLI)`);
+  console.log(`PASS 4/5: ${SKILLS.length} skills (${recipes.length}/${recipes.length} recipes verified on WASM CLI; list, print, install)`);
 
   // 4. MCP stdio server bin/marmor-mcp.mjs (full native parity: fused eval+out, batch paths[], view, inspect(part), delta-first, staleness, --log)
   const mcpGlb = join(tmp, "mcp.glb");

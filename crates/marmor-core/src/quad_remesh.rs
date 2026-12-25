@@ -1044,8 +1044,12 @@ pub struct QuadOpts {
 pub struct QuadReport {
     pub faces: usize,
     pub quads: usize,
-    /// Largest distance from a result vertex to the input surface.
+    /// Largest distance between the input surface and the result, measured both ways: a thin
+    /// feature the new faces step over counts by its full height.
     pub max_dev: f64,
+    /// Where the input reaches further from the result than [`LOST`] quad edges: a feature too
+    /// small for the quads (a limb, a thin rib) that the result no longer has.
+    pub lost_at: Option<Vec3>,
     /// Vertices whose valence is not 4 (irregular), interior only.
     pub irregular: usize,
     pub edge_length: f64,
@@ -1081,7 +1085,9 @@ pub fn quad_remesh(mesh: &PolyMesh, o: &QuadOpts, op_id: u32) -> Result<(PolyMes
     let kept_sharp = if hard { sharp_edge_count(mesh, KEPT_SHARP_DEG) } else { 0 };
     let o = &QuadOpts { sharp_deg: if kept_sharp > 0 { Some(KEPT_SHARP_DEG) } else { o.sharp_deg }, ..*o };
     // A target too coarse for a thin feature can fold the remesh through itself: retry finer.
+    // So can a target that steps over a feature altogether; the closest result is kept then.
     let mut last = String::new();
+    let mut lossy: Option<(PolyMesh, QuadReport)> = None;
     for (i, f) in [1.0, 1.5, 2.25].into_iter().enumerate() {
         let oo = QuadOpts { faces: (o.faces as f64 * f).round() as usize, ..*o };
         let res = match o.symmetry {
@@ -1092,13 +1098,26 @@ pub fn quad_remesh(mesh: &PolyMesh, o: &QuadOpts, op_id: u32) -> Result<(PolyMes
             Ok((m, mut rep)) => {
                 rep.retries = i;
                 rep.kept_sharp = kept_sharp;
-                return Ok((m, rep));
+                if let Some((d, at)) = furthest(mesh, &m) {
+                    rep.max_dev = rep.max_dev.fmax(d);
+                    rep.lost_at = (d > LOST * rep.edge_length).then_some(at);
+                }
+                if rep.lost_at.is_none() {
+                    return Ok((m, rep));
+                }
+                if lossy.as_ref().is_none_or(|(_, r)| rep.max_dev < r.max_dev) {
+                    lossy = Some((m, rep));
+                }
             }
             Err(e) => last = e,
         }
     }
-    Err(last)
+    lossy.ok_or(last)
 }
+
+/// How far (in quad edges) the input may reach from the result before a feature counts as lost:
+/// rounding a corner over takes less than one edge.
+const LOST: f64 = 1.5;
 
 /// Dihedral angle (degrees) over which an edge is kept as a layout line when `preserve_sharp`
 /// is off (see [`quad_remesh`]).
@@ -1169,11 +1188,18 @@ fn seeded(layout: Layout, seed: u64) -> Layout {
 /// Two-sided distance between the input and a result: result vertices to the input (`fwd`) and
 /// input vertices and triangle centres to the result.
 fn two_sided(mesh: &PolyMesh, out: &PolyMesh, fwd: f64) -> f64 {
+    furthest(mesh, out).map_or(fwd, |(d, _)| fwd.fmax(d))
+}
+
+/// The point of `mesh` (vertices and triangle centres) furthest from `out`, and how far it is.
+fn furthest(mesh: &PolyMesh, out: &PolyMesh) -> Option<(f64, Vec3)> {
     let bvh = TriBvh::build(out);
-    let mut worst = fwd;
+    let mut worst: Option<(f64, Vec3)> = None;
     for p in probes(mesh) {
         if let Some(h) = bvh.closest_point(p) {
-            worst = worst.fmax(h.dist);
+            if worst.is_none_or(|(d, _)| h.dist > d) {
+                worst = Some((h.dist, p));
+            }
         }
     }
     worst
@@ -1773,6 +1799,9 @@ fn far_regions(job: &Job, out: &PolyMesh, limit: f64, reg: &Regions, dense: &Tri
 struct Job<'a> {
     src: &'a PolyMesh,
     faces: usize,
+    /// How many copies of `src` the finished mesh holds (the symmetric remesh mirrors its half):
+    /// the result's face count is measured against `faces * copies`.
+    copies: usize,
     sharp: Option<f64>,
     keep_boundary: bool,
     seed: u64,
@@ -1790,7 +1819,7 @@ struct Job<'a> {
 /// The all-quad remesh of the job: the cross field's lattice on the smooth regions wide enough
 /// for it, the triangle pairing on the rest (and on everything when the lattice does not help).
 fn hybrid(job: &Job) -> Result<(PolyMesh, QuadReport), String> {
-    let target = job.faces.max(1) as f64;
+    let target = (job.faces.max(1) * job.copies) as f64;
     let miss = |r: &Result<(PolyMesh, QuadReport), String>| r.as_ref().map_or(f64::NAN, |(_, q)| q.faces as f64 / target - 1.0);
     let mut best = hybrid_at(job, 1.0);
     // Off the requested count by more than the slack (the rows of a narrow strip change in whole
@@ -2065,7 +2094,7 @@ fn quad_remesh_once(mesh: &PolyMesh, o: &QuadOpts, op_id: u32) -> Result<(PolyMe
     // Very coarse targets can relax a quad through a thin feature: the caller retries unrelaxed.
     let finalize = |out: PolyMesh, l: f64| finish_at(mesh, out, l, &reference);
     let side = |p: Vec3| p;
-    hybrid(&Job { src: mesh, faces: o.faces, sharp: o.sharp_deg, keep_boundary: o.keep_boundary, seed: o.seed, reference: &reference, whole: &reference, side: &side, op_id, finalize: &finalize })
+    hybrid(&Job { src: mesh, faces: o.faces, copies: 1, sharp: o.sharp_deg, keep_boundary: o.keep_boundary, seed: o.seed, reference: &reference, whole: &reference, side: &side, op_id, finalize: &finalize })
 }
 
 fn finish_at(mesh: &PolyMesh, mut out: PolyMesh, l: f64, reference: &Reference) -> Result<(PolyMesh, QuadReport), Fail> {
@@ -2098,7 +2127,7 @@ fn finish_at(mesh: &PolyMesh, mut out: PolyMesh, l: f64, reference: &Reference) 
         }
     }
     let irregular = val.iter().filter(|(v, &k)| !bnd.contains(v) && k != 4).count();
-    let rep = QuadReport { faces: out.faces.len(), quads, max_dev, irregular, edge_length: l / 2.0, retries: 0, field_regions: 0, regions: 0, fallback: String::new(), kept_sharp: 0 };
+    let rep = QuadReport { faces: out.faces.len(), quads, max_dev, lost_at: None, irregular, edge_length: l / 2.0, retries: 0, field_regions: 0, regions: 0, fallback: String::new(), kept_sharp: 0 };
     Ok((out, rep))
 }
 
@@ -2785,7 +2814,7 @@ fn symmetric(mesh: &PolyMesh, o: &QuadOpts, ax: usize, op_id: u32) -> Result<(Po
         1 => Vec3::new(p.x, p.y.abs(), p.z),
         _ => Vec3::new(p.x, p.y, p.z.abs()),
     };
-    hybrid(&Job { src: &open, faces, sharp: o.sharp_deg, keep_boundary: true, seed: o.seed, reference: &reference, whole: &whole, side: &side, op_id, finalize: &finalize })
+    hybrid(&Job { src: &open, faces, copies: 2, sharp: o.sharp_deg, keep_boundary: true, seed: o.seed, reference: &reference, whole: &whole, side: &side, op_id, finalize: &finalize })
 }
 
 /// Snaps the open seam of a remeshed half onto the plane, mirrors it and welds the seam.

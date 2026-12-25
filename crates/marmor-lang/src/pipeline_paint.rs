@@ -25,7 +25,7 @@ pub(super) const CALLS: &[&str] = &["bake", "game_ready"];
 const BAKE_KEYS: &[&str] = &["resolution", "padding", "samples", "ao_rays", "ao_distance", "maps", "uv", "cage", "name", "from", "parts", "atlas", "focus", "focus_scale"];
 const GAME_KEYS: &[&str] = &[
     "target_tris", "texture_size", "lods", "collision", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "maps", "cage", "focus",
-    "focus_scale",
+    "focus_scale", "ao_map", "ao_map_size", "ao_strength",
 ];
 
 pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
@@ -76,14 +76,14 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "serial" => "serial(\"IND-0842\", face=\"front\", size=, position=) (small stencilled text, lower right by default)",
         "mesh_maps" => "mesh_maps(curvature=true, ao=true, thickness=false, position=false, normal=false, id=false, resolution=1024, show=\"curvature\")",
         "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true, focus=[\"screen\"], focus_scale=3)",
-        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\", remove_hidden=false, keep_source=false, parts=[...], focus=[...], focus_scale=3)",
+        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\", remove_hidden=false, keep_source=false, parts=[...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=)",
         _ => return None,
     })
 }
 
-type Kw = HashMap<String, Val>;
+pub(super) type Kw = HashMap<String, Val>;
 
-fn num(kw: &Kw, key: &str, d: f64, lo: f64, hi: f64, ctx: &str) -> Result<f64, String> {
+pub(super) fn num(kw: &Kw, key: &str, d: f64, lo: f64, hi: f64, ctx: &str) -> Result<f64, String> {
     let Some(v) = kw.get(key) else { return Ok(d) };
     let v = v.as_num(ctx)?;
     if !(lo..=hi).contains(&v) {
@@ -92,7 +92,7 @@ fn num(kw: &Kw, key: &str, d: f64, lo: f64, hi: f64, ctx: &str) -> Result<f64, S
     Ok(v)
 }
 
-fn length(kw: &Kw, key: &str, d: f64, ctx: &str) -> Result<f64, String> {
+pub(super) fn length(kw: &Kw, key: &str, d: f64, ctx: &str) -> Result<f64, String> {
     let v = kw.get(key).map(|v| v.as_num(ctx)).transpose()?.unwrap_or(d);
     if !(v.is_finite() && v > 0.0) {
         return Err(format!("{ctx}: {key} must be a positive length (got {v})"));
@@ -100,11 +100,11 @@ fn length(kw: &Kw, key: &str, d: f64, ctx: &str) -> Result<f64, String> {
     Ok(v)
 }
 
-fn flag(kw: &Kw, key: &str, d: bool, ctx: &str) -> Result<bool, String> {
+pub(super) fn flag(kw: &Kw, key: &str, d: bool, ctx: &str) -> Result<bool, String> {
     kw.get(key).map_or(Ok(d), |v| v.as_bool(ctx))
 }
 
-fn text<'a>(kw: &'a Kw, key: &str, ctx: &str) -> Result<Option<&'a str>, String> {
+pub(super) fn text<'a>(kw: &'a Kw, key: &str, ctx: &str) -> Result<Option<&'a str>, String> {
     kw.get(key).map(|v| v.as_str(ctx)).transpose()
 }
 
@@ -643,7 +643,7 @@ fn whole(kw: &Kw, key: &str, d: usize, lo: usize, hi: usize, ctx: &str) -> Resul
     Ok(v as usize)
 }
 
-fn bake_options(p: &Parser, kw: &Kw, size_key: &str, size: usize, name: &str, ctx: &str) -> Result<BakeOptions, String> {
+pub(super) fn bake_options(p: &Parser, kw: &Kw, size_key: &str, size: usize, name: &str, ctx: &str) -> Result<BakeOptions, String> {
     // Shared servers and WASM: 2048 px keeps one request's memory and time bounded.
     let max = if p.scene.allow_fs_import { bake::MAX_SIDE } else { 2048 };
     let mut o = BakeOptions {
@@ -692,6 +692,11 @@ fn bake_options(p: &Parser, kw: &Kw, size_key: &str, size: usize, name: &str, ct
         }
     }
     Ok(o)
+}
+
+fn ao_map_size(p: &Parser, kw: &Kw, key: &str, ctx: &str) -> Result<Option<usize>, String> {
+    let max = if p.scene.allow_fs_import { 4096 } else { 2048 };
+    kw.contains_key(key).then(|| whole(kw, key, 1024, 64, max, ctx)).transpose()
 }
 
 fn describe(what: &str, r: &BakeReport) -> String {
@@ -763,11 +768,11 @@ fn mesh_maps(p: &mut Parser, mesh: &PolyMesh, kw: &Kw, ctx: &str) -> Result<Poly
     Ok(m)
 }
 
-fn part_list(kw: &Kw, first: Option<&Val>, ctx: &str) -> Result<Vec<String>, String> {
+pub(super) fn part_list(kw: &Kw, first: Option<&Val>, ctx: &str) -> Result<Vec<String>, String> {
     names(kw.get("parts").or(first), "parts", ctx)
 }
 
-fn names(v: Option<&Val>, key: &str, ctx: &str) -> Result<Vec<String>, String> {
+pub(super) fn names(v: Option<&Val>, key: &str, ctx: &str) -> Result<Vec<String>, String> {
     let list = match v {
         None => return Ok(Vec::new()),
         Some(Val::List(l)) => l.as_slice(),
@@ -795,6 +800,7 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
             }
             let names = if list.is_empty() { p.scene.part_names() } else { list.clone() };
             let atlas = flag(&kw, "atlas", true, ctx)?;
+            warn_painted_sheets(p, &names, ctx);
             if !atlas && kw.contains_key("focus") {
                 return Err(format!("{ctx}: focus= shares one texture between parts; with atlas=false every part has its own"));
             }
@@ -835,9 +841,13 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
                 remove_hidden: flag(&kw, "remove_hidden", false, ctx)?,
                 keep_source: flag(&kw, "keep_source", false, ctx)?,
                 bake: bake_options(p, &kw, "texture_size", 2048, "asset", ctx)?,
+                ao_map: flag(&kw, "ao_map", true, ctx)?,
+                ao_map_size: ao_map_size(p, &kw, "ao_map_size", ctx)?,
+                ao_strength: num(&kw, "ao_strength", 1.0, 0.0, 1.0, ctx)? as f32,
             };
             let list = part_list(&kw, None, ctx)?;
             let old = p.scene.part_names();
+            warn_painted_sheets(p, if list.is_empty() { &old } else { &list }, ctx);
             let (made, report) = game_ready::game_ready(p.scene, &list, &o).map_err(|e| format!("{ctx}: {e}"))?;
             p.scene.push_note(report);
             for n in old.iter().filter(|n| p.scene.get_part(n).is_err()) {
@@ -848,6 +858,17 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
         }
     })();
     Some(res.map_err(|e| with_usage(name, e)))
+}
+
+/// Paint over a shared sheet cannot stay on the sheet: those faces go into the bake, where they
+/// lose its sharpness. Say so.
+fn warn_painted_sheets(p: &mut Parser, names: &[String], ctx: &str) {
+    let over = |m: &marmor_core::Material| m.paint.is_some() && m.maps.as_ref().is_some_and(|x| x.shared && x.has_textures());
+    let hit: Vec<&str> = names.iter().filter(|n| p.scene.get_part(n).is_ok_and(|m| m.faces.iter().any(|f| m.materials.get(f.mat_id as usize).is_some_and(over)))).map(String::as_str).collect();
+    if !hit.is_empty() {
+        let list = if hit.len() > 5 { format!("{} and {} more", hit[..5].join(", "), hit.len() - 5) } else { hit.join(", ") };
+        p.scene.push_warning(format!("{ctx}: {list} wear(s) a shared sheet with paint over it, so those faces are baked and lose the sheet's sharpness; paint the sheet's own part before tile_sheet()/trim_sheet(), or put the dirt or sign on a thin part of its own"));
+    }
 }
 
 /// Later statements see the scene's new meshes under the parts' names.

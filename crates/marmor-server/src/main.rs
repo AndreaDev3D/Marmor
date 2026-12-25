@@ -117,7 +117,7 @@ fn parse_args() -> Config {
                      USAGE: marmor-server [--bind 127.0.0.1:8080] [--workers 4]\n\
                      ENDPOINTS:\n\
                        GET  /health\n\
-                       GET  /spec[?dialect=compact|gbnf=1|topic=bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking]\n\
+                       GET  /spec[?dialect=compact|gbnf=1|topic=bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling]\n\
                        POST /v1/eval\n\
                        POST /v1/process"
                 );
@@ -633,6 +633,7 @@ fn send_503(mut s: TcpStream, reason: &'static str) {
 }
 
 fn main() {
+    marmor_core::power::full_speed();
     let cfg = parse_args();
     let listener = TcpListener::bind(&cfg.bind).unwrap_or_else(|e| {
         eprintln!("ERR: failed to bind {}: {e}", cfg.bind);

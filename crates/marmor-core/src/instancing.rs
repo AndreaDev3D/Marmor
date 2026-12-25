@@ -445,6 +445,10 @@ fn compute_mesh_signature(mesh: &PolyMesh) -> MeshSignature {
             topo_uv_hash = fnv_mix(topo_uv_hash, vq);
         }
     }
+    // Two equal shapes may have different places on a second UV map, and then stay two meshes.
+    for uv in mesh.marks.uv_maps.iter().skip(1).flat_map(|m| m.uvs.iter().flatten()) {
+        topo_uv_hash = fnv_mix(topo_uv_hash, ((uv[0].to_bits() as u64) << 32) | uv[1].to_bits() as u64);
+    }
 
     let mut attr_hash = FNV_OFFSET;
     for l in &mesh.attrs.layers {

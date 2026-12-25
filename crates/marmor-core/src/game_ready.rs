@@ -2,7 +2,7 @@
 //! triangle budget, share one texture set baked from the detailed originals, and get levels of
 //! detail and a collision shape. The originals are only read.
 
-use crate::bake::{self, BakeOptions, MaskCache, UvMode};
+use crate::bake::{self, ao, BakeOptions, MaskCache, UvMode};
 use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
@@ -43,6 +43,11 @@ pub struct GameOptions {
     pub remove_hidden: bool,
     pub keep_source: bool,
     pub bake: BakeOptions,
+    /// Surfaces on shared sheets get one occlusion map for the whole asset on a second UV set.
+    pub ao_map: bool,
+    /// Its side in pixels at full detail (`None`: from the size of the surface).
+    pub ao_map_size: Option<usize>,
+    pub ao_strength: f32,
 }
 
 /// Fewest triangles a part is reduced to.
@@ -74,8 +79,16 @@ fn share_budget(parts: &[(usize, f64)], budget: usize) -> Vec<usize> {
     }
 }
 
-/// Simplify to about `target` triangles; a collapse that would open the part is tried again with
-/// more triangles, and the original is kept when none works.
+/// Is a simplified part still the same thing? A wall of a few triangles has nothing to spare: one
+/// more collapse folds it into a wedge, which the outline of the whole model can hide.
+fn keeps_shape(volume: f64, new_volume: f64, m: &PolyMesh, out: &PolyMesh) -> bool {
+    let (a, b) = (m.aabb(), out.aabb());
+    let room = a.size().len() * 0.05;
+    (new_volume - volume).abs() <= volume.abs() * 0.2 && (a.min - b.min).len() <= room && (a.max - b.max).len() <= room
+}
+
+/// Simplify to about `target` triangles; a collapse that would open the part or lose its shape is
+/// tried again with more triangles, and the original is kept when none works.
 fn simplify(m: &PolyMesh, target: usize, op: u32) -> PolyMesh {
     let tri = m.triangulated();
     let n = tri.faces.len();
@@ -83,11 +96,12 @@ fn simplify(m: &PolyMesh, target: usize, op: u32) -> PolyMesh {
         return tri;
     }
     let mut want = target.max(4);
+    let volume = tri.signed_volume();
     while want < n {
         if let Ok(out) = crate::decimate_qem::decimate(&tri, (want as f64 / n as f64).fmax(0.05), Some(want), None, None, op) {
             let sound = {
                 let i = crate::invariants::MeshInvariants::compute(&out);
-                i.nan_verts == 0 && i.non_manifold_edges == 0 && (m.surface || (i.watertight && i.signed_volume > 0.0))
+                i.nan_verts == 0 && i.non_manifold_edges == 0 && (m.surface || (i.watertight && i.signed_volume > 0.0 && keeps_shape(volume, i.signed_volume, m, &out)))
             };
             if sound && out.faces.len() >= 4 {
                 return out;
@@ -158,6 +172,11 @@ fn silhouette_match(a: &PolyMesh, b: &PolyMesh) -> Result<f64, String> {
     Ok(worst)
 }
 
+/// Materials in use, each of which an engine draws on its own.
+fn materials_used(m: &PolyMesh) -> usize {
+    m.faces.iter().map(|f| f.mat_id).collect::<std::collections::BTreeSet<_>>().len()
+}
+
 /// Build the asset in `scene`. Returns the names of the new parts and a short report.
 pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Result<(Vec<String>, String), String> {
     if !(50..=2_000_000).contains(&o.target_tris) {
@@ -209,14 +228,21 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     // The lower levels of moving parts, each with the part it follows.
     let mut levels: Vec<(String, String)> = Vec::new();
     let mut shape = PolyMesh::new();
+    let metres = scene.unit.meters_per_unit();
+    let mut folded = ao::Folded::new();
+    let (mut ao_line, mut ao_side) = (String::new(), 0);
     let mut lod0_tris = 0;
     let mut texture_bytes = 0.0;
+    let mut draws = 0;
     for (li, share) in o.lods.iter().enumerate() {
         // A model already under the budget still gets lighter levels: shares of what it has.
         let full = if li == 0 { o.target_tris } else { o.target_tris.min(before) };
         let budget = share_budget(&sizes, (full as f64 * share).round() as usize);
         let low: Vec<PolyMesh> = bake::parallel(parts.len(), |i| {
             let mut m = simplify(source[i], budget[i], op);
+            if m.faces.len() < sizes[i].0 {
+                crate::sheet::carry_uvs(&mut m, source[i]);
+            }
             m.attrs = Default::default();
             m.marks = Default::default();
             // Smooth shading over the simplified shape; the normal map restores the hard detail.
@@ -234,22 +260,57 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             b.maps.clear();
         }
         b.focus_on(&names_of_parts)?;
-        let refs: Vec<&PolyMesh> = low.iter().collect();
-        let out = bake::bake(&refs, Some(&source), &[], &b, &mut MaskCache::default())?;
-        let images = out.material.maps.as_ref().map_or(0, |m| m.textures().map(|t| t.key()).collect::<std::collections::BTreeSet<_>>().len());
-        texture_bytes += (b.resolution * b.resolution * 4 * images) as f64 * 4.0 / 3.0;
+        // What wears a shared sheet keeps it; the rest gets a texture of its own.
+        let own = low.iter().any(|m| m.faces.iter().any(|f| !m.materials.get(f.mat_id as usize).is_some_and(bake::is_kept)));
+        let sheets = o.ao_map && low.iter().any(|m| m.faces.iter().any(|f| m.materials.get(f.mat_id as usize).is_some_and(bake::wears_sheet)));
+        if sheets {
+            // Props and walls stand side by side: their shadows reach equally far.
+            b.ao_distance.get_or_insert_with(|| ao::reach(diag, metres));
+        }
+        let (mut meshes, baked) = if own {
+            let refs: Vec<&PolyMesh> = low.iter().collect();
+            let out = bake::bake(&refs, Some(&source), &[], &b, &mut MaskCache::default())?;
+            let images = out.material.maps.as_ref().map_or(0, |m| m.textures().map(|t| t.key()).collect::<std::collections::BTreeSet<_>>().len());
+            texture_bytes += (b.resolution * b.resolution * 4 * images) as f64 * 4.0 / 3.0;
+            (out.meshes, Some(out.report))
+        } else {
+            (low, None)
+        };
+        if sheets {
+            let a = ao::AoOptions {
+                name: format!("{}_AO", b.name),
+                resolution: o.ao_map_size.map(|s| (s >> li).max(s.min(256))),
+                wanted: ao::TEXELS_PER_METRE,
+                largest: if li == 0 { 2048 } else { (ao_side >> li).max(256) },
+                growth: if li == 0 { o.ao_map_size.unwrap_or(2048) } else { ao_side },
+                metres,
+                distance: b.ao_distance,
+                // Smoothing pools the rays of neighbouring texels, so each needs fewer than in the atlas.
+                rays: b.rays.div_ceil(3),
+                strength: o.ao_strength,
+            };
+            if let Some(r) = ao::bake(&mut meshes, fixed.len(), &a, &mut folded)? {
+                if li == 0 {
+                    ao_side = r.resolution;
+                    ao_line = format!("; ambient occlusion map on the second UV set: {0}x{0} px, {1:.0} px per m, {3} pieces covering {4:.0} %, shadows reach {2:.1} m", r.resolution, r.density / metres, r.distance * metres, r.islands, r.coverage * 100.0);
+                }
+                texture_bytes += (r.resolution * r.resolution * 4) as f64 * 4.0 / 3.0;
+            }
+        }
         let mut joined = PolyMesh::new();
-        for m in out.meshes.iter().take(fixed.len()) {
+        for m in meshes.iter().take(fixed.len()) {
             joined.smooth_angle_deg = m.smooth_angle_deg;
             joined.append_mesh(m);
         }
-        let tris: usize = out.meshes.iter().map(tri_count).sum();
+        ao::carry_second_set(&mut joined, &meshes[..fixed.len()].iter().collect::<Vec<_>>());
+        let tris: usize = meshes.iter().map(tri_count).sum();
         if li == 0 {
             lod0_tris = tris;
-            out.meshes.iter().for_each(|m| shape.append_mesh(m));
+            meshes.iter().for_each(|m| shape.append_mesh(m));
+            draws = if fixed.is_empty() { 0 } else { materials_used(&joined) } + meshes[fixed.len()..].iter().map(materials_used).sum::<usize>();
         }
         // A moving part keeps its name for the full level; the lower ones hang on it and follow.
-        for ((n, _), m) in moving.iter().zip(&out.meshes[fixed.len()..]) {
+        for ((n, _), m) in moving.iter().zip(&meshes[fixed.len()..]) {
             let own = if o.keep_source { format!("{}_{n}", o.name) } else { n.clone() };
             if li == 0 {
                 made.push((own, m.clone()));
@@ -261,17 +322,21 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         if !joined.faces.is_empty() {
             made.push((format!("{}_LOD{li}", o.name), joined));
         }
-        lines.push(format!(
-            "LOD{li} {tris} tris, {0}x{0} px, {1} islands covering {2:.0} %{3}",
-            b.resolution,
-            out.report.islands,
-            out.report.coverage * 100.0,
-            if out.report.misses > 0 { format!(", {:.1} % of texels found no source", out.report.misses as f64 * 100.0 / (out.report.misses + out.report.texels) as f64) } else { String::new() }
-        ));
+        lines.push(match baked {
+            Some(r) => format!(
+                "LOD{li} {tris} tris, {0}x{0} px, {1} islands covering {2:.0} %{3}",
+                b.resolution,
+                r.islands,
+                r.coverage * 100.0,
+                if r.misses > 0 { format!(", {:.1} % of texels found no source", r.misses as f64 * 100.0 / (r.misses + r.texels) as f64) } else { String::new() }
+            ),
+            None => format!("LOD{li} {tris} tris, all on shared sheets"),
+        });
     }
     // What moves needs a collider of its own (a wheel, a door): the shape covers what stands still.
     let still: Vec<&PolyMesh> = if fixed.is_empty() { source.clone() } else { source[..fixed.len()].to_vec() };
     let points = |ms: &mut dyn Iterator<Item = &PolyMesh>| -> Vec<Vec3> { ms.flat_map(|m| m.verts.iter().copied()).collect() };
+    let mut flat: Vec<&str> = Vec::new();
     match o.collision {
         Collision::None => {}
         Collision::Box => {
@@ -282,13 +347,30 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         Collision::Convex => made.push((format!("{}_collision", o.name), small_hull(&points(&mut still.iter().copied()), 64, op)?)),
         Collision::ConvexParts => {
             let mut all = PolyMesh::new();
-            for m in &still {
-                all.append_mesh(&small_hull(&m.verts, 32, op)?);
+            for (m, n) in still.iter().zip(&names_of_parts) {
+                match small_hull(&m.verts, 32, op) {
+                    Ok(h) => all.append_mesh(&h),
+                    // Floor markings and signs without thickness: nothing to bump into.
+                    Err(_) if m.surface => flat.push(*n),
+                    Err(e) => return Err(format!("part '{n}': {e}")),
+                }
+            }
+            if all.faces.is_empty() {
+                return Err("collision=\"convex_parts\": every part is flat, so there is no solid to collide with; use collision=\"none\"".into());
             }
             made.push((format!("{}_collision", o.name), all));
         }
     }
     let agree = silhouette_match(&whole, &shape)?;
+    let mut shared = std::collections::BTreeMap::new();
+    let mut sheets = std::collections::BTreeSet::new();
+    for m in shape.materials.iter().filter(|m| bake::wears_sheet(m)) {
+        sheets.insert(m.name.clone());
+        // The occlusion map was counted with its level.
+        m.maps.iter().flat_map(|x| x.textures().filter(|t| !x.occlusion_uv2 || x.occlusion.as_ref().is_none_or(|a| a.key() != t.key()))).for_each(|t| { shared.insert(t.key(), t.size().map_or(0, |s| s.0 * s.1 * 4)); });
+    }
+    texture_bytes += shared.values().sum::<usize>() as f64 * 4.0 / 3.0;
+    let density = crate::texel::measure([(&shape, None)], o.bake.resolution);
 
     // Put the asset in the scene.
     for n in &hidden {
@@ -318,7 +400,6 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         let merged: Vec<&str> = fixed.iter().map(|p| p.0.as_str()).collect();
         scene.gather_under(&o.name, out_names.iter().chain(&clear), &merged)?;
     }
-    let draws = moving.len() + usize::from(!fixed.is_empty());
     let collision = out_names.iter().find(|n| n.ends_with("_collision")).and_then(|n| scene.get_part(n).ok()).map_or(String::new(), |m| format!(", collision {} tris", tri_count(m)));
     let mut report = format!(
         "game_ready '{}': {before} -> {lod0_tris} tris, {} draw call(s){collision}, textures {:.1} MB uncompressed, silhouette match {:.1} % (worst of front/right/top/iso)",
@@ -327,6 +408,13 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         texture_bytes / 1_048_576.0,
         agree * 100.0
     );
+    if let Some(d) = density {
+        report.push_str(&format!("; texture {}", crate::texel::describe(&d, scene.unit.meters_per_unit())));
+    }
+    if !sheets.is_empty() {
+        report.push_str(&format!("; shared sheets kept: {}", sheets.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    report.push_str(&ao_line);
     for l in lines {
         report.push_str("; ");
         report.push_str(&l);
@@ -336,6 +424,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     }
     if !clear.is_empty() {
         report.push_str(&format!("; see-through part(s) kept as they are: {}", clear.join(", ")));
+    }
+    if !flat.is_empty() {
+        report.push_str(&format!("; flat part(s) left out of the collision shape: {}", flat.join(", ")));
     }
     if !moving.is_empty() {
         let with = if o.lods.len() > 1 { ", each with its own lower levels" } else { "" };

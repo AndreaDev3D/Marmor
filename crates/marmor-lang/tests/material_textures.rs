@@ -176,7 +176,7 @@ fn textured_glb_round_trip_keeps_images_uvs_and_factors() {
 }
 
 #[test]
-fn an_untextured_glb_still_loads_without_uvs() {
+fn an_untextured_glb_loads_with_its_own_uvs() {
     let mut s = scene(&[]);
     run(&mut s, "p = box(1,1,1) | mat(\"m\", color=(1,0,0))");
     let (j, _, raw) = glb(&part(&s, "p"));
@@ -184,7 +184,25 @@ fn an_untextured_glb_still_loads_without_uvs() {
     s.insert_asset("x.glb", raw);
     run(&mut s, "r = load(\"x.glb\")");
     let r = part(&s, "r");
-    assert!(r.faces.iter().all(|f| f.uvs.is_empty()) && r.materials[0].maps.is_none());
+    assert!(r.faces.iter().all(|f| f.uvs.len() == 3) && r.materials[0].maps.is_none());
+    // A picture put on it later lands where the file's UVs say: every corner kept its own.
+    let corners = |m: &PolyMesh| {
+        let (j, b, _) = glb(m);
+        let prim = &j["meshes"][0]["primitives"][0]["attributes"];
+        let floats = |name: &str, width: usize| {
+            let acc = &j["accessors"][prim[name].as_u64().expect(name) as usize];
+            let view = &j["bufferViews"][acc["bufferView"].as_u64().expect("view") as usize];
+            let from = view["byteOffset"].as_u64().unwrap_or(0) as usize;
+            let n = acc["count"].as_u64().expect("count") as usize * width;
+            let at = |i: usize| f32::from_le_bytes(b[from + 4 * i..from + 4 * i + 4].try_into().expect("float"));
+            (0..n).map(|i| (at(i) * 1e4).round() as i64).collect::<Vec<_>>()
+        };
+        let (p, uv) = (floats("POSITION", 3), floats("TEXCOORD_0", 2));
+        p.chunks(3).zip(uv.chunks(2)).map(|(p, t)| (p.to_vec(), t.to_vec())).collect::<std::collections::BTreeSet<_>>()
+    };
+    let kept = corners(&r);
+    assert!(kept.len() > 8, "{} corners", kept.len());
+    assert_eq!(kept, corners(&part(&s, "p")));
 }
 
 #[test]

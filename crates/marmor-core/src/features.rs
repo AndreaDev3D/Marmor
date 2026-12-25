@@ -9,7 +9,7 @@ use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
 use crate::units::Unit;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// A merged coplanar face region (e.g. a flat mounting face, plate top/bottom, or flange wall).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,6 +49,117 @@ pub struct WallThicknessReport {
     pub samples: usize,
 }
 
+/// How a part's surface is divided: what its faces are, how the edge loops run and whether the
+/// triangles it is drawn with are well shaped.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TopologyReport {
+    /// Faces with 3, 4 and 5 or more corners, and the corners of the largest one.
+    pub tris: usize,
+    pub quads: usize,
+    pub ngons: usize,
+    pub largest_ngon: usize,
+    /// Triangles the part is drawn and exported with, those with a corner under
+    /// [`SLIVER_DEG`] degrees, and the sharpest corner of all.
+    pub triangles: usize,
+    pub slivers: usize,
+    pub min_angle: f64,
+    /// Interior vertices where 3, 5 and 6 or more edges meet (4 is a clean crossing of loops).
+    pub poles: [usize; 3],
+    /// Shortest, median and longest edge.
+    pub edge: [f64; 3],
+}
+
+/// Corner angle (degrees) under which a triangle counts as a sliver.
+pub const SLIVER_DEG: f64 = 5.0;
+
+impl TopologyReport {
+    pub fn of(mesh: &PolyMesh) -> Self {
+        let mut t = TopologyReport { min_angle: 180.0, ..Default::default() };
+        // A damaged file can name vertices that are not there or not finite.
+        let usable = |v: usize| mesh.verts.get(v).is_some_and(|p| p.is_finite());
+        for (fi, f) in mesh.faces.iter().enumerate() {
+            if !f.verts.iter().all(|&v| usable(v)) {
+                continue;
+            }
+            match f.verts.len() {
+                0..=2 => continue,
+                3 => t.tris += 1,
+                4 => t.quads += 1,
+                n => {
+                    t.ngons += 1;
+                    t.largest_ngon = t.largest_ngon.max(n);
+                }
+            }
+            for tri in mesh.triangulate_face(fi) {
+                let p = tri.map(|v| mesh.verts[v]);
+                let sharpest = (0..3)
+                    .map(|k| {
+                        let (u, w) = (p[(k + 1) % 3] - p[k], p[(k + 2) % 3] - p[k]);
+                        u.cross(w).len().fatan2(u.dot(w)).to_degrees()
+                    })
+                    .fold(180.0, f64::fmin);
+                t.triangles += 1;
+                t.slivers += usize::from(sharpest < SLIVER_DEG);
+                t.min_angle = t.min_angle.fmin(sharpest);
+            }
+        }
+        let adj = mesh.build_adjacency();
+        let mut valence: BTreeMap<usize, (usize, bool)> = BTreeMap::new();
+        let mut lengths: Vec<f64> = Vec::with_capacity(adj.edge_faces.len());
+        for (&(a, b), faces) in &adj.edge_faces {
+            if !usable(a) || !usable(b) {
+                continue;
+            }
+            lengths.push((mesh.verts[a] - mesh.verts[b]).len());
+            for v in [a, b] {
+                let e = valence.entry(v).or_default();
+                e.0 += 1;
+                e.1 |= faces.len() != 2;
+            }
+        }
+        for &(n, open) in valence.values() {
+            match n {
+                3 if !open => t.poles[0] += 1,
+                5 if !open => t.poles[1] += 1,
+                6.. if !open => t.poles[2] += 1,
+                _ => {}
+            }
+        }
+        lengths.sort_by(f64::total_cmp);
+        if let (Some(&a), Some(&b)) = (lengths.first(), lengths.last()) {
+            t.edge = [a, lengths[lengths.len() / 2], b];
+        }
+        t
+    }
+
+    /// One line: `topology: quads=236 (100%) tris=0 ngons=0 | poles 3:8 5:4 6+:0 | ...`.
+    pub fn line(&self) -> String {
+        let faces = self.tris + self.quads + self.ngons;
+        let pct = |n: usize, of: usize| 100.0 * n as f64 / of.max(1) as f64;
+        let big = if self.ngons > 0 { format!(" (up to {} sides)", self.largest_ngon) } else { String::new() };
+        // Poles say something about loops only where the mesh is mostly quads.
+        let poles = if self.ngons == 0 && 2 * self.quads >= faces {
+            format!(" | poles 3:{} 5:{} 6+:{}", self.poles[0], self.poles[1], self.poles[2])
+        } else {
+            String::new()
+        };
+        format!(
+            "  topology: quads={} ({:.0}%) tris={} ngons={}{big}{poles} | drawn as {} triangles, {} slivers under {SLIVER_DEG:.0}deg ({:.0}%), sharpest {:.1}deg | edge min={:.4} med={:.4} max={:.4}",
+            self.quads,
+            pct(self.quads, faces),
+            self.tris,
+            self.ngons,
+            self.triangles,
+            self.slivers,
+            pct(self.slivers, self.triangles),
+            self.min_angle,
+            self.edge[0],
+            self.edge[1],
+            self.edge[2]
+        )
+    }
+}
+
 /// Compiled geometric fact sheet for a mesh, cached lazily per immutable `CachedPart`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeshFeatures {
@@ -59,6 +170,8 @@ pub struct MeshFeatures {
     pub surface_area: f64,
     pub symmetry: [bool; 3],
     pub wall_thickness: Option<WallThicknessReport>,
+    #[serde(default)]
+    pub topology: TopologyReport,
     pub planes: Vec<PlanarRegion>,
     pub cylinders: Vec<CylindricalFeature>,
 }
@@ -112,6 +225,10 @@ impl MeshFeatures {
             z0(self.center[1]),
             z0(self.center[2]),
         ));
+
+        if self.topology.triangles > 0 {
+            lines.push(self.topology.line());
+        }
 
         if !self.planes.is_empty() {
             let shown = self.planes.len().min(6);
@@ -1117,6 +1234,7 @@ pub fn extract_features(mesh: &PolyMesh) -> MeshFeatures {
         surface_area: 0.0,
         symmetry: [false; 3],
         wall_thickness: None,
+        topology: TopologyReport::default(),
         planes: Vec::new(),
         cylinders: Vec::new(),
     };
@@ -1207,6 +1325,7 @@ pub fn extract_features(mesh: &PolyMesh) -> MeshFeatures {
         surface_area: total_area,
         symmetry,
         wall_thickness,
+        topology: TopologyReport::of(mesh),
         planes,
         cylinders,
     }

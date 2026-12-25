@@ -166,7 +166,7 @@ fn apply_gltf_maps(
     used_extensions: &mut BTreeSet<&'static str>,
     images: &mut GltfImages,
 ) {
-    let mut info = |t: &std::sync::Arc<Texture>| {
+    let mut info = |t: &std::sync::Arc<Texture>, images: &mut GltfImages| {
         let mut v = serde_json::json!({ "index": images.index(t) });
         if !maps.uv.is_identity() {
             used_extensions.insert("KHR_texture_transform");
@@ -175,28 +175,28 @@ fn apply_gltf_maps(
         v
     };
     if let Some(t) = &maps.base_color {
-        obj["pbrMetallicRoughness"]["baseColorTexture"] = info(t);
+        obj["pbrMetallicRoughness"]["baseColorTexture"] = info(t, images);
     }
     if let Some(t) = &maps.metallic_roughness {
-        obj["pbrMetallicRoughness"]["metallicRoughnessTexture"] = info(t);
+        obj["pbrMetallicRoughness"]["metallicRoughnessTexture"] = info(t, images);
     }
     if let Some(t) = &maps.normal {
-        let mut v = info(t);
+        let mut v = info(t, images);
         v["scale"] = serde_json::json!(maps.normal_strength);
         obj["normalTexture"] = v;
     }
     if let Some(t) = &maps.occlusion {
-        let mut v = info(t);
+        let mut v = if maps.occlusion_uv2 { serde_json::json!({ "index": images.index(t), "texCoord": 1 }) } else { info(t, images) };
         v["strength"] = serde_json::json!(maps.ao_strength);
         obj["occlusionTexture"] = v;
     }
     if let Some(t) = &maps.emissive {
-        obj["emissiveTexture"] = info(t);
+        obj["emissiveTexture"] = info(t, images);
     }
     if maps.clearcoat > 0.0 {
         let mut cc = serde_json::json!({"clearcoatFactor": maps.clearcoat, "clearcoatRoughnessFactor": maps.clearcoat_roughness});
         if let Some(t) = &maps.clearcoat_map {
-            cc["clearcoatTexture"] = info(t);
+            cc["clearcoatTexture"] = info(t, images);
         }
         mat_exts.insert("KHR_materials_clearcoat".into(), cc);
     }
@@ -354,7 +354,8 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
     // Tangents for normal-mapped materials, so every viewer uses the frame the map was baked in.
     // The active UV map must be the face UVs they are built from.
     let bumpy: Vec<bool> = mesh.materials.iter().map(|m| m.maps.as_ref().is_some_and(|x| x.normal.is_some())).collect();
-    let tangents = (bumpy.contains(&true) && first_layer.is_none()).then(|| crate::bake::corner_tangents(mesh, &corner_normals, &face_tris));
+    let active_first = first_layer.is_none() || mesh.marks.active_uv == 0;
+    let tangents = (bumpy.contains(&true) && active_first).then(|| crate::bake::corner_tangents(mesh, &corner_normals, &face_tris));
 
     type WeldKey = ([i64; 3], [i64; 3], [u32; 2], u64);
     struct GroupBuilder {

@@ -13,6 +13,11 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
+mod eye;
+mod overlay;
+pub use eye::EyeCamera;
+pub use overlay::{ViewStyle, Wire, STYLE_NAMES};
+
 thread_local! {
     static RENDER_POOL: RefCell<Framebuffer> = const {
         RefCell::new(Framebuffer {
@@ -344,6 +349,27 @@ impl Framebuffer {
         }
     }
 
+    /// Call `hit(b1, b2)` at the pixels where a triangle drawn before is what the picture shows.
+    fn visit(&self, [p0, p1, p2]: [[f32; 3]; 3], vp: (i32, i32, i32, i32), hit: impl Fn(f32, f32)) {
+        let area = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]);
+        if area.abs() < 1e-4 {
+            return;
+        }
+        let (sign, inv) = (area.signum(), 1.0 / area);
+        for y in (p0[1].fmin(p1[1]).fmin(p2[1]).floor() as i32).max(vp.1)..=(p0[1].fmax(p1[1]).fmax(p2[1]).ceil() as i32).min(vp.3 - 1) {
+            for x in (p0[0].fmin(p1[0]).fmin(p2[0]).floor() as i32).max(vp.0)..=(p0[0].fmax(p1[0]).fmax(p2[0]).ceil() as i32).min(vp.2 - 1) {
+                let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+                if !covers(p0, p1, p2, sign, cx, cy) {
+                    continue;
+                }
+                let (b1, b2) = (edge_fn(p2, p0, cx, cy) * inv, edge_fn(p0, p1, cx, cy) * inv);
+                if p0[2] + b1 * (p1[2] - p0[2]) + b2 * (p2[2] - p0[2]) == self.zbuf[y as usize * self.w + x as usize] {
+                    hit(b1, b2);
+                }
+            }
+        }
+    }
+
     /// Blend the collected see-through surfaces, farthest first at every pixel. Sorting whole
     /// triangles instead leaves streaks where long ones nearly touch, as a liquid in its flask does.
     fn blend_frags(&mut self) {
@@ -499,7 +525,8 @@ impl Framebuffer {
         }
     }
 
-    fn draw_label(&mut self, mut x: i32, y: i32, text: &str) {
+    /// 3 x 5 letters, `px` pixels to a dot. Returns the x after the text.
+    fn draw_text(&mut self, mut x: i32, y: i32, text: &str, px: i32, ink: [u8; 3]) -> i32 {
         for ch in text.bytes() {
             let glyph: [u8; 5] = match ch {
                 b'A' => [0b010, 0b101, 0b111, 0b101, 0b101],
@@ -518,21 +545,43 @@ impl Framebuffer {
                 b'R' => [0b110, 0b101, 0b110, 0b101, 0b101],
                 b'S' => [0b011, 0b100, 0b010, 0b001, 0b110],
                 b'T' => [0b111, 0b010, 0b010, 0b010, 0b010],
+                b'D' => [0b110, 0b101, 0b101, 0b101, 0b110],
+                b'M' => [0b101, 0b111, 0b111, 0b101, 0b101],
+                b'Q' => [0b010, 0b101, 0b101, 0b111, 0b011],
+                b'U' => [0b101, 0b101, 0b101, 0b101, 0b111],
+                b'V' => [0b101, 0b101, 0b101, 0b101, 0b010],
+                b'W' => [0b101, 0b101, 0b111, 0b111, 0b101],
+                b'X' => [0b101, 0b101, 0b010, 0b101, 0b101],
+                b'Y' => [0b101, 0b101, 0b010, 0b010, 0b010],
+                b'0' => [0b111, 0b101, 0b101, 0b101, 0b111],
+                b'1' => [0b010, 0b110, 0b010, 0b010, 0b111],
+                b'2' => [0b110, 0b001, 0b010, 0b100, 0b111],
+                b'3' => [0b111, 0b001, 0b011, 0b001, 0b111],
+                b'4' => [0b101, 0b101, 0b111, 0b001, 0b001],
+                b'5' => [0b111, 0b100, 0b110, 0b001, 0b110],
+                b'6' => [0b011, 0b100, 0b111, 0b101, 0b111],
+                b'7' => [0b111, 0b001, 0b010, 0b010, 0b010],
+                b'8' => [0b111, 0b101, 0b111, 0b101, 0b111],
+                b'9' => [0b111, 0b101, 0b111, 0b001, 0b110],
+                b'.' => [0, 0, 0, 0, 0b010],
+                b'/' => [0b001, 0b001, 0b010, 0b100, 0b100],
+                b'=' => [0, 0b111, 0, 0b111, 0],
                 _ => [0; 5],
             };
             for (row, &bits) in glyph.iter().enumerate() {
                 for col in 0..3 {
                     if (bits >> (2 - col)) & 1 != 0 {
-                        for dy in 0..2 {
-                            for dx in 0..2 {
-                                self.set_px(x + col * 2 + dx, y + row as i32 * 2 + dy, 70, 82, 102);
+                        for dy in 0..px {
+                            for dx in 0..px {
+                                self.set_px(x + col * px + dx, y + row as i32 * px + dy, ink[0], ink[1], ink[2]);
                             }
                         }
                     }
                 }
             }
-            x += 8;
+            x += 4 * px;
         }
+        x
     }
 }
 
@@ -571,15 +620,27 @@ fn project_view_bounds(verts: &[Vec3], cam: &OrthoCam) -> (f64, f64, f64, f64, f
 
 type ViewSpec<'a> = (&'a str, OrthoCam, (i32, i32, i32, i32));
 
-fn render_views_to_png(
-    mesh: &PolyMesh,
-    size: usize,
-    views: &[ViewSpec<'_>],
-    draw_crosshairs: bool,
-) -> Result<Vec<u8>, String> {
-    let size = size.clamp(128, 2048);
-    let rgb = render_views_rgb(mesh, size, size, views, draw_crosshairs, None)?;
-    Ok(encode_png_rgb(size as u32, size as u32, &rgb))
+/// The views named by `view` (`quad` or one angle) in a `size` x `size` picture.
+fn named_views(view: &str, size: usize) -> Result<Vec<ViewSpec<'static>>, String> {
+    let (s, half) = (size as i32, (size / 2) as i32);
+    let one = |label, dir: (f64, f64, f64), up, vp| (label, OrthoCam::from_dir(Vec3::new(dir.0, dir.1, dir.2), up), vp);
+    let all = (0, 0, s, s);
+    Ok(match view.to_ascii_lowercase().as_str() {
+        // Each quadrant frames the mesh's exact projected extents, so long props stay readable.
+        "quad" | "all" => vec![
+            one("F", (0.0, 1.0, 0.0), Vec3::Z, (0, 0, half, half)),
+            one("R", (-1.0, 0.0, 0.0), Vec3::Z, (half, 0, s, half)),
+            one("T", (0.0, 0.0, -1.0), Vec3::Y, (0, half, half, s)),
+            one("ISO", (-1.0, 1.0, -0.78), Vec3::Z, (half, half, s, s)),
+        ],
+        "front" | "f" => vec![one("FRONT", (0.0, 1.0, 0.0), Vec3::Z, all)],
+        "back" | "b" => vec![one("BACK", (0.0, -1.0, 0.0), Vec3::Z, all)],
+        "right" | "r" => vec![one("RIGHT", (-1.0, 0.0, 0.0), Vec3::Z, all)],
+        "left" | "l" => vec![one("LEFT", (1.0, 0.0, 0.0), Vec3::Z, all)],
+        "top" | "t" => vec![one("TOP", (0.0, 0.0, -1.0), Vec3::Y, all)],
+        "iso" | "hero" => vec![one("ISO", (-1.0, 1.0, -0.78), Vec3::Z, all)],
+        other => return Err(format!("unknown render view '{other}' (expected quad|front|back|right|left|top|iso)")),
+    })
 }
 
 /// Fixed (measured) screen mapping: `px = off_x + u * sx`, `py = off_y - v * sy` for `u = p.right`, `v = p.up`.
@@ -598,6 +659,7 @@ fn render_views_rgb(
     views: &[ViewSpec<'_>],
     draw_crosshairs: bool,
     fixed: Option<Framing>,
+    style: &ViewStyle,
 ) -> Result<Vec<u8>, String> {
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err("cannot render empty mesh".into());
@@ -605,168 +667,7 @@ fn render_views_rgb(
     let size = width;
     let half = size / 2;
 
-    // Pre-extract indexed triangles with face + corner normals & base colors (avoids re-projecting shared verts per face)
-    struct RenderTri {
-        verts: [usize; 3],
-        face_n: Vec3,
-        corner_n: [Vec3; 3],
-        is_smooth: bool,
-        base: [f32; 3],
-        emissive: [f32; 3],
-        gloss: [f32; 2],
-        alpha: f32,
-        double_sided: bool,
-        /// Drawn in the back-to-front pass, without depth writes.
-        blended: bool,
-        tex: Option<TriTex>,
-    }
-
-    let corner_normals = if mesh.smooth_angle_deg.is_some() || crate::marks::custom_normals_world(mesh).is_some() {
-        Some(mesh.compute_corner_normals())
-    } else {
-        None
-    };
-
-    // The active colour attribute (vcolor) multiplies the material colour, averaged per triangle.
-    let layer_cols = crate::shape_keys::corner_colors(mesh);
-    let corner_base = if layer_cols.is_some() { crate::attributes::corner_offsets(mesh) } else { Vec::new() };
-    let tint = |fi: usize, base: [f32; 3], corners: [usize; 3]| -> [f32; 3] {
-        let Some(cols) = &layer_cols else { return base };
-        let mut avg = [0.0f32; 3];
-        for c in corners {
-            let col = cols[corner_base[fi] + c];
-            for k in 0..3 {
-                avg[k] += col[k] / 3.0;
-            }
-        }
-        // Without a material the colour attribute is the colour (Blender's Attribute viewport colour).
-        if mesh.materials.get(mesh.faces[fi].mat_id as usize).is_none() {
-            return avg;
-        }
-        [base[0] * avg[0], base[1] * avg[1], base[2] * avg[2]]
-    };
-    let mut tris: Vec<RenderTri> = Vec::with_capacity(mesh.faces.len() * 2);
-    let face_tris = mesh.render_triangles();
-    let mut face_normals: Vec<Vec3> = Vec::with_capacity(mesh.faces.len());
-    let mut face_translucent: Vec<bool> = Vec::with_capacity(mesh.faces.len());
-    let mut edge_runs: Vec<(u64, u32)> = Vec::with_capacity(mesh.faces.len() * 4);
-    for (fi, f) in mesh.faces.iter().enumerate() {
-        let n = mesh.face_normal(fi);
-        face_normals.push(n);
-        let (base_rgb, emissive_rgb, alpha, double_sided) =
-            if let Some(mat) = mesh.materials.get(f.mat_id as usize) {
-                let raw_a = mat.color[3].clamp(0.0, 1.0);
-                let trans = mat.transmission.clamp(0.0, 1.0);
-                // Show transmissive glass/water as translucent in the software preview too.
-                let eff_a = if trans > 1e-4 && raw_a >= 0.995 {
-                    (1.0 - 0.72 * trans).clamp(0.12, 0.95)
-                } else {
-                    raw_a
-                };
-                let em_s = mat.emissive_strength.fmax(0.0);
-                (
-                    [mat.color[0], mat.color[1], mat.color[2]],
-                    [mat.emissive[0] * em_s, mat.emissive[1] * em_s, mat.emissive[2] * em_s],
-                    eff_a,
-                    mat.double_sided,
-                )
-            } else {
-                ([0.66, 0.75, 0.86], [0.0, 0.0, 0.0], 1.0, false)
-            };
-        let tex_blend = mesh.materials.get(f.mat_id as usize).is_some_and(|m| {
-            m.maps.as_ref().is_some_and(|x| x.has_textures() && x.alpha == crate::texture::AlphaMode::Blend)
-        });
-        let is_trans = alpha < 0.995 || tex_blend;
-        face_translucent.push(is_trans);
-        let nv_f = f.verts.len();
-        if !is_trans {
-            for i in 0..nv_f {
-                let u = f.verts[i];
-                let v = f.verts[(i + 1) % nv_f];
-                if u != v {
-                    let (lo, hi) = if u < v { (u as u64, v as u64) } else { (v as u64, u as u64) };
-                    edge_runs.push(((lo << 32) | hi, fi as u32));
-                }
-            }
-        }
-        if n.len_sq() <= 1e-18 {
-            continue;
-        }
-        if let Some(ref all_cn) = corner_normals {
-            let cn = &all_cn[fi];
-            for &[ca, cb, cc] in face_tris[fi].iter() {
-                let n0 = cn[ca];
-                let n1 = cn[cb];
-                let n2 = cn[cc];
-                let is_smooth = (n0 - n1).len_sq() > 1e-6
-                    || (n0 - n2).len_sq() > 1e-6
-                    || (n0 - n).len_sq() > 1e-6;
-                tris.push(RenderTri {
-                    verts: [f.verts[ca], f.verts[cb], f.verts[cc]],
-                    face_n: n,
-                    corner_n: [n0, n1, n2],
-                    is_smooth,
-                    base: tint(fi, base_rgb, [ca, cb, cc]),
-                    emissive: emissive_rgb,
-                    gloss: mesh.materials.get(f.mat_id as usize).map_or([0.0, 0.5], |m| [m.metallic, m.roughness]),
-                    alpha,
-                    double_sided,
-                    blended: is_trans,
-                    tex: TriTex::new(mesh, fi, [ca, cb, cc]),
-                });
-            }
-        } else {
-            for &tri_corners in face_tris[fi].iter() {
-                let tri = tri_corners.map(|k| f.verts[k]);
-                let corners = if layer_cols.is_some() {
-                    tri.map(|v| f.verts.iter().position(|&w| w == v).unwrap_or(0))
-                } else {
-                    [0, 0, 0]
-                };
-                tris.push(RenderTri {
-                    verts: tri,
-                    face_n: n,
-                    corner_n: [n, n, n],
-                    is_smooth: false,
-                    base: tint(fi, base_rgb, corners),
-                    emissive: emissive_rgb,
-                    gloss: mesh.materials.get(f.mat_id as usize).map_or([0.0, 0.5], |m| [m.metallic, m.roughness]),
-                    alpha,
-                    double_sided,
-                    blended: is_trans,
-                    tex: TriTex::new(mesh, fi, tri_corners),
-                });
-            }
-        }
-    }
-    let _ = &face_translucent;
-
-    // Collect crisp feature edges (respecting smooth_angle_deg so smooth curved surfaces stay clean)
-    edge_runs.sort_unstable_by_key(|&(k, _)| k);
-    let edge_angle_deg = mesh.smooth_angle_deg.map(|a| a.clamp(22.0, 89.0)).unwrap_or(22.0);
-    // The shading's rule (crate::normals::sharp_cos): an edge exactly at the angle is smooth, so
-    // it gets no line either.
-    let cos_thresh = crate::normals::sharp_cos(edge_angle_deg);
-    let mut feature_edges: Vec<(usize, usize)> = Vec::new();
-    let mut ei = 0usize;
-    while ei < edge_runs.len() {
-        let key = edge_runs[ei].0;
-        let mut ej = ei + 1;
-        while ej < edge_runs.len() && edge_runs[ej].0 == key {
-            ej += 1;
-        }
-        let is_sharp = if ej - ei != 2 {
-            true
-        } else {
-            let n0 = face_normals[edge_runs[ei].1 as usize];
-            let n1 = face_normals[edge_runs[ei + 1].1 as usize];
-            n0.len_sq() > 1e-18 && n1.len_sq() > 1e-18 && n0.dot(n1) < cos_thresh
-        };
-        if is_sharp {
-            feature_edges.push(((key >> 32) as usize, (key & 0xFFFF_FFFF) as usize));
-        }
-        ei = ej;
-    }
+    let (tris, feature_edges) = collect(mesh, style);
 
     // Reusable per-view projected vertex buffer (each vertex projected ONCE per view)
     let mut proj_verts: Vec<[f32; 3]> = vec![[0.0; 3]; mesh.verts.len()];
@@ -829,7 +730,12 @@ fn render_views_rgb(
                     continue;
                 }
                 let flip = if back_facing { -1.0 } else { 1.0 };
-                if let Some(tex) = &t.tex {
+                if let Some(texels) = &t.checker {
+                    overlay::draw_checker(&mut fb, [p0, p1, p2], *vp, texels, style.square, |b| {
+                        let n = t.corner_n[0] * b[0] as f64 + t.corner_n[1] * b[1] as f64 + t.corner_n[2] * b[2] as f64;
+                        lights.shade(n.normalized() * flip, OPAQUE_LIGHT, t.base, t.emissive)
+                    });
+                } else if let Some(tex) = &t.tex {
                     let s = TexShade { lights: &lights, weights: OPAQUE_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, gloss: t.gloss };
                     tex.draw(&mut fb, [p0, p1, p2], *vp, true, &s);
                 } else if t.is_smooth {
@@ -852,8 +758,8 @@ fn render_views_rgb(
                 }
             }
 
-            // Crisp dark feature edges on opaque geometry
-            for &(a, b) in &feature_edges {
+            // Crisp dark feature edges on opaque geometry (the mesh itself takes their place in a wire view)
+            for &(a, b) in feature_edges.iter().filter(|_| style.wire == Wire::None) {
                 fb.draw_line_z(proj_verts[a], proj_verts[b], [32, 42, 58], *vp);
             }
 
@@ -896,22 +802,215 @@ fn render_views_rgb(
                 (vp.1..vp.3).step_by(BLEND_ROWS as usize).for_each(&mut band);
             }
 
+            if style.wire != Wire::None {
+                let seen = tris.iter().filter(|t| t.double_sided || t.face_n.dot(cam.fwd) <= 0.05);
+                let shapes = seen.map(|t| (t.verts.map(|v| proj_verts[v]), if style.wire == Wire::Triangles { 7 } else { t.sides }));
+                overlay::draw_mesh_lines(&mut fb, shapes, *vp, style.over as f32, |z| z + 5e-5);
+            }
             if !label.is_empty() {
-                fb.draw_label(vp.0 + 8, vp.1 + 8, label);
+                let k = style.over as i32;
+                fb.draw_text(vp.0 + 8 * k, vp.1 + 8 * k, label, 2 * k, [70, 82, 102]);
             }
         }
 
         if draw_crosshairs {
-            for x in 0..size as i32 {
-                fb.set_px(x, half as i32, 196, 204, 218);
-            }
-            for y in 0..size as i32 {
-                fb.set_px(half as i32, y, 196, 204, 218);
+            for d in 0..style.over as i32 {
+                for x in 0..size as i32 {
+                    fb.set_px(x, half as i32 + d, 196, 204, 218);
+                }
+                for y in 0..size as i32 {
+                    fb.set_px(half as i32 + d, y, 196, 204, 218);
+                }
             }
         }
 
         Ok(fb.rgb[..width * height * 3].to_vec())
     })
+}
+
+/// One triangle of the picture, with everything needed to shade it.
+struct RenderTri {
+    verts: [usize; 3],
+    face_n: Vec3,
+    corner_n: [Vec3; 3],
+    is_smooth: bool,
+    base: [f32; 3],
+    emissive: [f32; 3],
+    gloss: [f32; 2],
+    alpha: f32,
+    double_sided: bool,
+    /// Drawn in the back-to-front pass, without depth writes.
+    blended: bool,
+    tex: Option<TriTex>,
+    /// Bit `k`: the side from corner `k` to the next is an edge of the polygon, not a diagonal.
+    sides: u8,
+    /// The face and the three of its corners this triangle joins.
+    face: usize,
+    corners: [usize; 3],
+    /// Corner positions in image pixels, for the checker of a density view.
+    checker: Option<[[f32; 2]; 3]>,
+}
+
+/// The triangles of `mesh` with face and corner normals and base colours, and its sharp edges
+/// (avoids re-projecting shared verts per face).
+fn collect(mesh: &PolyMesh, style: &ViewStyle) -> (Vec<RenderTri>, Vec<(usize, usize)>) {
+    let corner_normals = if mesh.smooth_angle_deg.is_some() || crate::marks::custom_normals_world(mesh).is_some() {
+        Some(mesh.compute_corner_normals())
+    } else {
+        None
+    };
+
+    let second_uvs = if crate::bake::ao::reads_second_set(mesh) { crate::marks::second_uvs(mesh) } else { None };
+    // The active colour attribute (vcolor) multiplies the material colour, averaged per triangle.
+    let layer_cols = crate::shape_keys::corner_colors(mesh);
+    let corner_base = if layer_cols.is_some() { crate::attributes::corner_offsets(mesh) } else { Vec::new() };
+    let tint = |fi: usize, base: [f32; 3], corners: [usize; 3]| -> [f32; 3] {
+        let Some(cols) = &layer_cols else { return base };
+        let mut avg = [0.0f32; 3];
+        for c in corners {
+            let col = cols[corner_base[fi] + c];
+            for k in 0..3 {
+                avg[k] += col[k] / 3.0;
+            }
+        }
+        // Without a material the colour attribute is the colour (Blender's Attribute viewport colour).
+        if mesh.materials.get(mesh.faces[fi].mat_id as usize).is_none() {
+            return avg;
+        }
+        [base[0] * avg[0], base[1] * avg[1], base[2] * avg[2]]
+    };
+    let mut tris: Vec<RenderTri> = Vec::with_capacity(mesh.faces.len() * 2);
+    let face_tris = mesh.render_triangles();
+    let mut face_normals: Vec<Vec3> = Vec::with_capacity(mesh.faces.len());
+    let mut edge_runs: Vec<(u64, u32)> = Vec::with_capacity(mesh.faces.len() * 4);
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        let n = mesh.face_normal(fi);
+        face_normals.push(n);
+        let (base_rgb, emissive_rgb, alpha, double_sided) =
+            if let Some(mat) = mesh.materials.get(f.mat_id as usize) {
+                let raw_a = mat.color[3].clamp(0.0, 1.0);
+                let trans = mat.transmission.clamp(0.0, 1.0);
+                // Show transmissive glass/water as translucent in the software preview too.
+                let eff_a = if trans > 1e-4 && raw_a >= 0.995 {
+                    (1.0 - 0.72 * trans).clamp(0.12, 0.95)
+                } else {
+                    raw_a
+                };
+                let em_s = mat.emissive_strength.fmax(0.0);
+                (
+                    [mat.color[0], mat.color[1], mat.color[2]],
+                    [mat.emissive[0] * em_s, mat.emissive[1] * em_s, mat.emissive[2] * em_s],
+                    eff_a,
+                    mat.double_sided,
+                )
+            } else {
+                ([0.66, 0.75, 0.86], [0.0, 0.0, 0.0], 1.0, false)
+            };
+        let tex_blend = mesh.materials.get(f.mat_id as usize).is_some_and(|m| {
+            m.maps.as_ref().is_some_and(|x| x.has_textures() && x.alpha == crate::texture::AlphaMode::Blend)
+        });
+        let is_trans = alpha < 0.995 || tex_blend;
+        let nv_f = f.verts.len();
+        if !is_trans {
+            for i in 0..nv_f {
+                let u = f.verts[i];
+                let v = f.verts[(i + 1) % nv_f];
+                if u != v {
+                    let (lo, hi) = if u < v { (u as u64, v as u64) } else { (v as u64, u as u64) };
+                    edge_runs.push(((lo << 32) | hi, fi as u32));
+                }
+            }
+        }
+        if n.len_sq() <= 1e-18 {
+            continue;
+        }
+        if let Some(ref all_cn) = corner_normals {
+            let cn = &all_cn[fi];
+            for &[ca, cb, cc] in face_tris[fi].iter() {
+                let n0 = cn[ca];
+                let n1 = cn[cb];
+                let n2 = cn[cc];
+                let is_smooth = (n0 - n1).len_sq() > 1e-6
+                    || (n0 - n2).len_sq() > 1e-6
+                    || (n0 - n).len_sq() > 1e-6;
+                tris.push(RenderTri {
+                    verts: [f.verts[ca], f.verts[cb], f.verts[cc]],
+                    face_n: n,
+                    corner_n: [n0, n1, n2],
+                    is_smooth,
+                    base: tint(fi, base_rgb, [ca, cb, cc]),
+                    emissive: emissive_rgb,
+                    gloss: mesh.materials.get(f.mat_id as usize).map_or([0.0, 0.5], |m| [m.metallic, m.roughness]),
+                    alpha,
+                    double_sided,
+                    blended: is_trans,
+                    tex: TriTex::new(mesh, second_uvs, fi, [ca, cb, cc]),
+                    sides: polygon_sides([ca, cb, cc], nv_f),
+                    face: fi,
+                    corners: [ca, cb, cc],
+                    checker: None,
+                });
+            }
+        } else {
+            for &tri_corners in face_tris[fi].iter() {
+                let tri = tri_corners.map(|k| f.verts[k]);
+                let corners = if layer_cols.is_some() {
+                    tri.map(|v| f.verts.iter().position(|&w| w == v).unwrap_or(0))
+                } else {
+                    [0, 0, 0]
+                };
+                tris.push(RenderTri {
+                    verts: tri,
+                    face_n: n,
+                    corner_n: [n, n, n],
+                    is_smooth: false,
+                    base: tint(fi, base_rgb, corners),
+                    emissive: emissive_rgb,
+                    gloss: mesh.materials.get(f.mat_id as usize).map_or([0.0, 0.5], |m| [m.metallic, m.roughness]),
+                    alpha,
+                    double_sided,
+                    blended: is_trans,
+                    tex: TriTex::new(mesh, second_uvs, fi, tri_corners),
+                    sides: polygon_sides(tri_corners, nv_f),
+                    face: fi,
+                    corners: tri_corners,
+                    checker: None,
+                });
+            }
+        }
+    }
+    if style.clay || style.density.is_some() {
+        overlay::repaint(mesh, &mut tris, style);
+    }
+
+    // Collect crisp feature edges (respecting smooth_angle_deg so smooth curved surfaces stay clean)
+    edge_runs.sort_unstable_by_key(|&(k, _)| k);
+    let edge_angle_deg = mesh.smooth_angle_deg.map(|a| a.clamp(22.0, 89.0)).unwrap_or(22.0);
+    // The shading's rule (crate::normals::sharp_cos): an edge exactly at the angle is smooth, so
+    // it gets no line either.
+    let cos_thresh = crate::normals::sharp_cos(edge_angle_deg);
+    let mut feature_edges: Vec<(usize, usize)> = Vec::new();
+    let mut ei = 0usize;
+    while ei < edge_runs.len() {
+        let key = edge_runs[ei].0;
+        let mut ej = ei + 1;
+        while ej < edge_runs.len() && edge_runs[ej].0 == key {
+            ej += 1;
+        }
+        let is_sharp = if ej - ei != 2 {
+            true
+        } else {
+            let n0 = face_normals[edge_runs[ei].1 as usize];
+            let n1 = face_normals[edge_runs[ei + 1].1 as usize];
+            n0.len_sq() > 1e-18 && n1.len_sq() > 1e-18 && n0.dot(n1) < cos_thresh
+        };
+        if is_sharp {
+            feature_edges.push(((key >> 32) as usize, (key & 0xFFFF_FFFF) as usize));
+        }
+        ei = ej;
+    }
+
+    (tris, feature_edges)
 }
 
 /// Render a 2x2 multi-view orthographic + isometric contact sheet of `mesh` into a PNG file.
@@ -925,78 +1024,51 @@ pub fn render_quad_png(mesh: &PolyMesh, path: &Path, size: usize) -> Result<(), 
 }
 
 /// Render a 2x2 studio contact sheet directly to PNG bytes in memory (<3 ms for 512x512).
-/// Each quadrant independently frames the mesh's exact 2D projected extents so elongated props stay readable.
 pub fn render_quad_png_bytes(mesh: &PolyMesh, size: usize) -> Result<Vec<u8>, String> {
-    let size = size.clamp(128, 2048);
-    let half = size / 2;
-    let views: [ViewSpec<'_>; 4] = [
-        ("F", OrthoCam::from_dir(Vec3::new(0.0, 1.0, 0.0), Vec3::Z), (0, 0, half as i32, half as i32)),
-        ("R", OrthoCam::from_dir(Vec3::new(-1.0, 0.0, 0.0), Vec3::Z), (half as i32, 0, size as i32, half as i32)),
-        ("T", OrthoCam::from_dir(Vec3::new(0.0, 0.0, -1.0), Vec3::Y), (0, half as i32, half as i32, size as i32)),
-        (
-            "ISO",
-            OrthoCam::from_dir(Vec3::new(-1.0, 1.0, -0.78), Vec3::Z),
-            (half as i32, half as i32, size as i32, size as i32),
-        ),
-    ];
-    render_views_to_png(mesh, size, &views, true)
+    render_view_png_bytes(mesh, size, "quad")
 }
 
-/// Render a named view (`quad`, `front`, `back`, `right`, `left`, `top`, `iso`) directly to PNG bytes.
+/// Render a named view (`quad`, `front`, `back`, `right`, `left`, `top`, `iso`) directly to PNG
+/// bytes. Overlays follow the name: `iso+wire` (see [`ViewStyle`]).
 pub fn render_view_png_bytes(mesh: &PolyMesh, size: usize, view: &str) -> Result<Vec<u8>, String> {
+    render_view_png_bytes_in(mesh, size, view, crate::units::Unit::default())
+}
+
+/// [`render_view_png_bytes`] of a model in `unit`, which a density view counts pixels per metre in.
+pub fn render_view_png_bytes_in(mesh: &PolyMesh, size: usize, view: &str, unit: crate::units::Unit) -> Result<Vec<u8>, String> {
     let size = size.clamp(128, 2048);
-    let vp = (0, 0, size as i32, size as i32);
-    match view.to_ascii_lowercase().as_str() {
-        "quad" | "all" => render_quad_png_bytes(mesh, size),
-        "front" | "f" => render_views_to_png(
-            mesh,
-            size,
-            &[("FRONT", OrthoCam::from_dir(Vec3::new(0.0, 1.0, 0.0), Vec3::Z), vp)],
-            false,
-        ),
-        "back" | "b" => render_views_to_png(
-            mesh,
-            size,
-            &[("BACK", OrthoCam::from_dir(Vec3::new(0.0, -1.0, 0.0), Vec3::Z), vp)],
-            false,
-        ),
-        "right" | "r" => render_views_to_png(
-            mesh,
-            size,
-            &[("RIGHT", OrthoCam::from_dir(Vec3::new(-1.0, 0.0, 0.0), Vec3::Z), vp)],
-            false,
-        ),
-        "left" | "l" => render_views_to_png(
-            mesh,
-            size,
-            &[("LEFT", OrthoCam::from_dir(Vec3::new(1.0, 0.0, 0.0), Vec3::Z), vp)],
-            false,
-        ),
-        "top" | "t" => render_views_to_png(
-            mesh,
-            size,
-            &[("TOP", OrthoCam::from_dir(Vec3::new(0.0, 0.0, -1.0), Vec3::Y), vp)],
-            false,
-        ),
-        "iso" | "hero" => render_views_to_png(
-            mesh,
-            size,
-            &[("ISO", OrthoCam::from_dir(Vec3::new(-1.0, 1.0, -0.78), Vec3::Z), vp)],
-            false,
-        ),
-        other => Err(format!(
-            "unknown render view '{other}' (expected quad|front|back|right|left|top|iso)"
-        )),
+    let (name, mut style) = ViewStyle::split(view)?;
+    if style.is_plain() {
+        let rgb = render_views_rgb(mesh, size, size, &named_views(&name, size)?, matches!(name.to_ascii_lowercase().as_str(), "quad" | "all"), None, &style)?;
+        return Ok(encode_png_rgb(size as u32, size as u32, &rgb));
     }
+    style.prepare(mesh, unit);
+    let big = size * style.over;
+    let views = named_views(&name, big)?;
+    style.fit_square(mesh, big / if views.len() > 1 { 2 } else { 1 });
+    let rgb = render_views_rgb(mesh, big, big, &views, views.len() > 1, None, &style)?;
+    let mut rgb = overlay::shrink(&rgb, big, big, style.over);
+    overlay::draw_legend(&mut rgb, size, size, &style, None);
+    Ok(encode_png_rgb(size as u32, size as u32, &rgb))
 }
 
 /// Render a named view (`quad`, `front`, `back`, `right`, `left`, `top`, `iso`) to a PNG file.
 pub fn render_view_png(mesh: &PolyMesh, path: &Path, size: usize, view: &str) -> Result<(), String> {
-    let bytes = render_view_png_bytes(mesh, size, view)?;
+    render_view_png_in(mesh, path, size, view, crate::units::Unit::default())
+}
+
+/// [`render_view_png`] of a model in `unit`.
+pub fn render_view_png_in(mesh: &PolyMesh, path: &Path, size: usize, view: &str, unit: crate::units::Unit) -> Result<(), String> {
+    let bytes = render_view_png_bytes_in(mesh, size, view, unit)?;
     let f = File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?;
     let mut w = BufWriter::new(f);
     w.write_all(&bytes).map_err(|e| e.to_string())?;
     w.flush().map_err(|e| e.to_string())
+}
+
+/// Which sides of a face's triangle (corners `t` of `n`) are sides of the face.
+fn polygon_sides(t: [usize; 3], n: usize) -> u8 {
+    (0..3).filter(|&k| { let (a, b) = (t[k], t[(k + 1) % 3]); (a + 1) % n == b || (b + 1) % n == a }).fold(0, |m, k| m | 1 << k)
 }
 
 /// What a textured triangle needs to be shaded per pixel.
@@ -1004,13 +1076,16 @@ struct TriTex {
     maps: std::sync::Arc<crate::texture::MaterialMaps>,
     /// Corner UVs after the material's UV transform.
     uv: [[f32; 2]; 3],
+    /// Corner UVs of an occlusion image on the second UV map.
+    uv2: Option<[[f32; 2]; 3]>,
     /// Surface directions of +U and +V (unit; zero where the UVs are degenerate).
     tangent: Vec3,
     bitangent: Vec3,
 }
 
 impl TriTex {
-    fn new(mesh: &PolyMesh, fi: usize, corners: [usize; 3]) -> Option<Self> {
+    /// `second`: the mesh's second UV map, when a material reads it.
+    fn new(mesh: &PolyMesh, second: Option<&[Vec<[f32; 2]>]>, fi: usize, corners: [usize; 3]) -> Option<Self> {
         let f = &mesh.faces[fi];
         let maps = mesh.materials.get(f.mat_id as usize)?.maps.as_ref().filter(|m| m.has_textures())?;
         // A face without UVs reads the image at (0, 0), as in `.glb`.
@@ -1024,7 +1099,8 @@ impl TriTex {
         } else {
             (Vec3::ZERO, Vec3::ZERO)
         };
-        Some(Self { maps: std::sync::Arc::clone(maps), uv, tangent, bitangent })
+        let uv2 = second.filter(|_| maps.occlusion_uv2).map(|l| corners.map(|c| l[fi].get(c).copied().unwrap_or([0.0, 0.0])));
+        Some(Self { maps: std::sync::Arc::clone(maps), uv, uv2, tangent, bitangent })
     }
 
     /// Texture reduction per image so about one texel lands on each pixel. `per_px` is the UV area
@@ -1043,28 +1119,48 @@ impl TriTex {
     fn draw(&self, fb: &mut Framebuffer, p: [[f32; 3]; 3], vp: (i32, i32, i32, i32), opaque: bool, s: &TexShade<'_>) {
         let area = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs();
         let screen = area([p[0][0], p[0][1]], [p[1][0], p[1][1]], [p[2][0], p[2][1]]);
-        let per_px = area(self.uv[0], self.uv[1], self.uv[2]) / screen.fmax(1e-6);
+        let mut k = 0;
+        let slots = self.slots().map(|t| {
+            let [a, b, c] = self.uv_of(k);
+            k += 1;
+            t.map(|t| (std::sync::Arc::clone(t), Self::lod(t, area(a, b, c) / screen.fmax(1e-6))))
+        });
+        fb.raster_tri_shaded(p, vp, opaque, |b1, b2| self.at([1.0 - b1 - b2, b1, b2], s, |k, uv| slots[k].as_ref().map(|(t, lod)| t.sample(uv, *lod))));
+    }
+
+    /// The images in the order [`Self::at`] reads them.
+    fn slots(&self) -> [Option<&std::sync::Arc<crate::texture::Texture>>; 5] {
         let m = &*self.maps;
-        let slot = |t: &Option<std::sync::Arc<crate::texture::Texture>>| t.as_ref().map(|t| (std::sync::Arc::clone(t), Self::lod(t, per_px)));
-        let (base, normal, ao, emissive, gloss) = (slot(&m.base_color), slot(&m.normal), slot(&m.occlusion), slot(&m.emissive), slot(&m.metallic_roughness));
-        fb.raster_tri_shaded(p, vp, opaque, |b1, b2| {
-            let b0 = 1.0 - b1 - b2;
-            let uv = std::array::from_fn(|k| self.uv[0][k] * b0 + self.uv[1][k] * b1 + self.uv[2][k] * b2);
-            let read = |t: &Option<(std::sync::Arc<crate::texture::Texture>, usize)>| t.as_ref().map(|(t, lod)| t.sample(uv, *lod));
-            let c = read(&base).unwrap_or([1.0; 4]);
+        [&m.base_color, &m.normal, &m.occlusion, &m.emissive, &m.metallic_roughness].map(Option::as_ref)
+    }
+
+    /// The corner UVs slot `k` is read at.
+    fn uv_of(&self, k: usize) -> [[f32; 2]; 3] {
+        self.uv2.filter(|_| k == 2).unwrap_or(self.uv)
+    }
+
+    /// Colour and opacity at barycentric weights `b`; `read(k, uv)` samples the colour, normal,
+    /// occlusion, emissive and metal-roughness image (`k` 0 to 4). `None`: cut out.
+    fn at(&self, [b0, b1, b2]: [f32; 3], s: &TexShade<'_>, read: impl Fn(usize, [f32; 2]) -> Option<[f32; 4]>) -> Option<[f32; 4]> {
+        let m = &*self.maps;
+        let mix = |c: [[f32; 2]; 3]| std::array::from_fn(|k| c[0][k] * b0 + c[1][k] * b1 + c[2][k] * b2);
+        let uv = mix(self.uv);
+        let read = |k: usize| read(k, if k == 2 { self.uv2.map_or(uv, mix) } else { uv });
+        {
+            let c = read(0).unwrap_or([1.0; 4]);
             let alpha = c[3] * s.alpha;
             if matches!(m.alpha, crate::texture::AlphaMode::Mask(cut) if alpha < cut) {
                 return None;
             }
             let mut n = (s.normals[0] * b0 as f64 + s.normals[1] * b1 as f64 + s.normals[2] * b2 as f64).normalized();
-            if let Some(t) = read(&normal) {
+            if let Some(t) = read(1) {
                 let k = 2.0 * m.normal_strength as f64;
                 let (x, y, z) = ((t[0] as f64 - 0.5) * k, (t[1] as f64 - 0.5) * k, t[2] as f64 * 2.0 - 1.0);
                 n = (self.tangent * x + self.bitangent * y + n * z.fmax(1e-3)).normalized();
             }
-            let occ = read(&ao).map_or(1.0, |t| 1.0 + m.ao_strength * (t[0] - 1.0));
-            let em = read(&emissive).unwrap_or([1.0; 4]);
-            let mr = read(&gloss).unwrap_or([1.0; 4]);
+            let occ = read(2).map_or(1.0, |t| 1.0 + m.ao_strength * (t[0] - 1.0));
+            let em = read(3).unwrap_or([1.0; 4]);
+            let mr = read(4).unwrap_or([1.0; 4]);
             let (metal, rough) = ((s.gloss[0] * mr[2]).clamp(0.0, 1.0), (s.gloss[1] * mr[1]).clamp(0.0, 1.0));
             let base: [f32; 3] = std::array::from_fn(|k| s.base[k] * c[k]);
             let shine = s.lights.reflect(n * s.flip, rough);
@@ -1077,7 +1173,7 @@ impl TriTex {
                 std::array::from_fn(|k| s.emissive[k] * em[k] + occ * shine * (metal * base[k] + (1.0 - metal) * 0.05)),
             );
             Some([rgb[0], rgb[1], rgb[2], alpha])
-        });
+        }
     }
 }
 
@@ -1417,6 +1513,11 @@ pub fn encode_png_rgba(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     encode_png_px(w, h, rgba, 4)
 }
 
+/// Encode an 8-bit greyscale raster as PNG bytes.
+pub fn encode_png_grey(w: u32, h: u32, grey: &[u8]) -> Vec<u8> {
+    encode_png_px(w, h, grey, 1)
+}
+
 fn encode_png_px(w: u32, h: u32, rgb: &[u8], bpp: usize) -> Vec<u8> {
     let row_len = (w as usize) * bpp;
     let stride = 1 + row_len;
@@ -1567,7 +1668,7 @@ fn encode_png_px(w: u32, h: u32, rgb: &[u8], bpp: usize) -> Vec<u8> {
     ihdr[0..4].copy_from_slice(&w.to_be_bytes());
     ihdr[4..8].copy_from_slice(&h.to_be_bytes());
     ihdr[8] = 8; // bit depth
-    ihdr[9] = if bpp == 4 { 6 } else { 2 }; // 6 = RGBA, 2 = truecolor RGB
+    ihdr[9] = match bpp { 4 => 6, 1 => 0, _ => 2 }; // 6 = RGBA, 0 = greyscale, 2 = truecolor RGB
     ihdr[10] = 0; // compression
     ihdr[11] = 0; // filter
     ihdr[12] = 0; // interlace
@@ -2094,6 +2195,43 @@ pub(crate) fn fill_triangle_mask(m: &mut [u8], w: usize, h: usize, a: (f64, f64)
     }
 }
 
+/// Render `mesh` as `spec` asks: a measured or an eye camera, with its overlays.
+pub fn render_spec_png_bytes(mesh: &PolyMesh, spec: &MeasuredSpec, unit: crate::units::Unit) -> Result<Vec<u8>, String> {
+    if mesh.faces.is_empty() || mesh.verts.is_empty() {
+        return Err("cannot render empty mesh".into());
+    }
+    let mut style = spec.style;
+    if !style.is_plain() {
+        style.prepare(mesh, unit);
+    }
+    let (w, h, rgb, mask, sharp) = if let Some(cam) = &spec.eye {
+        let (rgb, mask, sharp) = eye::render(mesh, cam, &mut style)?;
+        (cam.width, cam.height, rgb, mask, Some(sharp))
+    } else {
+        let cam = &spec.camera;
+        if style.is_plain() || spec.mode == MeasuredMode::Mask {
+            return render_measured_png_bytes(mesh, cam, spec.mode, spec.transparent);
+        }
+        cam.validate()?;
+        style.over = if cam.width.max(cam.height) * 2 <= MEASURED_MAX_SIDE { 2 } else { 1 };
+        // Squares sized for what the picture shows, not for the whole model.
+        style.fit_square_for(cam.width.max(cam.height) as f64 / cam.px_per_unit[0].fmin(cam.px_per_unit[1]));
+        let big = cam.oversampled(style.over);
+        let ocam = OrthoCam { right: cam.right, up: cam.up, fwd: cam.forward() };
+        let frame = Framing { off_x: big.origin_px[0], off_y: big.origin_px[1], sx: big.px_per_unit[0], sy: big.px_per_unit[1] };
+        let views: [ViewSpec<'_>; 1] = [("", ocam, (0, 0, big.width as i32, big.height as i32))];
+        let rgb = render_views_rgb(mesh, big.width, big.height, &views, false, Some(frame), &style)?;
+        (cam.width, cam.height, overlay::shrink(&rgb, big.width, big.height, style.over), silhouette_mask(mesh, cam), None)
+    };
+    let mut rgb = rgb;
+    if !spec.transparent {
+        overlay::draw_legend(&mut rgb, w, h, &style, sharp);
+        return Ok(encode_png_rgb(w as u32, h as u32, &rgb));
+    }
+    let rgba: Vec<u8> = rgb.chunks_exact(3).zip(&mask).flat_map(|(p, &m)| [p[0], p[1], p[2], if m != 0 { 255 } else { 0 }]).collect();
+    Ok(encode_png_rgba(w as u32, h as u32, &rgba))
+}
+
 /// Render `mesh` with a measured camera to straight-alpha RGBA bytes (`width * height * 4`).
 /// `transparent` clears the background (alpha = silhouette); otherwise the studio gradient (shaded) or white (mask).
 pub fn render_measured_rgba(
@@ -2131,7 +2269,7 @@ pub fn render_measured_rgba(
                 sy: cam.px_per_unit[1],
             };
             let views: [ViewSpec<'_>; 1] = [("", ocam, (0, 0, w as i32, h as i32))];
-            let rgb = render_views_rgb(mesh, w, h, &views, false, Some(frame))?;
+            let rgb = render_views_rgb(mesh, w, h, &views, false, Some(frame), &ViewStyle::default())?;
             for ((px, src), &m) in out.chunks_exact_mut(4).zip(rgb.chunks_exact(3)).zip(&mask) {
                 px[..3].copy_from_slice(src);
                 px[3] = if transparent && m == 0 { 0 } else { 255 };
@@ -2164,6 +2302,28 @@ pub struct MeasuredSpec {
     pub camera: MeasuredCamera,
     pub mode: MeasuredMode,
     pub transparent: bool,
+    /// Overlays named in `mode`.
+    pub style: ViewStyle,
+    /// A perspective camera at eye height, instead of `camera`.
+    pub eye: Option<EyeCamera>,
+}
+
+/// `shaded`, `mask`, or overlays joined with `+` (`wire`, `shaded+wire`, `density=512`).
+fn parse_mode(s: &str, eye: bool) -> Result<(MeasuredMode, ViewStyle), String> {
+    let mut style = ViewStyle::default();
+    let words: Vec<&str> = s.split('+').map(str::trim).collect();
+    if let [one] = words[..] {
+        if let Ok(m) = MeasuredMode::parse(one) {
+            return if eye && m == MeasuredMode::Mask { Err("mode mask needs a measured camera (view + scale)".into()) } else { Ok((m, style)) };
+        }
+    }
+    for w in words.into_iter().filter(|w| !matches!(w.to_ascii_lowercase().as_str(), "shaded" | "shade" | "studio")) {
+        style.add(w).map_err(|_| format!("unknown render mode '{w}' (expected shaded, mask{}, or {STYLE_NAMES})", if eye { ", blur" } else { "" }))?;
+    }
+    if style.blur && !eye {
+        return Err("mode blur needs an eye camera: {eye:[x,y,z], look:[x,y,z], size:[w,h]}".into());
+    }
+    Ok((MeasuredMode::Shaded, style))
 }
 
 fn json_f64(v: &serde_json::Value, what: &str) -> Result<f64, String> {
@@ -2186,17 +2346,64 @@ impl MeasuredSpec {
     /// Keys: `view` (front|back|right|left|top|bottom) or `right` + `up` axes (`"-x"`, `"+z"`, ...);
     /// `center` `[x,y,z]` (model point at the image centre, default origin) or `origin_px` `[px,py]`
     /// (image position of the model origin); `scale` px per model unit (number or `[sx,sy]`);
-    /// `size` (number or `[w,h]`) or `width` + `height`; `mode` shaded|mask; `background` studio|white|transparent.
+    /// `size` (number or `[w,h]`) or `width` + `height`; `mode` shaded|mask or overlays (`wire`,
+    /// `tris`, `clay`, `density=512`, joined with `+`); `background` studio|white|transparent.
+    /// Or a person's view: `{"eye":[x,y,z],"look":[x,y,z],"fov":60,"size":[1280,720]}`, also with
+    /// mode `blur`.
     pub fn from_json(v: &serde_json::Value) -> Result<Self, String> {
         let obj = v.as_object().ok_or("camera must be a JSON object")?;
-        const KEYS: [&str; 12] = [
+        const KEYS: [&str; 15] = [
             "view", "right", "up", "center", "origin_px", "scale", "px_per_unit", "size", "width", "height", "mode",
-            "background",
+            "background", "eye", "look", "fov",
         ];
         for k in obj.keys() {
             if !KEYS.contains(&k.as_str()) && k != "transparent" {
                 return Err(format!("unknown camera key '{k}' (expected {})", KEYS.join(", ")));
             }
+        }
+        let (width, height) = match (obj.get("size"), obj.get("width"), obj.get("height")) {
+            (Some(s), _, _) if s.is_array() => {
+                let s = json_vec(s, 2, "size")?;
+                (s[0], s[1])
+            }
+            (Some(s), _, _) => {
+                let s = json_f64(s, "size")?;
+                (s, s)
+            }
+            (None, Some(w), Some(h)) => (json_f64(w, "width")?, json_f64(h, "height")?),
+            _ => return Err("camera needs size [w,h] (or width + height) in pixels".into()),
+        };
+        if width < 1.0 || height < 1.0 || width.fract() != 0.0 || height.fract() != 0.0 {
+            return Err("camera size must be whole positive pixels".into());
+        }
+        let (w, h) = (width as usize, height as usize);
+        let has_eye = obj.contains_key("eye");
+        let (mode, style) = match obj.get("mode") {
+            Some(m) => parse_mode(m.as_str().ok_or("camera mode must be a string")?, has_eye)?,
+            None => (MeasuredMode::Shaded, ViewStyle::default()),
+        };
+        let transparent = match (obj.get("background"), obj.get("transparent")) {
+            (Some(b), _) => match b.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+                Some("transparent" | "none" | "alpha") => true,
+                Some("studio" | "white" | "opaque") => false,
+                _ => return Err("camera background must be studio|white|transparent".into()),
+            },
+            (None, Some(t)) => t.as_bool().ok_or("camera transparent must be true/false")?,
+            (None, None) => false,
+        };
+        if has_eye {
+            if let Some(k) = ["view", "right", "up", "center", "origin_px", "scale", "px_per_unit"].iter().find(|k| obj.contains_key(**k)) {
+                return Err(format!("camera {k} belongs to a measured camera; an eye camera has eye, look, fov and size"));
+            }
+            let point = |k: &str| -> Result<Vec3, String> {
+                let v = json_vec(obj.get(k).ok_or_else(|| format!("an eye camera needs {k} [x,y,z]"))?, 3, k)?;
+                Ok(Vec3::new(v[0], v[1], v[2]))
+            };
+            let fov_deg = obj.get("fov").map_or(Ok(crate::texel::SCREEN_FOV_DEG), |v| json_f64(v, "fov"))?;
+            let eye = EyeCamera { eye: point("eye")?, look: point("look")?, fov_deg, width: w, height: h };
+            eye.validate()?;
+            let camera = MeasuredCamera { right: Vec3::X, up: Vec3::Z, origin_px: [0.0; 2], px_per_unit: [1.0; 2], width: w, height: h };
+            return Ok(Self { camera, mode, transparent, style, eye: Some(eye) });
         }
         let (right, up) = match (obj.get("right"), obj.get("up"), obj.get("view")) {
             (Some(r), Some(u), _) => (
@@ -2218,22 +2425,6 @@ impl MeasuredSpec {
             let s = json_f64(sv, "scale")?;
             [s, s]
         };
-        let (width, height) = match (obj.get("size"), obj.get("width"), obj.get("height")) {
-            (Some(s), _, _) if s.is_array() => {
-                let s = json_vec(s, 2, "size")?;
-                (s[0], s[1])
-            }
-            (Some(s), _, _) => {
-                let s = json_f64(s, "size")?;
-                (s, s)
-            }
-            (None, Some(w), Some(h)) => (json_f64(w, "width")?, json_f64(h, "height")?),
-            _ => return Err("camera needs size [w,h] (or width + height) in pixels".into()),
-        };
-        if width < 1.0 || height < 1.0 || width.fract() != 0.0 || height.fract() != 0.0 {
-            return Err("camera size must be whole positive pixels".into());
-        }
-        let (w, h) = (width as usize, height as usize);
         let camera = if let Some(o) = obj.get("origin_px") {
             if obj.contains_key("center") {
                 return Err("give camera center or origin_px, not both".into());
@@ -2249,30 +2440,17 @@ impl MeasuredSpec {
             };
             MeasuredCamera::from_axes_center(right, up, Vec3::new(c[0], c[1], c[2]), scale, w, h)?
         };
-        let mode = match obj.get("mode") {
-            Some(m) => MeasuredMode::parse(m.as_str().ok_or("camera mode must be a string")?)?,
-            None => MeasuredMode::Shaded,
-        };
-        let transparent = match (obj.get("background"), obj.get("transparent")) {
-            (Some(b), _) => match b.as_str().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-                Some("transparent" | "none" | "alpha") => true,
-                Some("studio" | "white" | "opaque") => false,
-                _ => return Err("camera background must be studio|white|transparent".into()),
-            },
-            (None, Some(t)) => t.as_bool().ok_or("camera transparent must be true/false")?,
-            (None, None) => false,
-        };
-        Ok(Self { camera, mode, transparent })
+        Ok(Self { camera, mode, transparent, style, eye: None })
     }
 
     /// One-line description for tool output.
     pub fn describe(&self) -> String {
         format!(
             "{} mode={} bg={}",
-            self.camera.describe(),
+            self.eye.as_ref().map_or_else(|| self.camera.describe(), EyeCamera::describe),
             match self.mode {
-                MeasuredMode::Shaded => "shaded",
-                MeasuredMode::Mask => "mask",
+                MeasuredMode::Shaded => self.style.describe(),
+                MeasuredMode::Mask => "mask".into(),
             },
             if self.transparent { "transparent" } else { "opaque" }
         )
@@ -2293,7 +2471,7 @@ mod raster_tests {
         let size = 700usize;
         let vp = (0, 0, size as i32, size as i32);
         let views = [("TOP", OrthoCam::from_dir(Vec3::new(0.0, 0.0, -1.0), Vec3::Y), vp)];
-        let rgb = render_views_rgb(&m, size, size, &views, false, None).unwrap();
+        let rgb = render_views_rgb(&m, size, size, &views, false, None, &ViewStyle::default()).unwrap();
         let lum = |x: usize, y: usize| {
             let i = (y * size + x) * 3;
             (rgb[i] as i32 * 3 + rgb[i + 1] as i32 * 6 + rgb[i + 2] as i32) / 10

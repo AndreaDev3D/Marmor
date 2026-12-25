@@ -1,0 +1,12 @@
+{
+  "name": "marmor",
+  "description": "Marmor, a headless 3D modeling engine for AI agents.",
+  "owner": { "name": "AndreaDev3D" },
+  "plugins": [
+    {
+      "name": "marmor",
+      "source": "./",
+      "description": "Headless 3D modeling for AI agents: the Marmor MCP server and eight skills for modeling, topology, UVs, texturing, environments and game assets."
+    }
+  ]
+}

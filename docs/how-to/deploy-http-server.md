@@ -48,7 +48,7 @@ GitHub Releases (`.github/workflows/server-release.yml`) publish static `+crt-st
 
 - `marmor-linux-{x86_64,aarch64}-musl.tar.gz` — standalone `marmor` CLI
 - `marmor-server-linux-{x86_64,aarch64}-musl.tar.gz` — standalone `marmor-server` HTTP worker
-- `marmor-sandbox-linux-{x86_64,aarch64}.zip` — single-file offline kit (`marmor` + [`sandbox/marmor.py`](../../sandbox/marmor.py) + `SKILL.md`)
+- `marmor-sandbox-linux-{x86_64,aarch64}.zip` — single-file offline kit (`marmor` + [`sandbox/marmor.py`](../../sandbox/marmor.py) + `SKILL.md` + `skills/`)
 
 For **AWS Lambda**:
 - *Node.js runtime:* `npm install marmor-3d` (architecture-independent WASM, fits a 128 MB Lambda).
