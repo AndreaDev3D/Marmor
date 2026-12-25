@@ -1,13 +1,13 @@
 # MCP, JS/TS/Edge, and HTTP API reference
 
-Exact interface contracts verified against `AndreaDev3D/Marmor` `v0.6.0` (`crates/marmor-mcp/src/main.rs`, `bin/marmor-mcp.mjs`, `lib/edge.mjs`, `lib/workerd.mjs`, `lib/index.mjs`, `lib/index.d.ts`, and `crates/marmor-server/src/main.rs`).
+Exact interface contracts verified against `AndreaDev3D/Marmor` `v0.7.0` (`crates/marmor-mcp/src/main.rs`, `bin/marmor-mcp.mjs`, `lib/edge.mjs`, `lib/workerd.mjs`, `lib/index.mjs`, `lib/index.d.ts`, and `crates/marmor-server/src/main.rs`).
 
 ## MCP stdio JSON-RPC 2.0 API
 
 - **Executables**: native `marmor-mcp` (`crates/marmor-mcp`) or npm WASM `marmor-3d-mcp` / `marmor-3d mcp` (`bin/marmor-mcp.mjs`).
 - **Transport**: newline-delimited JSON-RPC 2.0 over stdin/stdout.
 - **Protocol version**: `"2024-11-05"`.
-- **Server identity**: `{ "name": "marmor-mcp", "version": "0.6.0" }`.
+- **Server identity**: `{ "name": "marmor-mcp", "version": "0.7.0" }`.
 - **Supported methods**: `initialize`, `ping`, `tools/list`, `tools/call`.
 - **Token footprint**: about 1,700 `o200k` tokens across all 4 tool definitions (native `tools/list`, compact JSON; the language spec `marmor spec` is about 1,150). The former `< 800` ceiling no longer holds since the topic list and options grew.
 
@@ -87,7 +87,7 @@ Binary built with `cargo build --profile static-release -p marmor-server` (exclu
 
 | Method and path | Request | Response |
 | --- | --- | --- |
-| `GET /health` | None | `200 OK` JSON: `{"status":"ok","version":"0.6.0","workers":N}` |
+| `GET /health` | None | `200 OK` JSON: `{"status":"ok","version":"0.7.0","workers":N}` |
 | `GET /spec` | Optional query `gbnf=1`, `dialect=compact`, or `topic=<name>` | `200 OK` `text/plain; charset=utf-8` |
 | `POST /v1/eval` | JSON `{ code, strict?, dialect?, format?, size?, part?, unit?, assets? }` | `format="json"` (default) returns JSON (`ok`, `elapsed_ms`, `text`, `parts`, `diff`, `warnings`); `format="text"` returns `text/plain`; `glb`, `obj`, `stl`, `3mf`, `step`/`stp`, `png`, `svg` return binary + `X-Marmor-*` headers. |
 | `POST /v1/process` | JSON `{ asset_base64, input_format?, output_format?, size?, yup?, scale?, center_z0?, decimate?, target_faces?, unit? }` | `scale` accepts a uniform number or `[sx, sy, sz]`; `target_faces` works with or without `decimate`. Returns binary mesh/render (`output_format` defaults to `"glb"`) + `X-Marmor-*` headers. |

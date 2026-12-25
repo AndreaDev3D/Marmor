@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (December 2026)
+
+Large buildings stay sharp up close, organic models are sculpted and baked, and agents get a
+catalogue of nine skills.
 
 - **Skills for AI agents:** the single `SKILL.md` is now a core skill plus eight topics in
   [`skills/`](skills): modeling, organic shapes, working from a reference picture, topology, UVs and custom

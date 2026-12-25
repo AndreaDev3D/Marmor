@@ -2,7 +2,7 @@
 
 > Marmor is a modified version of [Forma](https://github.com/wrong-nebula/sculta) by wrong-nebula (upstream is now called Sculta), under the same GPL-3.0-or-later licence. See [NOTICE](NOTICE) for what changed.
 
-**A 9–15 MB native / ~5.9 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
+**A 9–15 MB native / ~6.1 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
 
 <p align="center">
   <picture>
@@ -18,7 +18,7 @@ Marmor replaces headless Blender's 3D mesh modeling, boolean, and studio-preview
 | Metric | Headless Blender 5.1 (`bpy`) | **Marmor** | Difference |
 |---|---:|---:|---:|
 | **Start, build a part, export `.glb`** (median of 12 parts) | 1,886 ms | **26 ms** | **72× faster** (33× to 96× by part) |
-| **Install size** | 1,020 MB | **9–15 MB** native (**~5.9 MB** WASM) | **68× smaller** on Windows |
+| **Install size** | 1,020 MB | **9–15 MB** native (**~6.1 MB** WASM) | **68× smaller** on Windows |
 | **Peak memory, one part** | 189 MiB | **8 MiB** | **24× less** |
 | **MCP tool listing** | — | **~1,700 `o200k` tokens** (4 tools, Native = WASM) | |
 
@@ -156,7 +156,7 @@ const png = await renderPng(`flange = box(4, 2, 0.4) | cut(cyl(0.5, 1))`, 512);
 
 ## Where Marmor Runs (Edge, Cloud, Agent VMs & Air-Gapped Sandboxes)
 
-Because `wasm/marmor.wasm` is a **~5.9 MB zero-import WebAssembly module** (zero WASI, zero top-level `node:*` imports) and the static builds are single LTO binaries (**9–15 MB** depending on the platform; no GPU, about 8 MB RAM for a small part), Marmor runs almost anywhere:
+Because `wasm/marmor.wasm` is a **~6.1 MB zero-import WebAssembly module** (zero WASI, zero top-level `node:*` imports) and the static builds are single LTO binaries (**9–15 MB** depending on the platform; no GPU, about 8 MB RAM for a small part), Marmor runs almost anywhere:
 
 | Environment | Providers / Runtimes | How to Run |
 |---|---|---|

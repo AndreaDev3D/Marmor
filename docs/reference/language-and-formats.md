@@ -1,6 +1,6 @@
 # Language, units, and formats reference
 
-Authoritative specification for Marmor's two modeling dialects, semantic selectors, progressive topic extensions, unit system, and import/export formats (`v0.6.0`). For the exact live compiled prompt text, run `marmor spec` or `npx marmor-3d spec`.
+Authoritative specification for Marmor's two modeling dialects, semantic selectors, progressive topic extensions, unit system, and import/export formats (`v0.7.0`). For the exact live compiled prompt text, run `marmor spec` or `npx marmor-3d spec`.
 
 ## Coordinate system and evaluation rules
 

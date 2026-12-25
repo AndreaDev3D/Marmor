@@ -1,6 +1,6 @@
 # CLI reference (marmor and marmor-3d)
 
-Marmor ships two command-line executables backed by the same `marmor-lang` and `marmor-core` crates (`v0.6.0`):
+Marmor ships two command-line executables backed by the same `marmor-lang` and `marmor-core` crates (`v0.7.0`):
 
 - `marmor`: native Rust binary compiled from `crates/marmor-cli/src/main.rs`.
 - `marmor-3d` (alias `marmor` inside the npm package): Node.js (`>=18.0.0`) WebAssembly wrapper at `bin/marmor.mjs`.
@@ -16,7 +16,7 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 | `spec` | Yes | Yes | Print the compiled `Marmor-Pipe` or `Marmor-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
 | `skills [NAME]` | Yes | Yes | List the guides for AI agents, print one (`skills uv`), or copy all with `skills --install [DIR]` (default `.claude/skills` if the folder has a `.claude`, else `.agents/skills`). |
 | `mcp` | Separate binary (`marmor-mcp`) | Yes (`marmor-3d mcp` / `marmor-3d-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
-| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`marmor 0.6.0`). |
+| `version` / `--version` / `-V` | Yes | Yes | Print the CLI version string (`marmor 0.7.0`). |
 | `help` / `--help` / `-h` | Yes | Yes | Print usage summary. |
 
 ## `eval` options
