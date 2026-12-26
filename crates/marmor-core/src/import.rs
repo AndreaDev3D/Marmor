@@ -568,6 +568,115 @@ fn glb_material_maps(mval: &Value, images: &mut GlbImages<'_>) -> Option<(Materi
     (!plain).then_some((maps, set))
 }
 
+/// Decode `COLOR_0` in the primitive's vertex order. RGB is linear in glTF and sRGB on a Marmor layer.
+fn read_glb_colors(gltf: &Value, bin: &[u8], id: &Value, count: usize) -> Result<Vec<[f32; 4]>, &'static str> {
+    let uint = |v: &Value| v.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("invalid unsigned integer");
+    let offset = |v: &Value| v.get("byteOffset").map(uint).unwrap_or(Ok(0));
+    let acc = gltf["accessors"].get(uint(id)?).ok_or("missing accessor")?;
+    if count == 0 || uint(&acc["count"])? != count {
+        return Err("count must match POSITION");
+    }
+    let channels = match acc["type"].as_str() {
+        Some("VEC3") => 3,
+        Some("VEC4") => 4,
+        _ => return Err("expected VEC3 or VEC4"),
+    };
+    let normalized = match acc.get("normalized") {
+        Some(v) => v.as_bool().ok_or("invalid normalized flag")?,
+        None => false,
+    };
+    let size = match (uint(&acc["componentType"])?, normalized) {
+        (5126, false) => 4,
+        (5123, true) => 2,
+        (5121, true) => 1,
+        _ => return Err("expected floats or normalized unsigned bytes or shorts"),
+    };
+    // Limit each read to the declared view, excluding neighbouring data and BIN padding.
+    let buffer = &gltf["buffers"][0];
+    let bounds = "buffer slice out of bounds";
+    let bin = bin.get(..uint(&buffer["byteLength"])?).ok_or(bounds)?;
+    let rows = |source: &Value, n: usize, unit: usize, width: usize, sparse: bool| {
+        let view = gltf["bufferViews"].get(uint(&source["bufferView"])?).ok_or("missing buffer view")?;
+        if uint(&view["buffer"])? != 0 || buffer.get("uri").is_some() {
+            return Err("expected the embedded buffer");
+        }
+        if sparse && (view.get("byteStride").is_some() || view.get("target").is_some()) {
+            return Err("sparse views must be tightly packed and have no target");
+        }
+        // Dense RGB bytes and shorts need padding even in a dedicated view.
+        let stride = view.get("byteStride").map(uint).transpose()?.unwrap_or(width);
+        if !sparse && (!(width..=252).contains(&stride) || stride % 4 != 0) {
+            return Err("invalid byte stride");
+        }
+        let start = offset(view)?;
+        let local = offset(source)?;
+        let alignment = if sparse { unit } else { 4 };
+        if start % unit != 0 || local % alignment != 0 {
+            return Err("misaligned component");
+        }
+        let end = start.checked_add(uint(&view["byteLength"])?).ok_or(bounds)?;
+        let data = bin.get(start..end).and_then(|b| b.get(local..)).ok_or(bounds)?;
+        if data.len() < width || (data.len() - width) / stride < n - 1 {
+            return Err(bounds);
+        }
+        Ok(data.chunks(stride).take(n))
+    };
+
+    let width = channels * size;
+    let decode = |row: &[u8]| {
+        let mut rgba = [1.0; 4];
+        for (c, b) in rgba.iter_mut().zip(row[..width].chunks_exact(size)) {
+            *c = match size {
+                1 => b[0] as f32 / 255.0,
+                2 => u16::from_le_bytes([b[0], b[1]]) as f32 / 65535.0,
+                _ => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+            };
+            if !(0.0..=1.0).contains(c) {
+                return Err("expected finite values in 0..=1");
+            }
+        }
+        Ok(crate::export::linear_rgba_to_srgb(rgba))
+    };
+    let mut colors = if acc.get("bufferView").is_some() {
+        rows(acc, count, size, width, false)?.map(decode).collect::<Result<Vec<_>, _>>()?
+    } else {
+        if acc.get("byteOffset").is_some() {
+            return Err("byteOffset requires a buffer view");
+        }
+        // Without a view, all channels start at zero. RGB has implicit opaque alpha.
+        vec![[0.0, 0.0, 0.0, if channels == 3 { 1.0 } else { 0.0 }]; count]
+    };
+    if let Some(sparse) = acc.get("sparse") {
+        let n = uint(&sparse["count"])?;
+        if n == 0 || n > count {
+            return Err("invalid sparse count");
+        }
+        let indices = &sparse["indices"];
+        let index_size = match uint(&indices["componentType"])? {
+            5121 => 1,
+            5123 => 2,
+            5125 => 4,
+            _ => return Err("expected unsigned sparse indices"),
+        };
+        let ids = rows(indices, n, index_size, index_size, true)?;
+        let values = rows(&sparse["values"], n, size, width, true)?;
+        let mut previous = None;
+        for (b, row) in ids.zip(values) {
+            let i = match index_size {
+                1 => b[0] as usize,
+                2 => u16::from_le_bytes([b[0], b[1]]) as usize,
+                _ => u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize,
+            };
+            if i >= count || previous.is_some_and(|p| i <= p) {
+                return Err("sparse indices must be in bounds and strictly increasing");
+            }
+            colors[i] = decode(row)?;
+            previous = Some(i);
+        }
+    }
+    Ok(colors)
+}
+
 /// A `TEXCOORD` accessor (float, or normalised bytes / shorts) as Marmor UVs (origin bottom left).
 fn read_glb_uvs(gltf: &Value, bin: &[u8], acc_i: usize) -> Option<Vec<[f32; 2]>> {
     let acc = gltf.get("accessors")?.get(acc_i)?;
@@ -772,6 +881,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
     let mut uv_sets: HashMap<u16, usize> = HashMap::new();
     // The second UV map per face, for materials whose occlusion image is laid out on it.
     let mut second: Vec<Vec<[f32; 2]>> = Vec::new();
+    let mut corner_colors = Vec::new();
 
     for (mesh_idx, world_m) in mesh_instances {
         let Some(mobj) = meshes_arr.get(mesh_idx) else { continue };
@@ -929,6 +1039,10 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                 .and_then(|a| read_glb_uvs(&gltf, bin, a as usize))
                 .filter(|v| v.len() == pos_count);
 
+            let colors = prim["attributes"].get("COLOR_0")
+                .map(|id| read_glb_colors(&gltf, bin, id, pos_count))
+                .transpose().map_err(|why| format!("GLB COLOR_0: {why}"))?;
+
             // Read triangle indices (or non-indexed triples)
             let indices: Vec<usize> = if let Some(idx_acc_i) = prim.get("indices").and_then(|v| v.as_u64()) {
                 let idx_acc = accessors.get(idx_acc_i as usize).ok_or("GLB indices accessor OOB")?;
@@ -989,12 +1103,16 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                     if let Some(slot) = mat_slot {
                         out.faces[fi].mat_id = slot;
                     }
+                    let order = if flip_winding { [0, 2, 1] } else { [0, 1, 2] };
+                    if let Some(rgba) = &colors {
+                        // Only allocate for coloured meshes. White leaves uncoloured primitives unchanged.
+                        corner_colors.resize(fi * 3, [1.0; 4]);
+                        corner_colors.extend(order.map(|k| rgba[corners[k]]));
+                    }
                     if let Some(uv) = &uvs {
-                        let order = if flip_winding { [0, 2, 1] } else { [0, 1, 2] };
                         out.faces[fi].uvs = order.iter().map(|&k| uv[corners[k]]).collect();
                     }
                     if let Some(uv) = &uvs2 {
-                        let order = if flip_winding { [0, 2, 1] } else { [0, 1, 2] };
                         second.resize(fi, Vec::new());
                         second.push(order.iter().map(|&k| uv[corners[k]]).collect());
                     }
@@ -1005,6 +1123,18 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
 
     if out.faces.is_empty() {
         return Err("GLB contained no triangle meshes".into());
+    }
+    if !corner_colors.is_empty() {
+        use crate::attributes::{self, AttrType, Domain, Layer, Role};
+        corner_colors.resize(out.faces.len() * 3, [1.0; 4]);
+        attributes::refresh(&mut out);
+        out.attrs.layers.push(Layer {
+            name: "active".into(),
+            domain: Domain::Corner,
+            ty: AttrType::Color,
+            role: Role::Generic,
+            data: corner_colors.into_flattened(),
+        });
     }
     let first = out.faces[0].verts[0];
     ensure_outward_winding_if_closed(&mut out);
