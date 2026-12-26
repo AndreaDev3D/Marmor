@@ -23,6 +23,12 @@ def read_mesh(glb):
     require(tag == b"BIN\0" and length == len(data) and length % 4 == 0, "Expected one BIN chunk")
     buf, = doc["buffers"]
     require("uri" not in buf and 0 <= length - buf["byteLength"] <= 3, "Expected embedded data")
+    # Appending skin data must never make an out-of-range view readable.
+    for view in doc["bufferViews"]:
+        start, size = view.get("byteOffset", 0), view["byteLength"]
+        require(view["buffer"] == 0 and type(start) is int and start >= 0
+                and type(size) is int and size > 0 and start + size <= buf["byteLength"],
+                "Buffer view outside the original mesh")
     require(doc["asset"]["version"] == "2.0", "Expected glTF 2.0")
     require(doc["asset"]["extras"]["marmor_yup"] is True, "Export Y-up in metres")
     require(not {"skins", "animations", "extensionsRequired"}.intersection(doc),
@@ -108,6 +114,19 @@ def product(a, b):
     return [[sum(x*y for x, y in zip(row, col)) for col in zip(*b)] for row in a]
 
 
+def check_rest(world, packed, mesh_bind, joint):
+    # Check what the consumer gets. A small inverse error can grow under scale.
+    for row, expected in zip(world, mesh_bind):
+        for col, target in zip(zip(*packed), expected):
+            terms = [x*y for x, y in zip(row, col)]
+            # Float32 rounding happens before terms of opposite signs cancel.
+            rounding = 2**-24 * sum(abs(x) for x in terms)
+            actual = sum(terms)
+            require(math.isfinite(actual) and math.isfinite(rounding)
+                    and math.isclose(actual, target, rel_tol=1e-5, abs_tol=1e-6 + rounding),
+                    f"Packed inverse bind for joint {joint} changes the rest pose")
+
+
 def add_skeleton(doc, data, joints, binding):
     identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
     mesh_bind = bind_matrix(binding.get("mesh_bind", identity))
@@ -115,7 +134,7 @@ def add_skeleton(doc, data, joints, binding):
     if supplied is not None:
         require(len(supplied) == len(joints), "Expected one inverse bind per joint")
     require(1 <= len(joints) <= 65536, "Expected 1 to 65536 joints")
-    binds = []
+    binds, worlds = [], []
     names = set()
     for i, joint in enumerate(joints):
         require(set(joint) <= {"name", "parent", "translation", "rotation", "scale"},
@@ -138,6 +157,8 @@ def add_skeleton(doc, data, joints, binding):
         # Inverse of parent * local is local^-1 * parent^-1.
         bind = product(inverse, mesh_bind if i == 0 else binds[parent])
         binds.append(bind)
+        local = [[row[k] * scale[k] for k in range(3)] + [row[3]] for row in matrix]
+        worlds.append(local if i == 0 else product(worlds[parent], local))
         doc["nodes"].append(node)
 
     def columns():
@@ -150,7 +171,8 @@ def add_skeleton(doc, data, joints, binding):
                 bind = source
             values = [v for col in zip(*bind) for v in col]
             # Reject a transform that becomes singular when packed as floats.
-            bind_matrix(list(struct.unpack("<16f", struct.pack("<16f", *values))))
+            packed = bind_matrix(list(struct.unpack("<16f", struct.pack("<16f", *values))))
+            check_rest(worlds[i], packed, mesh_bind, i)
             yield values
 
     bind = append_rows(doc, data, "bind", columns())
@@ -248,6 +270,8 @@ def add_weights(doc, data, prim, points, weights):
 def attach_skin(glb, binding):
     """Use a map from the same export. Leave all original vertex and morph data in place."""
     try:
+        require(set(binding) <= {"export_id", "maps", "weights", "joints", "max_influences",
+                                 "mesh_bind", "inverse_binds"}, "Unknown binding field")
         maps = binding["maps"]
         require(export_id(glb, maps) == binding["export_id"], "The GLB or point map has changed")
         doc, data = read_mesh(glb)
@@ -270,14 +294,22 @@ def attach_skin(glb, binding):
         raise ValueError(f"Invalid mesh or binding: {error}") from error
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mesh", type=Path)
     parser.add_argument("binding", type=Path)
     parser.add_argument("output", type=Path)
-    args = parser.parse_args()
+    parser.add_argument("--max-influences", type=int, help="Reject points above this reader limit")
+    args = parser.parse_args(argv)
     try:
-        glb = attach_skin(args.mesh.read_bytes(), json.loads(args.binding.read_text(encoding="utf-8")))
+        binding = json.loads(args.binding.read_text(encoding="utf-8"))
+        require(isinstance(binding, dict), "Expected a binding object")
+        if args.max_influences is not None:
+            current = binding.get("max_influences", args.max_influences)
+            require(type(current) is int, "Invalid destination influence limit")
+            # A command-line limit may tighten the binding, never relax it.
+            binding["max_influences"] = min(current, args.max_influences)
+        glb = attach_skin(args.mesh.read_bytes(), binding)
         with args.output.open("xb") as out:
             out.write(glb)
     except (OSError, ValueError) as error:

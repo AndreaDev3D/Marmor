@@ -1,12 +1,16 @@
 """Exercise the skin transfer on two triangles with a split UV corner."""
 
 import copy
+from contextlib import redirect_stderr
+import io
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import json
 import math
 import struct
 import unittest
 
-from skin_transfer import attach_skin, export_id
+from skin_transfer import attach_skin, export_id, main
 
 
 def pack(doc, data):
@@ -173,6 +177,22 @@ class SkinTransferTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             attach_skin(glb, binding)
 
+    def test_refuses_views_into_appended_skin_data(self):
+        glb, binding = fixture()
+        for view in (1, 2, 4):  # normal, UV and morph
+            doc, data = unpack(glb)
+            doc["bufferViews"][view]["byteOffset"] = len(data)
+            bad = pack(doc, data)
+            binding["export_id"] = export_id(bad, binding["maps"])
+            with self.subTest(view=view), self.assertRaisesRegex(ValueError, "original mesh"):
+                attach_skin(bad, binding)
+
+    def test_refuses_misspelled_optional_fields(self):
+        glb, binding = fixture()
+        for key in ("max_influence", "inverse_bind", "mesh_binds"):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "Unknown binding field"):
+                attach_skin(glb, {**binding, key: 1})
+
     def test_refuses_stale_point_order(self):
         glb, binding = fixture()
         binding["maps"][0]["points"][:2] = [1, 0]
@@ -336,3 +356,40 @@ class SkinTransferTest(unittest.TestCase):
             binding["joints"][0]["scale"] = scale
             with self.assertRaises(ValueError):
                 attach_skin(glb, binding)
+
+    def test_checks_packed_bind_in_world_space(self):
+        glb, binding = fixture()
+        binding["joints"][0]["scale"] = [1e6, 1, 1]
+        binding["joints"].append(dict(name="child", parent=0))
+        inverse = [1e-6, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+        binding["inverse_binds"] = [inverse, inverse.copy()]
+        attach_skin(glb, binding)
+        # A tiny absolute difference halves the child's X coordinate at rest.
+        binding["inverse_binds"][1][0] = 5e-7
+        with self.assertRaisesRegex(ValueError, "joint 1 changes the rest pose"):
+            attach_skin(glb, binding)
+
+    def test_allows_float32_cancellation_in_rest_translation(self):
+        glb, binding = fixture()
+        binding["joints"][0]["translation"] = [1000.1, 0, 0]
+        attach_skin(glb, binding)
+
+    def test_command_line_limit_cannot_relax_binding(self):
+        glb, binding = fixture()
+        binding["joints"].append({"name": "child", "parent": 0})
+        binding["weights"][0] = [[0, 0.6], [1, 0.4]]
+        with TemporaryDirectory() as folder:
+            mesh, config, output = (Path(folder) / f for f in ("a.glb", "b.json", "c.glb"))
+            mesh.write_bytes(glb)
+            args = [str(mesh), str(config), str(output), "--max-influences"]
+            for stored, requested in [(2, 1), (1, 2)]:
+                binding["max_influences"] = stored
+                config.write_text(json.dumps(binding), encoding="utf-8")
+                with redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+                    main(args + [str(requested)])
+                self.assertIn("destination limit", errors.getvalue())
+                self.assertFalse(output.exists())
+            binding["max_influences"] = 2
+            config.write_text(json.dumps(binding), encoding="utf-8")
+            main(args + ["2"])
+            self.assertEqual(output.read_bytes(), attach_skin(glb, binding))

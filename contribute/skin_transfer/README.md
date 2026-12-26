@@ -61,7 +61,9 @@ Path("binding.json").write_text(json.dumps(binding), encoding="utf-8")
   only uses the first four weights, set it to 4. A point above this limit
   stops the transfer. Without a limit the example writes all influences.
 - Run `python skin_transfer.py mesh.glb binding.json skinned.glb`.
-  The output path must be new.
+  The output path must be new. For a reader that only uses `JOINTS_0`
+  and `WEIGHTS_0`, add `--max-influences 4`. If you also set a limit
+  in the binding, the lower limit wins.
 
 ## Limits
 
