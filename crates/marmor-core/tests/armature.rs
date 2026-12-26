@@ -294,6 +294,9 @@ fn sparse_binding_round_trips_the_last_joint_and_poses_it() {
         let p = copy.verts[0];
         assert!((posed.verts[0] - Vec3::new(-p.y, p.x, p.z)).len() < 1e-8);
         assert_eq!(posed.verts[1..], copy.verts[1..]);
+        let inherited = arm::pose_with(&copy, &[("j0".into(), Vec3::X * 90.0)], dqs).unwrap();
+        assert!((inherited.verts[0] - Vec3::new(p.x, -p.z, p.y)).len() < 1e-8);
+        assert_eq!(inherited.verts[1..], copy.verts[1..]);
     }
 }
 
@@ -395,4 +398,18 @@ fn sparse_solvers_keep_only_positive_groups_and_break_ties_by_bone_order() {
     assert_eq!(at::vertex_groups(&m), ["j341"]);
     let w = at::point_weights(&m, "j341").unwrap();
     assert!(w.iter().all(|x| (x - 1.0).abs() < 1e-5));
+}
+
+#[test]
+fn weighting_cannot_erase_an_unrelated_shape_key() {
+    let mut m = make_box(1.0, 1.0, 1.0, 1);
+    let bones = chain(342);
+    let deltas = vec![Vec3::Z * 0.1; m.verts.len()];
+    marmor_core::shape_keys::set_shape_key(&mut m, "j341", &deltas).unwrap();
+    let before = m.attrs.clone();
+    assert!(arm::auto_weights(&mut m, &bones, 2.0).unwrap_err().contains("j341"));
+    assert!(arm::envelope_weights(&mut m, &bones, 0.1, 0.1, 0.1).is_err());
+    assert!(arm::heat_weights(&mut m, &bones).is_err());
+    assert!(arm::bind_groups(&mut m, &bones).is_err());
+    assert_eq!(m.attrs, before);
 }

@@ -111,6 +111,12 @@ fn replace_weights<T>(
 ) -> Result<T, String> {
     check_bones(bones)?;
     check_pair_budget(mesh, bones)?;
+    let names: HashSet<_> = bones.iter().map(|b| b.name.as_str()).collect();
+    for l in at::layers(mesh) {
+        if names.contains(l.name.as_str()) && l.role != at::Role::VertexGroup {
+            return Err(format!("bone '{}': automatic weights would replace a {} layer; rename the bone", l.name, l.ty.name()));
+        }
+    }
     let sparse = sparse_groups(mesh, bones);
     let valid = at::valid(mesh);
     let topo = mesh.attrs.topo;
@@ -119,7 +125,6 @@ fn replace_weights<T>(
     let generated = std::mem::replace(&mut mesh.attrs.layers, original);
     mesh.attrs.topo = topo;
     let value = result?;
-    let names: HashSet<_> = bones.iter().map(|b| b.name.as_str()).collect();
     let keep = |l: &at::Layer| valid && !names.contains(l.name.trim_end_matches("!m"));
     if mesh.attrs.layers.iter().filter(|l| keep(l)).count() + generated.len() > at::MAX_LAYERS {
         return Err(format!("active groups exceed the {} attribute layers per part", at::MAX_LAYERS));
