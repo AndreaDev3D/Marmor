@@ -626,6 +626,11 @@ impl Scene {
                 let entry = self.parts.get(name)?;
                 let mut m = (*entry.mesh).clone();
                 m.translate(-p);
+                // The armature node will carry the same pivot as the mesh.
+                for bone in &mut m.attrs.bones {
+                    bone.head = bone.head - p;
+                    bone.tail = bone.tail - p;
+                }
                 Some((name.as_str(), (Arc::new(m), p)))
             })
             .collect();

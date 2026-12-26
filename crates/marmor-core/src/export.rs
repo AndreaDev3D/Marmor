@@ -913,6 +913,12 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
         let joints: Vec<usize> = (1..=bones.len()).collect();
         bv_idx += 1;
         skins_json = format!(r#","skins":[{{"inverseBindMatrices":{acc_idx},"joints":{}}}]"#, serde_json::json!(joints));
+        // glTF requires a shared ancestor. Add it last to keep joint indices stable.
+        if roots.len() > 2 {
+            let parent = nodes.len();
+            nodes.push(serde_json::json!({"name":"armature", "children":&roots[1..]}));
+            roots = vec![0, parent];
+        }
         nodes_json = serde_json::Value::Array(nodes).to_string();
         scene_nodes = serde_json::json!(roots).to_string();
     }

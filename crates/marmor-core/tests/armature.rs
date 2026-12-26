@@ -331,6 +331,37 @@ fn bad_weight_data_fails_pose_and_export() {
 }
 
 #[test]
+fn separate_joint_roots_share_an_identity_parent_in_glb() {
+    let (mut mesh, mut bones) = leg();
+    bones[1].parent = None;
+    arm::auto_weights(&mut mesh, &bones, 2.0).unwrap();
+    at::set_bones(&mut mesh, bones);
+    let (json, _) = glb_parts(&write_glb_bytes(&mesh, true).unwrap());
+    assert_eq!(json["scenes"][0]["nodes"], serde_json::json!([0, 3]));
+    assert_eq!(json["nodes"][3]["children"], serde_json::json!([1, 2]));
+    assert_eq!(json["skins"][0]["joints"], serde_json::json!([1, 2]));
+}
+
+#[test]
+fn pivoted_skin_uses_local_joints_and_bind_matrices() {
+    let (mut mesh, bones) = leg();
+    arm::auto_weights(&mut mesh, &bones, 2.0).unwrap();
+    at::set_bones(&mut mesh, bones);
+    let mut scene = marmor_core::Scene::new();
+    scene.set_part("p", mesh).unwrap();
+    scene.set_part_pivot("p", marmor_core::rig::PivotSpec::Point(Vec3::X)).unwrap();
+    let (doc, bin) = glb_parts(&scene.export_scene_glb_bytes(true).unwrap());
+    let skin = &doc["skins"][0];
+    let arm = &doc["nodes"][skin["skeleton"].as_u64().unwrap() as usize];
+    let root = &doc["nodes"][skin["joints"][0].as_u64().unwrap() as usize];
+    assert_eq!(arm["translation"][0], 1.0);
+    assert_eq!(root["translation"][0], -1.0);
+    let (ibm, _) = view(&doc, &bin, skin["inverseBindMatrices"].as_u64().unwrap() as usize);
+    assert_eq!(f32::from_le_bytes(ibm[48..52].try_into().unwrap()), 1.0);
+    assert_eq!(at::bones(scene.get_part("p").unwrap())[0].head.x, 0.0);
+}
+
+#[test]
 fn shared_instances_count_towards_the_scene_joint_limit() {
     let mut mesh = make_box(1.0, 1.0, 1.0, 1);
     at::set_bones(&mut mesh, chain(4096));
