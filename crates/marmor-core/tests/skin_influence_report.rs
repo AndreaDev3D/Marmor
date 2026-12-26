@@ -51,6 +51,21 @@ fn distinguishes_missing_armature_from_missing_groups() {
 }
 
 #[test]
+fn rejects_ambiguous_weight_layers() {
+    let mut mesh = make_box(1.0, 1.0, 1.0, 1);
+    attributes::set_bones(&mut mesh, vec![bone(0), bone(1)]);
+    let mut group = Group::open(&mut mesh, "joint1").expect("group");
+    group.set(0, 1.0);
+    group.write(&mut mesh);
+    let mut duplicate = attributes::layer(&mesh, "joint1").expect("layer").clone();
+    duplicate.data.fill(0.0);
+    mesh.attrs.layers.push(duplicate);
+    assert!(skin_influence_report(&mesh)
+        .expect_err("ambiguous weights")
+        .contains("duplicate"));
+}
+
+#[test]
 fn rejects_stale_and_invalid_weights() {
     let mut mesh = make_box(1.0, 1.0, 1.0, 1);
     attributes::set_bones(&mut mesh, vec![bone(0)]);

@@ -27,12 +27,21 @@ pub fn skin_influence_report(mesh: &PolyMesh) -> Result<Option<SkinInfluenceRepo
     if layers.is_empty() && !mesh.attrs.layers.is_empty() {
         return Err("Skin weights belong to a different topology".into());
     }
-    let by_name: HashMap<_, _> = layers.iter().map(|l| (l.name.as_str(), l)).collect();
+    // Mark duplicate names so the report never guesses which bone layer to use.
+    let mut by_name = HashMap::new();
+    for layer in layers {
+        by_name
+            .entry(layer.name.as_str())
+            .and_modify(|l| *l = None)
+            .or_insert(Some(layer));
+    }
     let mut counts = vec![0usize; mesh.verts.len()];
     for bone in bones {
         let Some(layer) = by_name.get(bone.name.as_str()) else {
             continue;
         };
+        let layer =
+            layer.ok_or_else(|| format!("bone '{}': duplicate weight layers", bone.name))?;
         if layer.domain != at::Domain::Point
             || layer.ty != at::AttrType::Float
             || layer.data.len() != counts.len()
