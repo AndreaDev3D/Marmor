@@ -1,7 +1,7 @@
 //! Marmor-Pipe: Declarative pipeline modeling dialect (`name = prim(...) | op(...)`).
 //!
 //! Grammar overview:
-//!   stmt  := ID '=' expr | expr
+//!   stmt  := ID '=' expr | expr | 'assert' expr [comparison expr] [',' string]
 //!   expr  := pipe_item ('|' pipe_item)*
 //!   item  := call | ID | scalar_expr | tuple | list
 //!   call  := ID '(' [arg (',' arg)*] ')'
@@ -17,6 +17,8 @@ use std::f64::consts::PI;
 
 #[path = "pipeline_surface.rs"]
 mod surface_ops;
+#[path = "pipeline_checks.rs"]
+mod checks;
 #[path = "pipeline_mods.rs"]
 mod mods_ops;
 #[path = "pipeline_dissolve.rs"]
@@ -65,6 +67,7 @@ enum Tok {
     RBracket,
     Comma,
     Eq,
+    Compare(&'static str),
     Pipe,
     Plus,
     Minus,
@@ -86,6 +89,7 @@ impl Tok {
             Tok::RBracket => "']'".into(),
             Tok::Comma => "','".into(),
             Tok::Eq => "'='".into(),
+            Tok::Compare(op) => format!("'{op}'"),
             Tok::Pipe => "'|'".into(),
             Tok::Plus => "'+'".into(),
             Tok::Minus => "'-'".into(),
@@ -200,6 +204,17 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             '[' => { depth += 1; out.push((Tok::LBracket, line)); i += 1; }
             ']' => { depth -= 1; out.push((Tok::RBracket, line)); i += 1; }
             ',' => { out.push((Tok::Comma, line)); i += 1; }
+            // Comparisons only occur at statement level. Preserve the hint for
+            // unquoted selectors inside calls, e.g. delete(z > 5).
+            '<' | '>' | '=' | '!' if depth == 0 && chars.get(i + 1) == Some(&'=') => {
+                let op = match c { '<' => "<=", '>' => ">=", '!' => "!=", _ => "==" };
+                out.push((Tok::Compare(op), line));
+                i += 2;
+            }
+            '<' | '>' if depth == 0 => {
+                out.push((Tok::Compare(if c == '<' { "<" } else { ">" }), line));
+                i += 1;
+            }
             '=' => { out.push((Tok::Eq, line)); i += 1; }
             '|' => { out.push((Tok::Pipe, line)); i += 1; }
             '+' => { out.push((Tok::Plus, line)); i += 1; }
@@ -462,7 +477,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "bezier" => 2,
         "nurbs" | "bspline" => 3,
         "nurbs_surface" | "nurbs_surf" => 3,
-        "clearance" | "section" => 2,
+        "clearance" | "section" | "section_loops" | "slide_clear" | "swing_clear" => 2,
         "features" | "facts" => 1,
         "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" => 1,
         "separate" => 1,
@@ -571,6 +586,7 @@ fn check_positional_count(n: usize, max: Option<usize>, allowed_kw: Option<&[&st
 }
 
 const CALL_NAMES: &[&str] = &[
+    "section_loops", "slide_clear", "swing_clear",
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "icosphere", "ico_sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "bezier", "nurbs",
     "bspline", "nurbs_surface", "nurbs_surf", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "separate", "group", "pivot", "joint", "inst", "instance", "sqrt", "sin",
@@ -1038,7 +1054,9 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             &["points", "pts", "grid", "net", "degree", "deg", "segs", "segments", "weights", "closed", "closed_u", "wrap_u"]
         }
         "clearance" => &["a", "b"],
-        "section" => &["part", "p", "z"],
+        "section" | "section_loops" => &["part", "p", "z"],
+        "slide_clear" => &["dir", "dist", "steps", "tol"],
+        "swing_clear" => &["origin", "axis", "deg", "steps", "tol"],
         "features" | "facts" => &["part", "p"],
         "checkpoint" | "rollback" | "del" | "remove" => &["name", "tag"],
         "separate" => &["part", "name", "by", "prefix", "faces", "keep"],
@@ -1233,6 +1251,7 @@ struct Parser<'a> {
     depth: usize,
     stmts: usize,
     comp_steps: usize,
+    spatial_samples: usize,
     macro_depth: usize,
     macro_calls: usize,
     scene: &'a mut Scene,
@@ -1336,6 +1355,12 @@ impl<'a> Parser<'a> {
         self.pending_pivot = None;
         self.pending_joint = None;
         self.uv_unset_stmt.clear();
+        if matches!(self.peek(), Tok::Ident(s) if s == "assert")
+            && !matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Eq))
+            && !(self.macros.contains_key("assert") && matches!(self.toks[self.pos + 1].0, Tok::LParen))
+        {
+            return self.parse_assertion();
+        }
         // Check `def name(p1, p2=default) = expr`
         if matches!(self.peek(), Tok::Ident(s) if s == "def")
             && !matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Eq))
@@ -1719,7 +1744,7 @@ impl<'a> Parser<'a> {
                     if let Some(res) = proc_ops::fast_call(self, &id, line) {
                         return res;
                     }
-                    let (pos_args, kw_args, arg_names) = match self.parse_call_args_named() {
+                    let (pos_args, kw_args, arg_names) = match self.parse_call_args_for(&id) {
                         Ok(x) => x,
                         Err(e) if !self.macros.contains_key(&id) => return Err(sel_mode_hint(&id, e)),
                         Err(e) => return Err(e),
@@ -1990,6 +2015,13 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_call_args_named(&mut self) -> Result<ParsedCallArgs, String> {
+        self.parse_call_args_for("")
+    }
+
+    fn parse_call_args_for(&mut self, call: &str) -> Result<ParsedCallArgs, String> {
+        // A repeated measurement argument could hide a failed check. Detect it
+        // before the second value replaces the first in the keyword map.
+        let measurement = matches!(call, "clearance" | "section" | "section_loops" | "slide_clear" | "swing_clear");
         self.expect(&Tok::LParen)?;
         let mut pos_args = Vec::new();
         let mut kw_args = HashMap::new();
@@ -1997,6 +2029,9 @@ impl<'a> Parser<'a> {
         while !matches!(self.peek(), Tok::RParen | Tok::Eof) {
             if let Tok::Ident(k) = self.peek().clone() {
                 if self.pos + 1 < self.toks.len() && matches!(self.toks[self.pos + 1].0, Tok::Eq) {
+                    if measurement && kw_args.contains_key(&k) {
+                        return Err(format!("line {}: {call}(): duplicate argument '{k}'", self.line()));
+                    }
                     self.bump();
                     self.bump();
                     let arg_start = self.pos;
@@ -2214,6 +2249,11 @@ impl<'a> Parser<'a> {
                     .map(|p| Val::List(vec![Val::Num(p.x), Val::Num(p.y), Val::Num(p.z)])).collect())).collect()));
             }
             "clearance" => {
+                for (i, key) in ["a", "b"].iter().enumerate() {
+                    if pos.len() > i && kw.contains_key(*key) {
+                        return Err(format!("{ctx}: duplicate argument '{key}'"));
+                    }
+                }
                 let (ma, a_name) = if let Some(v) = pos.first() {
                     (v.as_mesh(&ctx)?, arg_names.pos.first().and_then(|o| o.as_deref()).unwrap_or("a"))
                 } else if let Some(v) = kw.get("a") {
@@ -2232,7 +2272,16 @@ impl<'a> Parser<'a> {
                 self.scene.push_note(rep.summary(a_name, b_name));
                 return Ok(Val::Num(rep.min_distance));
             }
-            "section" => {
+            "slide_clear" | "swing_clear" => return self.check_motion(name, &pos, &kw, &ctx),
+            "section" | "section_loops" => {
+                if (!pos.is_empty() && (kw.contains_key("part") || kw.contains_key("p")))
+                    || (kw.contains_key("part") && kw.contains_key("p"))
+                {
+                    return Err(format!("{ctx}: duplicate argument 'part'"));
+                }
+                if pos.len() > 1 && kw.contains_key("z") {
+                    return Err(format!("{ctx}: duplicate argument 'z'"));
+                }
                 let (m, part_name) = if let Some(v) = pos.first() {
                     (v.as_mesh(&ctx)?, arg_names.pos.first().and_then(|o| o.as_deref()).unwrap_or("part"))
                 } else if let Some(v) = kw.get("part") {
@@ -2242,10 +2291,8 @@ impl<'a> Parser<'a> {
                 } else {
                     return Err(format!("{ctx}: missing part"));
                 };
-                let z = get_num(1, "z", Some(0.0))?;
-                let rep = marmor_core::spatial::section_z(&m, z);
-                self.scene.push_note(rep.summary(part_name));
-                return Ok(Val::Num(rep.area));
+                let z = kw.get("z").or_else(|| pos.get(1));
+                return self.measure_sections(&m, part_name, z, name == "section_loops", &ctx);
             }
             "features" | "facts" => {
                 let (val, part_name) = if let Some(v) = pos.first() {
@@ -4219,6 +4266,7 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
         depth: 0,
         stmts: 0,
         comp_steps: 0,
+        spatial_samples: 0,
         macro_depth: 0,
         macro_calls: 0,
         scene,

@@ -26,6 +26,19 @@ fn run_marmor(args: &[&str], stdin_data: &str) -> (i32, String, String) {
 }
 
 #[test]
+fn assert_fails_before_export_and_uses_the_strict_invariant_code() {
+    let path = std::env::temp_dir().join(format!("marmor_assert_{}.glb", std::process::id()));
+    assert!(!path.exists());
+    let (code, out, _) = run_marmor(
+        &["eval", "--strict", "--json", "--out", &path.to_string_lossy(), "-"],
+        "p = box(1)\nassert volume(p) > 2, 'volume too small'\n",
+    );
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("volume too small"), "{out}");
+    assert!(!path.exists());
+}
+
+#[test]
 fn issue_84_strict_invariant_failure_exits_with_code_3() {
     // 1. Self-intersecting torus in --strict mode exits 3
     // (The old 32 x 16 resolution, given explicitly, so the scene's self-intersection check is
