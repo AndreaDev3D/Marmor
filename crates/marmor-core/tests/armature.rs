@@ -212,3 +212,47 @@ fn scene_glb_writes_a_skin_per_skinned_part() {
         assert!((s - 1.0).abs() < 1e-5);
     }
 }
+
+#[test]
+fn invalid_armatures_are_rejected_before_pose_or_export() {
+    let (mut mesh, mut bones) = leg();
+    let mut invalid = |bones: &[Bone]| {
+        at::set_bones(&mut mesh, bones.to_vec());
+        assert!(arm::pose(&mesh, &[]).is_err());
+        assert!(write_glb_bytes(&mesh, true).is_err());
+    };
+    for parent in [Some(1), Some(usize::MAX)] {
+        bones[1].parent = parent;
+        invalid(&bones);
+    }
+    bones[1].parent = Some(0);
+    bones[0].parent = Some(1);
+    invalid(&bones);
+    bones[0].parent = None;
+    bones[1].name = bones[0].name.clone();
+    invalid(&bones);
+    bones[1].name = "tip".into();
+    bones[1].ext.pose.scale[0] = f64::NAN;
+    invalid(&bones);
+    bones[1].ext.pose.scale[0] = 1.0;
+    bones[1].tail = bones[1].head;
+    invalid(&bones);
+    bones[1].head.x = -f64::MAX;
+    bones[1].tail.x = f64::MAX;
+    invalid(&bones);
+    bones[1].tail.z = f64::INFINITY;
+    invalid(&bones);
+}
+
+#[test]
+fn glb_checks_global_and_parent_relative_joint_range() {
+    let (mut mesh, mut bones) = leg();
+    for x in [1e40, 2e38] {
+        for (i, b) in bones.iter_mut().enumerate() {
+            b.head.x = if i == 0 { x } else { -x };
+            b.tail.x = b.head.x;
+        }
+        at::set_bones(&mut mesh, bones.clone());
+        assert!(write_glb_bytes(&mesh, true).unwrap_err().contains("f32"));
+    }
+}

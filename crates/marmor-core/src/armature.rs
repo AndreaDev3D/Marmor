@@ -6,6 +6,7 @@ use crate::fmath::Fmath;
 use crate::attributes::{self as at, Bone};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
+use std::collections::HashSet;
 
 /// Distance from `p` to the segment `a..b`.
 fn seg_dist(p: Vec3, a: Vec3, b: Vec3) -> f64 {
@@ -23,12 +24,14 @@ pub fn check_bones(bones: &[Bone]) -> Result<(), String> {
     if bones.len() > 256 {
         return Err("at most 256 bones".into());
     }
+    let mut names = HashSet::with_capacity(bones.len());
     for (i, b) in bones.iter().enumerate() {
         at::check_name(&b.name)?;
-        if bones[..i].iter().any(|o| o.name == b.name) {
+        if !names.insert(b.name.as_str()) {
             return Err(format!("bone '{}' is listed twice", b.name));
         }
-        if !b.head.is_finite() || !b.tail.is_finite() || (b.tail - b.head).len() < 1e-9 {
+        let length = (b.tail - b.head).len();
+        if !length.is_finite() || length < 1e-9 {
             return Err(format!("bone '{}' needs finite, distinct head and tail", b.name));
         }
         if let Some(p) = b.parent {
@@ -38,6 +41,17 @@ pub fn check_bones(bones: &[Bone]) -> Result<(), String> {
         }
     }
     crate::armature_blender::check_ext(bones)
+}
+
+/// List children in bone order without recursion.
+pub(crate) fn joint_children(bones: &[Bone], first: usize) -> Vec<Vec<usize>> {
+    let mut children = vec![Vec::new(); bones.len()];
+    for (i, bone) in bones.iter().enumerate() {
+        if let Some(parent) = bone.parent {
+            children[parent].push(first + i);
+        }
+    }
+    children
 }
 
 /// Automatic weights by distance (Blender's "With Automatic Weights" uses bone heat; this is

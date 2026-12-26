@@ -111,3 +111,18 @@ fn preserve_volume_envelope_heat_and_scene_skin() {
     let up = at::point_weights(part(&s, "env"), "upper").unwrap();
     assert!(up.iter().all(|&w| (0.0..=1.0).contains(&w)) && up.contains(&1.0));
 }
+
+#[test]
+fn joints_keep_left_to_right_pass_order_and_child_average() {
+    let (s, _) = run(
+        r#"z = box(1,1,1) | pivot((0,0,0))
+           b = box(1,1,1) | joint("z", "revolute", (1,0,0), pivot=(0,0,2))
+           a = box(1,1,1) | joint("b", "revolute", (1,0,0), pivot=(0,0,3))
+           c = box(1,1,1) | joint("b", "revolute", (1,0,0), pivot=(2,0,3))
+           body = box(1,1,1) | armature(bones="joints")"#,
+    );
+    let bones = at::bones(part(&s, "body"));
+    let order: Vec<_> = bones.iter().map(|b| (b.name.as_str(), b.parent)).collect();
+    assert_eq!(order, [("z", None), ("b", Some(0)), ("c", Some(1)), ("a", Some(1))]);
+    assert_eq!(bones[1].tail, Vec3::new(1.0, 0.0, 3.0));
+}

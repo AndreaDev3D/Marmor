@@ -1093,10 +1093,11 @@ fn bone_deform(ev: &Evaluated, k: usize, co: Vec3, w: f64, mx: &mut Mixer) {
 /// when enabled, by the envelopes of every deforming bone when no group moved it. The bones become
 /// the posed bones (the pose is applied as the new rest) and their pose channels are cleared.
 pub fn armature_deform(mesh: &PolyMesh, opts: &ArmatureOptions) -> Result<PolyMesh, String> {
-    let bones = at::bones(mesh).to_vec();
+    let bones = at::bones(mesh);
     if bones.is_empty() {
         return Err("the part has no armature (armature(bones=[...]) first)".into());
     }
+    crate::armature::check_bones(bones)?;
     let mut extra: Vec<Option<[[f64; 3]; 3]>> = vec![None; bones.len()];
     for (name, e) in &opts.world_rot {
         let Some(k) = bones.iter().position(|b| &b.name == name) else {
@@ -1112,7 +1113,7 @@ pub fn armature_deform(mesh: &PolyMesh, opts: &ArmatureOptions) -> Result<PolyMe
             None => r,
         });
     }
-    let ev = Evaluated::new(&bones, &extra);
+    let ev = Evaluated::new(bones, &extra);
     let mask: Option<Vec<f64>> = match &opts.mask {
         None => None,
         Some(g) => Some(crate::vgroups::members(mesh, g).map(|_| at::point_weights(mesh, g).unwrap_or_default()).ok_or_else(|| format!("no vertex group '{g}'"))?),
@@ -1120,7 +1121,7 @@ pub fn armature_deform(mesh: &PolyMesh, opts: &ArmatureOptions) -> Result<PolyMe
     // Blender keeps a connected joint's radius in one place: the parent's tail radius is the
     // (last) connected child's head radius.
     let mut rad_tail: Vec<f64> = bones.iter().map(|b| b.ext.rad_tail).collect();
-    for b in &bones {
+    for b in bones {
         if let (Some(p), true) = (b.parent, b.ext.connected) {
             rad_tail[p] = b.ext.rad_head;
         }
