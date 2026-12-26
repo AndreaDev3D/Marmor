@@ -16,7 +16,7 @@ use crate::fmath::Fmath;
 use crate::attr_tools::{subsurf_continue, Sharpness};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// Most faces the extra refinement for semi-sharp creases may build.
 const MAX_LIMIT_FACES: usize = 4_000_000;
@@ -59,7 +59,7 @@ impl Default for SubsurfOpts {
 /// Initial crease sharpness from the layers (none when `use_creases` is off).
 fn initial_state(mesh: &PolyMesh, use_creases: bool) -> Sharpness {
     use crate::attributes::{self as at, Domain, CREASE_EDGE, CREASE_VERT};
-    let mut sharp: HashMap<(usize, usize), f64> = HashMap::new();
+    let mut sharp: HashMap<(usize, usize), f64> = HashMap::default();
     let mut vsharp = vec![0.0; mesh.verts.len()];
     if use_creases {
         if let Some(l) = at::layer(mesh, CREASE_EDGE) {
@@ -117,7 +117,7 @@ fn subsurf_core(mesh: &PolyMesh, src: &PolyMesh, o: &SubsurfOpts, op_id: u32) ->
                 faces_at[v] += 1;
             }
         }
-        let mut edge_faces: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut edge_faces: HashMap<(usize, usize), usize> = HashMap::default();
         for f in &mesh.faces {
             let k = f.verts.len();
             for i in 0..k {
@@ -239,7 +239,7 @@ fn uv_mesh(mesh: &PolyMesh, data: &[f32]) -> Option<(PolyMesh, Vec<usize>)> {
 /// edge of the mesh.
 fn uv_sharp_verts(uvm: &PolyMesh, src: &[usize], rule: UvSmooth, mesh_boundary: &[bool]) -> Vec<bool> {
     let n = uvm.verts.len();
-    let mut edge_faces: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut edge_faces: HashMap<(usize, usize), usize> = HashMap::default();
     let mut faces_at = vec![0usize; n];
     for f in &uvm.faces {
         let k = f.verts.len();
@@ -256,7 +256,7 @@ fn uv_sharp_verts(uvm: &PolyMesh, src: &[usize], rule: UvSmooth, mesh_boundary: 
         }
     }
     // Per mesh vertex: its number of values and whether any of them is a corner.
-    let mut values_at: HashMap<usize, (usize, bool)> = HashMap::new();
+    let mut values_at: HashMap<usize, (usize, bool)> = HashMap::default();
     for (v, &s) in src.iter().enumerate() {
         let e = values_at.entry(s).or_default();
         e.0 += 1;
@@ -305,7 +305,7 @@ fn smooth_uvs(mesh: &PolyMesh, out: &mut PolyMesh, o: &SubsurfOpts, op_id: u32) 
     // Mesh vertices on an open edge (a UV boundary there is not a seam).
     let mut mesh_open = vec![false; mesh.verts.len()];
     {
-        let mut ef: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut ef: HashMap<(usize, usize), usize> = HashMap::default();
         for f in &mesh.faces {
             let k = f.verts.len();
             for i in 0..k {
@@ -323,7 +323,7 @@ fn smooth_uvs(mesh: &PolyMesh, out: &mut PolyMesh, o: &SubsurfOpts, op_id: u32) 
         let Some(layer) = mesh.attrs.layers.iter().find(|l| l.name == name) else { continue };
         let Some((uvm, src)) = uv_mesh(mesh, &layer.data) else { continue };
         // The mesh's creases apply to the UV mesh's matching edges and vertices.
-        let mut sharp: HashMap<(usize, usize), f64> = HashMap::new();
+        let mut sharp: HashMap<(usize, usize), f64> = HashMap::default();
         for f in &uvm.faces {
             let k = f.verts.len();
             for i in 0..k {
@@ -385,7 +385,7 @@ fn smooth_uvs(mesh: &PolyMesh, out: &mut PolyMesh, o: &SubsurfOpts, op_id: u32) 
 /// normals) as infinitely sharp.
 fn angle_creases(mesh: &PolyMesh, deg: f64, sharp: &mut HashMap<(usize, usize), f64>) {
     let cos = deg.to_radians().fcos();
-    let mut ef: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut ef: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -435,7 +435,7 @@ fn limit_positions(mesh: &PolyMesh, crease_deg: Option<f64>, state: Sharpness, m
 fn masks(m: &PolyMesh, crease_deg: Option<f64>, sharp: &HashMap<(usize, usize), f64>, vsharp: &[f64]) -> Vec<Vec3> {
     let nv = m.verts.len();
     let cos = crease_deg.map(|d| d.to_radians().fcos());
-    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for (fi, f) in m.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {

@@ -12,7 +12,7 @@ use marmor_core::bevel::{bevel_edge_list, BevelOptions};
 use marmor_core::invariants::MeshInvariants;
 use marmor_core::mesh::{edge_key, PolyMesh};
 use marmor_core::primitives::make_box;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 
 /// Blender 5.1 Bevel modifier, `bl_e1`: V=12 F=10 vol=7.914000024.
 const BL_E1: (usize, usize, f64, &[[f64; 3]]) = (12, 10, 7.914000024, &[
@@ -179,7 +179,7 @@ fn check(name: &str, out: &PolyMesh, want: (usize, usize, f64, &[[f64; 3]]), tol
 fn per_edge_widths_match_blender_bevel_weights() {
     let cube = make_box(2.0, 2.0, 2.0, 1);
     let all = edges(&cube);
-    let mut scale = HashMap::new();
+    let mut scale = HashMap::default();
     for &(a, b) in &all {
         let (p, q) = (cube.verts[a], cube.verts[b]);
         if p.z > 0.5 && q.z > 0.5 {
@@ -213,10 +213,10 @@ fn per_vertex_widths_match_blender_bevel_weights() {
 fn width_factors_are_checked_and_zero_means_not_bevelled() {
     let cube = make_box(2.0, 2.0, 2.0, 1);
     let all = edges(&cube);
-    let none = BevelOptions { width: 0.2, edge_scale: Some(HashMap::new()), ..Default::default() };
+    let none = BevelOptions { width: 0.2, edge_scale: Some(HashMap::default()), ..Default::default() };
     let e = bevel_edge_list(&cube, &all, &none, 2).expect_err("no edge has a factor");
     assert!(e.contains("width factor above 0"), "{e}");
-    let mut bad = HashMap::new();
+    let mut bad = HashMap::default();
     bad.insert(all[0], -1.0);
     let e = bevel_edge_list(&cube, &all, &BevelOptions { edge_scale: Some(bad), ..Default::default() }, 2).expect_err("negative");
     assert!(e.contains("finite number >= 0"), "{e}");

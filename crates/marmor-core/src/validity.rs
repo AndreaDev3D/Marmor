@@ -14,7 +14,7 @@ use crate::fmath::Fmath;
 use crate::boolean::{check_self_intersections, OverlapCheck, SELF_INTERSECTION_BUDGET};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// Scale of a mesh (bounding-box diagonal, never 0).
 fn diag_of(m: &PolyMesh) -> f64 {
@@ -42,7 +42,7 @@ fn coincident_pairs(m: &PolyMesh, tol: f64) -> usize {
     }
     let cell = tol.fmax(1e-300) * 2.0;
     let key = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
-    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::default();
     for (i, p) in m.verts.iter().enumerate() {
         if used[i] {
             grid.entry(key(*p)).or_default().push(i);
@@ -70,8 +70,8 @@ fn coincident_pairs(m: &PolyMesh, tol: f64) -> usize {
 /// Edges whose two faces fold back onto each other (normals within ~2.5 degrees of opposite).
 pub(crate) fn folded_edges(m: &PolyMesh) -> HashSet<(usize, usize)> {
     let normals: Vec<Vec3> = (0..m.faces.len()).map(|fi| m.face_normal(fi)).collect();
-    let mut first: HashMap<(usize, usize), usize> = HashMap::new();
-    let mut out = HashSet::new();
+    let mut first: HashMap<(usize, usize), usize> = HashMap::default();
+    let mut out = HashSet::default();
     for (fi, f) in m.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {

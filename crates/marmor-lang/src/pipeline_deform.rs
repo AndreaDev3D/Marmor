@@ -16,7 +16,7 @@ use marmor_core::deformers::{self as df, Direction, DisplaceOpts, Influence, Tex
 use marmor_core::math::Vec3;
 use marmor_core::noise::{self as nz, Texture, VoronoiFeature};
 use marmor_core::PolyMesh;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 
 /// Scalar functions defined here (for "did you mean" hints and the built-in name check).
 pub(super) const FUNCS: &[&str] = &["rand", "noise", "voronoi"];

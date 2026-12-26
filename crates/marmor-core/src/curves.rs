@@ -533,7 +533,7 @@ pub fn make_extrude_2d_with_holes(
     // Blender's extruded-curve UVs: U = point / points round each loop in Blender's order
     // (clockwise outside, counter-clockwise in holes: Marmor's reversed), V 0 at the low end and
     // 1 at the high end; the caps take Blender's cap rule over all the loops in turn.
-    let mut cap_index: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut cap_index: crate::hash::HashMap<usize, usize> = crate::hash::HashMap::default();
     let mut cap_total = 0usize;
     for (li, (bl, tl)) in bot_loops.iter().zip(top_loops.iter()).enumerate() {
         let k = bl.len();

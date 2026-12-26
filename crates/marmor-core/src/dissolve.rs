@@ -20,7 +20,7 @@ use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, Face, PolyMesh};
 use smallvec::SmallVec;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// What a dissolve / clean-up operation did.
 #[derive(Debug, Clone, Default)]
@@ -61,7 +61,7 @@ fn scale_of(m: &PolyMesh) -> f64 {
 /// Boundary, non-manifold or inconsistently wound edges, or degenerate faces. With `open_ok`
 /// (an open surface part) boundary edges are allowed.
 fn count_bad(faces: &[Face], open_ok: bool) -> usize {
-    let mut directed: HashMap<(usize, usize), u32> = HashMap::new();
+    let mut directed: HashMap<(usize, usize), u32> = HashMap::default();
     let mut bad = 0;
     for f in faces {
         let n = f.verts.len();
@@ -210,7 +210,7 @@ fn dissolve_two_face_verts(m: &mut PolyMesh, max_deg: f64, only: Option<&HashSet
     let cos_lim = max_deg.to_radians().fcos();
     let mut total = 0;
     for _pass in 0..16 {
-        let mut occ: HashMap<usize, SmallVec<[(usize, usize); 4]>> = HashMap::new();
+        let mut occ: HashMap<usize, SmallVec<[(usize, usize); 4]>> = HashMap::default();
         for (fi, f) in m.faces.iter().enumerate() {
             for (ci, &v) in f.verts.iter().enumerate() {
                 if only.is_none_or(|s| s.contains(&v)) {
@@ -220,7 +220,7 @@ fn dissolve_two_face_verts(m: &mut PolyMesh, max_deg: f64, only: Option<&HashSet
         }
         let mut cand: Vec<usize> = occ.iter().filter(|(_, o)| o.len() == 2).map(|(&v, _)| v).collect();
         cand.sort_unstable();
-        let mut dirty: HashSet<usize> = HashSet::new();
+        let mut dirty: HashSet<usize> = HashSet::default();
         let mut removed = 0;
         for x in cand {
             let o = &occ[&x];
@@ -288,7 +288,7 @@ fn finish_mesh(m: &PolyMesh, faces: Vec<Face>) -> PolyMesh {
 fn components(m: &PolyMesh, faces: &[usize], joins: &dyn Fn(usize, usize) -> bool) -> Vec<Vec<usize>> {
     let sel: HashSet<usize> = faces.iter().copied().collect();
     let adj = m.build_adjacency();
-    let mut seen: HashSet<usize> = HashSet::new();
+    let mut seen: HashSet<usize> = HashSet::default();
     let mut out = Vec::new();
     let mut order: Vec<usize> = sel.iter().copied().collect();
     order.sort_unstable();
@@ -570,8 +570,8 @@ fn blender_limited_dissolve(
     // limit; a vertex costs an angle against the `float` limit.
     let limit = angle_deg.to_radians() as f32;
     let edge_limit = -limit.fcos();
-    let seams = if delimit.seam { crate::marks::edge_marks(mesh, crate::marks::EdgeMark::Seam) } else { HashSet::new() };
-    let sharp = if delimit.sharp { crate::marks::edge_marks(mesh, crate::marks::EdgeMark::Sharp) } else { HashSet::new() };
+    let seams = if delimit.seam { crate::marks::edge_marks(mesh, crate::marks::EdgeMark::Seam) } else { HashSet::default() };
+    let sharp = if delimit.sharp { crate::marks::edge_marks(mesh, crate::marks::EdgeMark::Sharp) } else { HashSet::default() };
     // UV delimiter: the two faces' corners differ at either end of the edge.
     let uv_at = |f: usize, v: usize| -> Option<[f32; 2]> {
         let face = &mesh.faces[f];
@@ -598,7 +598,7 @@ fn blender_limited_dissolve(
     let mut area: Vec<f64> = (0..nf).map(|f| mesh.face_area(f)).collect();
     let mut rep: Vec<usize> = (0..nf).collect();
     let mut changed = vec![false; nf];
-    let mut ef: HashMap<(usize, usize), SmallVec<[usize; 2]>> = HashMap::new();
+    let mut ef: HashMap<(usize, usize), SmallVec<[usize; 2]>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = f.verts.len();
         for i in 0..n {
@@ -617,7 +617,7 @@ fn blender_limited_dissolve(
         Some(-normal[a].dot(normal[b]))
     };
     // Edges, cheapest first (ties in edge order); stale entries carry an old version.
-    let mut ver: HashMap<(usize, usize), u32> = HashMap::new();
+    let mut ver: HashMap<(usize, usize), u32> = HashMap::default();
     let mut heap: EdgeHeap = BinaryHeap::new();
     let mut keys: Vec<(usize, usize)> = ef.keys().copied().collect();
     keys.sort_unstable();
@@ -922,8 +922,8 @@ pub fn dissolve_edges(mesh: &PolyMesh, edges: &[(usize, usize)], op_id: u32) -> 
         }
         x
     }
-    let mut touched: HashSet<usize> = HashSet::new();
-    let mut ends: HashSet<usize> = HashSet::new();
+    let mut touched: HashSet<usize> = HashSet::default();
+    let mut ends: HashSet<usize> = HashSet::default();
     for &(u, v) in edges {
         let Some(inc) = adj.edge_faces.get(&edge_key(u, v)) else { continue };
         if inc.len() == 2 && inc[0] != inc[1] {
@@ -936,7 +936,7 @@ pub fn dissolve_edges(mesh: &PolyMesh, edges: &[(usize, usize)], op_id: u32) -> 
         }
     }
     stats.targets = edges.len();
-    let mut by_root: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut by_root: HashMap<usize, Vec<usize>> = HashMap::default();
     let mut tl: Vec<usize> = touched.into_iter().collect();
     tl.sort_unstable();
     for f in tl {
@@ -967,7 +967,7 @@ pub fn dissolve_verts(mesh: &PolyMesh, verts: &[usize], op_id: u32) -> Result<(P
     let mut stats = DissolveStats::new(mesh);
     stats.targets = verts.len();
     let sel: HashSet<usize> = verts.iter().copied().collect();
-    let mut vf: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut vf: HashMap<usize, Vec<usize>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         for &v in &f.verts {
             if sel.contains(&v) {
@@ -985,8 +985,8 @@ pub fn dissolve_verts(mesh: &PolyMesh, verts: &[usize], op_id: u32) -> Result<(P
         }
         x
     }
-    let mut fan_faces: HashSet<usize> = HashSet::new();
-    let mut two: HashSet<usize> = HashSet::new();
+    let mut fan_faces: HashSet<usize> = HashSet::default();
+    let mut two: HashSet<usize> = HashSet::default();
     let mut vs: Vec<usize> = vf.keys().copied().collect();
     vs.sort_unstable();
     for v in vs {
@@ -1001,7 +1001,7 @@ pub fn dissolve_verts(mesh: &PolyMesh, verts: &[usize], op_id: u32) -> Result<(P
         }
         fan_faces.extend(fs.iter().copied());
     }
-    let mut by_root: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut by_root: HashMap<usize, Vec<usize>> = HashMap::default();
     let mut fl: Vec<usize> = fan_faces.into_iter().collect();
     fl.sort_unstable();
     for f in fl {

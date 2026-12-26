@@ -44,6 +44,21 @@ pub enum SceneError {
     InvariantViolation { part: String, reason: String },
 }
 
+/// The faces of `after` that `before` does not have with the same corners in the same places.
+fn changed_faces(before: &PolyMesh, after: &PolyMesh) -> Vec<bool> {
+    use std::hash::{BuildHasher, Hasher};
+    let key = |m: &PolyMesh, f: &crate::mesh::Face| {
+        let mut h = crate::hash::Build::default().build_hasher();
+        for &v in &f.verts {
+            let p = m.verts[v];
+            [p.x, p.y, p.z].iter().for_each(|x| h.write_u64(x.to_bits()));
+        }
+        h.finish()
+    };
+    let known: crate::hash::HashSet<u64> = before.faces.iter().map(|f| key(before, f)).collect();
+    after.faces.iter().map(|f| !known.contains(&key(after, f))).collect()
+}
+
 #[derive(Debug)]
 struct CachedPart {
     mesh: Arc<PolyMesh>,
@@ -938,7 +953,9 @@ impl Scene {
                 self.max_faces_per_part
             )));
         }
+        let mut at = crate::timing::stage("check: count and measure");
         let mut inv = MeshInvariants::compute(&mesh);
+        at.next("check: shells apart");
         if !mesh.surface && inv.boundary_edges == 0 && inv.signed_volume < 0.0 {
             mesh.flip_winding();
             inv = MeshInvariants::compute(&mesh);
@@ -1027,10 +1044,16 @@ impl Scene {
                 });
             }
             cached_overlap = Some(overlap);
+            at.next("check: folds");
             let self_ix = if touching_shells {
                 crate::shell_contact::self_intersections_per_shell(&mesh)
             } else {
-                crate::boolean::check_self_intersections_with_witness(&mesh, crate::boolean::SELF_INTERSECTION_BUDGET)
+                // Faces the part had when it passed before do not cross each other now.
+                let before = self.parts.get(&name).filter(|p| p.self_ix.get() == Some(&OverlapCheck::Clear));
+                match before.map(|p| changed_faces(&p.mesh, &mesh)) {
+                    Some(changed) => crate::boolean::check_self_intersections_near(&mesh, &changed, crate::boolean::SELF_INTERSECTION_BUDGET),
+                    None => crate::boolean::check_self_intersections_with_witness(&mesh, crate::boolean::SELF_INTERSECTION_BUDGET),
+                }
             };
             match self_ix {
                 (OverlapCheck::Clear, _) => {

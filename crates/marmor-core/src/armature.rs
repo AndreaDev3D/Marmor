@@ -303,7 +303,7 @@ pub fn heat_weights(mesh: &mut PolyMesh, bones: &[Bone]) -> Result<Option<String
         h[i] = if num > 0 { num as f64 / mind.fmax(1e-4).powi(2) } else { 0.0 };
     }
     // Cotangent Laplacian with Blender's area weights.
-    let mut ecount: std::collections::HashMap<(usize, usize), f64> = std::collections::HashMap::new();
+    let mut ecount: crate::hash::HashMap<(usize, usize), f64> = crate::hash::HashMap::default();
     let key = |a: usize, b: usize| (a.min(b), a.max(b));
     for t in &tris {
         for k in 0..3 {

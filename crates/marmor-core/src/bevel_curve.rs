@@ -21,7 +21,8 @@ use crate::inset_curve;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use smallvec::SmallVec;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
+use std::collections::BTreeMap;
 
 const RIM: &str = "__bvc_rim";
 const HAD_INNER: &str = "__bvc_had_inner";
@@ -139,7 +140,7 @@ fn attempt(
                 *v = remap[*v];
             }
         }
-        let mut b = HashSet::with_capacity(bev_in.len());
+        let mut b = crate::hash::set_for(bev_in.len());
         for &(x, y) in bev_in {
             if remap[x] == usize::MAX || remap[y] == usize::MAX {
                 return Err("a bevelled edge is not part of the solid".into());
@@ -149,7 +150,7 @@ fn attempt(
         (m, b)
     };
     let nf = base.faces.len();
-    let mut owner: HashMap<(usize, usize), usize> = HashMap::with_capacity(nf * 4);
+    let mut owner: HashMap<(usize, usize), usize> = crate::hash::map_for(nf * 4);
     for (fi, f) in base.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -175,7 +176,7 @@ fn attempt(
     let segs_list: Vec<(Vec3, Vec3)> = bev_sorted.iter().map(|&(a, b)| (base.verts[a], base.verts[b])).collect();
     let cell = reach.fmax(1e-12);
     let cell_of = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
-    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::default();
     for (si, &(p, q)) in segs_list.iter().enumerate() {
         let lo = cell_of(Vec3::new(p.x.fmin(q.x) - reach, p.y.fmin(q.y) - reach, p.z.fmin(q.z) - reach));
         let hi = cell_of(Vec3::new(p.x.fmax(q.x) + reach, p.y.fmax(q.y) + reach, p.z.fmax(q.z) + reach));
@@ -231,7 +232,7 @@ fn attempt(
             cand.iter().any(|&si| seg_dist2(p0, p1, segs_list[si].0, segs_list[si].1) < r2)
         });
     }
-    let mut v_faces: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut v_faces: HashMap<usize, Vec<usize>> = HashMap::default();
     for (fi, f) in base.faces.iter().enumerate() {
         for &v in &f.verts {
             v_faces.entry(v).or_default().push(fi);
@@ -254,7 +255,7 @@ fn attempt(
         }
         // Surfaces touching the edges, numbered in face order.
         let mut root_id: BTreeMap<usize, usize> = BTreeMap::new();
-        let mut touching: HashSet<usize> = HashSet::new();
+        let mut touching: HashSet<usize> = HashSet::default();
         for &(a, b) in &bev_sorted {
             touching.insert(uf.find(owner[&(a, b)]));
             touching.insert(uf.find(owner[&(b, a)]));
@@ -272,7 +273,7 @@ fn attempt(
         }
         nreg = root_id.len();
         // A surface whose border passes a vertex twice cannot be offset; take in the faces there.
-        let mut outs: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut outs: HashMap<(usize, usize), usize> = HashMap::default();
         for (fi, f) in base.faces.iter().enumerate() {
             let Some(r) = freg[fi] else { continue };
             let k = f.verts.len();
@@ -317,7 +318,7 @@ fn attempt(
             }
         }
     }
-    let mut spokes: HashMap<(usize, usize), Vec3> = HashMap::new();
+    let mut spokes: HashMap<(usize, usize), Vec3> = HashMap::default();
     for r in 0..nreg {
         let tag = region_tag(r);
         let sel: HashSet<usize> = (0..m.faces.len()).filter(|&f| m.faces[f].has_tag(&tag)).collect();
@@ -369,7 +370,7 @@ fn attempt(
     for f in res.faces.iter_mut() {
         f.tags.retain(|t| !t.starts_with("__bvc_"));
     }
-    let mut pos_id: HashMap<(u64, u64, u64), Option<usize>> = HashMap::new();
+    let mut pos_id: HashMap<(u64, u64, u64), Option<usize>> = HashMap::default();
     {
         let mut used = vec![false; res.verts.len()];
         for f in &res.faces {
@@ -388,7 +389,7 @@ fn attempt(
         pos_id.get(&pkey(*p)).copied().flatten().ok_or_else(|| "an offset point was lost".to_string())
     };
     let bnext = boundary_next(&res)?;
-    let mut bowner: HashMap<(usize, usize), usize> = HashMap::with_capacity(bnext.len());
+    let mut bowner: HashMap<(usize, usize), usize> = crate::hash::map_for(bnext.len());
     for (fi, f) in res.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -401,7 +402,7 @@ fn attempt(
 
     // Chains between corners, and closed chains.
     let corner_set: HashSet<usize> = corners.iter().copied().collect();
-    let mut used_e: HashSet<(usize, usize)> = HashSet::new();
+    let mut used_e: HashSet<(usize, usize)> = HashSet::default();
     let mut chains: Vec<(Vec<usize>, bool)> = Vec::new();
     let other = |v: usize, prev: usize| -> usize {
         let n = &adj[&v];
@@ -459,7 +460,7 @@ fn attempt(
         t
     };
     let mut new_faces: Vec<crate::mesh::Face> = Vec::new();
-    let mut consumed: HashSet<(usize, usize)> = HashSet::new();
+    let mut consumed: HashSet<(usize, usize)> = HashSet::default();
     let limit = res.verts.len() + 1;
     for (path, closed) in &chains {
         let f0 = owner[&(path[0], path[1])];
@@ -666,7 +667,7 @@ fn attempt(
 
     // 4. Corner patches.
     let holes = boundary_next(&res)?;
-    let mut half_owner: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut half_owner: HashMap<(usize, usize), usize> = HashMap::default();
     for (fi, f) in res.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -681,7 +682,7 @@ fn attempt(
             let c = crate::bevel::profile_coeffs(2, profile, std::f64::consts::FRAC_PI_2);
             (1.0 - 2.0 * c[1].0).clamp(0.0, 1.0)
         };
-        let mut seen: HashSet<usize> = HashSet::new();
+        let mut seen: HashSet<usize> = HashSet::default();
         let mut starts: Vec<usize> = holes.keys().copied().collect();
         starts.sort_unstable();
         for s in starts {
@@ -826,7 +827,7 @@ pub(crate) fn merge_hairs(m: &mut PolyMesh, new: &[bool], keep: &HashSet<(u64, u
             break;
         }
         let mut faces = Vec::with_capacity(m.faces.len());
-        let mut half: HashSet<(usize, usize)> = HashSet::with_capacity(m.faces.len() * 4);
+        let mut half: HashSet<(usize, usize)> = crate::hash::set_for(m.faces.len() * 4);
         let mut ok = true;
         for f in &m.faces {
             let mut nv: SmallVec<[usize; 4]> = SmallVec::new();
@@ -843,7 +844,7 @@ pub(crate) fn merge_hairs(m: &mut PolyMesh, new: &[bool], keep: &HashSet<(u64, u
                 continue;
             }
             let k = nv.len();
-            let mut seen: HashSet<usize> = HashSet::with_capacity(k);
+            let mut seen: HashSet<usize> = crate::hash::set_for(k);
             if !nv.iter().all(|&v| seen.insert(v)) || !(0..k).all(|i| half.insert((nv[i], nv[(i + 1) % k]))) {
                 ok = false;
                 break;
@@ -869,7 +870,7 @@ pub(crate) fn merge_hairs(m: &mut PolyMesh, new: &[bool], keep: &HashSet<(u64, u
 /// `rim[i]` lie across the loop's edge from point `i` to `i + 1`.
 fn patch_turn(p: &[Vec3], tris: &[[usize; 3]], rim: &[Vec3]) -> f64 {
     let k = rim.len();
-    let mut by_edge: HashMap<(usize, usize), Vec3> = HashMap::new();
+    let mut by_edge: HashMap<(usize, usize), Vec3> = HashMap::default();
     for t in tris {
         let n = (p[t[1]] - p[t[0]]).cross(p[t[2]] - p[t[0]]).normalized();
         for i in 0..3 {
@@ -1031,14 +1032,14 @@ fn split_run(
 
 /// Directed open edges of `m` as `next[u] = v`; Err when a vertex starts two.
 fn boundary_next(m: &PolyMesh) -> Result<HashMap<usize, usize>, String> {
-    let mut dirs: HashSet<(usize, usize)> = HashSet::with_capacity(m.faces.len() * 4);
+    let mut dirs: HashSet<(usize, usize)> = crate::hash::set_for(m.faces.len() * 4);
     for f in &m.faces {
         let k = f.verts.len();
         for i in 0..k {
             dirs.insert((f.verts[i], f.verts[(i + 1) % k]));
         }
     }
-    let mut next = HashMap::new();
+    let mut next = HashMap::default();
     for f in &m.faces {
         let k = f.verts.len();
         for i in 0..k {

@@ -213,7 +213,7 @@ pub fn make_icosphere(radius: f64, subdivs: usize, op_id: u32) -> PolyMesh {
     if k > 1 {
         // A grid point is a weighted sum of base corners; key it by its (corner, weight) pairs so
         // points on a shared edge or corner are made once.
-        let mut point: std::collections::HashMap<[(usize, usize); 3], usize> = std::collections::HashMap::new();
+        let mut point: crate::hash::HashMap<[(usize, usize); 3], usize> = crate::hash::HashMap::default();
         let mut fine = Vec::with_capacity(tris.len() * k * k);
         for [a, b, c] in tris {
             let mut at = |u: usize, v: usize, verts: &mut Vec<Vec3>| -> usize {

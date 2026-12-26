@@ -28,7 +28,7 @@ use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::solidify_simple::{SolidifyExtras, SolidifyOpts};
 use smallvec::SmallVec;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// How Complex mode sets the thickness at a vertex (Blender's Thickness Mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -337,7 +337,7 @@ fn is_valid(gs: &[EdgeGroup], i: usize) -> bool {
 /// (`from_pydata`): in order of first use, each face's closing edge first, as (low, high). Also
 /// the edge of every corner (from the corner's vertex to the next).
 fn blender_edges(mesh: &PolyMesh) -> (Vec<[usize; 2]>, Vec<usize>) {
-    let mut map: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut map: HashMap<(usize, usize), usize> = HashMap::default();
     let mut edges = Vec::new();
     for f in &mesh.faces {
         let k = f.verts.len();

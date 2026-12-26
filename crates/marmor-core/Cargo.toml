@@ -15,5 +15,9 @@ smallvec = { version = "1.16", features = ["serde"] }
 # TrueType / OpenType outlines for text3d(font=); no default features (no layout tables).
 ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout"] }
 
+# Work shared between the cores (src/par.rs); WASM runs on one.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+rayon = "1.11"
+
 [lints]
 workspace = true

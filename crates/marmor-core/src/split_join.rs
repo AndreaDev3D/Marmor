@@ -19,7 +19,7 @@ use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::selection::VertSelector;
 use crate::selector::{EdgeSelector, FaceSelector};
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 fn count_boundary_edges(m: &PolyMesh) -> usize {
     m.build_adjacency().edge_faces.values().filter(|f| f.len() == 1).count()
@@ -67,7 +67,7 @@ pub fn split_faces(mesh: &PolyMesh, sel: &FaceSelector) -> Result<(PolyMesh, usi
         }
     }
     let mut out = mesh.clone();
-    let mut copy: HashMap<usize, usize> = HashMap::new();
+    let mut copy: HashMap<usize, usize> = HashMap::default();
     for v in 0..mesh.verts.len() {
         if in_sel[v] && in_rest[v] {
             copy.insert(v, out.add_vert(mesh.verts[v]));
@@ -218,7 +218,7 @@ fn rip(mesh: &PolyMesh, edges: Vec<(usize, usize)>, o: &RipOpts) -> Result<(Poly
     let dir = offset.unwrap_or_else(|| mesh.face_centroid(adj.edge_faces[&first][0]) - mid(first));
     let mut set: HashSet<(usize, usize)> = chosen.iter().copied().collect();
     if o.ends == RipEnds::Blender {
-        let mut deg: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut deg: HashMap<usize, Vec<usize>> = HashMap::default();
         for &(a, b) in &set {
             deg.entry(a).or_default().push(b);
             deg.entry(b).or_default().push(a);
@@ -271,7 +271,7 @@ fn rip(mesh: &PolyMesh, edges: Vec<(usize, usize)>, o: &RipOpts) -> Result<(Poly
         }
         x
     }
-    let mut by_vert: HashMap<usize, usize> = HashMap::new();
+    let mut by_vert: HashMap<usize, usize> = HashMap::default();
     for (i, s) in sides.iter().enumerate() {
         if !user.contains(&s.0) {
             continue;
@@ -289,7 +289,7 @@ fn rip(mesh: &PolyMesh, edges: Vec<(usize, usize)>, o: &RipOpts) -> Result<(Poly
         }
     }
     // Tears: the user's edges joined through original vertices; per tear the group facing `d` moves.
-    let mut score: HashMap<usize, f64> = HashMap::new();
+    let mut score: HashMap<usize, f64> = HashMap::default();
     for (i, s) in sides.iter().enumerate() {
         if user.contains(&s.0) {
             let r = find(&mut parent, i);
@@ -297,7 +297,7 @@ fn rip(mesh: &PolyMesh, edges: Vec<(usize, usize)>, o: &RipOpts) -> Result<(Poly
         }
     }
     // Tears: the user's edges joined through their original vertices.
-    let mut vparent: HashMap<usize, usize> = HashMap::new();
+    let mut vparent: HashMap<usize, usize> = HashMap::default();
     fn vfind(p: &mut HashMap<usize, usize>, x: usize) -> usize {
         let mut r = x;
         while let Some(&q) = p.get(&r) {
@@ -317,7 +317,7 @@ fn rip(mesh: &PolyMesh, edges: Vec<(usize, usize)>, o: &RipOpts) -> Result<(Poly
             vparent.insert(ra.max(rb), ra.min(rb));
         }
     }
-    let mut best: HashMap<usize, (f64, usize)> = HashMap::new();
+    let mut best: HashMap<usize, (f64, usize)> = HashMap::default();
     for (i, s) in sides.iter().enumerate() {
         if !user.contains(&s.0) {
             continue;
@@ -331,7 +331,7 @@ fn rip(mesh: &PolyMesh, edges: Vec<(usize, usize)>, o: &RipOpts) -> Result<(Poly
         }
     }
     let movers: HashSet<usize> = best.values().map(|&(_, g)| g).collect();
-    let mut moved: HashSet<usize> = HashSet::new();
+    let mut moved: HashSet<usize> = HashSet::default();
     for (i, s) in sides.iter().enumerate() {
         if user.contains(&s.0) && movers.contains(&find(&mut parent, i)) {
             moved.insert(s.2);
@@ -387,7 +387,7 @@ fn tear(mesh: &PolyMesh, edges: Vec<(usize, usize)>, keep: &HashSet<usize>) -> R
     // A ripped edge alone, with both ends inside the part, has no fan to open at either end:
     // it gets a midpoint first, so the tear opens there into a zero-width slit (move the two
     // new midpoints apart to open it, as after Blender's rip).
-    let mut deg: HashMap<usize, usize> = HashMap::new();
+    let mut deg: HashMap<usize, usize> = HashMap::default();
     for &(a, b) in &rip_set {
         *deg.entry(a).or_default() += 1;
         *deg.entry(b).or_default() += 1;
@@ -421,7 +421,7 @@ fn tear(mesh: &PolyMesh, edges: Vec<(usize, usize)>, keep: &HashSet<usize>) -> R
         st.new_verts += lone.len();
         return Ok((before, out, ripped, st));
     }
-    let mut vf: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut vf: HashMap<usize, Vec<usize>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         for &v in &f.verts {
             vf.entry(v).or_default().push(fi);
@@ -433,7 +433,7 @@ fn tear(mesh: &PolyMesh, edges: Vec<(usize, usize)>, keep: &HashSet<usize>) -> R
     let mut out = mesh.clone();
     let mut new_verts = 0;
     // Per touched vertex: its faces split into fans joined across edges that are not ripped.
-    let mut assign: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut assign: HashMap<(usize, usize), usize> = HashMap::default();
     for &v in &touched {
         if keep.contains(&v) {
             continue;
@@ -470,7 +470,7 @@ fn tear(mesh: &PolyMesh, edges: Vec<(usize, usize)>, keep: &HashSet<usize>) -> R
             }
         }
         // The first fan keeps the vertex, later fans get copies.
-        let mut root_vert: HashMap<usize, usize> = HashMap::new();
+        let mut root_vert: HashMap<usize, usize> = HashMap::default();
         let mut first = true;
         for (i, &f) in fs.iter().enumerate() {
             let r = find(&mut parent, i);

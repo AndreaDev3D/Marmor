@@ -18,7 +18,8 @@ use crate::boolean::{boolean_op, has_self_intersections, BoolOp};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::SmallVec;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExtrudeMode {
@@ -49,7 +50,7 @@ struct Group {
 
 fn connected_groups(mesh: &PolyMesh, faces: &[usize], same: &dyn Fn(usize, usize) -> bool) -> Vec<Vec<usize>> {
     let set: HashSet<usize> = faces.iter().copied().collect();
-    let mut owner: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut owner: HashMap<(usize, usize), usize> = HashMap::default();
     for &f in faces {
         let fv = &mesh.faces[f].verts;
         let n = fv.len();
@@ -57,7 +58,7 @@ fn connected_groups(mesh: &PolyMesh, faces: &[usize], same: &dyn Fn(usize, usize
             owner.insert((fv[i], fv[(i + 1) % n]), f);
         }
     }
-    let mut seen: HashSet<usize> = HashSet::new();
+    let mut seen: HashSet<usize> = HashSet::default();
     let mut sorted: Vec<usize> = faces.to_vec();
     sorted.sort_unstable();
     let mut out = Vec::new();
@@ -103,7 +104,7 @@ pub(crate) fn even_offsets(mesh: &PolyMesh, faces: &[usize], normals: &[Vec3], d
             e.1.push(normals[f]);
         }
     }
-    let mut out = HashMap::with_capacity(acc.len());
+    let mut out = crate::hash::map_for(acc.len());
     for (v, (sum, ns)) in acc {
         let m = sum.normalized();
         if m.len_sq() < 0.5 {
@@ -139,7 +140,7 @@ fn sweep_tool(mesh: &PolyMesh, g: &Group, op_id: u32) -> PolyMesh {
     tool.materials = mesh.materials.clone();
     let mut base: BTreeMap<usize, usize> = BTreeMap::new();
     let mut moved: BTreeMap<usize, usize> = BTreeMap::new();
-    let mut dir_edges: HashSet<(usize, usize)> = HashSet::new();
+    let mut dir_edges: HashSet<(usize, usize)> = HashSet::default();
     for &f in &g.faces {
         let fv = &mesh.faces[f].verts;
         let n = fv.len();
@@ -264,7 +265,7 @@ pub fn extrude_selected(
         for (v, o) in sorted {
             dup.insert(v, out.add_vert(mesh.verts[v] + o));
         }
-        let mut dir_edges: HashSet<(usize, usize)> = HashSet::new();
+        let mut dir_edges: HashSet<(usize, usize)> = HashSet::default();
         for &f in &g.faces {
             let fv = mesh.faces[f].verts.clone();
             let n = fv.len();
@@ -282,7 +283,7 @@ pub fn extrude_selected(
         walls.sort_unstable();
         // The face across each wall's base edge, outside the region.
         let in_group: HashSet<usize> = g.faces.iter().copied().collect();
-        let mut across: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut across: HashMap<(usize, usize), usize> = HashMap::default();
         for (fi, f) in mesh.faces.iter().enumerate() {
             if in_group.contains(&fi) {
                 continue;

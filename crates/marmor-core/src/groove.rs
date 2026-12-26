@@ -418,7 +418,7 @@ fn cut(mesh: &PolyMesh, paths: &[SurfacePath], o: &GrooveOptions, op_id: u32) ->
 /// Returns `m` unchanged unless the result is the same valid solid with no face turned over.
 fn snap_short_edges(m: &PolyMesh, orig: &PolyMesh, tol: f64) -> PolyMesh {
     let key = |p: Vec3| (p.x.to_bits(), p.y.to_bits(), p.z.to_bits());
-    let old: std::collections::HashSet<(u64, u64, u64)> = orig.verts.iter().map(|&p| key(p)).collect();
+    let old: crate::hash::HashSet<(u64, u64, u64)> = orig.verts.iter().map(|&p| key(p)).collect();
     let is_old: Vec<bool> = m.verts.iter().map(|&p| old.contains(&key(p))).collect();
     let mut edges: Vec<(f64, usize, usize)> = Vec::new();
     for f in &m.faces {

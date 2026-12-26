@@ -15,7 +15,7 @@ use marmor_core::sampling::{self as smp, MeshSampler};
 use marmor_core::scatter::{self as sc, OrientedPoint};
 use marmor_core::PolyMesh;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 use std::sync::Arc;
 
 #[path = "pipeline_sdf.rs"]
@@ -565,7 +565,7 @@ fn points_of(pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, S
                 }
                 sc::Element::Edges => {
                     let sel = marmor_core::selector::EdgeSelector::parse_simple(s).map_err(|e| format!("{ctx}: sel: {e}"))?;
-                    let chosen: std::collections::HashSet<(usize, usize)> =
+                    let chosen: marmor_core::hash::HashSet<(usize, usize)> =
                         sel.select(&m).into_iter().map(|(a, b)| marmor_core::mesh::edge_key(a, b)).collect();
                     sc::sorted_edges(&m).iter().map(|(e, _)| chosen.contains(e)).collect()
                 }

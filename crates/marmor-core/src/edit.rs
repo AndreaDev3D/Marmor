@@ -16,7 +16,7 @@ use crate::mesh::{Face, PolyMesh};
 use crate::selection::VertSelector;
 use crate::selector::{EdgeSelector, FaceSelector};
 use smallvec::SmallVec;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// What a vertex tool acts on: the vertices of the selected faces, of the selected edges, or the
 /// selected vertices themselves.
@@ -390,7 +390,7 @@ pub(crate) fn falloff_weights(mesh: &PolyMesh, sel: &[usize], prop: &Prop) -> Ve
     } else {
         let cell = radius;
         let key = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
-        let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+        let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::default();
         for &v in sel {
             grid.entry(key(proj[v])).or_default().push(v);
         }
@@ -585,7 +585,7 @@ fn finish_edit(
     {
         let cell = tol * 4.0;
         let key = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
-        let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+        let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::default();
         for (i, p) in new_pos.iter().enumerate() {
             grid.entry(key(*p)).or_default().push(i);
         }
@@ -896,7 +896,7 @@ fn mirror_motion(mesh: &PolyMesh, weights: &[f64], new_pos: &mut [Vec3], moved: 
     let tol = bb.size().len().fmax(1e-12) * 1e-5;
     let cell = tol * 4.0;
     let key = |p: Vec3| ((p.x / cell).round() as i64, (p.y / cell).round() as i64, (p.z / cell).round() as i64);
-    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::default();
     for (i, p) in mesh.verts.iter().enumerate() {
         grid.entry(key(*p)).or_default().push(i);
     }

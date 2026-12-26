@@ -7,7 +7,7 @@ use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use smallvec::{smallvec, SmallVec};
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// True when some used vertex lies strictly between the part's two ends along `axis`.
 pub fn has_inner_vertices(mesh: &PolyMesh, axis: char) -> bool {
@@ -98,7 +98,7 @@ pub fn subdivide_for_deform(mesh: &PolyMesh, axis: char, steps: usize, op_id: u3
         next.smooth_angle_deg = cur.smooth_angle_deg;
         next.weighted_normals = cur.weighted_normals;
         next.surface = cur.surface;
-        let mut mid_cache: HashMap<(usize, usize), usize> = HashMap::with_capacity(cur.faces.len() * 2);
+        let mut mid_cache: HashMap<(usize, usize), usize> = crate::hash::map_for(cur.faces.len() * 2);
         let mut get_mid = |a: usize, b: usize, verts: &mut Vec<Vec3>| -> usize {
             let k = edge_key(a, b);
             *mid_cache.entry(k).or_insert_with(|| {
@@ -308,7 +308,7 @@ pub fn solidify_mesh_scaled(
     }
 
     // Track directed boundary edges of the kept face set so we bridge the rim cleanly
-    let mut dir_count: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut dir_count: HashMap<(usize, usize), usize> = HashMap::default();
     let mut has_pinched_face = false;
     for &fi in &keep_faces {
         let f = &mesh.faces[fi];

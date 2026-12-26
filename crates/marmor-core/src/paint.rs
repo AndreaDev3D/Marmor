@@ -13,7 +13,7 @@ use crate::fmath::Fmath;
 use crate::geomask::EdgeField;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Material, PolyMesh};
-use crate::noise::{fbm_tiled, perlin3_tiled, voronoi_tiled, Period, VoronoiFeature};
+use crate::noise::{fbm_between, perlin3_tiled, voronoi_tiled, Period, VoronoiFeature};
 use crate::texture::Texture;
 use std::sync::Arc;
 
@@ -232,6 +232,24 @@ fn spread(v: f64) -> f64 {
     (0.5 + (v - 0.5) * 1.9).clamp(0.0, 1.0)
 }
 
+/// The value before [`spread`].
+fn unspread(v: f64) -> f64 {
+    0.5 + (v - 0.5) / 1.9
+}
+
+/// The whole part of `log2(v)` for `v >= 1`.
+fn log2_floor(v: f64) -> usize {
+    ((v.to_bits() >> 52) & 0x7ff).saturating_sub(1023) as usize
+}
+
+/// `spread(fbm)`, see [`Site::fbm`].
+fn fbm_spread(q: Vec3, octaves: usize, roughness: f64, seed: u64, period: Period, lo: f64, hi: f64) -> f64 {
+    // Below 0 and above 1 lies nothing to tell apart, but the ends themselves count.
+    let lo = if lo >= 0.0 { unspread(lo) } else { f64::NEG_INFINITY };
+    let hi = if hi <= 1.0 { unspread(hi) } else { f64::INFINITY };
+    spread(fbm_between(q, octaves, roughness, seed, period, lo, hi))
+}
+
 /// What a mask sees at one surface point.
 pub struct Site<'a> {
     /// Current position and unit normal.
@@ -312,13 +330,11 @@ impl Site<'_> {
         (Vec3::new(p.x / x.0, p.y / y.0, p.z / z.0), [x.1, y.1, z.1])
     }
 
-    /// Fractal noise of the paint space with features of `size`.
-    fn fbm(&self, size: f64, octaves: usize, roughness: f64, seed: u64) -> f64 {
-        if self.tile == [0.0; 3] {
-            return fbm_tiled(self.rest / size, octaves, roughness, seed, [0; 3]);
-        }
-        let (q, period) = self.cells(self.rest, [size; 3]);
-        fbm_tiled(q, octaves, roughness, seed, period)
+    /// Fractal noise of the paint space with features of `size`, [`spread`] over 0..1. Up to `lo` and
+    /// from `hi` on the caller does not care by how much.
+    fn fbm(&self, size: f64, octaves: usize, roughness: f64, seed: u64, lo: f64, hi: f64) -> f64 {
+        let (q, period) = if self.tile == [0.0; 3] { (self.rest / size, [0; 3]) } else { self.cells(self.rest, [size; 3]) };
+        fbm_spread(q, octaves, roughness, seed, period, lo, hi)
     }
 
     /// Repeat lengths along the two coordinates [`plane`] gives across `axis`.
@@ -490,8 +506,8 @@ impl Mask {
                     // Octaves finer than a sample only add noise to the bake.
                     NoiseKind::Fbm => {
                         let min = stretch.iter().fold(f64::INFINITY, |a, b| a.fmin(*b));
-                        let fine = (scale * min / s.foot.fmax(1e-12)).fmax(1.0).flog2().floor() as usize + 1;
-                        spread(fbm_tiled(q, (*octaves as usize).min(fine), 0.55, *seed, period))
+                        let fine = log2_floor((scale * min / s.foot.fmax(1e-12)).fmax(1.0)) + 1;
+                        fbm_spread(q, (*octaves as usize).min(fine), 0.55, *seed, period, lo.fmin(*hi), lo.fmax(*hi))
                     }
                     NoiseKind::Ridged => 1.0 - (perlin3_tiled(q, *seed, period) + 0.4 * perlin3_tiled(q * step(2.1), seed ^ 5, twice)).abs() * 1.6,
                     NoiseKind::Cells => voronoi_tiled(q, VoronoiFeature::Cell, *seed, period),
@@ -500,7 +516,7 @@ impl Mask {
                 plain(if lo <= hi { smoothstep(*lo, *hi, v) } else { 1.0 - smoothstep(*hi, *lo, v) })
             }
             Mask::Pattern { kind, scale, angle, width, mapping } => {
-                let (sin, cos) = angle.to_radians().fsin_cos();
+                let (sin, cos) = if *angle == 0.0 { (0.0, 1.0) } else { angle.to_radians().fsin_cos() };
                 let foot = if *mapping == Mapping::Uv { 0.0 } else { s.foot / scale };
                 // Turned by a quarter, x and y change places; other angles cannot repeat.
                 let quarter = (angle / 90.0).round();
@@ -521,12 +537,21 @@ impl Mask {
                 if d >= *width || strength <= 0.0 {
                     return plain(0.0);
                 }
-                // Long stretches wear more than others; within them, chips with ragged borders.
-                let broad = spread(s.fbm(width * 9.0, 2, 0.5, *seed)) - 0.5;
-                let chips = spread(s.fbm(width * 1.3, 4, 0.6, seed ^ 0x51)) - 0.5;
-                let v = 0.55 * strength * (1.0 - d / width) + irregularity * (0.9 * broad + 1.1 * chips) + 0.02;
                 let cut = 0.95 - 0.95 * amount;
                 let soft = (s.foot / width).clamp(0.03, 0.5);
+                // Long stretches wear more than others; within them, chips with ragged borders.
+                let v = 0.55 * strength * (1.0 - d / width) + 0.02;
+                let most = irregularity.abs();
+                if v + most < cut - soft {
+                    return plain(0.0);
+                }
+                let v = v + irregularity * 0.9 * (s.fbm(width * 9.0, 2, 0.5, *seed, -1.0, 2.0) - 0.5);
+                if v + most * 0.55 < cut - soft {
+                    return plain(0.0);
+                }
+                // The chips that make no difference any more: all of it bare, or none.
+                let (lo, hi) = if *irregularity > 1e-9 { ((cut - soft - v) / (irregularity * 1.1) + 0.5, (cut + soft - v) / (irregularity * 1.1) + 0.5) } else { (-1.0, 2.0) };
+                let v = v + irregularity * 1.1 * (s.fbm(width * 1.3, 4, 0.6, seed ^ 0x51, lo, hi) - 0.5);
                 plain(smoothstep(cut - soft, cut + soft, v) * smoothstep(*width, width * 0.8, d))
             }
             Mask::Dirt { radius, amount, cavities, bottom, seed } => {
@@ -539,7 +564,7 @@ impl Mask {
                 if v <= 0.01 {
                     return plain(0.0);
                 }
-                let grime = spread(s.fbm(radius * 1.6, 5, 0.6, *seed));
+                let grime = s.fbm(radius * 1.6, 5, 0.6, *seed, -1.0, 2.0);
                 plain((v * (0.35 + 1.3 * grime) * amount * 1.8).clamp(0.0, 0.96))
             }
             Mask::Dust { up, amount, scale, seed } => {
@@ -547,7 +572,7 @@ impl Mask {
                 if f <= 0.0 {
                     return plain(0.0);
                 }
-                let v = spread(s.fbm(*scale, 4, 0.55, *seed));
+                let v = s.fbm(*scale, 4, 0.55, *seed, -1.0, 2.0);
                 plain(f * amount * (0.45 + 0.9 * v))
             }
             Mask::Streaks { sources, dir, length, amount, seed } => {
@@ -582,7 +607,7 @@ impl Mask {
                 let r = sources.first().map_or(1.0, |s| s.1);
                 let across = s.rest - *dir * (s.rest.dot(*dir) * 0.9);
                 let (q, period) = s.cells(across, [r * 0.35; 3]);
-                let n = spread(fbm_tiled(q, 4, 0.6, *seed, period));
+                let n = fbm_spread(q, 4, 0.6, *seed, period, -1.0, 2.0);
                 plain(smoothstep(0.0, 0.7, v * (0.4 + 1.2 * n)) * amount)
             }
             Mask::Scratches { density, length, width, seed } => {
@@ -636,10 +661,13 @@ impl Mask {
                 }
                 let c = d.image.sample_clamped([u as f32, v as f32], texel_lod(&d.image, d.size, s.foot));
                 let mut a = c[3] as f64;
-                if d.wear > 0.0 && a > 0.0 {
+                if a <= 0.0 {
+                    return plain(0.0);
+                }
+                if d.wear > 0.0 {
                     let g = d.size[0].fmin(d.size[1]) * 0.35;
-                    let k = spread(s.fbm(g, 5, 0.65, d.seed));
                     let cut = d.wear * 0.95;
+                    let k = s.fbm(g, 5, 0.65, d.seed, cut - 0.06, cut + 0.06);
                     a *= smoothstep(cut - 0.06, cut + 0.06, k);
                 }
                 (a, Some([c[0], c[1], c[2]].map(crate::export::srgb_to_linear)))
@@ -682,6 +710,16 @@ impl Mask {
         }
     }
 
+    /// How long the mask takes: 0 a comparison or two, 1 a lookup, 2 noise.
+    fn effort(&self) -> u8 {
+        match self {
+            Mask::Stroke { .. } | Mask::Gradient { .. } | Mask::Facing { .. } | Mask::Occlusion { .. } | Mask::Relief { .. } => 0,
+            Mask::Pattern { .. } | Mask::EdgeWear { .. } | Mask::Dust { .. } | Mask::Decal(_) => 1,
+            Mask::Noise { .. } | Mask::Dirt { .. } | Mask::Streaks { .. } | Mask::Scratches { .. } => 2,
+            Mask::Not(m) => m.effort(),
+        }
+    }
+
     fn relief_reach(&self) -> Option<f64> {
         match self {
             Mask::Relief { reach, .. } => Some(*reach),
@@ -690,12 +728,13 @@ impl Mask {
         }
     }
 
-    fn scale_edges(&self) -> f64 {
+    /// The `(reach, outward)` this mask looks for edges with.
+    fn edge_reach(&self) -> Option<(f64, bool)> {
         match self {
-            Mask::EdgeWear { width, .. } => *width,
-            Mask::Dirt { radius, .. } => *radius,
-            Mask::Not(m) => m.scale_edges(),
-            _ => 0.0,
+            Mask::EdgeWear { width, .. } => Some((*width, true)),
+            Mask::Dirt { radius, .. } => Some((*radius, false)),
+            Mask::Not(m) => m.edge_reach(),
+            _ => None,
         }
     }
 
@@ -738,19 +777,18 @@ pub struct Look {
 impl Layer {
     /// Coverage and colour override of the layer at a site.
     fn cover(&self, s: &Site<'_>) -> (f64, Option<[f32; 3]>) {
-        // A stroke covers little of a part and is quick to rule out: look at it before any noise.
-        if self.masks.len() > 1 && self.masks.iter().any(|m| matches!(m, Mask::Stroke { .. }) && m.eval(s).0 <= 0.0) {
-            return (0.0, None);
-        }
         let mut a = self.opacity as f64;
         let mut tint = None;
-        for m in &self.masks {
-            if a <= 1e-4 {
-                return (0.0, None);
+        // What is quick to look at comes first: where it leaves nothing, the noise is not needed.
+        for turn in 0..if self.masks.len() > 1 { 3 } else { 1 } {
+            for m in self.masks.iter().filter(|m| self.masks.len() == 1 || m.effort() == turn) {
+                if a <= 1e-4 {
+                    return (0.0, None);
+                }
+                let (v, c) = m.eval(s);
+                a *= v;
+                tint = c.or(tint);
             }
-            let (v, c) = m.eval(s);
-            a *= v;
-            tint = c.or(tint);
         }
         if let Some((t, mapping, scale)) = &self.image {
             if a > 1e-4 {
@@ -801,16 +839,26 @@ impl Paint {
 
     /// Height only (for normals): the sum of `height * coverage`.
     pub fn height<'a>(&self, mut site: impl FnMut(u8) -> Site<'a>) -> f64 {
-        self.layers.iter().filter(|l| l.height != 0.0).map(|l| l.height * l.cover(&site(l.space)).0).sum()
+        let mut cur: Option<(u8, Site<'a>)> = None;
+        let mut sum = 0.0;
+        for l in self.layers.iter().filter(|l| l.height != 0.0) {
+            let s = match cur.take() {
+                Some((k, s)) if k == l.space => s,
+                _ => site(l.space),
+            };
+            sum += l.height * l.cover(&s).0;
+            cur = Some((l.space, s));
+        }
+        sum
     }
 
     pub fn has_height(&self) -> bool {
         self.layers.iter().any(|l| l.height != 0.0)
     }
 
-    /// Farthest any mask looks for edges.
-    pub fn edge_reach(&self) -> f64 {
-        self.layers.iter().flat_map(|l| &l.masks).fold(0.0, |r, m| r.fmax(m.scale_edges()))
+    /// Every `(reach, outward)` with which a mask looks for edges.
+    pub fn edge_reaches(&self) -> impl Iterator<Item = (f64, bool)> + '_ {
+        self.layers.iter().flat_map(|l| &l.masks).filter_map(|m| m.edge_reach())
     }
 
     /// Every reach over which a mask measures the relief.

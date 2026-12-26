@@ -25,7 +25,8 @@ use crate::laplacian_blender::{add3, dot3, f3, sub3, F3};
 use crate::mask_filter::vert_neighbors;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::sculpt_pressure::CurveMap;
-use std::collections::{HashMap, VecDeque};
+use crate::hash::HashMap;
+use std::collections::VecDeque;
 
 /// How the new mask combines with the old one (Blender's `mix_mode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,7 +271,7 @@ pub fn boundary_factors(mesh: &PolyMesh, mode: BoundaryMode, steps: usize, face_
     match mode {
         BoundaryMode::Mesh => {
             // Edges used by fewer than two face corners.
-            let mut count: HashMap<(usize, usize), u32> = HashMap::new();
+            let mut count: HashMap<(usize, usize), u32> = HashMap::default();
             for f in &mesh.faces {
                 let k = f.verts.len();
                 for i in 0..k {

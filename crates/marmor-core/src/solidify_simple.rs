@@ -26,7 +26,7 @@ use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use smallvec::SmallVec;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 use std::f64::consts::PI;
 
 /// Options of [`solidify`] (Blender's Solidify modifier, Simple mode).
@@ -131,7 +131,7 @@ impl SolidifyExtras {
             let li = at::ensure_layer(mesh, name, Domain::Edge, AttrType::Float, Role::Generic)?;
             let edges = at::mesh_edges(mesh);
             let idx = at::edge_index(&edges);
-            let mut new: HashMap<usize, f64> = HashMap::new();
+            let mut new: HashMap<usize, f64> = HashMap::default();
             for &(e, v, add) in vals {
                 let Some(&i) = idx.get(&edge_key(e.0, e.1)) else { continue };
                 let base = if add { new.get(&i).copied().unwrap_or_else(|| old.get(&edges[i]).copied().unwrap_or(0.0)) } else { 0.0 };
@@ -230,9 +230,9 @@ pub fn solidify_ex(mesh: &PolyMesh, o: &SolidifyOpts, op_id: u32) -> Result<(Pol
         }
     }
     let fnrm: Vec<Vec3> = (0..mesh.faces.len()).map(|fi| mesh.face_normal(fi)).collect();
-    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     // Directed edge -> face, for the face pair of a manifold edge.
-    let mut directed: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut directed: HashMap<(usize, usize), usize> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -519,7 +519,7 @@ pub fn solidify_ex(mesh: &PolyMesh, o: &SolidifyOpts, op_id: u32) -> Result<(Pol
 /// outline passing a hair from a vertex or an edge (`imprint`). Empty otherwise.
 pub(crate) fn short_edge_hint(mesh: &PolyMesh, near: Option<Vec3>, thickness: f64) -> String {
     let t = thickness.abs();
-    let mut count: HashMap<(usize, usize), u32> = HashMap::new();
+    let mut count: HashMap<(usize, usize), u32> = HashMap::default();
     for f in &mesh.faces {
         let n = f.verts.len();
         for i in 0..n {

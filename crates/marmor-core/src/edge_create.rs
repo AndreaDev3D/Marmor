@@ -9,19 +9,19 @@ use crate::fmath::Fmath;
 use crate::boolean::{boolean_op, BoolOp};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// Boundary half-edges in face order: `a -> b` where the edge has one face and that face runs a
 /// to b. Maps `a` to the list of `(b, face)`.
 fn boundary_half_edges(mesh: &PolyMesh) -> HashMap<usize, Vec<(usize, usize)>> {
-    let mut count: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut count: HashMap<(usize, usize), usize> = HashMap::default();
     for f in &mesh.faces {
         let n = f.verts.len();
         for i in 0..n {
             *count.entry(edge_key(f.verts[i], f.verts[(i + 1) % n])).or_default() += 1;
         }
     }
-    let mut out: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    let mut out: HashMap<usize, Vec<(usize, usize)>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = f.verts.len();
         for i in 0..n {
@@ -37,7 +37,7 @@ fn boundary_half_edges(mesh: &PolyMesh) -> HashMap<usize, Vec<(usize, usize)>> {
 /// Boundary loops walked in face order (each `l[i] -> l[i+1]` is a face's boundary half-edge).
 fn loops_in_face_order(mesh: &PolyMesh) -> Vec<Vec<usize>> {
     let he = boundary_half_edges(mesh);
-    let mut used: HashSet<usize> = HashSet::new();
+    let mut used: HashSet<usize> = HashSet::default();
     let mut starts: Vec<usize> = he.keys().copied().collect();
     starts.sort_unstable();
     let mut loops = Vec::new();
@@ -192,7 +192,7 @@ pub fn rip_edge(mesh: &PolyMesh, verts: &[usize], offset: Vec3, op_id: u32) -> R
     let chosen: HashSet<usize> = sorted.iter().copied().collect();
     let mut out = mesh.clone();
     let mut vf: Vec<Vec<usize>> = vec![Vec::new(); out.verts.len()];
-    let mut sel_edges: HashSet<(usize, usize)> = HashSet::new();
+    let mut sel_edges: HashSet<(usize, usize)> = HashSet::default();
     for (fi, f) in out.faces.iter().enumerate() {
         let n = f.verts.len();
         for i in 0..n {

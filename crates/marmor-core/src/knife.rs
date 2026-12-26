@@ -23,7 +23,7 @@ use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{Face, PolyMesh};
 use smallvec::SmallVec;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// A part's triangles cut along a curve. Fragments keep the winding of their source triangle.
 #[derive(Debug, Clone, Default)]
@@ -138,7 +138,7 @@ pub(crate) fn check_input(mesh: &PolyMesh, what: &str) -> Result<(), String> {
 
 /// Boundary, non-manifold or inconsistently wound edges of a face list.
 fn count_bad_edges(faces: &[Face]) -> usize {
-    let mut directed: HashMap<(usize, usize), u32> = HashMap::new();
+    let mut directed: HashMap<(usize, usize), u32> = HashMap::default();
     for f in faces {
         let n = f.verts.len();
         for i in 0..n {
@@ -669,7 +669,7 @@ fn plane_arrangement(mesh: &PolyMesh, n: Vec3, offset: f64) -> Arrangement {
         vid: (0..mesh.verts.len() as u32).collect(),
         ..Default::default()
     };
-    let mut edge_pt: HashMap<(usize, usize), u32> = HashMap::new();
+    let mut edge_pt: HashMap<(usize, usize), u32> = HashMap::default();
     let face_tris = mesh.kernel_triangles();
     for (fi, ft) in face_tris.iter().enumerate() {
         let face_up = mesh.face_normal(fi).dot(n) > 0.0;
@@ -787,7 +787,7 @@ fn assemble_with(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], op_id: 
         let mut order: Vec<u32> = (0..nv as u32).filter(|&v| used[v as usize]).collect();
         order.sort_by_key(|&v| (arr.kind[v as usize], v));
         let cell = |p: Vec3| -> (i64, i64, i64) { ((p.x / tol).floor() as i64, (p.y / tol).floor() as i64, (p.z / tol).floor() as i64) };
-        let mut grid: HashMap<(i64, i64, i64), SmallVec<[u32; 2]>> = HashMap::new();
+        let mut grid: HashMap<(i64, i64, i64), SmallVec<[u32; 2]>> = HashMap::default();
         for &v in &order {
             let p = arr.verts[v as usize];
             let c = cell(p);
@@ -833,7 +833,7 @@ fn assemble_with(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], op_id: 
         frags.push((g, arr.frag_tri[i], arr.frag_class[i]));
     }
     {
-        let mut directed: HashMap<(u32, u32), u32> = HashMap::with_capacity(frags.len() * 3);
+        let mut directed: HashMap<(u32, u32), u32> = crate::hash::map_for(frags.len() * 3);
         for (f, _, _) in &frags {
             for k in 0..3 {
                 *directed.entry((f[k], f[(k + 1) % 3])).or_insert(0) += 1;
@@ -842,7 +842,7 @@ fn assemble_with(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], op_id: 
         let bad = directed.iter().filter(|(&(u, v), &c)| c != 1 || directed.get(&(v, u)) != Some(&1)).count();
         if bad > 0 {
             if std::env::var_os("MARMOR_BOOL_TRACE").is_some() {
-                let mut raw: HashMap<(u32, u32), u32> = HashMap::new();
+                let mut raw: HashMap<(u32, u32), u32> = HashMap::default();
                 for f in &arr.frags {
                     for k in 0..3 {
                         *raw.entry((f[k], f[(k + 1) % 3])).or_insert(0) += 1;
@@ -905,7 +905,7 @@ fn assemble_with(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], op_id: 
             continue;
         }
         let planar = planar[fi];
-        let mut groups: HashMap<(u32, u8), Vec<[u32; 3]>> = HashMap::new();
+        let mut groups: HashMap<(u32, u8), Vec<[u32; 3]>> = HashMap::default();
         for &i in list {
             let (tri, t, class) = frags[i];
             let key_tri = if planar { u32::MAX } else { t };
@@ -965,8 +965,8 @@ fn assemble_with(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], op_id: 
 /// around it (the surface does not move), and only when no fragment turns over or flattens;
 /// fragments that shrink to an edge are dropped later. The seam moves by less than `snap`.
 fn snap_to_part_vertices(arr: &Arrangement, a: &PolyMesh, rep: &mut [u32], snap: f64) {
-    let mut faces_of: HashMap<u32, SmallVec<[u32; 4]>> = HashMap::new();
-    let mut frags_of: HashMap<u32, SmallVec<[usize; 8]>> = HashMap::new();
+    let mut faces_of: HashMap<u32, SmallVec<[u32; 4]>> = HashMap::default();
+    let mut frags_of: HashMap<u32, SmallVec<[usize; 8]>> = HashMap::default();
     for (i, f) in arr.frags.iter().enumerate() {
         for &v in f {
             let r = rep[v as usize];
@@ -990,7 +990,7 @@ fn snap_to_part_vertices(arr: &Arrangement, a: &PolyMesh, rep: &mut [u32], snap:
     // A corner of the seam: the edges between fragments of different classes at the point turn
     // by more than 30 degrees there (or there are not exactly two).
     let seam_corner = |x: u32, rep: &[u32]| -> bool {
-        let mut classes: HashMap<u32, SmallVec<[u8; 2]>> = HashMap::new();
+        let mut classes: HashMap<u32, SmallVec<[u8; 2]>> = HashMap::default();
         for &i in &frags_of[&x] {
             let t = arr.frags[i].map(|v| rep[v as usize]);
             for &y in &t {
@@ -1007,7 +1007,7 @@ fn snap_to_part_vertices(arr: &Arrangement, a: &PolyMesh, rep: &mut [u32], snap:
         dirs.len() != 2 || dirs[0].dot(dirs[1]) > -(30f64.to_radians().fcos())
     };
     let cell = |p: Vec3| -> (i64, i64, i64) { ((p.x / snap).floor() as i64, (p.y / snap).floor() as i64, (p.z / snap).floor() as i64) };
-    let mut grid: HashMap<(i64, i64, i64), SmallVec<[u32; 2]>> = HashMap::new();
+    let mut grid: HashMap<(i64, i64, i64), SmallVec<[u32; 2]>> = HashMap::default();
     for &v in &arr.vid {
         grid.entry(cell(arr.verts[v as usize])).or_default().push(v);
     }
@@ -1092,14 +1092,14 @@ fn snap_to_part_vertices(arr: &Arrangement, a: &PolyMesh, rep: &mut [u32], snap:
 fn unspike(faces: &mut [Face], verts: &mut [Vec3], kind: &[u8], scale: f64) {
     let tol = 1e-7 * scale;
     for _pass in 0..8 {
-        let mut owner: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut owner: HashMap<(usize, usize), usize> = HashMap::default();
         for (fi, f) in faces.iter().enumerate() {
             let n = f.verts.len();
             for i in 0..n {
                 owner.insert((f.verts[i], f.verts[(i + 1) % n]), fi);
             }
         }
-        let mut dirty: HashSet<usize> = HashSet::new();
+        let mut dirty: HashSet<usize> = HashSet::default();
         for fi in 0..faces.len() {
             if dirty.contains(&fi) || faces[fi].verts.len() < 4 {
                 continue;
@@ -1148,8 +1148,8 @@ fn unspike(faces: &mut [Face], verts: &mut [Vec3], kind: &[u8], scale: f64) {
 fn collapse_stray_points(frags: &mut Vec<([u32; 3], u32, u8)>, verts: &[Vec3], kind: &[u8], region: &dyn Fn(u32) -> u64) {
     let key = |f: &([u32; 3], u32, u8)| (region(f.1), f.2);
     for _pass in 0..16 {
-        let mut edge: HashMap<(u32, u32), usize> = HashMap::with_capacity(frags.len() * 3);
-        let mut vfr: HashMap<u32, SmallVec<[usize; 8]>> = HashMap::new();
+        let mut edge: HashMap<(u32, u32), usize> = crate::hash::map_for(frags.len() * 3);
+        let mut vfr: HashMap<u32, SmallVec<[usize; 8]>> = HashMap::default();
         for (i, f) in frags.iter().enumerate() {
             for k in 0..3 {
                 edge.insert((f.0[k], f.0[(k + 1) % 3]), i);
@@ -1278,7 +1278,7 @@ fn face_is_planar(m: &PolyMesh, fi: usize) -> bool {
 /// polygon by absorbing a neighbouring triangle across one of its edges when the triangle's
 /// third vertex is new, or when it fills a notch whose middle vertex then becomes interior.
 pub(crate) fn merge_into_polygons(tris: &[[u32; 3]], vert_frags: &[u32]) -> Vec<Vec<u32>> {
-    let mut edge_tri: HashMap<(u32, u32), usize> = HashMap::with_capacity(tris.len() * 3);
+    let mut edge_tri: HashMap<(u32, u32), usize> = crate::hash::map_for(tris.len() * 3);
     for (i, t) in tris.iter().enumerate() {
         for k in 0..3 {
             edge_tri.insert((t[k], t[(k + 1) % 3]), i);
@@ -1355,7 +1355,7 @@ pub(crate) fn merge_into_polygons(tris: &[[u32; 3]], vert_frags: &[u32]) -> Vec<
 /// faces (which then share the longer edge instead). The shape does not change.
 fn dissolve_collinear_points(faces: &mut [Face], verts: &[Vec3], kind: &[u8], _scale: f64) {
     for _pass in 0..8 {
-        let mut occ: HashMap<usize, SmallVec<[(usize, usize); 4]>> = HashMap::new();
+        let mut occ: HashMap<usize, SmallVec<[(usize, usize); 4]>> = HashMap::default();
         for (fi, f) in faces.iter().enumerate() {
             for (ci, &v) in f.verts.iter().enumerate() {
                 if kind.get(v).copied().unwrap_or(0) > 0 {
@@ -1365,7 +1365,7 @@ fn dissolve_collinear_points(faces: &mut [Face], verts: &[Vec3], kind: &[u8], _s
         }
         let mut cand: Vec<usize> = occ.iter().filter(|(_, o)| o.len() == 2).map(|(&v, _)| v).collect();
         cand.sort_unstable();
-        let mut dirty: HashSet<usize> = HashSet::new();
+        let mut dirty: HashSet<usize> = HashSet::default();
         let mut removed = 0usize;
         for x in cand {
             let o = &occ[&x];

@@ -18,7 +18,7 @@
 use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// Blender's `STD_UV_CONNECT_LIMIT`.
 const UV_CONNECT: f32 = 1e-4;
@@ -613,7 +613,7 @@ pub(crate) fn band_uvs(mesh: &PolyMesh, out: &mut PolyMesh, bev: &HashSet<(usize
     if out.faces.len() != base_f + kinds.len() || !mesh.faces.iter().any(|f| !f.uvs.is_empty()) {
         return;
     }
-    let mut dir = HashMap::with_capacity(mesh.faces.len() * 4);
+    let mut dir = crate::hash::map_for(mesh.faces.len() * 4);
     let mut vfaces = vec![Vec::new(); base_v];
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = f.verts.len();
@@ -640,7 +640,7 @@ pub(crate) fn band_uvs(mesh: &PolyMesh, out: &mut PolyMesh, bev: &HashSet<(usize
     let own = |x: usize| if x >= base_v { owner.get(x - base_v).copied() } else { Some(x) };
 
     // Bevelled edges and seams around each bevelled vertex.
-    let mut bev_at: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    let mut bev_at: HashMap<usize, Vec<(usize, usize)>> = HashMap::default();
     let mut sorted: Vec<(usize, usize)> = bev.iter().copied().collect();
     sorted.sort_unstable();
     for &(a, b) in &sorted {
@@ -648,9 +648,9 @@ pub(crate) fn band_uvs(mesh: &PolyMesh, out: &mut PolyMesh, bev: &HashSet<(usize
         bev_at.entry(b).or_default().push((b, a));
     }
     let any_seam = |v: usize| ctx.faces_at(v).iter().any(|&f| ctx.edges_at(f, v).is_some_and(|(_, (a, b))| ctx.is_seam(a, b)));
-    let mut center: HashMap<usize, Option<usize>> = HashMap::new();
-    let mut corner_faces: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut grid_at: HashSet<usize> = HashSet::new();
+    let mut center: HashMap<usize, Option<usize>> = HashMap::default();
+    let mut corner_faces: HashMap<usize, Vec<usize>> = HashMap::default();
+    let mut grid_at: HashSet<usize> = HashSet::default();
     for (j, kind) in kinds.iter().enumerate() {
         if let BandFace::Corner { v, grid } = kind {
             corner_faces.entry(*v).or_default().push(base_f + j);
@@ -660,7 +660,7 @@ pub(crate) fn band_uvs(mesh: &PolyMesh, out: &mut PolyMesh, bev: &HashSet<(usize
         }
     }
     let mut on_surface: Option<HashSet<usize>> = None;
-    let mut bounds: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut bounds: HashMap<usize, Vec<usize>> = HashMap::default();
 
     // (output face, per-corner sources, the rep face its corners are bucketed by).
     let mut plans: Vec<(usize, Vec<Src>, usize)> = Vec::new();
@@ -672,9 +672,9 @@ pub(crate) fn band_uvs(mesh: &PolyMesh, out: &mut PolyMesh, bev: &HashSet<(usize
     }
     // Corner patches of several segments where three or more bevelled edges meet: Blender's
     // ring rules.
-    let mut ring_done: HashSet<usize> = HashSet::new();
+    let mut ring_done: HashSet<usize> = HashSet::default();
     if segs >= 2 {
-        let mut edge_of: HashMap<usize, (usize, usize)> = HashMap::new();
+        let mut edge_of: HashMap<usize, (usize, usize)> = HashMap::default();
         for (j, kind) in kinds.iter().enumerate() {
             if let BandFace::Strip { v0, v1, .. } = kind {
                 for &x in &out.faces[base_f + j].verts {
@@ -689,7 +689,7 @@ pub(crate) fn band_uvs(mesh: &PolyMesh, out: &mut PolyMesh, bev: &HashSet<(usize
             let Some(bevelled) = bev_at.get(&v).filter(|b| b.len() >= 3) else { continue };
             let faces = corner_faces.get(&v).map_or(&[][..], Vec::as_slice);
             let mut pts: Vec<Vec3> = Vec::new();
-            let mut seen: HashSet<usize> = HashSet::new();
+            let mut seen: HashSet<usize> = HashSet::default();
             for &cf in faces {
                 for &x in &out.faces[cf].verts {
                     if surface.contains(&x) && seen.insert(x) {
@@ -822,7 +822,7 @@ pub(crate) fn band_uvs(mesh: &PolyMesh, out: &mut PolyMesh, bev: &HashSet<(usize
 
     // `bevel_merge_uvs`: average the corners at one new vertex whose rep faces' corners at the
     // original vertex were UV-connected.
-    let mut orig_bucket: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut orig_bucket: HashMap<(usize, usize), usize> = HashMap::default();
     let mut bucket_of = |o: usize, f: usize| -> Option<usize> {
         if let Some(&b) = orig_bucket.get(&(o, f)) {
             return Some(b);
@@ -843,7 +843,7 @@ pub(crate) fn band_uvs(mesh: &PolyMesh, out: &mut PolyMesh, bev: &HashSet<(usize
         }
         orig_bucket.get(&(o, f)).copied()
     };
-    let mut sums: HashMap<(usize, usize, usize), ([f32; 2], u32)> = HashMap::new();
+    let mut sums: HashMap<(usize, usize, usize), ([f32; 2], u32)> = HashMap::default();
     let mut keys: Vec<Vec<Option<(usize, usize, usize)>>> = Vec::with_capacity(faces_uv.len());
     for (fo, uvs, rep) in &faces_uv {
         let mut fk = Vec::with_capacity(uvs.len());

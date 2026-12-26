@@ -27,7 +27,7 @@ use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// The name Blender gives the first UV map.
 pub const DEFAULT_UV_MAP: &str = "UVMap";
@@ -162,14 +162,14 @@ fn list_mut(mesh: &mut PolyMesh, kind: EdgeMark) -> &mut Vec<(usize, usize)> {
 /// The marked edges of `kind` (empty when none or stale), as canonical `edge_key` pairs.
 pub fn edge_marks(mesh: &PolyMesh, kind: EdgeMark) -> HashSet<(usize, usize)> {
     if !marks_valid(mesh) {
-        return HashSet::new();
+        return HashSet::default();
     }
     list(mesh, kind).iter().copied().collect()
 }
 
 /// Every undirected edge of the mesh.
 pub fn mesh_edges(mesh: &PolyMesh) -> HashSet<(usize, usize)> {
-    let mut out = HashSet::new();
+    let mut out = HashSet::default();
     for f in &mesh.faces {
         let k = f.verts.len();
         for i in 0..k {
@@ -229,7 +229,7 @@ pub(crate) type EdgeFacePair = ((usize, usize), usize, usize, [usize; 4]);
 /// Face pairs across each interior edge, with the corner indices of the edge's ends in both
 /// faces: `(f, g, ca_f, cb_f, ca_g, cb_g)` for edge vertices `a`, `b`.
 pub(crate) fn edge_face_pairs(mesh: &PolyMesh) -> Vec<EdgeFacePair> {
-    let mut occ: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::new();
+    let mut occ: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
         for ci in 0..k {
@@ -273,7 +273,7 @@ pub fn uv_islands(mesh: &PolyMesh) -> Vec<Vec<usize>> {
             uf.union(f, g);
         }
     }
-    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::default();
     for fi in 0..nf {
         if has(fi) {
             groups.entry(uf.find(fi)).or_default().push(fi);
@@ -608,7 +608,7 @@ fn remap_segments(mesh: &PolyMesh, edges: &HashSet<(usize, usize)>, segs: &[(Vec
     let avg_len = segs.iter().map(|(a, b)| (*b - *a).len()).sum::<f64>() / segs.len() as f64;
     let cell = avg_len.fmax(diag / 64.0).fmax(1e-9);
     let key = |p: Vec3| -> (i64, i64, i64) { ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64) };
-    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::default();
     let mut big = Vec::new();
     for (si, (a, b)) in segs.iter().enumerate() {
         let lo = key(a.min(*b) - Vec3::splat(eps));
@@ -633,8 +633,8 @@ fn remap_segments(mesh: &PolyMesh, edges: &HashSet<(usize, usize)>, segs: &[(Vec
         let t = if l2 > 1e-30 { ((p - a).dot(d) / l2).clamp(0.0, 1.0) } else { 0.0 };
         (a + d * t - p).len() <= eps
     };
-    let mut vert_segs: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut used: HashSet<usize> = HashSet::new();
+    let mut vert_segs: HashMap<usize, Vec<usize>> = HashMap::default();
+    let mut used: HashSet<usize> = HashSet::default();
     for &(a, b) in edges {
         used.insert(a);
         used.insert(b);

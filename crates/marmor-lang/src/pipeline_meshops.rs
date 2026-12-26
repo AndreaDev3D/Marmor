@@ -6,7 +6,7 @@
 use super::super::{check_allowed_kwargs, check_positional_count, Parser, Val};
 use marmor_core::element_ops as eo;
 use marmor_core::PolyMesh;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 
 /// Pipe ops handled here (also callable as `op(part, ...)`).
 pub(super) const OPS: &[&str] = &["dual_mesh", "scale_elements", "flip_faces", "split_edges"];

@@ -16,7 +16,7 @@
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use smallvec::SmallVec;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 type F3 = [f32; 3];
 
@@ -78,7 +78,7 @@ fn keep_faces(mesh: &PolyMesh, keep: &[bool]) -> (PolyMesh, Vec<usize>) {
 /// Blender's edges of `mesh` in the order `mesh_calc_edges` gives a mesh built face by face (in
 /// order of first use, each face's closing edge first), as (low, high).
 fn blender_edge_order(mesh: &PolyMesh) -> Vec<(usize, usize)> {
-    let mut seen: HashMap<(usize, usize), ()> = HashMap::new();
+    let mut seen: HashMap<(usize, usize), ()> = HashMap::default();
     let mut edges = Vec::new();
     for f in &mesh.faces {
         let k = f.verts.len();
@@ -149,7 +149,7 @@ impl EdgeNet<'_> {
 
     /// `BM_face_exists_overlap_subset`: a face whose every vertex is on the path.
     fn overlap(&self, v1: usize, v2: usize) -> bool {
-        let mut on = std::collections::HashSet::new();
+        let mut on = crate::hash::HashSet::default();
         for v in [v1, v2] {
             on.extend(self.walk(v));
         }
@@ -277,7 +277,7 @@ impl EdgeNet<'_> {
 /// the shortest loop first. `faces` gets the new faces appended; `edge_order` is the order of the
 /// mesh's edges (it decides where each search starts). Returns the number of new faces.
 fn edgenet_fill(nverts: usize, faces: &mut Vec<Vec<usize>>, edge_order: &[(usize, usize)]) -> usize {
-    let mut edge_of = HashMap::new();
+    let mut edge_of = HashMap::default();
     let mut vert_edges = vec![Vec::new(); nverts];
     for (i, &(a, b)) in edge_order.iter().enumerate() {
         edge_of.insert((a, b), i);
@@ -379,7 +379,7 @@ type EdgeUses = SmallVec<[(usize, usize); 2]>;
 fn recalc_normals(verts: &[Vec3], faces: &mut [Vec<usize>]) -> Vec<usize> {
     let p: Vec<F3> = verts.iter().map(|&v| f3(v)).collect();
     let nf = faces.len();
-    let mut edge_faces: HashMap<(usize, usize), EdgeUses> = HashMap::new();
+    let mut edge_faces: HashMap<(usize, usize), EdgeUses> = HashMap::default();
     for (fi, f) in faces.iter().enumerate() {
         let k = f.len();
         for c in 0..k {
@@ -848,7 +848,7 @@ pub fn mask_slice(mesh: &PolyMesh, mask: &[f32], threshold: f32, fill_holes: boo
             })
             .collect();
         // Only edges that a kept face still uses exist after the delete.
-        let used: std::collections::HashSet<(usize, usize)> = out
+        let used: crate::hash::HashSet<(usize, usize)> = out
             .faces
             .iter()
             .flat_map(|f| {
@@ -991,7 +991,7 @@ pub fn extract(mesh: &PolyMesh, keep: &[bool], o: &ExtractOpts, op_id: u32) -> R
     if o.add_boundary_loop {
         // Extrude the open edges in place: a copy of every open-boundary vertex and a quad per
         // open edge, wound with the face it borders.
-        let mut count: HashMap<(usize, usize), u32> = HashMap::new();
+        let mut count: HashMap<(usize, usize), u32> = HashMap::default();
         for f in &out.faces {
             let k = f.verts.len();
             for c in 0..k {
@@ -1025,7 +1025,7 @@ pub fn extract(mesh: &PolyMesh, keep: &[bool], o: &ExtractOpts, op_id: u32) -> R
             out.faces[nf].lineage = src.lineage;
         }
         // Smooth: per iteration the inner vertices three times, then the open boundary once.
-        let mut count: HashMap<(usize, usize), u32> = HashMap::new();
+        let mut count: HashMap<(usize, usize), u32> = HashMap::default();
         for f in &out.faces {
             let k = f.verts.len();
             for c in 0..k {

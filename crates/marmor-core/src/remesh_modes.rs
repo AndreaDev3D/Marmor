@@ -388,7 +388,7 @@ fn blocks_surface(g: &Grid, op_id: u32) -> PolyMesh {
     let [nx, ny, nz] = g.n;
     let mut out = PolyMesh::new();
     // Lattice corners of voxels sit at node + (+-h/2); index them on the dual lattice.
-    let mut corner: std::collections::HashMap<(usize, usize, usize), usize> = std::collections::HashMap::new();
+    let mut corner: crate::hash::HashMap<(usize, usize, usize), usize> = crate::hash::HashMap::default();
     let half = Vec3::splat(0.5 * g.h);
     let mut cv = |out: &mut PolyMesh, k: (usize, usize, usize)| -> usize {
         *corner.entry(k).or_insert_with(|| out.add_vert(g.node(k.0, k.1, k.2) - half))

@@ -5,7 +5,7 @@
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use crate::selector::EdgeSelector;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 fn close(mut pts: Vec<Vec3>) -> Vec<Vec3> {
     if let Some(&first) = pts.first() {
@@ -42,8 +42,8 @@ pub fn section_paths(mesh: &PolyMesh, normal: Vec3, offset: f64) -> Result<Vec<V
         mesh.verts[a].lerp(mesh.verts[b], t)
     };
     // Directed segments keyed by the mesh edge each end lies on.
-    let mut next: HashMap<(usize, usize), (usize, usize)> = HashMap::new();
-    let mut pos: HashMap<(usize, usize), Vec3> = HashMap::new();
+    let mut next: HashMap<(usize, usize), (usize, usize)> = HashMap::default();
+    let mut pos: HashMap<(usize, usize), Vec3> = HashMap::default();
     let key = |a: usize, b: usize| if a < b { (a, b) } else { (b, a) };
     for fi in 0..mesh.faces.len() {
         for [ia, ib, ic] in mesh.triangulate_face(fi) {
@@ -72,19 +72,19 @@ pub fn section_paths(mesh: &PolyMesh, normal: Vec3, offset: f64) -> Result<Vec<V
             next.insert(s, e);
         }
     }
-    let mut real: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    let mut real: crate::hash::HashSet<(usize, usize)> = crate::hash::HashSet::default();
     for f in &mesh.faces {
         let n = f.verts.len();
         for i in 0..n {
             real.insert(key(f.verts[i], f.verts[(i + 1) % n]));
         }
     }
-    let mut incoming: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut incoming: HashMap<(usize, usize), usize> = HashMap::default();
     for e in next.values() {
         *incoming.entry(*e).or_default() += 1;
     }
     let mut out: Vec<Vec<Vec3>> = Vec::new();
-    let mut seen: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    let mut seen: crate::hash::HashSet<(usize, usize)> = crate::hash::HashSet::default();
     // Open chains first (start keys nobody points to), then the loops.
     let mut starts: Vec<(usize, usize)> = next.keys().copied().filter(|k| !incoming.contains_key(k)).collect();
     starts.sort_unstable();
@@ -149,7 +149,7 @@ pub fn edge_paths(mesh: &PolyMesh, sel: &EdgeSelector) -> Result<Vec<Vec<Vec3>>,
     if edges.is_empty() {
         return Err("edge_path: the selector picks no edges on this part".into());
     }
-    let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut adj: HashMap<usize, Vec<usize>> = HashMap::default();
     for (e, &(u, v)) in edges.iter().enumerate() {
         adj.entry(u).or_default().push(e);
         adj.entry(v).or_default().push(e);

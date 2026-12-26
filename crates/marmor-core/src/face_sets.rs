@@ -20,7 +20,8 @@
 
 use crate::attributes as at;
 use crate::mesh::{edge_key, PolyMesh};
-use std::collections::{HashMap, HashSet, VecDeque};
+use crate::hash::{HashMap, HashSet};
+use std::collections::VecDeque;
 
 /// What separates the new face sets (Blender's `mode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,7 +82,7 @@ pub fn read(mesh: &PolyMesh) -> Option<Vec<i32>> {
 /// Each face's neighbours across each of its edges: per face, per corner edge, the other faces
 /// of that edge in index order (Blender's edge-to-face map).
 fn edge_faces(mesh: &PolyMesh) -> HashMap<(usize, usize), Vec<usize>> {
-    let mut by_edge: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut by_edge: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -106,18 +107,18 @@ pub fn init(mesh: &PolyMesh, mode: InitMode, threshold: f32) -> Vec<i32> {
         if crate::marks::marks_valid(mesh) {
             which.iter().map(|&(a, b)| edge_key(a, b)).collect()
         } else {
-            HashSet::new()
+            HashSet::default()
         }
     };
     let weights = |name: &str| -> HashMap<(usize, usize), f32> {
         at::edge_values(mesh, name).map(|m| m.into_iter().map(|(e, w)| (e, w as f32)).collect()).unwrap_or_default()
     };
-    let seams = if mode == InitMode::UvSeams { marked(&mesh.marks.seams) } else { HashSet::new() };
-    let sharp = if mode == InitMode::SharpEdges { marked(&mesh.marks.sharp) } else { HashSet::new() };
+    let seams = if mode == InitMode::UvSeams { marked(&mesh.marks.seams) } else { HashSet::default() };
+    let sharp = if mode == InitMode::SharpEdges { marked(&mesh.marks.sharp) } else { HashSet::default() };
     let edge_w = match mode {
         InitMode::Creases => weights(at::CREASE_EDGE),
         InitMode::BevelWeight => weights(at::BEVEL_WEIGHT_EDGE),
-        _ => HashMap::new(),
+        _ => HashMap::default(),
     };
     let normals = if mode == InitMode::Normals { crate::displace_blender::face_normals_true(mesh) } else { Vec::new() };
     let old_sets = if mode == InitMode::FaceSetBoundaries { read(mesh).unwrap_or_else(|| vec![0; nf]) } else { Vec::new() };

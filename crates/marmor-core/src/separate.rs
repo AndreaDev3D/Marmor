@@ -8,7 +8,7 @@
 //! to the materials the piece uses).
 
 use crate::mesh::{edge_key, PolyMesh};
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// Shell index of every face: faces sharing an edge belong to the same shell. Shells are
 /// numbered in order of their first face.
@@ -22,7 +22,7 @@ pub fn shell_ids(mesh: &PolyMesh) -> (Vec<usize>, usize) {
         }
         x
     }
-    let mut first: HashMap<(usize, usize), usize> = HashMap::with_capacity(nf * 2);
+    let mut first: HashMap<(usize, usize), usize> = crate::hash::map_for(nf * 2);
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = f.verts.len();
         for i in 0..n {
@@ -40,7 +40,7 @@ pub fn shell_ids(mesh: &PolyMesh) -> (Vec<usize>, usize) {
             }
         }
     }
-    let mut id_of_root: HashMap<usize, usize> = HashMap::new();
+    let mut id_of_root: HashMap<usize, usize> = HashMap::default();
     let mut ids = vec![0; nf];
     for (fi, id) in ids.iter_mut().enumerate() {
         let r = find(&mut parent, fi);

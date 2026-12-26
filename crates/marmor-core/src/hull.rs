@@ -10,7 +10,7 @@ use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::SmallVec;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 struct HullFace {
     v: [usize; 3],
@@ -104,7 +104,7 @@ fn hull_core(points: &[Vec3]) -> Result<HullCore, String> {
     }
 
     let mut faces: Vec<HullFace> = Vec::new();
-    let mut edge_face: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut edge_face: HashMap<(usize, usize), usize> = HashMap::default();
     let push_face = |faces: &mut Vec<HullFace>, edge_face: &mut HashMap<(usize, usize), usize>, v: [usize; 3]| {
         let fi = faces.len();
         faces.push(HullFace::new(&pts, v));
@@ -140,7 +140,7 @@ fn hull_core(points: &[Vec3]) -> Result<HullCore, String> {
         let ep = pts[eye];
         // Faces the eye sees, found by walking across edges from `fi`.
         let mut visible = vec![fi];
-        let mut seen: HashMap<usize, bool> = HashMap::new();
+        let mut seen: HashMap<usize, bool> = HashMap::default();
         seen.insert(fi, true);
         let mut k = 0;
         while k < visible.len() {
@@ -215,7 +215,7 @@ pub fn convex_hull_points_ex(points: &[Vec3], op_id: u32, planar: bool) -> Resul
     let polys = if planar { join_coplanar(&pts, &tris, eps) } else { tris.iter().map(|t| t.to_vec()).collect() };
 
     let mut out = PolyMesh::new();
-    let mut remap: HashMap<usize, usize> = HashMap::new();
+    let mut remap: HashMap<usize, usize> = HashMap::default();
     for poly in polys {
         let vs: SmallVec<[usize; 4]> = poly
             .iter()
@@ -277,7 +277,7 @@ fn join_coplanar(pts: &[Vec3], tris: &[[usize; 3]], eps: f64) -> Vec<Vec<usize>>
         (n, n.dot(pts[t[0]]))
     };
     let planes: Vec<(Vec3, f64)> = tris.iter().map(plane).collect();
-    let mut edge_tri: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut edge_tri: HashMap<(usize, usize), usize> = HashMap::default();
     for (ti, t) in tris.iter().enumerate() {
         for k in 0..3 {
             edge_tri.insert((t[k], t[(k + 1) % 3]), ti);
@@ -315,7 +315,7 @@ fn join_coplanar(pts: &[Vec3], tris: &[[usize; 3]], eps: f64) -> Vec<Vec<usize>>
             continue;
         }
         // Boundary edges of the group, chained into one loop.
-        let mut next: HashMap<usize, usize> = HashMap::new();
+        let mut next: HashMap<usize, usize> = HashMap::default();
         let mut ok = true;
         for &m in &members {
             let t = tris[m];

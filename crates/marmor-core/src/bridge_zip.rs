@@ -9,7 +9,8 @@ use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::tri_methods::{split_13, QuadMethod};
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
+use std::collections::BinaryHeap;
 
 /// Blender's `EDGELOOP_EPS` / the bridge's `eps`.
 const EPS: f64 = 1e-5;
@@ -184,7 +185,7 @@ fn quad_of(tris: &[[usize; 3]], at: &HashMap<(usize, usize), Vec<usize>>, e: (us
 /// and no edge goes back to a state it had.
 fn beautify(m: &PolyMesh, on_a: &HashSet<usize>, tris: &mut [[usize; 3]], fixed_edges: &HashSet<(usize, usize)>) {
     let build = |tris: &[[usize; 3]]| {
-        let mut at: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        let mut at: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
         for (ti, t) in tris.iter().enumerate() {
             for k in 0..3 {
                 at.entry(edge_key(t[k], t[(k + 1) % 3])).or_default().push(ti);
@@ -198,7 +199,7 @@ fn beautify(m: &PolyMesh, on_a: &HashSet<usize>, tris: &mut [[usize; 3]], fixed_
     slots.sort_unstable();
     let mut slot_of: HashMap<(usize, usize), usize> = slots.iter().enumerate().map(|(i, &e)| (e, i)).collect();
     // Per edge slot, the states (edge, far corners) it has been in.
-    let mut states: Vec<HashSet<[(usize, usize); 2]>> = vec![HashSet::new(); slots.len()];
+    let mut states: Vec<HashSet<[(usize, usize); 2]>> = vec![HashSet::default(); slots.len()];
     let mut version = vec![0u64; slots.len()];
     let mut heap = BinaryHeap::new();
     let mut seq = 0u64;
@@ -354,7 +355,7 @@ pub(crate) fn zip(m: &PolyMesh, a: &[usize], b: &[usize], closed: bool, twist: i
     }
     let on_a: HashSet<usize> = la.v.iter().copied().collect();
     // Edges the strip does not make (the loops' own) still block a rotation onto them.
-    let mut fixed: HashSet<(usize, usize)> = HashSet::new();
+    let mut fixed: HashSet<(usize, usize)> = HashSet::default();
     for l in [&la.v, &lb.v] {
         let k = l.len();
         for i in 0..if closed { k } else { k - 1 } {

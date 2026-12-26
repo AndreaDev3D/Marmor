@@ -4,7 +4,7 @@
 
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 #[derive(Debug, Clone, Default)]
 pub struct Polyhedron {
@@ -36,7 +36,7 @@ pub fn polyhedron(p: &Polyhedron, op_id: u32) -> Result<(PolyMesh, Report), Stri
         return Err(format!("point {i} is not a finite position"));
     }
     let mut used = vec![false; n];
-    let mut runs: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut runs: HashMap<(usize, usize), usize> = HashMap::default();
     for (fi, f) in p.faces.iter().enumerate() {
         if f.len() < 3 {
             return Err(format!("face {fi} has {} corner(s), a face needs at least 3", f.len()));

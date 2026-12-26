@@ -9,7 +9,8 @@ use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::sampling::{MeshSampler, Rng};
-use std::collections::{BTreeMap, HashMap};
+use crate::hash::HashMap;
+use std::collections::BTreeMap;
 
 /// Most points one call may return.
 pub const MAX_POINTS: usize = 100_000;
@@ -125,7 +126,7 @@ pub fn scatter_surface(
                 Some(_) => max_fill.saturating_mul(12).clamp(256, 400_000),
                 None => target.min(400_000),
             };
-            let mut grid: HashMap<(i64, i64, i64), Vec<Vec3>> = HashMap::new();
+            let mut grid: HashMap<(i64, i64, i64), Vec<Vec3>> = HashMap::default();
             let key = |p: Vec3| ((p.x / r).floor() as i64, (p.y / r).floor() as i64, (p.z / r).floor() as i64);
             let mut out = Vec::new();
             for _ in 0..candidates {

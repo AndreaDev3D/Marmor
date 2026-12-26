@@ -1,9 +1,11 @@
 //! Pure-Rust triangle AABB BVH with Möller–Trumbore raycasting,
 //! Ericson closest-point surface distance, and AABB overlap queries.
 
+use crate::bvh_wide::Wide;
 use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy)]
 pub struct BvhTri {
@@ -50,6 +52,9 @@ pub struct TriBvh {
     nodes: Vec<BvhNode>,
     indices: Vec<u32>,
     root_aabb: Aabb,
+    /// For rays and nearest points, made when the first one is asked for. Not for a tree that moves.
+    wide: OnceLock<Wide>,
+    moving: bool,
 }
 
 impl TriBvh {
@@ -99,6 +104,8 @@ impl TriBvh {
                 nodes: Vec::new(),
                 indices: Vec::new(),
                 root_aabb,
+                wide: OnceLock::new(),
+                moving: false,
             };
         }
 
@@ -111,6 +118,8 @@ impl TriBvh {
             nodes,
             indices,
             root_aabb,
+            wide: OnceLock::new(),
+            moving: false,
         }
     }
 
@@ -164,6 +173,13 @@ impl TriBvh {
         } else {
             1e-7
         };
+
+        if !self.moving {
+            let skip = |t: u32| skip_face.is_some_and(|f| self.tris[t as usize].face_idx == f);
+            let h = self.wide.get_or_init(|| Wide::build(&self.tris)).ray(origin, d, min_t, max_t, skip)?;
+            let tri = &self.tris[h.tri as usize];
+            return Some(RayHit { t: h.t, point: origin + d * h.t, face_idx: tri.face_idx, tri_idx: h.tri as usize, normal: tri.normal, u: h.u, v: h.v });
+        }
 
         let mut best_t = max_t;
         let mut best_hit: Option<RayHit> = None;
@@ -232,6 +248,14 @@ impl TriBvh {
     pub fn closest_point(&self, p: Vec3) -> Option<ClosestPointHit> {
         if self.nodes.is_empty() || !p.is_finite() {
             return None;
+        }
+        if !self.moving {
+            let wide = self.wide.get_or_init(|| Wide::build(&self.tris));
+            if wide.covers(p) {
+                let (d2, point, tri) = wide.nearest(&self.tris, p)?;
+                let t = &self.tris[tri as usize];
+                return Some(ClosestPointHit { dist_sq: d2, dist: d2.sqrt(), point, face_idx: t.face_idx, tri_idx: tri as usize, normal: t.normal });
+            }
         }
         let mut best_d2 = f64::INFINITY;
         let mut best_hit: Option<ClosestPointHit> = None;
@@ -357,7 +381,8 @@ impl std::ops::Deref for MovingBvh {
 }
 
 impl MovingBvh {
-    pub(crate) fn new(bvh: TriBvh) -> MovingBvh {
+    pub(crate) fn new(mut bvh: TriBvh) -> MovingBvh {
+        bvh.moving = true;
         let mut parent = vec![0u32; bvh.nodes.len()];
         let mut leaf = vec![0u32; bvh.tris.len()];
         for (i, n) in bvh.nodes.iter().enumerate() {
@@ -751,5 +776,40 @@ mod tests {
         let full_bb = deep_bvh.root_aabb();
         deep_bvh.query_aabb(&full_bb, 1.0, &mut hits);
         assert_eq!(hits.len(), 200);
+    }
+
+    /// Rays and nearest points agree with trying every triangle, near the model and far from it.
+    #[test]
+    fn the_wide_tree_finds_what_a_full_search_finds() {
+        let mut m = make_box(2.0, 1.0, 0.5, 1);
+        for i in 0..60 {
+            let k = |q: u64| crate::noise::random((i * 7 + q) as f64);
+            let mut b = make_box(0.02 + k(1) * 0.4, 0.02 + k(2) * 0.1, 0.02 + k(3), 1);
+            b.verts.iter_mut().for_each(|v| *v += Vec3::new(k(4) * 3.0 - 1.5, k(5) * 2.0 - 1.0, k(6) - 0.5));
+            m.append_mesh(&b);
+        }
+        for shift in [0.0, 4000.0] {
+            let mut m = m.clone();
+            m.verts.iter_mut().for_each(|v| *v += Vec3::new(shift, -shift, 0.0));
+            let bvh = TriBvh::build(&m);
+            let (mut hits, mut misses) = (0, 0);
+            for i in 0..3000u64 {
+                let r = |q: u64| crate::noise::random((i * 11 + q) as f64 + 0.5);
+                let far = if i % 5 == 0 { 50.0 } else { 3.0 };
+                let o = Vec3::new(r(1) * 2.0 - 1.0, r(2) * 2.0 - 1.0, r(3) * 2.0 - 1.0) * far + Vec3::new(shift, -shift, 0.0);
+                let aim = Vec3::new(r(4) * 3.0 - 1.5 + shift, r(5) * 2.0 - 1.0 - shift, r(6) - 0.5);
+                let d = (if i % 7 == 0 { Vec3::X } else { aim - o }).normalized();
+                let best = bvh.tris().iter().filter_map(|t| ray_tri_mt(o, d, t, 1e-7, f64::INFINITY)).map(|h| h.0).fold(f64::INFINITY, f64::fmin);
+                let hit = bvh.raycast(o, d, None).map_or(f64::INFINITY, |h| h.t);
+                // `raycast` makes its direction unit length again, which can move the last digits.
+                assert!(hit == best || (hit - best).abs() < 1e-13 * best * (1.0 + shift), "ray {i} at {shift}: {hit} {best}");
+                let short = bvh.raycast_range(o, d, 1e-7, best * 0.999, None);
+                assert!(short.is_none(), "ray {i}: nothing is closer than the nearest hit");
+                if hit.is_finite() { hits += 1 } else { misses += 1 }
+                let near = bvh.tris().iter().map(|t| (closest_pt_on_tri(o, t.v0, t.v1, t.v2) - o).len_sq()).fold(f64::INFINITY, f64::fmin);
+                assert_eq!(bvh.closest_point(o).unwrap().dist_sq, near, "point {i} at {shift}");
+            }
+            assert!(hits > 500 && misses > 100, "{hits} hits, {misses} misses");
+        }
     }
 }

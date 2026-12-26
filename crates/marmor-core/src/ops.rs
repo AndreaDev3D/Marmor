@@ -10,7 +10,7 @@ use crate::mesh::{edge_key, Face, PolyMesh};
 use crate::primitives::make_extrude_2d;
 use crate::selector::{EdgeSelector, FaceSelector};
 use smallvec::{smallvec, SmallVec};
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 /// Extrude selected faces by `dist` (negative = into the part). Without `dir`, every vertex moves
@@ -472,7 +472,7 @@ fn extract_z_prism_footprint(mesh: &PolyMesh) -> Option<ZPrismFootprint> {
         return None;
     }
 
-    let mut top_dir: HashSet<(usize, usize)> = HashSet::new();
+    let mut top_dir: HashSet<(usize, usize)> = HashSet::default();
     for &fi in &top_faces {
         let fv = &mesh.faces[fi].verts;
         let k = fv.len();
@@ -485,7 +485,7 @@ fn extract_z_prism_footprint(mesh: &PolyMesh) -> Option<ZPrismFootprint> {
         }
     }
 
-    let mut next_v: HashMap<usize, usize> = HashMap::new();
+    let mut next_v: HashMap<usize, usize> = HashMap::default();
     for &(u, v) in &top_dir {
         if !top_dir.contains(&(v, u)) && next_v.insert(u, v).is_some() {
             return None; // non-manifold boundary pinch on top cap
@@ -497,7 +497,7 @@ fn extract_z_prism_footprint(mesh: &PolyMesh) -> Option<ZPrismFootprint> {
 
     let mut starts: Vec<usize> = next_v.keys().copied().collect();
     starts.sort_unstable();
-    let mut visited: HashSet<usize> = HashSet::new();
+    let mut visited: HashSet<usize> = HashSet::default();
     let mut outer_ccw: Option<Vec<(f64, f64)>> = None;
     let mut holes_cw: Vec<Vec<(f64, f64)>> = Vec::new();
     let rel_eps = 1e-7;
@@ -1172,16 +1172,16 @@ fn bevel_general_polyhedron(
     out.materials = mesh.materials.clone();
     out.smooth_angle_deg = mesh.smooth_angle_deg;
     out.weighted_normals = mesh.weighted_normals;
-    let mut face_corner_map: HashMap<(usize, usize), usize> = HashMap::new(); // (fi, orig_v) -> new_v
+    let mut face_corner_map: HashMap<(usize, usize), usize> = HashMap::default(); // (fi, orig_v) -> new_v
 
     // Shrink corners of faces adjacent to selected edges
-    let mut affected_verts: HashSet<usize> = HashSet::new();
+    let mut affected_verts: HashSet<usize> = HashSet::default();
     for &(u, v) in &sel_set {
         affected_verts.insert(u);
         affected_verts.insert(v);
     }
 
-    let mut unaffected_map: HashMap<usize, usize> = HashMap::new();
+    let mut unaffected_map: HashMap<usize, usize> = HashMap::default();
     for (vi, &p) in mesh.verts.iter().enumerate() {
         if !affected_verts.contains(&vi) {
             unaffected_map.insert(vi, out.add_vert(p));

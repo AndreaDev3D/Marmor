@@ -19,7 +19,7 @@ use crate::marks::{self, EdgeMark};
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{edge_key, PolyMesh};
 use smallvec::SmallVec;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// Weighted sources of one target element.
 pub type Sources = SmallVec<[(usize, f64); 4]>;
@@ -683,7 +683,7 @@ pub fn map_edges(src_m: &PolyMesh, dst: &PolyMesh, mode: EdgeMap, max_d: f64, ra
                 vert_edges[a].push(i);
                 vert_edges[b].push(i);
             }
-            let mut near: HashMap<usize, Option<(usize, f64)>> = HashMap::new();
+            let mut near: HashMap<usize, Option<(usize, f64)>> = HashMap::default();
             for &(a, b) in &de {
                 let mut best = (usize::MAX, f64::INFINITY);
                 for (v, other) in [(a, b), (b, a)] {
@@ -735,7 +735,7 @@ pub fn map_edges(src_m: &PolyMesh, dst: &PolyMesh, mode: EdgeMap, max_d: f64, ra
                 let len = (p2 - p1).len();
                 let grid = if ray_radius > 0.0 { ((len / ray_radius) + 0.5) as usize } else { usize::MAX };
                 let grid = grid.clamp(5, 100);
-                let mut acc: HashMap<usize, f64> = HashMap::new();
+                let mut acc: HashMap<usize, f64> = HashMap::default();
                 let mut tot = 0.0;
                 for j in 0..grid {
                     let t = j as f64 / grid as f64;
@@ -789,7 +789,7 @@ fn seam_islands(m: &PolyMesh) -> Option<Vec<Vec<usize>>> {
     if seams.is_empty() {
         return None;
     }
-    let mut ef: HashMap<(usize, usize), SmallVec<[usize; 2]>> = HashMap::new();
+    let mut ef: HashMap<(usize, usize), SmallVec<[usize; 2]>> = HashMap::default();
     for (fi, f) in m.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -802,7 +802,7 @@ fn seam_islands(m: &PolyMesh) -> Option<Vec<Vec<usize>>> {
             uf.union(fs[0], fs[1]);
         }
     }
-    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::default();
     for fi in 0..m.faces.len() {
         groups.entry(uf.find(fi)).or_default().push(fi);
     }
@@ -973,7 +973,7 @@ pub fn map_faces(src_m: &PolyMesh, dst: &PolyMesh, mode: FaceMap, max_d: f64, ra
                 let total = side * side;
                 let area: Vec<f64> = tris.iter().map(|t| (pts[t[1]] - pts[t[0]]).cross(pts[t[2]] - pts[t[0]]).len() * 0.5).collect();
                 let tot_area: f64 = area.iter().sum::<f64>().fmax(1e-30);
-                let mut acc: HashMap<usize, f64> = HashMap::new();
+                let mut acc: HashMap<usize, f64> = HashMap::default();
                 let mut tot = 0.0;
                 let (mut done_area, mut done_rays) = (0.0, 0usize);
                 for (ti, t) in tris.iter().enumerate() {
@@ -1196,7 +1196,7 @@ pub fn transfer(src: &PolyMesh, dst: &mut PolyMesh, data: &DtData, o: &DtOptions
     }
     let max_d = o.max_distance.unwrap_or(f64::INFINITY);
     let before = dst.clone();
-    let mut maps = Maps { src, dst: &before, o, max_d, cache: HashMap::new() };
+    let mut maps = Maps { src, dst: &before, o, max_d, cache: HashMap::default() };
     let mut rep = DtReport::default();
     let note_unmapped = |rep: &mut DtReport, d: Domain, m: &Vec<Option<Sources>>| {
         let name = d.name();
@@ -1377,7 +1377,7 @@ pub fn transfer(src: &PolyMesh, dst: &mut PolyMesh, data: &DtData, o: &DtOptions
         if before.smooth_angle_deg.is_some() {
             let sharp = marks::edge_marks(&before, EdgeMark::Sharp);
             let (fan, _) = crate::normals::corner_fans(&before, before.smooth_angle_deg, &sharp);
-            let mut sum: HashMap<usize, Vec3> = HashMap::new();
+            let mut sum: HashMap<usize, Vec3> = HashMap::default();
             for (i, &f) in fan.iter().enumerate() {
                 *sum.entry(f).or_insert(Vec3::ZERO) = sum.get(&f).copied().unwrap_or(Vec3::ZERO) + dn[i];
             }

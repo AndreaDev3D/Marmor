@@ -35,6 +35,7 @@
 use crate::fmath::Fmath;
 use crate::math::Vec3;
 use smallvec::SmallVec;
+use std::sync::{Mutex, OnceLock};
 
 pub type Tri = [usize; 3];
 
@@ -91,12 +92,46 @@ pub fn newell(pts: &[Vec3]) -> Vec3 {
 /// Triangulation for exports and rendering (best ears and Delaunay flips on flat faces); returns
 /// corner-index triples.
 pub fn triangulate(pts3: &[Vec3]) -> SmallVec<[Tri; 2]> {
-    triangulate_with(pts3, true, &|_, _| false)
+    remembered(pts3, true)
 }
 
 /// Triangulation for modelling and checks (earcut order everywhere); returns corner-index triples.
 pub fn triangulate_stable(pts3: &[Vec3]) -> SmallVec<[Tri; 2]> {
-    triangulate_with(pts3, false, &|_, _| false)
+    remembered(pts3, false)
+}
+
+/// A polygon cut before.
+struct Known {
+    shaped: bool,
+    pts: Box<[Vec3]>,
+    tris: SmallVec<[Tri; 2]>,
+}
+
+/// Cutting a polygon takes a time that grows with the square of its corners or worse, and every
+/// step of a script reads the same large faces several times over: what was cut stays known until
+/// another polygon needs its place.
+fn remembered(pts3: &[Vec3], shaped: bool) -> SmallVec<[Tri; 2]> {
+    use std::hash::Hasher;
+    const PLACES: usize = 8192;
+    static KNOWN: OnceLock<Vec<Mutex<Option<Known>>>> = OnceLock::new();
+    if !(6..=2048).contains(&pts3.len()) {
+        return triangulate_with(pts3, shaped, &|_, _| false);
+    }
+    let mut h = crate::hash::Mix::default();
+    h.write_u8(u8::from(shaped));
+    for p in pts3 {
+        h.write_u64(p.x.to_bits());
+        h.write_u64(p.y.to_bits());
+        h.write_u64(p.z.to_bits());
+    }
+    let place = &KNOWN.get_or_init(|| (0..PLACES).map(|_| Mutex::new(None)).collect())[h.finish() as usize % PLACES];
+    let same = |k: &&Known| k.shaped == shaped && k.pts.len() == pts3.len() && k.pts.iter().zip(pts3).all(|(a, b)| a.x.to_bits() == b.x.to_bits() && a.y.to_bits() == b.y.to_bits() && a.z.to_bits() == b.z.to_bits());
+    if let Some(k) = place.lock().unwrap_or_else(|e| e.into_inner()).as_ref().filter(same) {
+        return k.tris.clone();
+    }
+    let tris = triangulate_with(pts3, shaped, &|_, _| false);
+    *place.lock().unwrap_or_else(|e| e.into_inner()) = Some(Known { shaped, pts: pts3.into(), tris: tris.clone() });
+    tris
 }
 
 /// Triangulation that avoids the diagonals `forbid(i, j)` (corner indices) where the polygon

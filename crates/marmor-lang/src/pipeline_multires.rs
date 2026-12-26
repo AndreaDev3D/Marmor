@@ -5,7 +5,7 @@
 use super::super::{check_allowed_kwargs, check_positional_count, Parser, Val};
 use marmor_core::multires::{Multires, MAX_LEVELS};
 use marmor_core::PolyMesh;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 use std::sync::Arc;
 
 /// Pipe ops handled here (also callable as `op(part, ...)`).

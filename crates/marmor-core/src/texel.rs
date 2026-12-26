@@ -128,7 +128,7 @@ pub fn measure<'a>(parts: impl IntoIterator<Item = (&'a PolyMesh, Option<&'a [us
 /// Scale every UV island among `faces` about its middle until it has `want` texture pixels per model
 /// unit. Returns the islands and their median density before.
 pub fn set_density(mesh: &mut PolyMesh, faces: Option<&[usize]>, want: f64, assumed: usize) -> Result<(usize, f64), String> {
-    let chosen: Option<std::collections::HashSet<usize>> = faces.map(|f| f.iter().copied().collect());
+    let chosen: Option<crate::hash::HashSet<usize>> = faces.map(|f| f.iter().copied().collect());
     let before = measure([(&*mesh, faces)], assumed).ok_or("these faces have no UVs yet; add unwrap(), uv_project() or uv_tile() first")?;
     let mut n = 0;
     for isl in crate::marks::uv_islands(mesh) {

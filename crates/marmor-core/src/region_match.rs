@@ -4,7 +4,7 @@
 //! with order-independent hashes of vertices and faces, and every matching region is added.
 
 use crate::mesh::{edge_key, PolyMesh};
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 const PRIME_VERT_INIT: u64 = 100003;
 
@@ -26,7 +26,7 @@ impl Topo {
     fn new(mesh: &PolyMesh) -> Topo {
         let nv = mesh.verts.len();
         let faces: Vec<Vec<usize>> = mesh.faces.iter().map(|f| f.verts.to_vec()).collect();
-        let mut index: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut index: HashMap<(usize, usize), usize> = HashMap::default();
         let mut edges = Vec::new();
         let mut edge_faces: Vec<Vec<usize>> = Vec::new();
         let mut face_edges = Vec::with_capacity(faces.len());
@@ -86,7 +86,7 @@ struct Walk<'a> {
 
 impl<'a> Walk<'a> {
     fn new(t: &'a Topo, isolate: Option<&'a [bool]>) -> Self {
-        Walk { t, isolate, verts_uid: HashMap::new(), faces_uid: HashMap::new(), steps: Vec::new(), pass: 1 }
+        Walk { t, isolate, verts_uid: HashMap::default(), faces_uid: HashMap::default(), steps: Vec::new(), pass: 1 }
     }
 
     fn face_test(&self, f: usize) -> bool {
@@ -161,8 +161,8 @@ impl<'a> Walk<'a> {
     /// `bm_uidwalk_pass_add`: returns the new step (Blender adds it at the head).
     fn pass_add(&mut self, faces_pass: &[usize]) -> Step {
         self.rehash_faces(faces_pass);
-        let mut verts_pass: HashMap<usize, u64> = HashMap::new();
-        let mut next: HashSet<usize> = HashSet::new();
+        let mut verts_pass: HashMap<usize, u64> = HashMap::default();
+        let mut next: HashSet<usize> = HashSet::default();
         let mut step = Step { faces: Vec::new(), items: Vec::new() };
         for &f in faces_pass {
             let n = self.t.faces[f].len();
@@ -212,7 +212,7 @@ impl<'a> Walk<'a> {
         let mut faces = std::mem::take(&mut self.steps[k].faces);
         faces.retain(|f| !self.faces_uid.contains_key(f));
         let mut items: Vec<Item> = Vec::new();
-        let mut by_uid: HashMap<u64, usize> = HashMap::new();
+        let mut by_uid: HashMap<u64, usize> = HashMap::default();
         for &f in &faces {
             let uid = self.face_uid(f);
             let ix = *by_uid.entry(uid).or_insert_with(|| {
@@ -354,7 +354,7 @@ fn pivot_use_best(t: &Topo, gh: &HashMap<usize, i64>, e: usize, best: &mut Optio
 
 /// `bm_face_region_pivot_edge_find`: the inner-most edge and its depth.
 fn pivot_edge(t: &Topo, region: &[usize], ftag: &[bool], etag: &[bool], vtag: &mut [bool], verts_len: usize) -> Option<(usize, usize)> {
-    let mut gh: HashMap<usize, i64> = HashMap::new();
+    let mut gh: HashMap<usize, i64> = HashMap::default();
     let mut fallback = None;
     let mut prev: Vec<usize> = Vec::new();
     let mut used = 0usize;

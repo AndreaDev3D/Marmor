@@ -30,7 +30,7 @@ use crate::bvh::TriBvh;
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 type Edge = (usize, usize);
 
@@ -63,7 +63,7 @@ impl Reference {
         let segs: Vec<(Vec3, Vec3)> = feats.iter().map(|&(a, b)| (mesh.verts[a], mesh.verts[b])).collect();
         let diag = mesh.aabb().size().len().fmax(1e-9);
         let cell = diag / 32.0;
-        let mut r = Self { bvh, segs, corners, cell, grid: HashMap::new() };
+        let mut r = Self { bvh, segs, corners, cell, grid: HashMap::default() };
         r.index();
         r
     }
@@ -73,7 +73,7 @@ impl Reference {
     }
 
     fn index(&mut self) {
-        let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+        let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::default();
         for (i, &(a, b)) in self.segs.iter().enumerate() {
             let (lo, hi) = (self.key(a.min(b)), self.key(a.max(b)));
             for x in lo.0..=hi.0 {
@@ -351,7 +351,7 @@ impl TriRemesher {
     }
 
     pub(crate) fn edge_map(&self) -> HashMap<Edge, Vec<usize>> {
-        let mut m: HashMap<Edge, Vec<usize>> = HashMap::new();
+        let mut m: HashMap<Edge, Vec<usize>> = HashMap::default();
         for (i, t) in self.t.iter().enumerate() {
             if self.alive[i] {
                 for k in 0..3 {
@@ -401,7 +401,7 @@ impl TriRemesher {
         }
         let ends: Vec<bool> = (0..self.v.len()).map(|v| self.fixed[v] || (!fnb[v].is_empty() && fnb[v].len() != 2)).collect();
         // Paths between ends, then loops without one.
-        let mut used: HashSet<Edge> = HashSet::new();
+        let mut used: HashSet<Edge> = HashSet::default();
         let mut paths: Vec<(Vec<usize>, bool)> = Vec::new();
         let walk = |start: usize, next: usize, used: &mut HashSet<Edge>| -> Vec<usize> {
             let mut path = vec![start];
@@ -1381,7 +1381,7 @@ fn compose(dense: &TriRemesher, reg: &Regions, f: &crate::quad_field::Fields, pa
     tr.movable = None;
     tr.compact();
     // Narrow regions shaped like a strip or a ring: a structured grid instead of pairing.
-    let mut banded: HashSet<Edge> = HashSet::new();
+    let mut banded: HashSet<Edge> = HashSet::default();
     if paired.iter().any(|&p| p) {
         let now = Regions::of(&tr);
         // Each current region's paired-ness, read off a surviving vertex of the fine mesh.
@@ -1428,7 +1428,7 @@ fn compose(dense: &TriRemesher, reg: &Regions, f: &crate::quad_field::Fields, pa
 /// visited twice (the loops touch).
 fn region_loops(tr: &TriRemesher, em: &HashMap<Edge, Vec<usize>>, tris: &[usize]) -> Option<Vec<Vec<usize>>> {
     // Boundary edges, in the triangles' winding (the region on their left).
-    let mut next: HashMap<usize, usize> = HashMap::new();
+    let mut next: HashMap<usize, usize> = HashMap::default();
     for &ti in tris {
         let t = tr.t[ti];
         for k in 0..3 {
@@ -1441,7 +1441,7 @@ fn region_loops(tr: &TriRemesher, em: &HashMap<Edge, Vec<usize>>, tris: &[usize]
     }
     let mut starts: Vec<usize> = next.keys().copied().collect();
     starts.sort_unstable();
-    let mut seen: HashSet<usize> = HashSet::new();
+    let mut seen: HashSet<usize> = HashSet::default();
     let mut loops: Vec<Vec<usize>> = Vec::new();
     for st in starts {
         if seen.contains(&st) {
@@ -1546,7 +1546,7 @@ fn equalize(tr: &mut TriRemesher, r: &Reference, structured: &dyn Fn(&Regions, &
         if asks.is_empty() {
             return;
         }
-        let mut touched: HashSet<usize> = HashSet::new();
+        let mut touched: HashSet<usize> = HashSet::default();
         for (mut side, k) in asks {
             side.sort_by(|&(a, b), &(c, d)| (tr.v[c] - tr.v[d]).len().total_cmp(&(tr.v[a] - tr.v[b]).len()).then((a, b).cmp(&(c, d))));
             for &(a, b) in side.iter().take(k) {
@@ -2116,8 +2116,8 @@ fn finish_at(mesh: &PolyMesh, mut out: PolyMesh, l: f64, reference: &Reference) 
     let quads = out.faces.iter().filter(|f| f.verts.len() == 4).count();
     let max_dev = out.verts.iter().map(|p| reference.distance(*p)).fold(0.0, f64::fmax);
     let adj = out.build_adjacency();
-    let mut val: HashMap<usize, usize> = HashMap::new();
-    let mut bnd: HashSet<usize> = HashSet::new();
+    let mut val: HashMap<usize, usize> = HashMap::default();
+    let mut bnd: HashSet<usize> = HashSet::default();
     for (e, fs) in &adj.edge_faces {
         *val.entry(e.0).or_default() += 1;
         *val.entry(e.1).or_default() += 1;
@@ -2202,7 +2202,7 @@ fn pair_and_split(tr: &TriRemesher, surface: bool, op_id: u32, prefer: Option<&d
             _ => 2,
         })
         .collect();
-    let mut mid: HashMap<Edge, usize> = HashMap::new();
+    let mut mid: HashMap<Edge, usize> = HashMap::default();
     // A face whose split at its centre would fold (a concave corner) is cut into triangles first
     // (ear by ear), each split into three.
     let faces: Vec<Vec<usize>> = faces
@@ -2322,13 +2322,13 @@ fn merge_leftovers(tr: &TriRemesher, faces: Vec<Vec<usize>>) -> Vec<Vec<usize>> 
 /// The boundary of the union of `fs` (faces sharing edges, consistently wound) as one polygon,
 /// and the edges inside it; `None` unless it is a single loop without repeated vertices.
 fn union_polygon(fs: &[&Vec<usize>]) -> Option<(Vec<usize>, Vec<Edge>)> {
-    let mut count: HashMap<Edge, usize> = HashMap::new();
+    let mut count: HashMap<Edge, usize> = HashMap::default();
     for f in fs {
         for k in 0..f.len() {
             *count.entry(ek(f[k], f[(k + 1) % f.len()])).or_default() += 1;
         }
     }
-    let mut next: HashMap<usize, usize> = HashMap::new();
+    let mut next: HashMap<usize, usize> = HashMap::default();
     for f in fs {
         for k in 0..f.len() {
             let (a, b) = (f[k], f[(k + 1) % f.len()]);

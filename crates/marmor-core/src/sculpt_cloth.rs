@@ -18,7 +18,7 @@
 use crate::math::Vec3;
 use crate::sculpt_pose::{flip, symm_valid, symmetry_feather, Adj};
 use smallvec::SmallVec;
-use std::collections::HashSet;
+use crate::hash::HashSet;
 
 const ITERATIONS: usize = 5;
 const DISPLACEMENT_FACTOR: f64 = 0.6;
@@ -297,7 +297,7 @@ impl Sim<'_> {
         let plane = self.o.force_falloff == ClothForceFalloff::Plane;
         let radius_sq = if self.o.deform.deforms() { r * r } else { 0.0 };
         let sim_radius_sq = if self.o.area == ClothArea::Local { sim_radius * sim_radius } else { f64::MAX };
-        let mut created: HashSet<(usize, usize)> = HashSet::new();
+        let mut created: HashSet<(usize, usize)> = HashSet::default();
         let key = |a: usize, b: usize| (a.min(b), a.max(b));
         for v in 0..self.init.len() {
             let len_sq = (self.init[v] - sim_location).len_sq();

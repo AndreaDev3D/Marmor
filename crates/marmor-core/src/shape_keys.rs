@@ -604,7 +604,7 @@ pub fn move_key(mesh: &PolyMesh, name: &str, to: usize) -> Result<PolyMesh, Stri
 /// Shell (connected component over shared edges) of every face, numbered from 0 in face order.
 pub fn face_shells(mesh: &PolyMesh) -> Vec<usize> {
     let n = mesh.faces.len();
-    let mut by_edge: std::collections::HashMap<(usize, usize), Vec<usize>> = std::collections::HashMap::new();
+    let mut by_edge: crate::hash::HashMap<(usize, usize), Vec<usize>> = crate::hash::HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {

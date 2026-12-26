@@ -21,7 +21,8 @@ use crate::fmath::Fmath;
 use crate::attributes::{self as at, Domain};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
-use std::collections::{BinaryHeap, HashMap};
+use crate::hash::HashMap;
+use std::collections::BinaryHeap;
 
 /// Every built-in field name.
 pub const FIELD_NAMES: &[&str] = &[
@@ -60,7 +61,7 @@ fn islands(mesh: &PolyMesh) -> (Vec<usize>, usize) {
         }
     }
     let mut id = vec![usize::MAX; n];
-    let mut ids: HashMap<usize, usize> = HashMap::new();
+    let mut ids: HashMap<usize, usize> = HashMap::default();
     for (v, slot) in id.iter_mut().enumerate() {
         let r = find(&mut parent, v);
         let next = ids.len();
@@ -82,7 +83,7 @@ fn newell(mesh: &PolyMesh, f: usize) -> Vec3 {
 
 /// Faces on each undirected edge, with the face whose order runs `a -> b` (a < b) first when there is one.
 fn edge_faces(mesh: &PolyMesh) -> HashMap<(usize, usize), Vec<(usize, bool)>> {
-    let mut m: HashMap<(usize, usize), Vec<(usize, bool)>> = HashMap::new();
+    let mut m: HashMap<(usize, usize), Vec<(usize, bool)>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {

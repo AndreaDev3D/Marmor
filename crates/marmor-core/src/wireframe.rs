@@ -14,7 +14,7 @@ use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, Face, PolyMesh};
 use smallvec::{smallvec, SmallVec};
-use std::collections::HashSet;
+use crate::hash::HashSet;
 
 /// Options for [`wireframe_with`] (Blender's Wireframe modifier).
 #[derive(Debug, Clone)]
@@ -122,7 +122,7 @@ pub fn wireframe_with(mesh: &PolyMesh, o: &WireframeOpts, op_id: u32) -> Result<
     if o.relative {
         let mut sum = vec![0.0f64; nv];
         let mut cnt = vec![0usize; nv];
-        let mut seen: HashSet<(usize, usize)> = HashSet::new();
+        let mut seen: HashSet<(usize, usize)> = HashSet::default();
         for f in &mesh.faces {
             let n = f.verts.len();
             for i in 0..n {
@@ -236,14 +236,14 @@ pub fn wireframe_with(mesh: &PolyMesh, o: &WireframeOpts, op_id: u32) -> Result<
     if o.boundary && !boundary.is_empty() {
         // One outer point per open-edge vertex: off the vertex along the bisector of its two open
         // edges, perpendicular to them in the plane of their faces (Blender's boundary tangent).
-        let mut into: std::collections::HashMap<usize, (usize, usize)> = std::collections::HashMap::new(); // v -> (u, face)
-        let mut from: std::collections::HashMap<usize, (usize, usize)> = std::collections::HashMap::new(); // u -> (v, face)
+        let mut into: crate::hash::HashMap<usize, (usize, usize)> = crate::hash::HashMap::default(); // v -> (u, face)
+        let mut from: crate::hash::HashMap<usize, (usize, usize)> = crate::hash::HashMap::default(); // u -> (v, face)
         for &(u, v) in &boundary {
             let fi = adj.edge_faces[&edge_key(u, v)][0];
             into.insert(v, (u, fi));
             from.insert(u, (v, fi));
         }
-        let mut bo: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+        let mut bo: crate::hash::HashMap<usize, usize> = crate::hash::HashMap::default();
         let mut verts: Vec<usize> = into.keys().copied().collect();
         verts.sort_unstable();
         for x in verts {
@@ -321,7 +321,7 @@ pub fn wireframe_with(mesh: &PolyMesh, o: &WireframeOpts, op_id: u32) -> Result<
 
 /// Number of edges (struts) of a mesh, for reports.
 pub fn edge_count(mesh: &PolyMesh) -> usize {
-    let mut seen: HashSet<(usize, usize)> = HashSet::new();
+    let mut seen: HashSet<(usize, usize)> = HashSet::default();
     for f in &mesh.faces {
         let n = f.verts.len();
         for i in 0..n {

@@ -10,7 +10,7 @@ use super::{whole_count, Parser, Val};
 use marmor_core::math::Vec3;
 use marmor_core::modifiers::{self as md, MirrorPlane};
 use marmor_core::PolyMesh;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 
 fn arg<'a>(pos: &'a [Val], kw: &'a HashMap<String, Val>, idx: usize, keys: &[&str]) -> Option<&'a Val> {
     keys.iter().find_map(|k| kw.get(*k)).or_else(|| pos.get(idx))
@@ -558,7 +558,7 @@ pub(super) fn swap_mirrored_groups(out: &mut PolyMesh, input: &PolyMesh, planes:
     let tol = 1e-6 * input.aabb().size().len().fmax(1e-9);
     let cell = tol * 4.0;
     let key = |p: Vec3| ((p.x / cell).round() as i64, (p.y / cell).round() as i64, (p.z / cell).round() as i64);
-    let mut grid: HashMap<(i64, i64, i64), Vec<Vec3>> = HashMap::new();
+    let mut grid: HashMap<(i64, i64, i64), Vec<Vec3>> = HashMap::default();
     for &p in &input.verts {
         grid.entry(key(p)).or_default().push(p);
     }

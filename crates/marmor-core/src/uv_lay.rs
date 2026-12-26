@@ -219,7 +219,7 @@ pub fn charts(mesh: &PolyMesh, faces: &[usize], wrap: Wrap, smooth_deg: f64, up:
             continue;
         }
         // Broad: at least three times as large as what surrounds it, as a wall is beside its bevels.
-        let same: std::collections::HashSet<usize> = own.iter().copied().collect();
+        let same: crate::hash::HashSet<usize> = own.iter().copied().collect();
         let broad = |r: usize| {
             let mut near: Vec<usize> = regions[r].iter().flat_map(|&f| &links.near[f]).map(|x| region[x.0]).filter(|q| *q != r && same.contains(q)).collect();
             near.sort_unstable();
@@ -297,7 +297,7 @@ fn unroll(mesh: &PolyMesh, faces: Vec<usize>, links: &Links, n: &[Vec3], up: Opt
     let (r, u) = upright(n[seed], up);
     let mut at: BTreeMap<usize, Vec<[f64; 2]>> = BTreeMap::new();
     at.insert(seed, mesh.faces[seed].verts.iter().map(|&v| [mesh.verts[v].dot(r), mesh.verts[v].dot(u)]).collect());
-    let own: std::collections::HashSet<usize> = faces.iter().copied().collect();
+    let own: crate::hash::HashSet<usize> = faces.iter().copied().collect();
     let mut queue = VecDeque::from([seed]);
     while let Some(f) = queue.pop_front() {
         for &(g, [af, bf, ag, _]) in &links.near[f] {

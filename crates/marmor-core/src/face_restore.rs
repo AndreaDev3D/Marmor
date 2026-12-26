@@ -25,7 +25,6 @@ use crate::boolean::{check_self_intersections_near, OverlapCheck, SELF_INTERSECT
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Face, PolyMesh};
 use smallvec::SmallVec;
-use std::collections::{HashMap, HashSet};
 
 /// Where an output face came from: face `face` of source mesh `src`. A source index past the end
 /// of the source list names a virtual flat region (such as a bisect cap): its faces are merged
@@ -51,43 +50,7 @@ pub struct RestoreStats {
     pub dissolved: usize,
 }
 
-/// A small fast hasher for the integer keys used here (FxHash's mixing step).
-#[derive(Default, Clone, Copy)]
-struct Fx(u64);
-
-impl Fx {
-    #[inline]
-    fn add(&mut self, x: u64) {
-        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-}
-
-impl std::hash::Hasher for Fx {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.add(u64::from(b));
-        }
-    }
-    fn write_u32(&mut self, x: u32) {
-        self.add(u64::from(x));
-    }
-    fn write_u64(&mut self, x: u64) {
-        self.add(x);
-    }
-    fn write_i64(&mut self, x: i64) {
-        self.add(x as u64);
-    }
-    fn write_usize(&mut self, x: usize) {
-        self.add(x as u64);
-    }
-}
-
-type FxBuild = std::hash::BuildHasherDefault<Fx>;
-type Map<K, V> = HashMap<K, V, FxBuild>;
-type Set<K> = HashSet<K, FxBuild>;
+use crate::hash::{Build as FxBuild, HashMap as Map, HashSet as Set};
 
 fn scale_of(m: &PolyMesh) -> f64 {
     let s = m.aabb().size();

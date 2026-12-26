@@ -17,7 +17,8 @@ use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::SmallVec;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
+use std::collections::BTreeMap;
 
 pub(crate) struct CurveInset {
     pub mesh: PolyMesh,
@@ -43,7 +44,7 @@ const RING: &str = "__inset_ring";
 /// edge, so the part stays closed. `out`'s faces before `first` are the outside ones, vertices from
 /// `n_orig` on are new.
 fn heal_border_points(out: &mut PolyMesh, first: usize, n_orig: usize) {
-    let mut dirs: HashSet<(usize, usize)> = HashSet::with_capacity(out.faces.len() * 4);
+    let mut dirs: HashSet<(usize, usize)> = crate::hash::set_for(out.faces.len() * 4);
     for f in &out.faces {
         let k = f.verts.len();
         for i in 0..k {
@@ -132,7 +133,7 @@ fn claim_crumbs(out: &mut PolyMesh, first: usize, inner: &mut Vec<usize>, curves
         }
         v
     };
-    let mut owner: HashMap<(usize, usize), usize> = HashMap::with_capacity(nf * 4);
+    let mut owner: HashMap<(usize, usize), usize> = crate::hash::map_for(nf * 4);
     for (fi, f) in out.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -152,7 +153,7 @@ fn claim_crumbs(out: &mut PolyMesh, first: usize, inner: &mut Vec<usize>, curves
         let mut faces = vec![s];
         comp[s] = s;
         let (mut outside, mut on_moving, mut on_curve, mut off_curve) = (false, false, 0usize, 0usize);
-        let mut seen_pts: HashSet<usize> = HashSet::new();
+        let mut seen_pts: HashSet<usize> = HashSet::default();
         let mut q = 0;
         while q < faces.len() {
             let f = faces[q];
@@ -328,7 +329,7 @@ fn inset_on(
     let mut sorted: Vec<usize> = sel.iter().copied().collect();
     sorted.sort_unstable();
     // Directed border edges (region on the left) and their face.
-    let mut dir_face: HashMap<(usize, usize), usize> = HashMap::with_capacity(mesh.faces.len() * 4);
+    let mut dir_face: HashMap<(usize, usize), usize> = crate::hash::map_for(mesh.faces.len() * 4);
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = f.verts.len();
         for i in 0..n {
@@ -351,7 +352,7 @@ fn inset_on(
         return Err("the selection has no border".into());
     }
     let mut loops: Vec<Vec<usize>> = Vec::new();
-    let mut seen: HashSet<usize> = HashSet::new();
+    let mut seen: HashSet<usize> = HashSet::default();
     for &s in next.keys() {
         if seen.contains(&s) {
             continue;
@@ -391,7 +392,7 @@ fn inset_on(
     let only: Option<HashSet<usize>> = along.map(|_| loops.iter().flatten().copied().collect());
     let corners = crate::bevel::inset_corner_points(mesh, sel, amount, only.as_ref())?;
     // Angle-weighted vertex normals over the region.
-    let mut vn: HashMap<usize, Vec3> = HashMap::new();
+    let mut vn: HashMap<usize, Vec3> = HashMap::default();
     for &f in &sorted {
         let n = mesh.face_normal(f);
         let fv = &mesh.faces[f].verts;
@@ -714,7 +715,7 @@ fn inset_on(
     let mut out = mesh.clone();
     out.faces = mesh.faces.iter().enumerate().filter(|(f, _)| !sel.contains(f)).map(|(_, f)| f.clone()).collect();
     // Points the cut left twice at one position become one vertex.
-    let mut fresh: HashMap<(u64, u64, u64), usize> = HashMap::new();
+    let mut fresh: HashMap<(u64, u64, u64), usize> = HashMap::default();
     let mut inner = Vec::new();
     let mut rims = 0usize;
     for f in &cut.faces {
@@ -812,7 +813,7 @@ fn inset_on(
     // the surface tilts by at most 2% of the width; else needles stay in the band there).
     let relax = along.is_some() && closest2 >= (0.25 * amount) * (0.25 * amount);
     let bend = if along.is_some() { if relax { 0.02 * amount } else { 2e-3 * amount } } else if fair { f64::INFINITY } else { 0.0 };
-    let anchors: HashSet<usize> = if relax { ends.iter().flatten().flatten().copied().collect() } else { HashSet::new() };
+    let anchors: HashSet<usize> = if relax { ends.iter().flatten().flatten().copied().collect() } else { HashSet::default() };
     let cc = clean_chain(&out, first_region, mesh.verts.len(), 0.25 * amount, 0.02 * amount, bend, relax, &anchors);
     if let Some((m, folded)) = cc {
         out = m;
@@ -905,14 +906,14 @@ fn split_on_spoke(m: &mut PolyMesh, first: usize, a: usize, b: usize) {
 /// Directed rim edges along the inner curve (`x -> y` in a rim face, the other side inner), as
 /// `fwd[y] = x` (the direction the border runs).
 fn chain_fwd(m: &PolyMesh, first: usize) -> HashMap<usize, usize> {
-    let mut owner: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut owner: HashMap<(usize, usize), usize> = HashMap::default();
     for (fi, f) in m.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
             owner.insert((f.verts[i], f.verts[(i + 1) % k]), fi);
         }
     }
-    let mut fwd = HashMap::new();
+    let mut fwd = HashMap::default();
     for fi in first..m.faces.len() {
         let f = &m.faces[fi];
         if f.has_tag("inner") {
@@ -968,12 +969,12 @@ fn clean_chain_with(
 ) -> Option<(PolyMesh, HashMap<usize, usize>)> {
     let mut out = m.clone();
     let mut changed = false;
-    let mut folded: HashMap<usize, usize> = HashMap::new();
-    let mut blocked: HashSet<usize> = HashSet::new();
+    let mut folded: HashMap<usize, usize> = HashMap::default();
+    let mut blocked: HashSet<usize> = HashSet::default();
     for _ in 0..10_000 {
         let fwd = chain_fwd(&out, first);
         let back: HashMap<usize, usize> = fwd.iter().map(|(&a, &b)| (b, a)).collect();
-        let mut v_faces: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut v_faces: HashMap<usize, Vec<usize>> = HashMap::default();
         for (fi, f) in out.faces.iter().enumerate() {
             for &v in &f.verts {
                 v_faces.entry(v).or_default().push(fi);
@@ -1079,15 +1080,15 @@ fn clean_chain_with(
 /// the inner curve: between each two spokes, a zipper from the border edge to the stretch of
 /// curve between the spokes' ends. None when the pieces do not line up as expected.
 pub(crate) fn rebuild_band(m: &PolyMesh, rim: &HashSet<usize>, inner: &HashSet<usize>, spokes: &[Vec<(usize, usize)>]) -> Option<PolyMesh> {
-    let mut owner: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut owner: HashMap<(usize, usize), usize> = HashMap::default();
     for (fi, f) in m.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
             owner.insert((f.verts[i], f.verts[(i + 1) % k]), fi);
         }
     }
-    let mut bnext: HashMap<usize, usize> = HashMap::new();
-    let mut fwd: HashMap<usize, usize> = HashMap::new();
+    let mut bnext: HashMap<usize, usize> = HashMap::default();
+    let mut fwd: HashMap<usize, usize> = HashMap::default();
     for &fi in rim {
         let f = &m.faces[fi];
         let k = f.verts.len();
@@ -1181,15 +1182,15 @@ fn clean_border_with(mesh: &PolyMesh, sel: &HashSet<usize>, eps: f64, tol: f64, 
     let mut m = mesh.clone();
     let mut s = sel.clone();
     let mut changed = false;
-    let mut blocked: HashSet<usize> = HashSet::new();
+    let mut blocked: HashSet<usize> = HashSet::default();
     let seg_dist = |p: Vec3, a: Vec3, b: Vec3| {
         let e = b - a;
         let t = if e.len_sq() > 0.0 { ((p - a).dot(e) / e.len_sq()).clamp(0.0, 1.0) } else { 0.0 };
         (p - (a + e * t)).len()
     };
     for _ in 0..10_000 {
-        let mut owner: HashMap<(usize, usize), usize> = HashMap::new();
-        let mut v_faces: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut owner: HashMap<(usize, usize), usize> = HashMap::default();
+        let mut v_faces: HashMap<usize, Vec<usize>> = HashMap::default();
         for (fi, f) in m.faces.iter().enumerate() {
             let k = f.verts.len();
             for i in 0..k {
@@ -1197,7 +1198,7 @@ fn clean_border_with(mesh: &PolyMesh, sel: &HashSet<usize>, eps: f64, tol: f64, 
                 v_faces.entry(f.verts[i]).or_default().push(fi);
             }
         }
-        let mut next: HashMap<usize, usize> = HashMap::new();
+        let mut next: HashMap<usize, usize> = HashMap::default();
         for &fi in &s {
             let f = &m.faces[fi];
             let k = f.verts.len();
@@ -1244,7 +1245,7 @@ fn clean_border_with(mesh: &PolyMesh, sel: &HashSet<usize>, eps: f64, tol: f64, 
             continue;
         }
         let mut faces = Vec::with_capacity(m.faces.len());
-        let mut ns = HashSet::new();
+        let mut ns = HashSet::default();
         for (fi, f) in m.faces.iter().enumerate() {
             let Some(nf) = fold_vertex(f, gone, keep) else { continue };
             if s.contains(&fi) {
@@ -1323,7 +1324,7 @@ fn fold_keeps_faces(m: &PolyMesh, faces: &[usize], gone: usize, keep: usize) -> 
 /// near them crossing them).
 fn fold_ok(m: &PolyMesh, keep: usize) -> bool {
     let mut around: Vec<usize> = Vec::new();
-    let mut half: HashMap<(usize, usize), u32> = HashMap::new();
+    let mut half: HashMap<(usize, usize), u32> = HashMap::default();
     for (fi, f) in m.faces.iter().enumerate() {
         let k = f.verts.len();
         if !f.verts.contains(&keep) {

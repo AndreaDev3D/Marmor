@@ -8,6 +8,7 @@ use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
 use crate::render::{silhouette_mask, MeasuredCamera};
 use crate::scene::Scene;
+use crate::timing;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,8 +210,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         return Err("there is no opaque part to build an asset from".into());
     }
     let diag = whole.aabb().size().len();
+    let timed = timing::stage("game_ready: find hidden parts");
     let bvh = crate::bvh::TriBvh::build(&whole);
     let hidden: Vec<String> = fixed.iter().filter(|(_, m)| !visible(m, &bvh, diag)).map(|p| p.0.clone()).collect();
+    drop(timed);
     if o.remove_hidden {
         fixed.retain(|p| !hidden.contains(&p.0));
     }
@@ -230,7 +233,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let mut levels: Vec<(String, String)> = Vec::new();
     let mut shape = PolyMesh::new();
     let metres = scene.unit.meters_per_unit();
-    let mut folded = ao::Folded::new();
+    let mut folded = ao::Folded::default();
     let (mut ao_line, mut ao_side) = (String::new(), 0);
     let mut rig_line = String::new();
     let mut lod0_tris = 0;
@@ -240,6 +243,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         // A model already under the budget still gets lighter levels: shares of what it has.
         let full = if li == 0 { o.target_tris } else { o.target_tris.min(before) };
         let budget = share_budget(&sizes, (full as f64 * share).round() as usize);
+        let timed = timing::stage("game_ready: simplify the parts");
         let low: Vec<PolyMesh> = bake::parallel(parts.len(), |i| {
             let mut m = simplify(source[i], budget[i], op);
             if m.faces.len() < sizes[i].0 {
@@ -253,6 +257,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             m.weighted_normals = true;
             m
         });
+        drop(timed);
         let mut b = o.bake.clone();
         b.name = if li == 0 { o.name.clone() } else { format!("{}_LOD{li}", o.name) };
         b.resolution = (o.bake.resolution >> li).max(o.bake.resolution.min(256));
@@ -293,6 +298,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 rays: b.rays.div_ceil(3),
                 strength: o.ao_strength,
             };
+            let _timed = timing::stage("game_ready: occlusion map");
             if let Some(r) = ao::bake(&mut meshes, fixed.len(), &a, &mut folded)? {
                 if li == 0 {
                     ao_side = r.resolution;
@@ -301,6 +307,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 texture_bytes += (r.resolution * r.resolution * 4) as f64 * 4.0 / 3.0;
             }
         }
+        let timed = timing::stage("game_ready: join the parts");
         // Bones survive the simplification: every level bends like the original.
         for (m, src) in meshes.iter_mut().zip(&source) {
             crate::armature::carry_rig(m, src)?;
@@ -320,6 +327,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 rig_line.push_str(&format!(" (without bones of their own, so they follow '{}': {})", bones[0].name, loose.join(", ")));
             }
         }
+        drop(timed);
         let tris: usize = meshes.iter().map(tri_count).sum();
         if li == 0 {
             lod0_tris = tris;
@@ -350,6 +358,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             None => format!("LOD{li} {tris} tris, all on shared sheets"),
         });
     }
+    let mut at = timing::stage("game_ready: collision shape");
     // What moves needs a collider of its own (a wheel, a door): the shape covers what stands still.
     let still: Vec<&PolyMesh> = if fixed.is_empty() { source.clone() } else { source[..fixed.len()].to_vec() };
     let points = |ms: &mut dyn Iterator<Item = &PolyMesh>| -> Vec<Vec3> { ms.flat_map(|m| m.verts.iter().copied()).collect() };
@@ -378,7 +387,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             made.push((format!("{}_collision", o.name), all));
         }
     }
+    at.next("game_ready: compare the outlines");
     let agree = silhouette_match(&whole, &shape)?;
+    drop(at);
     let mut shared = std::collections::BTreeMap::new();
     let mut sheets = std::collections::BTreeSet::new();
     for m in shape.materials.iter().filter(|m| bake::wears_sheet(m)) {

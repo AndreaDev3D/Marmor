@@ -25,7 +25,8 @@ use crate::mesh::{edge_key, Face, PolyMesh};
 use crate::selection::VertSelector;
 use crate::selector::EdgeSelector;
 use smallvec::SmallVec;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
+use std::collections::BTreeMap;
 
 /// What a loop tool did, for the observation note.
 #[derive(Debug, Clone, Default)]
@@ -89,7 +90,7 @@ pub(crate) const NO_QUADS_HINT: &str =
 
 /// Directed half-edge (u, v) -> the face that runs u -> v.
 pub(crate) fn half_edges(mesh: &PolyMesh) -> HashMap<(usize, usize), usize> {
-    let mut m = HashMap::with_capacity(mesh.faces.len() * 4);
+    let mut m = crate::hash::map_for(mesh.faces.len() * 4);
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -104,7 +105,7 @@ pub(crate) fn half_edges(mesh: &PolyMesh) -> HashMap<(usize, usize), usize> {
 
 /// Undirected edge -> incident faces.
 pub(crate) fn edge_faces(mesh: &PolyMesh) -> HashMap<(usize, usize), SmallVec<[usize; 2]>> {
-    let mut m: HashMap<(usize, usize), SmallVec<[usize; 2]>> = HashMap::with_capacity(mesh.faces.len() * 2);
+    let mut m: HashMap<(usize, usize), SmallVec<[usize; 2]>> = crate::hash::map_for(mesh.faces.len() * 2);
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -246,7 +247,7 @@ pub(crate) fn apply_cuts(mesh: &PolyMesh, cuts: &EdgeCuts, split: &[usize], op_i
     // Deterministic vertex numbering: edges in key order, points by parameter.
     let mut keys: Vec<(usize, usize)> = cuts.keys().copied().filter(|k| !cuts[k].is_empty()).collect();
     keys.sort_unstable();
-    let mut ids: HashMap<(usize, usize), Vec<(usize, f64)>> = HashMap::with_capacity(keys.len());
+    let mut ids: HashMap<(usize, usize), Vec<(usize, f64)>> = crate::hash::map_for(keys.len());
     let mut added = 0usize;
     for k in keys {
         let mut pts = cuts[&k].clone();
@@ -448,7 +449,7 @@ pub(crate) fn walk_ring(mesh: &PolyMesh, ef: &HashMap<(usize, usize), SmallVec<[
     let faces0: SmallVec<[usize; 2]> = ef.get(&seed_key).cloned().unwrap_or_default();
     let mut fwd: Vec<((usize, usize), usize)> = Vec::new(); // (edge reached, quad crossed to reach it)
     let mut bwd: Vec<((usize, usize), usize)> = Vec::new();
-    let mut visited: HashSet<usize> = HashSet::new();
+    let mut visited: HashSet<usize> = HashSet::default();
     let mut closed = false;
     for (dir, &start) in faces0.iter().enumerate().take(2) {
         if closed {
@@ -547,7 +548,7 @@ pub fn loop_cut(mesh: &PolyMesh, seeds: &EdgeSelector, opts: LoopCutOpts, op_id:
     }
     let ef = edge_faces(mesh);
     let mut rings: Vec<Ring> = Vec::new();
-    let mut in_ring: HashSet<(usize, usize)> = HashSet::new();
+    let mut in_ring: HashSet<(usize, usize)> = HashSet::default();
     for &(u, v) in &seed_edges {
         if in_ring.contains(&edge_key(u, v)) {
             continue;
@@ -563,7 +564,7 @@ pub fn loop_cut(mesh: &PolyMesh, seeds: &EdgeSelector, opts: LoopCutOpts, op_id:
         }
         rings.push(ring);
     }
-    let mut used_quads: HashSet<usize> = HashSet::new();
+    let mut used_quads: HashSet<usize> = HashSet::default();
     for r in &rings {
         for &q in &r.quads {
             if !used_quads.insert(q) {
@@ -577,7 +578,7 @@ pub fn loop_cut(mesh: &PolyMesh, seeds: &EdgeSelector, opts: LoopCutOpts, op_id:
     let c = opts.cuts;
     let base: Vec<f64> = (1..=c).map(|k| k as f64 / (c + 1) as f64).collect();
     let shift = if opts.factor >= 0.0 { opts.factor * (1.0 - base[c - 1]) } else { opts.factor * base[0] };
-    let mut cuts: EdgeCuts = HashMap::new();
+    let mut cuts: EdgeCuts = HashMap::default();
     for r in &rings {
         let s = r.edges[0];
         // Reference length for `even`: the seed edge of this ring (the first selected edge on it).
@@ -667,7 +668,7 @@ pub fn subdivide_ring_edges(
     let mut split: Vec<usize> = Vec::new();
     // Side (loop) edges of the split quads, and their ring edges.
     let mut loop_edges: Vec<(usize, usize)> = Vec::new();
-    let mut ring_edges: HashSet<(usize, usize)> = HashSet::new();
+    let mut ring_edges: HashSet<(usize, usize)> = HashSet::default();
     // Triangles with two selected edges (fans of a bridge between unequal loops).
     let mut tris: Vec<RingTri> = Vec::new();
     for fi in 0..mesh.faces.len() {
@@ -734,7 +735,7 @@ pub fn subdivide_ring_edges(
             "{TOOL}: no quad has two opposite selected edges; select an edge ring, e.g. edges=\"ring((x,y,z))\" ({NO_QUADS_HINT})"
         ));
     }
-    let mut cuts_map: EdgeCuts = HashMap::new();
+    let mut cuts_map: EdgeCuts = HashMap::default();
     let tt = |i: usize| i as f64 / (cuts + 1) as f64;
     if shape.is_linear() {
         let mut keys: Vec<(usize, usize)> = ring_edges.iter().copied().collect();
@@ -799,8 +800,8 @@ fn split_folded(mesh: &mut PolyMesh) -> usize {
 /// holds two of them), oriented as `list`, with the faces walked.
 fn fan_ring(mesh: &PolyMesh, list: &[(usize, usize)], split: &[usize]) -> (crate::ring_interp::RingPair, HashSet<usize>) {
     let side: HashMap<(usize, usize), (usize, usize)> = list.iter().map(|&(x, y)| (edge_key(x, y), (x, y))).collect();
-    let mut faces_of: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
-    let mut face_edges: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    let mut faces_of: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
+    let mut face_edges: HashMap<usize, Vec<(usize, usize)>> = HashMap::default();
     for &f in split {
         let v = &mesh.faces[f].verts;
         let n = v.len();
@@ -818,7 +819,7 @@ fn fan_ring(mesh: &PolyMesh, list: &[(usize, usize)], split: &[usize]) -> (crate
     let start = keys.iter().copied().find(|e| deg(e) == 1).unwrap_or(keys[0]);
     let closed = keys.iter().all(|e| deg(e) == 2);
     let mut order = vec![start];
-    let mut walked: HashSet<usize> = HashSet::new();
+    let mut walked: HashSet<usize> = HashSet::default();
     let mut cur = start;
     while let Some(f) = faces_of.get(&cur).into_iter().flatten().copied().filter(|f| !walked.contains(f)).min() {
         walked.insert(f);
@@ -842,7 +843,7 @@ fn ring_pairs(
     split: &[usize],
 ) -> Vec<(crate::ring_interp::RingPair, HashSet<usize>)> {
     // Loop components by the side edges.
-    let mut parent: HashMap<usize, usize> = HashMap::new();
+    let mut parent: HashMap<usize, usize> = HashMap::default();
     fn find(p: &mut HashMap<usize, usize>, x: usize) -> usize {
         let mut r = x;
         while let Some(&q) = p.get(&r) {
@@ -864,8 +865,8 @@ fn ring_pairs(
             parent.insert(ra.max(rb), ra.min(rb));
         }
     }
-    let mut nbr: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut seen: HashSet<(usize, usize)> = HashSet::new();
+    let mut nbr: HashMap<usize, Vec<usize>> = HashMap::default();
+    let mut seen: HashSet<(usize, usize)> = HashSet::default();
     for &(a, b) in loop_edges {
         if seen.insert(edge_key(a, b)) {
             nbr.entry(a).or_default().push(b);
@@ -874,7 +875,7 @@ fn ring_pairs(
     }
     let partner: HashMap<usize, usize> = ring_edges.iter().flat_map(|&(a, b)| [(a, b), (b, a)]).collect();
     // One ring per pair of loop components.
-    let mut by_pair: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::new();
+    let mut by_pair: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::default();
     let mut keys: Vec<(usize, usize)> = ring_edges.iter().copied().collect();
     keys.sort_unstable();
     for (a, b) in keys {
@@ -887,7 +888,7 @@ fn ring_pairs(
     pairs.sort_unstable();
     let mut out = Vec::new();
     for (_, list) in pairs {
-        let (mut xs, mut ys) = (HashSet::new(), HashSet::new());
+        let (mut xs, mut ys) = (HashSet::default(), HashSet::default());
         if !list.iter().all(|&(x, y)| xs.insert(x) && ys.insert(y)) {
             out.push(fan_ring(mesh, &list, split));
             continue;
@@ -950,7 +951,7 @@ pub(crate) fn chains_of(mesh: &PolyMesh, edges: &[(usize, usize)], tool: &str) -
             ));
         }
     }
-    let mut seen: HashSet<usize> = HashSet::new();
+    let mut seen: HashSet<usize> = HashSet::default();
     let mut out = Vec::new();
     // Open chains first (start at an end), then loops.
     let starts: Vec<usize> = adj.iter().filter(|(_, nb)| nb.len() == 1).map(|(&v, _)| v).chain(adj.keys().copied()).collect();
@@ -1199,7 +1200,7 @@ pub fn offset_edge_loops(
     }
     let chains = chains_of(mesh, &sel, TOOL)?;
     let he = half_edges(mesh);
-    let mut cuts: EdgeCuts = HashMap::new();
+    let mut cuts: EdgeCuts = HashMap::default();
     let mut split: Vec<usize> = Vec::new();
     let mut stats = LoopStats::default();
     for ch in &chains {
@@ -1269,7 +1270,7 @@ pub fn offset_edge_loops(
     if split.is_empty() {
         return Err(format!("{TOOL}: no side of the selection has quads to offset into; {NO_QUADS_HINT}"));
     }
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     for &q in &split {
         if !seen.insert(q) {
             return Err(format!(

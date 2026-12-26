@@ -29,7 +29,7 @@ use crate::math::Vec3;
 use crate::mesh::{Material, PolyMesh};
 use smallvec::SmallVec;
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 type R<T> = Result<T, &'static str>;
 
@@ -515,7 +515,7 @@ impl<'s> Ctx<'s> {
             });
             let boundary: Vec<u32> = runs.iter().flat_map(|r| r[..r.len() - 1].iter().copied()).collect();
             let mut inner: Vec<Seg> = Vec::new();
-            let mut seam: HashMap<u64, SmallVec<[Seg; 2]>> = HashMap::new();
+            let mut seam: HashMap<u64, SmallVec<[Seg; 2]>> = HashMap::default();
             for rec in tsegs {
                 let (p, q) = (rec.0, rec.1);
                 match (0..3).find(|&k| self.on_edge(s, t, k, p) && self.on_edge(s, t, k, q)) {
@@ -565,7 +565,7 @@ impl<'s> Ctx<'s> {
 /// and pinches the region around it at that point.
 fn subdivide_contact(boundary: &[u32], segs: &[Seg], normal: Vec3, gpos: &[Vec3], out: &mut Vec<[u32; 3]>) -> R<()> {
     let mut gids: Vec<u32> = boundary.to_vec();
-    let mut local: HashMap<u32, u32> = HashMap::with_capacity(boundary.len() + segs.len() * 2);
+    let mut local: HashMap<u32, u32> = crate::hash::map_for(boundary.len() + segs.len() * 2);
     for (i, &g) in boundary.iter().enumerate() {
         if local.insert(g, i as u32).is_some() {
             return Err("a rim point listed twice");
@@ -615,7 +615,7 @@ fn subdivide_contact(boundary: &[u32], segs: &[Seg], normal: Vec3, gpos: &[Vec3]
     let mut regions: Vec<Region> = vec![Region { outer: (0..nb).collect(), holes: Vec::new() }];
     let mut visited = vec![false; n];
     // Segments walked, by their rim end: a rim point may end several chains.
-    let mut used: HashSet<(u32, u32)> = HashSet::new();
+    let mut used: HashSet<(u32, u32)> = HashSet::default();
     for s in 0..nb {
         visited[s as usize] = true;
         let starts: SmallVec<[u32; 2]> = adj[s as usize].clone();
@@ -793,10 +793,10 @@ fn subdivide_contact(boundary: &[u32], segs: &[Seg], normal: Vec3, gpos: &[Vec3]
 /// fragments on both sides of it are on the same side of the other operand anyway.
 fn prune_dangling(inner: &mut Vec<Seg>, boundary: &[u32]) {
     let rim: HashSet<u32> = boundary.iter().copied().collect();
-    let mut seen: HashSet<u64> = HashSet::new();
+    let mut seen: HashSet<u64> = HashSet::default();
     inner.retain(|s| s.0 != s.1 && seen.insert(ekey(s.0, s.1)));
     loop {
-        let mut deg: HashMap<u32, u32> = HashMap::new();
+        let mut deg: HashMap<u32, u32> = HashMap::default();
         for s in inner.iter() {
             *deg.entry(s.0).or_default() += 1;
             *deg.entry(s.1).or_default() += 1;
@@ -938,7 +938,7 @@ fn run(sa: &Side, sb: &Side, half: f64) -> R<Built> {
         s.idx.iter().map(|t| cross3(sub3(&s.q[t[1] as usize], &s.q[t[0] as usize]), sub3(&s.q[t[2] as usize], &s.q[t[0] as usize]))).collect()
     };
     let edge_tris = |s: &Side| -> HashMap<u64, SmallVec<[u32; 2]>> {
-        let mut m: HashMap<u64, SmallVec<[u32; 2]>> = HashMap::with_capacity(s.idx.len() * 3 / 2);
+        let mut m: HashMap<u64, SmallVec<[u32; 2]>> = crate::hash::map_for(s.idx.len() * 3 / 2);
         for (ti, t) in s.idx.iter().enumerate() {
             for k in 0..3 {
                 m.entry(ekey(t[k], t[(k + 1) % 3])).or_default().push(ti as u32);
@@ -965,9 +965,9 @@ fn run(sa: &Side, sb: &Side, half: f64) -> R<Built> {
         gid: [(0..na).collect(), gid_b],
         gpos,
         sup,
-        keys: HashMap::new(),
-        rim: [HashMap::new(), HashMap::new()],
-        segs: [HashMap::new(), HashMap::new()],
+        keys: HashMap::default(),
+        rim: [HashMap::default(), HashMap::default()],
+        segs: [HashMap::default(), HashMap::default()],
         edge_tris: [edge_tris(sa), edge_tris(sb)],
         touched: false,
     };
@@ -994,7 +994,7 @@ fn run(sa: &Side, sb: &Side, half: f64) -> R<Built> {
             }
         }
     }
-    let mut constraints: HashSet<u64> = HashSet::new();
+    let mut constraints: HashSet<u64> = HashSet::default();
     let (subs_a, cls_a) = cx.split(0, &mut constraints)?;
     let (subs_b, cls_b) = cx.split(1, &mut constraints)?;
     let in_a = classify_patches(&subs_a, &cls_a, &constraints, &cx.gpos, sb, &bvh_b)?;

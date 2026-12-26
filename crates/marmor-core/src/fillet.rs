@@ -120,7 +120,7 @@ struct Joint {
 /// sections of a piece cross.
 fn sweep_mesh(pieces: &[Sweep], members: &[usize], joints: &[&Joint], op_id: u32) -> Option<PolyMesh> {
     let mut m = PolyMesh::new();
-    let mut ids: std::collections::HashMap<(usize, usize), Vec<usize>> = std::collections::HashMap::new();
+    let mut ids: crate::hash::HashMap<(usize, usize), Vec<usize>> = crate::hash::HashMap::default();
     let new_ring = |m: &mut PolyMesh, pts: &[Vec3]| pts.iter().map(|&q| m.add_vert(q)).collect::<Vec<_>>();
     for jn in joints {
         let ring = ids.entry((jn.a, jn.ea)).or_insert_with(|| new_ring(&mut m, &pieces[jn.a].secs[jn.ea])).clone();

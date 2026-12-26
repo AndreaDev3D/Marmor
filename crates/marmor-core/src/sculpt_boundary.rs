@@ -16,7 +16,7 @@ use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::sculpt_pose::{axis_angle, flip, flood, m_apply, nearest_vert, pivot_symmetry, Adj};
 use smallvec::SmallVec;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// What the drag does (Blender's Deformation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -174,7 +174,7 @@ fn safe_acos_approx(x: f64) -> f64 {
 
 /// The part's open-boundary vertices: on an edge with fewer than two faces.
 fn boundary_verts(nv: usize, faces: &[SmallVec<[usize; 4]>]) -> Vec<bool> {
-    let mut count: HashMap<(usize, usize), u32> = HashMap::new();
+    let mut count: HashMap<(usize, usize), u32> = HashMap::default();
     for f in faces {
         let k = f.len();
         for i in 0..k {
@@ -229,7 +229,7 @@ fn init(pos: &[Vec3], normals: &[Vec3], adj: &Adj, bv: &[bool], initial: usize, 
     let mut b = Boundary {
         initial_pos: pos[bvert],
         verts: vec![bvert],
-        distance: HashMap::from([(bvert, 0.0)]),
+        distance: [(bvert, 0.0)].into_iter().collect(),
         orig_vert: vec![NONE; nv],
         steps: vec![NONE; nv],
         max_steps: 0,

@@ -17,7 +17,7 @@ use crate::invariants::MeshInvariants;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{edge_key, PolyMesh};
 use smallvec::SmallVec;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 // ---------------------------------------------------------------------------------------------
 // Merge by distance (G12)
@@ -70,7 +70,7 @@ fn clusters_all(verts: &[Vec3], dist: f64, cand: Option<&[bool]>) -> Vec<usize> 
     }
     let is_cand = |i: usize| cand.is_none_or(|c| c[i]);
     let inv = 1.0 / dist;
-    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::default();
     for (i, &p) in verts.iter().enumerate() {
         if is_cand(i) {
             grid.entry(grid_key(p, inv)).or_default().push(i);
@@ -176,7 +176,7 @@ fn apply_remap(mesh: &mut PolyMesh, target: &[usize]) -> usize {
         faces.push(f);
     }
     // Coincident faces.
-    let mut by_set: HashMap<Vec<usize>, Vec<usize>> = HashMap::new();
+    let mut by_set: HashMap<Vec<usize>, Vec<usize>> = HashMap::default();
     for (fi, f) in faces.iter().enumerate() {
         let mut key: Vec<usize> = f.verts.to_vec();
         key.sort_unstable();
@@ -455,7 +455,7 @@ pub fn clip_half_space(mesh: &PolyMesh, pl: &MirrorPlane, sign: f64, tol: f64) -
             out.verts[v] = pl.project(out.verts[v]);
         }
     }
-    let mut cut: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut cut: HashMap<(usize, usize), usize> = HashMap::default();
     let mut faces = Vec::with_capacity(mesh.faces.len());
     for (fi, f) in mesh.faces.iter().enumerate() {
         let any_pos = f.verts.iter().any(|&v| d[v] > 0.0);
@@ -656,7 +656,7 @@ fn is_mirror_symmetric(src: &PolyMesh, copy: &PolyMesh, tol: f64) -> bool {
     let tol = tol.fmax(1e-12);
     let same = |a: &[Vec3], b: &[Vec3]| {
         let inv = 1.0 / tol;
-        let mut cells: HashMap<(i64, i64, i64), Vec<Vec3>> = HashMap::new();
+        let mut cells: HashMap<(i64, i64, i64), Vec<Vec3>> = HashMap::default();
         for &p in a {
             cells.entry(grid_key(p, inv)).or_default().push(p);
         }
@@ -950,7 +950,7 @@ fn combine(
             let d = merge.unwrap_or(0.0).fmax(seam_tol(&acc));
             // Candidates: vertices with a vertex of another copy within d.
             let inv = 1.0 / d;
-            let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+            let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::default();
             for (i, &p) in acc.verts.iter().enumerate() {
                 grid.entry(grid_key(p, inv)).or_default().push(i);
             }

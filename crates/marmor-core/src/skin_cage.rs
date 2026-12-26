@@ -17,7 +17,7 @@ use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::SmallVec;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// Options for [`skin_cage`].
 #[derive(Debug, Clone)]
@@ -149,7 +149,7 @@ fn face_key(f: &[usize]) -> Vec<usize> {
 
 impl Bm {
     fn new() -> Self {
-        Self { co: Vec::new(), v_alive: Vec::new(), faces: Vec::new(), keys: HashMap::new() }
+        Self { co: Vec::new(), v_alive: Vec::new(), faces: Vec::new(), keys: HashMap::default() }
     }
     fn add_vert(&mut self, p: Vec3) -> usize {
         self.co.push(p);
@@ -183,7 +183,7 @@ impl Bm {
     /// Undirected edge -> faces, edges in order of first appearance.
     fn edge_faces(&self) -> EdgeFaces {
         let mut order = Vec::new();
-        let mut map: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        let mut map: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
         for (fi, f) in self.live_faces() {
             for k in 0..f.len() {
                 let (a, b) = (f[k], f[(k + 1) % f.len()]);
@@ -353,7 +353,7 @@ fn hull_merge_triangles(bm: &mut Bm, sym: [bool; 3]) {
         cand.push((score, k, *e));
     }
     cand.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-    let mut used: HashSet<usize> = HashSet::new();
+    let mut used: HashSet<usize> = HashSet::default();
     let mut kill: Vec<usize> = Vec::new();
     for (_, _, e) in cand {
         let fs = &ef[&e];
@@ -479,7 +479,7 @@ pub fn skin_cage(o: &SkinCageOpts, op_id: u32) -> Result<(PolyMesh, SkinCageRepo
         }
     }
     {
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         for &(a, b) in &o.edges {
             if !seen.insert((a.min(b), a.max(b))) {
                 return Err(format!("skin: edge ({a}, {b}) is given twice"));
@@ -513,7 +513,7 @@ pub fn skin_cage(o: &SkinCageOpts, op_id: u32) -> Result<(PolyMesh, SkinCageRepo
         }
     }
     let mut roots = o.roots.clone();
-    let mut islands: HashMap<usize, bool> = HashMap::new();
+    let mut islands: HashMap<usize, bool> = HashMap::default();
     for (v, &is_root) in o.roots.iter().enumerate() {
         let r = find(&mut parent, v);
         let e = islands.entry(r).or_insert(false);
@@ -1029,7 +1029,7 @@ fn fix_hole(bm: &mut Bm, frame: [usize; 4], target: usize) -> bool {
         }
         let (safe, merge) = (top[best], top[(best + 1) % top.len()]);
         bm.co[safe] = (bm.co[safe] + bm.co[merge]) * 0.5;
-        let mut map = HashMap::new();
+        let mut map = HashMap::default();
         map.insert(merge, safe);
         bm.weld(&map);
         top.retain(|&x| x != merge);
@@ -1040,7 +1040,7 @@ fn fix_hole(bm: &mut Bm, frame: [usize; 4], target: usize) -> bool {
     let a = [bm.co[top[0]], bm.co[top[1]], bm.co[top[2]], bm.co[top[3]]];
     let b = frame.map(|x| bm.co[x]);
     let ord = bridge_order(&a, &b);
-    let mut map = HashMap::new();
+    let mut map = HashMap::default();
     for i in 0..4 {
         map.insert(top[i], frame[ord[i]]);
     }

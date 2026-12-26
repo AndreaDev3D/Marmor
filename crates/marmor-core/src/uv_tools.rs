@@ -13,7 +13,8 @@ use crate::attributes::{self as at, AttrType, Domain, Role};
 use crate::marks;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use crate::hash::HashSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Name of the corner bool layer holding the UV pins (`uv_pin`).
 pub const PIN_LAYER: &str = "uv_pin";

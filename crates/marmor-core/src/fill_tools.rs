@@ -17,7 +17,7 @@ use crate::mesh::{edge_key, PolyMesh};
 use crate::selector::EdgeSelector;
 use crate::surface::{boundary_loops, mark_surface, EdgeExtrude};
 use smallvec::SmallVec;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 fn count_boundary_edges(m: &PolyMesh) -> usize {
     m.build_adjacency().edge_faces.values().filter(|f| f.len() == 1).count()

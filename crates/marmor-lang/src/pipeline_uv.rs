@@ -17,7 +17,7 @@ use marmor_core::uv_project::{
 };
 use marmor_core::uv_unwrap::{self as uw, UnwrapMethod, UnwrapOptions};
 use marmor_core::PolyMesh;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 
 /// Pipe ops added here (besides the extended `unwrap`).
 pub(super) const OPS: &[&str] = &[
@@ -793,7 +793,7 @@ fn mark_sharp(p: &mut Parser, mesh: &PolyMesh, op: &str, pos: &[Val], kw: &HashM
         }
         // Blender's Set Sharpness by Angle: only the given edges (all by default); without
         // extend, the flatter ones among them lose their sharp mark.
-        let within: Option<std::collections::HashSet<(usize, usize)>> = match arg(pos, kw, 0, &["edges"]) {
+        let within: Option<marmor_core::hash::HashSet<(usize, usize)>> = match arg(pos, kw, 0, &["edges"]) {
             Some(v) => Some(edge_sel(mesh, v, ctx)?.into_iter().collect()),
             None => None,
         };
@@ -1041,7 +1041,7 @@ fn uv_tool(p: &mut Parser, mesh: &PolyMesh, op: &str, pos: &[Val], kw: &HashMap<
                 None => ut::AlignRotation::Auto,
             };
             let axis = axis_index(kw.get("axis"), 0, ctx)?;
-            let edges: Option<std::collections::HashSet<(usize, usize)>> = match kw.get("edges") {
+            let edges: Option<marmor_core::hash::HashSet<(usize, usize)>> = match kw.get("edges") {
                 Some(v) => Some(edge_sel(mesh, v, ctx)?.into_iter().map(|(a, b)| (a.min(b), a.max(b))).collect()),
                 None => None,
             };

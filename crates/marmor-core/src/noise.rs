@@ -8,6 +8,7 @@
 //! (`sin` is a local polynomial), and Rust never fuses multiply-adds on its own.
 
 use crate::math::Vec3;
+use std::cell::RefCell;
 
 /// splitmix64 finaliser.
 #[inline]
@@ -41,19 +42,38 @@ pub fn random(seed: f64) -> f64 {
     unit(mix(mix(seed_bits(seed) ^ 0x5DEE_CE66_D1CE_4E5B).wrapping_add(0x9E37_79B9_7F4A_7C15)))
 }
 
-/// Hash of an integer lattice point.
+// The hash of an integer lattice point, one coordinate at a time: neighbours share the first steps.
 #[inline]
-fn hash3(ix: i64, iy: i64, iz: i64, seed: u64) -> u64 {
-    let mut h = mix(seed ^ 0x9E37_79B9_7F4A_7C15);
-    h = mix(h ^ (ix as u64).wrapping_mul(0xA24B_AED4_963E_E407));
-    h = mix(h ^ (iy as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25));
+fn hash_seed(seed: u64) -> u64 {
+    mix(seed ^ 0x9E37_79B9_7F4A_7C15)
+}
+
+#[inline]
+fn hash_x(h: u64, ix: i64) -> u64 {
+    mix(h ^ (ix as u64).wrapping_mul(0xA24B_AED4_963E_E407))
+}
+
+#[inline]
+fn hash_y(h: u64, iy: i64) -> u64 {
+    mix(h ^ (iy as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25))
+}
+
+#[inline]
+fn hash_z(h: u64, iz: i64) -> u64 {
     mix(h ^ (iz as u64).wrapping_mul(0xC13F_A9A9_02A6_328F))
 }
 
-/// Integer lattice cell of a coordinate (saturating for huge values).
+/// `v.floor()` and the lattice cell it names (saturating for huge values). Without SSE4.1 the
+/// library's `floor` is a function call, and noise needs it more than anything else.
 #[inline]
-fn cell(v: f64) -> i64 {
-    v.floor() as i64
+pub(crate) fn floor_cell(v: f64) -> (f64, i64) {
+    if v.abs() < 4.0e15 {
+        let i = v as i64;
+        let f = i as f64;
+        if f > v { (f - 1.0, i - 1) } else { (f, i) }
+    } else {
+        (v.floor(), v.floor() as i64)
+    }
 }
 
 #[inline]
@@ -66,31 +86,83 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
-/// Ken Perlin's 12 edge gradients (16 entries, 4 repeated) dotted with the offset.
+/// Ken Perlin's 12 edge gradients (16 entries, 4 repeated) for the top bits of a hash.
 #[inline]
-fn grad(h: u64, x: f64, y: f64, z: f64) -> f64 {
+fn grad(h: u64) -> [f32; 3] {
     let h = (h >> 32) & 15;
-    let u = if h < 8 { x } else { y };
-    let v = if h < 4 {
-        y
-    } else if h == 12 || h == 14 {
-        x
-    } else {
-        z
-    };
-    (if h & 1 == 0 { u } else { -u }) + (if h & 2 == 0 { v } else { -v })
+    let (u, v) = (if h & 1 == 0 { 1.0 } else { -1.0 }, if h & 2 == 0 { 1.0 } else { -1.0 });
+    match h {
+        0..=3 => [u, v, 0.0],
+        4..=7 => [u, 0.0, v],
+        12 | 14 => [v, u, 0.0],
+        _ => [0.0, u, v],
+    }
 }
 
 /// Lattice cells after which noise repeats along x, y and z (0: never).
 pub type Period = [i64; 3];
 
-/// Lattice cell `(x, y, z)` within the repeat.
+/// Lattice cell `c` within the repeat along its axis.
 #[inline]
-fn wrapped(c: [i64; 3], period: Period) -> [i64; 3] {
-    if period == [0; 3] {
-        return c;
+fn wrapped(c: i64, period: i64) -> i64 {
+    if period > 0 { c.rem_euclid(period) } else { c }
+}
+
+/// Noise is asked for at one point after the other of a surface, so the next point mostly lies in
+/// the same lattice cell. What hashing said about a cell is kept for the next time.
+struct Slot<T> {
+    seed: u64,
+    cell: [i64; 3],
+    period: Period,
+    data: T,
+}
+
+struct Slots<T, const N: usize>(Vec<Slot<T>>);
+
+impl<T: Copy, const N: usize> Slots<T, N> {
+    const fn new() -> Self {
+        Self(Vec::new())
     }
-    std::array::from_fn(|k| if period[k] > 0 { c[k].rem_euclid(period[k]) } else { c[k] })
+
+    #[inline]
+    fn get(&mut self, seed: u64, cell: [i64; 3], period: Period, blank: T, make: impl FnOnce() -> T) -> &T {
+        if self.0.is_empty() {
+            // No repeat is negative, so nothing matches an empty slot.
+            self.0.extend((0..N).map(|_| Slot { seed: 0, cell: [0; 3], period: [-1; 3], data: blank }));
+        }
+        let h = (cell[0] as u64).wrapping_mul(0xA24B_AED4_963E_E407)
+            ^ (cell[1] as u64).wrapping_mul(0x9FB2_1C65_1E98_DF25)
+            ^ (cell[2] as u64).wrapping_mul(0xC13F_A9A9_02A6_328F)
+            ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let s = &mut self.0[(h >> 40) as usize % N];
+        if s.seed != seed || s.cell != cell || s.period != period {
+            *s = Slot { seed, cell, period, data: make() };
+        }
+        &s.data
+    }
+}
+
+/// The gradients at a cell's corners by axis; corner `x + 2 y + 4 z`.
+type Corners = [[f32; 8]; 3];
+
+fn corners(seed: u64, cell: [i64; 3], period: Period) -> Corners {
+    let ends = |k: usize| [wrapped(cell[k], period[k]), wrapped(cell[k].wrapping_add(1), period[k])];
+    let (cx, cy, cz) = (ends(0), ends(1), ends(2));
+    let hs = hash_seed(seed);
+    let hxy = cx.map(|c| hash_x(hs, c)).map(|h| cy.map(|c| hash_y(h, c)));
+    let mut out = [[0.0; 8]; 3];
+    for i in 0..8 {
+        let g = grad(hash_z(hxy[i & 1][(i >> 1) & 1], cz[i >> 2]));
+        (0..3).for_each(|k| out[k][i] = g[k]);
+    }
+    out
+}
+
+type Gradients = Slots<Corners, 512>;
+
+thread_local! {
+    static GRADIENTS: RefCell<Gradients> = const { RefCell::new(Slots::new()) };
+    static POINTS: RefCell<Slots<Points, 64>> = const { RefCell::new(Slots::new()) };
 }
 
 /// Improved Perlin gradient noise, about `-1..1`, zero at every integer lattice point.
@@ -99,29 +171,28 @@ pub fn perlin3(p: Vec3, seed: u64) -> f64 {
 }
 
 /// [`perlin3`] that repeats exactly after `period` cells.
-#[inline]
 pub fn perlin3_tiled(p: Vec3, seed: u64, period: Period) -> f64 {
+    GRADIENTS.with_borrow_mut(|known| perlin(known, p, seed, period))
+}
+
+#[inline]
+fn perlin(known: &mut Gradients, p: Vec3, seed: u64, period: Period) -> f64 {
     if !p.is_finite() {
         return 0.0;
     }
-    let (xf, yf, zf) = (p.x.floor(), p.y.floor(), p.z.floor());
-    let (ix, iy, iz) = (cell(p.x), cell(p.y), cell(p.z));
+    let ((xf, ix), (yf, iy), (zf, iz)) = (floor_cell(p.x), floor_cell(p.y), floor_cell(p.z));
     let (x, y, z) = (p.x - xf, p.y - yf, p.z - zf);
     let (u, v, w) = (fade(x), fade(y), fade(z));
-    let g = |dx: i64, dy: i64, dz: i64| {
-        let [cx, cy, cz] = wrapped([ix.wrapping_add(dx), iy.wrapping_add(dy), iz.wrapping_add(dz)], period);
-        grad(
-            hash3(cx, cy, cz, seed),
-            x - dx as f64,
-            y - dy as f64,
-            z - dz as f64,
-        )
-    };
-    let x00 = lerp(g(0, 0, 0), g(1, 0, 0), u);
-    let x10 = lerp(g(0, 1, 0), g(1, 1, 0), u);
-    let x01 = lerp(g(0, 0, 1), g(1, 0, 1), u);
-    let x11 = lerp(g(0, 1, 1), g(1, 1, 1), u);
-    lerp(lerp(x00, x10, v), lerp(x01, x11, v), w)
+    let cell = [ix, iy, iz];
+    let [gx, gy, gz] = known.get(seed, cell, period, [[0.0; 8]; 3], || corners(seed, cell, period));
+    let mut layer = [0.0; 2];
+    for (k, out) in layer.iter_mut().enumerate() {
+        let dz = z - k as f64;
+        // The four corners of this layer: two along x, for each of two along y.
+        let g = |i: usize, dx: f64, dy: f64| gx[4 * k + i] as f64 * dx + gy[4 * k + i] as f64 * dy + gz[4 * k + i] as f64 * dz;
+        *out = lerp(lerp(g(0, x, y), g(1, x - 1.0, y), u), lerp(g(2, x, y - 1.0), g(3, x - 1.0, y - 1.0), u), v);
+    }
+    lerp(layer[0], layer[1], w)
 }
 
 /// Most fBm octaves.
@@ -135,16 +206,40 @@ pub fn fbm(p: Vec3, octaves: usize, roughness: f64, seed: u64) -> f64 {
 
 /// [`fbm`] that repeats exactly after `period` cells of its first octave.
 pub fn fbm_tiled(p: Vec3, octaves: usize, roughness: f64, seed: u64, period: Period) -> f64 {
+    fbm_between(p, octaves, roughness, seed, period, f64::NEG_INFINITY, f64::INFINITY)
+}
+
+/// The farthest [`perlin3`] can get from 0.
+const PERLIN_MAX: f64 = 1.04;
+
+/// [`fbm_tiled`] for a caller that treats everything up to `lo` alike and everything from `hi` on:
+/// the finer octaves are left out once they cannot bring the value back between the two.
+pub fn fbm_between(p: Vec3, octaves: usize, roughness: f64, seed: u64, period: Period, lo: f64, hi: f64) -> f64 {
     let octaves = octaves.clamp(1, MAX_OCTAVES);
-    let (mut sum, mut norm, mut amp, mut freq) = (0.0, 0.0, 1.0, 1.0);
-    for o in 0..octaves {
-        sum += amp * perlin3_tiled(p * freq, seed.wrapping_add(o as u64), period.map(|c| c << o));
-        norm += amp;
+    let (mut all, mut amp) = (0.0, 1.0);
+    for _ in 0..octaves {
+        all += amp;
         amp *= roughness;
-        freq *= 2.0;
     }
-    let v = if norm > 0.0 { sum / norm } else { 0.0 };
-    (0.5 + 0.5 * v).clamp(0.0, 1.0)
+    // The bounds for the sum, a little wider than they need to be.
+    let bound = |v: f64| (2.0 * v - 1.0) * all;
+    let (lo, hi) = (bound(lo) - 1e-9, bound(hi) + 1e-9);
+    GRADIENTS.with_borrow_mut(|known| {
+        let (mut sum, mut norm, mut amp, mut freq) = (0.0, 0.0, 1.0, 1.0);
+        for o in 0..octaves {
+            sum += amp * perlin(known, p * freq, seed.wrapping_add(o as u64), period.map(|c| c << o));
+            norm += amp;
+            let rest = (all - norm) * PERLIN_MAX;
+            if sum + rest < lo || sum - rest > hi {
+                norm = all;
+                break;
+            }
+            amp *= roughness;
+            freq *= 2.0;
+        }
+        let v = if norm > 0.0 { sum / norm } else { 0.0 };
+        (0.5 + 0.5 * v).clamp(0.0, 1.0)
+    })
 }
 
 /// What a Voronoi lookup returns.
@@ -178,31 +273,44 @@ pub fn voronoi(p: Vec3, feature: VoronoiFeature, seed: u64) -> f64 {
     voronoi_tiled(p, feature, seed, [0; 3])
 }
 
+/// The feature points of a cell and its 26 neighbours, x running fastest, and their hashes.
+type Points = ([[f64; 3]; 27], [u64; 27]);
+
+fn points(seed: u64, cell: [i64; 3], period: Period) -> Points {
+    let hs = hash_seed(seed ^ 0x7F4A_7C15_9E37_79B9);
+    let near = |k: usize| -> [i64; 3] { std::array::from_fn(|i| cell[k].wrapping_add(i as i64 - 1)) };
+    let (cx, cy, cz) = (near(0), near(1), near(2));
+    let hxy = cx.map(|c| hash_x(hs, wrapped(c, period[0]))).map(|h| cy.map(|c| hash_y(h, wrapped(c, period[1]))));
+    let (mut at, mut id) = ([[0.0; 3]; 27], [0; 27]);
+    for i in 0..27 {
+        let (x, y, z) = (i % 3, i / 3 % 3, i / 9);
+        let h = hash_z(hxy[x][y], wrapped(cz[z], period[2]));
+        at[i] = [cx[x] as f64 + unit(h), cy[y] as f64 + unit(mix(h ^ 1)), cz[z] as f64 + unit(mix(h ^ 2))];
+        id[i] = h;
+    }
+    (at, id)
+}
+
 /// [`voronoi`] that repeats exactly after `period` cells.
 pub fn voronoi_tiled(p: Vec3, feature: VoronoiFeature, seed: u64, period: Period) -> f64 {
     if !p.is_finite() {
         return 0.0;
     }
-    let (ix, iy, iz) = (cell(p.x), cell(p.y), cell(p.z));
+    let cell = [floor_cell(p.x).1, floor_cell(p.y).1, floor_cell(p.z).1];
     let (mut f1, mut f2, mut id1) = (f64::INFINITY, f64::INFINITY, 0u64);
-    for dz in -1..=1i64 {
-        for dy in -1..=1i64 {
-            for dx in -1..=1i64 {
-                let (cx, cy, cz) = (ix.wrapping_add(dx), iy.wrapping_add(dy), iz.wrapping_add(dz));
-                let [wx, wy, wz] = wrapped([cx, cy, cz], period);
-                let h = hash3(wx, wy, wz, seed ^ 0x7F4A_7C15_9E37_79B9);
-                let fp = Vec3::new(cx as f64 + unit(h), cy as f64 + unit(mix(h ^ 1)), cz as f64 + unit(mix(h ^ 2)));
-                let d = (p - fp).len_sq();
-                if d < f1 {
-                    f2 = f1;
-                    f1 = d;
-                    id1 = h;
-                } else if d < f2 {
-                    f2 = d;
-                }
+    POINTS.with_borrow_mut(|known| {
+        let (at, id) = known.get(seed, cell, period, ([[0.0; 3]; 27], [0; 27]), || points(seed, cell, period));
+        for (q, &h) in at.iter().zip(id) {
+            let d = (p - Vec3::new(q[0], q[1], q[2])).len_sq();
+            if d < f1 {
+                f2 = f1;
+                f1 = d;
+                id1 = h;
+            } else if d < f2 {
+                f2 = d;
             }
         }
-    }
+    });
     match feature {
         VoronoiFeature::F1 => f1.sqrt(),
         VoronoiFeature::F2 => f2.sqrt(),

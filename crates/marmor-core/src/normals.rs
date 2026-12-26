@@ -9,7 +9,7 @@ use crate::fmath::Fmath;
 use crate::marks::{self, EdgeMark, UnionFind};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// Edges within this many degrees of a smoothing angle count as not sharper than it. Shapes with
 /// faces meeting at exactly the angle (a 12-sided prism at 30 degrees, a three-segment bevel of a
@@ -55,7 +55,7 @@ fn marked_cone_normals(mesh: &PolyMesh, angle: f64, sharp: &HashSet<(usize, usiz
     let (fan, off) = corner_fans(mesh, None, sharp);
     let ct = sharp_cos(angle);
     let fnorm: Vec<Vec3> = (0..mesh.faces.len()).map(|fi| mesh.face_normal(fi)).collect();
-    let mut at: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    let mut at: HashMap<usize, Vec<(usize, usize)>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         for (ci, &v) in f.verts.iter().enumerate() {
             if on_sharp.contains(&v) {
@@ -390,7 +390,7 @@ fn corner_spaces(mesh: &PolyMesh, fan: &[usize]) -> Vec<Option<(usize, LnorSpace
             at.push((fi, ci));
         }
     }
-    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::default();
     for (k, &g) in fan.iter().enumerate() {
         groups.entry(g).or_default().push(k);
     }
@@ -469,7 +469,7 @@ fn blender_roundtrip(mesh: &PolyMesh, n: &[Vec<Vec3>], split: bool) -> Vec<Vec<V
         blender_fans(mesh)
     };
     let spaces = corner_spaces(mesh, &fan);
-    let mut sum: HashMap<usize, ([i32; 2], i32)> = HashMap::new();
+    let mut sum: HashMap<usize, ([i32; 2], i32)> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         for ci in 0..f.verts.len() {
             if let Some((g, s)) = spaces[off[fi] + ci] {
@@ -764,8 +764,8 @@ pub fn set_normals_from_faces(mesh: &mut PolyMesh, faces: &[usize], keep_sharp: 
     // only edges that are smooth and selected, i.e. on a selected face), widened to their whole
     // smooth fan; those corners take their vertex's normal.
     let (fan, off) = blender_fans(mesh);
-    let mut sel_edges: HashSet<(usize, usize)> = HashSet::new();
-    let mut smooth_edges: HashSet<(usize, usize)> = HashSet::new();
+    let mut sel_edges: HashSet<(usize, usize)> = HashSet::default();
+    let mut smooth_edges: HashSet<(usize, usize)> = HashSet::default();
     if keep_sharp {
         for (fi, f) in mesh.faces.iter().enumerate() {
             if selected[fi] {
@@ -786,7 +786,7 @@ pub fn set_normals_from_faces(mesh: &mut PolyMesh, faces: &[usize], keep_sharp: 
             }
         }
     }
-    let mut fan_set: HashSet<usize> = HashSet::new();
+    let mut fan_set: HashSet<usize> = HashSet::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -846,18 +846,18 @@ pub fn weighted_normal(mesh: &mut PolyMesh, o: &WeightedOptions) -> Result<Norma
         return Err("mode must be face_area, corner_angle or face_area_with_angle".into());
     }
     let before = mesh.compute_corner_normals();
-    let sharp = if o.keep_sharp { all_sharp(mesh) } else { HashSet::new() };
+    let sharp = if o.keep_sharp { all_sharp(mesh) } else { HashSet::default() };
     let (fan, off) = corner_fans(mesh, if o.keep_sharp { keep_sharp_angle(mesh) } else { None }, &sharp);
     let key = |fi: usize, ci: usize| -> usize { if o.keep_sharp { fan[off[fi] + ci] } else { mesh.faces[fi].verts[ci] } };
     let strength = marks::face_strengths(mesh);
     let w = Weigher::new(o.mode, o.weight, o.threshold);
-    let mut groups: HashMap<usize, Vec<(usize, usize, f64)>> = HashMap::new();
+    let mut groups: HashMap<usize, Vec<(usize, usize, f64)>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         for ci in 0..f.verts.len() {
             groups.entry(key(fi, ci)).or_default().push((fi, ci, w.value(mesh, fi, ci)));
         }
     }
-    let mut normal_of: HashMap<usize, Vec3> = HashMap::new();
+    let mut normal_of: HashMap<usize, Vec3> = HashMap::default();
     for (k, mut items) in groups {
         if o.face_influence {
             let top = items.iter().map(|x| strength[x.0]).max().unwrap_or(2);

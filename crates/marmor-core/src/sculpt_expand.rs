@@ -134,7 +134,7 @@ impl Topo {
         let n = mesh.verts.len();
         let nbrs = vert_neighbors(mesh);
         let mut vert_faces: Vec<Vec<usize>> = vec![Vec::new(); n];
-        let mut edge_count: std::collections::HashMap<(usize, usize), u32> = std::collections::HashMap::new();
+        let mut edge_count: crate::hash::HashMap<(usize, usize), u32> = crate::hash::HashMap::default();
         for (fi, f) in mesh.faces.iter().enumerate() {
             let k = f.verts.len();
             for i in 0..k {
@@ -242,7 +242,7 @@ fn symm_verts(mesh: &PolyMesh, v: usize, sym: [bool; 3]) -> Vec<usize> {
 fn geodesic(mesh: &PolyMesh, initial: &[usize]) -> Vec<f32> {
     let n = mesh.verts.len();
     let mut edges: Vec<(usize, usize)> = Vec::new();
-    let mut edge_faces: std::collections::HashMap<(usize, usize), Vec<usize>> = std::collections::HashMap::new();
+    let mut edge_faces: crate::hash::HashMap<(usize, usize), Vec<usize>> = crate::hash::HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {

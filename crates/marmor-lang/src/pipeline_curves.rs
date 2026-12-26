@@ -17,7 +17,7 @@ use marmor_core::font;
 use marmor_core::metaball;
 use marmor_core::path::{self as fp, BezierKnot, HandleType};
 use marmor_core::PolyMesh;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 
 /// Script functions defined here.
 pub(super) const CALLS: &[&str] = &[

@@ -11,7 +11,7 @@ use marmor_core::loop_tools as lt;
 use marmor_core::selection::VertSelector;
 use marmor_core::selector::EdgeSelector;
 use marmor_core::PolyMesh;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 
 /// Pipe ops handled here (also callable as `op(part, ...)`).
 pub(super) const OPS: &[&str] = &[

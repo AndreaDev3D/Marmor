@@ -13,7 +13,7 @@ use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use crate::paint::cell_rand;
 use crate::texture::{MaterialMaps, Texture};
-use std::collections::HashMap;
+use crate::hash::HashMap;
 use std::sync::Arc;
 
 /// Name of the second UV map.
@@ -428,7 +428,7 @@ mod tests {
         let mut side = wall();
         side.verts.iter_mut().for_each(|v| *v = Vec3::new(2.1 + v.z, v.y, v.x + 2.0));
         let mut ms = [wall(), side];
-        let r = bake(&mut ms, 2, &options(), &mut Folded::new()).expect("bake").expect("map");
+        let r = bake(&mut ms, 2, &options(), &mut Folded::default()).expect("bake").expect("map");
         assert!(r.density > 10.0 && (2..12).contains(&r.islands), "{r:?}");
         let (open, corner) = (at(&ms[0], Vec3::new(-1.0, 0.0, 0.1), Vec3::Z), at(&ms[0], Vec3::new(1.93, 0.0, 0.1), Vec3::Z));
         assert!(open > 0.97, "open floor {open}");
@@ -436,7 +436,7 @@ mod tests {
         // As a moving part the wall leaves no shadow behind.
         let mut ms = [wall(), ms[1].clone()];
         ms[1].materials = vec![Material::default()];
-        bake(&mut ms, 1, &options(), &mut Folded::new()).expect("bake").expect("map");
+        bake(&mut ms, 1, &options(), &mut Folded::default()).expect("bake").expect("map");
         assert!(at(&ms[0], Vec3::new(1.93, 0.0, 0.1), Vec3::Z) > 0.97);
     }
 
@@ -446,7 +446,7 @@ mod tests {
         plate.verts.iter_mut().for_each(|v| v.z += 0.1 + 0.005);
         plate.materials = vec![Material::default()];
         let mut ms = [wall(), plate];
-        bake(&mut ms, 2, &options(), &mut Folded::new()).expect("bake").expect("map");
+        bake(&mut ms, 2, &options(), &mut Folded::default()).expect("bake").expect("map");
         for x in [0.5, 0.51, 0.55, 0.7] {
             let v = at(&ms[0], Vec3::new(x, 0.1, 0.1), Vec3::Z);
             assert!(v > 0.9, "beside the plate at {x}: {v}");
@@ -457,7 +457,7 @@ mod tests {
     fn second_uvs_cover_every_face_once_and_survive_joining() {
         let mut ms = [wall(), wall()];
         ms[1].verts.iter_mut().for_each(|v| v.z += 3.0);
-        bake(&mut ms, 2, &options(), &mut Folded::new()).expect("bake").expect("map");
+        bake(&mut ms, 2, &options(), &mut Folded::default()).expect("bake").expect("map");
         let mut all = PolyMesh::new();
         ms.iter().for_each(|m| all.append_mesh(m));
         carry_second_set(&mut all, &[&ms[0], &ms[1]]);

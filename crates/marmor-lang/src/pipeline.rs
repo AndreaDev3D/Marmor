@@ -11,8 +11,8 @@ use marmor_core::fmath::Fmath;
 use marmor_core::boolean::BoolOp;
 use marmor_core::math::{Aabb, Vec3};
 use marmor_core::selector::{EdgeSelector, FaceSelector};
-use marmor_core::{PolyMesh, Scene};
-use std::collections::HashMap;
+use marmor_core::{timing, PolyMesh, Scene};
+use marmor_core::hash::HashMap;
 use std::f64::consts::PI;
 
 #[path = "pipeline_surface.rs"]
@@ -1309,7 +1309,13 @@ impl<'a> Parser<'a> {
             if max_stmts > 0 && self.stmts > max_stmts {
                 return Err(format!("script exceeds maximum statement limit ({max_stmts})"));
             }
+            let (line, what) = (self.line(), self.peek().clone());
+            let timed = timing::scope(timing::Kind::Statement, || match what {
+                Tok::Ident(n) => format!("line {line}: {n}"),
+                _ => format!("line {line}"),
+            });
             self.parse_stmt()?;
+            drop(timed);
             while matches!(self.peek(), Tok::Newline) {
                 self.bump();
             }
@@ -1994,7 +2000,7 @@ impl<'a> Parser<'a> {
     fn parse_call_args_named(&mut self) -> Result<ParsedCallArgs, String> {
         self.expect(&Tok::LParen)?;
         let mut pos_args = Vec::new();
-        let mut kw_args = HashMap::new();
+        let mut kw_args = HashMap::default();
         let mut names = ArgNames::default();
         while !matches!(self.peek(), Tok::RParen | Tok::Eof) {
             if let Tok::Ident(k) = self.peek().clone() {
@@ -2065,6 +2071,7 @@ impl<'a> Parser<'a> {
         arg_names: &ArgNames,
         line: usize,
     ) -> Result<Val, String> {
+        let _timed = timing::scope(timing::Kind::Op, || format!("{name}()"));
         self.eval_call_inner(name, pos, kw, arg_names, line)
             .map_err(|err| attach_topic_usage_hint(name, err))
     }
@@ -3030,6 +3037,7 @@ impl<'a> Parser<'a> {
         mut kw: HashMap<String, Val>,
         line: usize,
     ) -> Result<PolyMesh, String> {
+        let _timed = timing::scope(timing::Kind::Op, || format!("| {op_name}"));
         // Open-surface parts: refuse solid-only ops up front, keep the kind through the rest.
         surface_ops::guard(op_name, &mesh, &pos, &kw, line)?;
         let was_surface = mesh.surface;
@@ -3476,7 +3484,7 @@ impl<'a> Parser<'a> {
                 let outset = kw.get("outset").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
                 let tag = kw.get("tag").map(|v| v.as_str(&ctx)).transpose()?;
                 // The inner faces are the selected faces themselves (same lineage, earlier op id).
-                let picked: std::collections::HashSet<_> = sel.select(&mesh).into_iter().map(|f| mesh.faces[f].lineage).collect();
+                let picked: marmor_core::hash::HashSet<_> = sel.select(&mesh).into_iter().map(|f| mesh.faces[f].lineage).collect();
                 let mut out = marmor_core::ops::inset_faces_opts(&mesh, &sel, amt, depth, individual, outset, op_id).map_err(|e| format!("{ctx}: {e}"))?;
                 let this_call = |f: &marmor_core::mesh::Face| f.op_id == op_id || (f.has_tag("inner") && picked.contains(&f.lineage));
                 scope_call_tags(&mut out, &this_call, "inset", &["inner", "rim"], call_prefix(tag, sel_s));
@@ -4211,7 +4219,7 @@ fn joint_args(
 
 pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
     let toks = tokenize(src)?;
-    let mut vars = HashMap::new();
+    let mut vars = HashMap::default();
     for (k, &v) in scene.scalars() {
         vars.insert(k.clone(), Val::Num(v));
     }
@@ -4225,7 +4233,7 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
         macro_calls: 0,
         scene,
         vars,
-        macros: HashMap::new(),
+        macros: HashMap::default(),
         last_stmt_bare_selector: None,
         pending_group: None,
         pending_pivot: None,
@@ -4237,7 +4245,7 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
         multires_recent: Vec::new(),
         uv_unset_stmt: Vec::new(),
         uv_unset_parts: Vec::new(),
-        inst_unnamed: HashMap::new(),
+        inst_unnamed: HashMap::default(),
     };
     p.run()
 }

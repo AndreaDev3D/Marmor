@@ -7,7 +7,7 @@ use marmor_core::math::Vec3;
 use marmor_core::noise::{self as nz, Texture};
 use marmor_core::sdf::{self as sd, Sdf, SdfTexture, ToMeshOpts};
 use marmor_core::PolyMesh;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 use std::sync::Arc;
 
 /// SDF functions (also pipe ops on an SDF value or a part).
@@ -239,7 +239,7 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
                 return Err(format!("{ctx}: adaptivity must be 0..1 (got {adaptivity})"));
             }
             let op_id = p.scene.next_op();
-            let mut cache: HashMap<String, Vec<(Tok, usize)>> = HashMap::new();
+            let mut cache: HashMap<String, Vec<(Tok, usize)>> = HashMap::default();
             let mut ev = |src: &str, q: Vec3| -> Result<f64, String> {
                 if !cache.contains_key(src) {
                     cache.insert(src.to_string(), compile(src, ctx)?);

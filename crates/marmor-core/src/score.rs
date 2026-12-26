@@ -21,7 +21,7 @@ use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use crate::selection::VertSelector;
 use smallvec::SmallVec;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// What a scoring operation did.
 #[derive(Debug, Clone, Default)]
@@ -147,7 +147,7 @@ fn cut_scored(
 
 fn stats(before: &PolyMesh, after: &PolyMesh, tag: &str, links: usize) -> ScoreStats {
     let (tl, tr) = (format!("{tag}_l"), format!("{tag}_r"));
-    let mut side: HashMap<(usize, usize), u8> = HashMap::new();
+    let mut side: HashMap<(usize, usize), u8> = HashMap::default();
     for f in &after.faces {
         let bit = u8::from(f.has_tag(&tl)) | (u8::from(f.has_tag(&tr)) << 1);
         if bit == 0 {

@@ -5,7 +5,7 @@
 use super::Val;
 use marmor_core::blender_tex::{BlenderTexture, ModTexture, MusgraveType, NoiseBasis, TexCoords, TexKind, VoronoiMetric, Wave};
 use marmor_core::math::Vec3;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 
 /// Keyword arguments read by [`texture_arg`] (add them to the op's allowed list).
 pub(super) const TEXTURE_KWARGS: &[&str] = &[

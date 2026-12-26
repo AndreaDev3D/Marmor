@@ -23,7 +23,7 @@ use crate::math::Vec3;
 use crate::mesh::{edge_key, Face, PolyMesh};
 use crate::shrinkwrap::{triangulate_warped, union_diag};
 use smallvec::SmallVec;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// Face budget for band refinement.
 pub const MAX_WELD_FACES: usize = 300_000;
@@ -120,7 +120,7 @@ fn components(m: &PolyMesh) -> usize {
 /// Split every marked edge at its midpoint, conformingly: triangles always bisect their longest
 /// edge (closure marks it), then any other marked edges; polygons get the midpoints in their loop.
 fn split_marked(mesh: &mut PolyMesh, marked: &HashSet<(usize, usize)>) -> Vec<usize> {
-    let mut mids: HashMap<(usize, usize), usize> = HashMap::with_capacity(marked.len());
+    let mut mids: HashMap<(usize, usize), usize> = crate::hash::map_for(marked.len());
     let mut new_verts = Vec::with_capacity(marked.len());
     // Sorted so vertex numbering (and every export) is deterministic.
     let mut order: Vec<(usize, usize)> = marked.iter().copied().collect();
@@ -220,7 +220,7 @@ fn angle_at(v: &[Vec3], apex: usize, p: usize, q: usize) -> f64 {
 /// an endpoint in `band`. Changes only the triangulation of flat regions, never the geometry.
 fn delaunay_flips(mesh: &mut PolyMesh, band: &[bool]) {
     for _ in 0..8 {
-        let mut edge_faces: HashMap<(usize, usize), SmallVec<[usize; 2]>> = HashMap::new();
+        let mut edge_faces: HashMap<(usize, usize), SmallVec<[usize; 2]>> = HashMap::default();
         for (fi, f) in mesh.faces.iter().enumerate() {
             if f.verts.len() == 3 {
                 for k in 0..3 {
@@ -339,7 +339,7 @@ pub fn weld(a: &PolyMesh, b: &PolyMesh, r: f64, segs: usize, op_id: u32) -> Resu
     // Signed distances of every vertex, kept in step with `out.verts`.
     let mut vals: Vec<(f64, f64)> = out.verts.iter().map(|&p| dist(p)).collect();
     for _ in 0..24 {
-        let mut marked: HashSet<(usize, usize)> = HashSet::new();
+        let mut marked: HashSet<(usize, usize)> = HashSet::default();
         for f in &out.faces {
             let n = f.verts.len();
             for k in 0..n {

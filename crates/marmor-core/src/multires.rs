@@ -17,7 +17,7 @@
 use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
 /// Most levels a stack can hold.
@@ -43,7 +43,7 @@ struct Step {
 
 impl Step {
     fn new(nv: usize, faces: &[Vec<usize>]) -> Step {
-        let mut index: HashMap<Edge, usize> = HashMap::new();
+        let mut index: HashMap<Edge, usize> = HashMap::default();
         let mut edges = Vec::new();
         let mut edge_faces: Vec<Vec<usize>> = Vec::new();
         for (fi, f) in faces.iter().enumerate() {
@@ -294,7 +294,7 @@ fn simple_levels(base: &[Vec3], st: &[Step], upto: usize) -> Vec<Vec3> {
     let mut sharp: HashSet<Edge> = st.first().map(|s| s.edges.iter().copied().collect()).unwrap_or_default();
     for (j, s) in st.iter().enumerate() {
         p = if j == 0 { s.linear(&p) } else { s.catmull_clark_sharp(&p, Some(&sharp)) };
-        let mut next = HashSet::with_capacity(sharp.len() * 2);
+        let mut next = crate::hash::set_for(sharp.len() * 2);
         for (i, e) in s.edges.iter().enumerate() {
             if sharp.contains(e) {
                 next.insert(edge_key(e.0, s.nv + i));
@@ -444,7 +444,7 @@ impl Multires {
         } else {
             steps(&self.base, self.level).pop().map(|s| s.out_faces.into_iter().map(|(f, _)| f).collect()).unwrap_or_default()
         };
-        let mut have = std::collections::HashSet::new();
+        let mut have = crate::hash::HashSet::default();
         for f in &cur.faces {
             let k = f.verts.len();
             for i in 0..k {

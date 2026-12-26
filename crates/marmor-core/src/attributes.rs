@@ -52,9 +52,12 @@ use crate::bvh::TriBvh;
 use crate::marks::topo_hash;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{edge_key, PolyMesh};
+use crate::timing;
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
-use std::collections::{HashMap, VecDeque};
+use crate::hash::HashMap;
+use std::collections::VecDeque;
+use std::sync::OnceLock;
 
 /// Blender's built-in attribute names for edge and vertex creases and bevel weights.
 pub const CREASE_EDGE: &str = "crease_edge";
@@ -663,89 +666,116 @@ fn closest_on_seg(p: Vec3, a: Vec3, b: Vec3) -> (f64, f64) {
 /// distance to it. Inside the polygon: mean value coordinates of the projected point; on the
 /// boundary: linear along the edge.
 pub fn face_weights(mesh: &PolyMesh, fi: usize, off: Vec3, p: Vec3) -> (f64, SmallVec<[(usize, f64); 4]>) {
-    let f = &mesh.faces[fi];
-    let k = f.verts.len();
-    let mut w: SmallVec<[(usize, f64); 4]> = SmallVec::new();
-    if k == 0 {
-        return (f64::INFINITY, w);
+    FacePoly::new(mesh, fi, off).weights(p)
+}
+
+/// One polygon of a mesh, to read several points from: what a point far from every corner needs
+/// is worked out once.
+struct FacePoly<'a> {
+    mesh: &'a PolyMesh,
+    fi: usize,
+    pts: SmallVec<[Vec3; 8]>,
+    inner: std::cell::OnceCell<(Vec<[usize; 3]>, f64, Vec3)>,
+}
+
+impl<'a> FacePoly<'a> {
+    fn new(mesh: &'a PolyMesh, fi: usize, off: Vec3) -> Self {
+        let pts = mesh.faces[fi].verts.iter().map(|&v| mesh.verts[v] + off).collect();
+        FacePoly { mesh, fi, pts, inner: std::cell::OnceCell::new() }
     }
-    let pts: SmallVec<[Vec3; 8]> = f.verts.iter().map(|&v| mesh.verts[v] + off).collect();
-    // Closest boundary point.
-    let mut best_b = (f64::INFINITY, 0usize, 0.0f64);
-    for i in 0..k {
-        let (d, t) = closest_on_seg(p, pts[i], pts[(i + 1) % k]);
-        if d < best_b.0 {
-            best_b = (d, i, t);
+
+    /// See [`face_weights`].
+    fn weights(&self, p: Vec3) -> (f64, SmallVec<[(usize, f64); 4]>) {
+        let pts = &self.pts;
+        let k = pts.len();
+        let mut w: SmallVec<[(usize, f64); 4]> = SmallVec::new();
+        if k == 0 {
+            return (f64::INFINITY, w);
         }
-    }
-    // Closest interior point (over the face's triangles).
-    let mut best_in = f64::INFINITY;
-    let mut proj = p;
-    for [a, b, c] in mesh.triangulate_face_corners(fi) {
-        let q = crate::bvh::closest_pt_on_tri(p, pts[a], pts[b], pts[c]);
-        let d = (q - p).len_sq();
-        if d < best_in {
-            best_in = d;
-            proj = q;
-        }
-    }
-    let scale = pts.iter().fold(0.0f64, |m, q| m.fmax((*q - pts[0]).len_sq())).sqrt().fmax(1e-12);
-    // The boundary point of the projected point (an interior point very close to the boundary
-    // counts as on it).
-    let mut at_proj = (f64::INFINITY, 0usize, 0.0f64);
-    for i in 0..k {
-        let (d, t) = closest_on_seg(proj, pts[i], pts[(i + 1) % k]);
-        if d < at_proj.0 {
-            at_proj = (d, i, t);
-        }
-    }
-    let boundary_first = best_b.0 <= best_in + (scale * 1e-9).powi(2);
-    if boundary_first || at_proj.0 <= (scale * 1e-7).powi(2) {
-        let (_, i, t) = if boundary_first { best_b } else { at_proj };
-        let d = best_b.0.fmin(best_in);
-        if t <= 1e-12 {
+        // On a corner, as nearly every point of a surface that an operation left alone.
+        if let Some(i) = pts.iter().position(|q| *q == p) {
             w.push((i, 1.0));
-        } else if t >= 1.0 - 1e-12 {
-            w.push(((i + 1) % k, 1.0));
-        } else {
-            w.push((i, 1.0 - t));
-            w.push(((i + 1) % k, t));
+            return (0.0, w);
         }
-        return (d, w);
-    }
-    // Mean value coordinates (Floater) at the projected interior point.
-    let mut raw: SmallVec<[f64; 8]> = SmallVec::new();
-    let mut tans: SmallVec<[f64; 8]> = SmallVec::new();
-    let r: SmallVec<[f64; 8]> = pts.iter().map(|q| (*q - proj).len()).collect();
-    for i in 0..k {
-        let a = pts[i] - proj;
-        let b = pts[(i + 1) % k] - proj;
-        let ang = a.cross(b).len().fatan2(a.dot(b));
-        // Signed by the face orientation so concave polygons stay correct.
-        let n = mesh.face_normal(fi);
-        let s = if a.cross(b).dot(n) < 0.0 { -1.0 } else { 1.0 };
-        tans.push((s * ang * 0.5).ftan());
-    }
-    let mut total = 0.0;
-    for i in 0..k {
-        let prev = tans[(i + k - 1) % k];
-        let v = (prev + tans[i]) / r[i].fmax(1e-300);
-        raw.push(v);
-        total += v;
-    }
-    if !total.is_finite() || total.abs() < 1e-300 {
-        // Degenerate: nearest corner.
-        let (ci, _) = r.iter().enumerate().fold((0, f64::INFINITY), |a, (i, &d)| if d < a.1 { (i, d) } else { a });
-        w.push((ci, 1.0));
-        return (best_in, w);
-    }
-    for (i, v) in raw.into_iter().enumerate() {
-        let x = v / total;
-        if x.abs() > 1e-12 {
-            w.push((i, x));
+        // Closest boundary point.
+        let mut best_b = (f64::INFINITY, 0usize, 0.0f64);
+        for i in 0..k {
+            let (d, t) = closest_on_seg(p, pts[i], pts[(i + 1) % k]);
+            if d < best_b.0 {
+                best_b = (d, i, t);
+            }
         }
+        // Closest interior point (over the face's triangles).
+        let mut best_in = f64::INFINITY;
+        let mut proj = p;
+        let (tris, scale, n) = self.inner.get_or_init(|| {
+            let scale = pts.iter().fold(0.0f64, |m, q| m.fmax((*q - pts[0]).len_sq())).sqrt().fmax(1e-12);
+            (self.mesh.triangulate_face_corners(self.fi), scale, self.mesh.face_normal(self.fi))
+        });
+        for &[a, b, c] in tris {
+            let q = crate::bvh::closest_pt_on_tri(p, pts[a], pts[b], pts[c]);
+            let d = (q - p).len_sq();
+            if d < best_in {
+                best_in = d;
+                proj = q;
+            }
+        }
+        // The boundary point of the projected point (an interior point very close to the boundary
+        // counts as on it).
+        let mut at_proj = (f64::INFINITY, 0usize, 0.0f64);
+        for i in 0..k {
+            let (d, t) = closest_on_seg(proj, pts[i], pts[(i + 1) % k]);
+            if d < at_proj.0 {
+                at_proj = (d, i, t);
+            }
+        }
+        let boundary_first = best_b.0 <= best_in + (scale * 1e-9).powi(2);
+        if boundary_first || at_proj.0 <= (scale * 1e-7).powi(2) {
+            let (_, i, t) = if boundary_first { best_b } else { at_proj };
+            let d = best_b.0.fmin(best_in);
+            if t <= 1e-12 {
+                w.push((i, 1.0));
+            } else if t >= 1.0 - 1e-12 {
+                w.push(((i + 1) % k, 1.0));
+            } else {
+                w.push((i, 1.0 - t));
+                w.push(((i + 1) % k, t));
+            }
+            return (d, w);
+        }
+        // Mean value coordinates (Floater) at the projected interior point.
+        let mut raw: SmallVec<[f64; 8]> = SmallVec::new();
+        let mut tans: SmallVec<[f64; 8]> = SmallVec::new();
+        let r: SmallVec<[f64; 8]> = pts.iter().map(|q| (*q - proj).len()).collect();
+        for i in 0..k {
+            let a = pts[i] - proj;
+            let b = pts[(i + 1) % k] - proj;
+            let ang = a.cross(b).len().fatan2(a.dot(b));
+            // Signed by the face orientation so concave polygons stay correct.
+            let s = if a.cross(b).dot(*n) < 0.0 { -1.0 } else { 1.0 };
+            tans.push((s * ang * 0.5).ftan());
+        }
+        let mut total = 0.0;
+        for i in 0..k {
+            let prev = tans[(i + k - 1) % k];
+            let v = (prev + tans[i]) / r[i].fmax(1e-300);
+            raw.push(v);
+            total += v;
+        }
+        if !total.is_finite() || total.abs() < 1e-300 {
+            // Degenerate: nearest corner.
+            let (ci, _) = r.iter().enumerate().fold((0, f64::INFINITY), |a, (i, &d)| if d < a.1 { (i, d) } else { a });
+            w.push((ci, 1.0));
+            return (best_in, w);
+        }
+        for (i, v) in raw.into_iter().enumerate() {
+            let x = v / total;
+            if x.abs() > 1e-12 {
+                w.push((i, x));
+            }
+        }
+        (best_in, w)
     }
-    (best_in, w)
 }
 
 /// Blend element values: interpolate (`blends`) or take the value with the largest weight.
@@ -789,7 +819,7 @@ struct Src {
     mesh: PolyMesh,
     group: usize,
     off: Vec3,
-    bvh: Option<TriBvh>,
+    bvh: OnceLock<TriBvh>,
 }
 
 /// Layers captured before an operation, to be carried onto its result.
@@ -840,7 +870,7 @@ impl AttrCarry {
             snap.attrs = Attributes::default();
         }
         orig_lineage.push(stamp(input, 0));
-        srcs.push(Src { mesh: snap, group: 0, off: Vec3::ZERO, bvh: None });
+        srcs.push(Src { mesh: snap, group: 0, off: Vec3::ZERO, bvh: OnceLock::new() });
         for (gi, (m, offs)) in operands.iter_mut().enumerate() {
             let group = gi + 1;
             let mut snap = (**m).clone();
@@ -849,10 +879,10 @@ impl AttrCarry {
             }
             orig_lineage.push(stamp(m, group));
             if offs.is_empty() {
-                srcs.push(Src { mesh: snap, group, off: Vec3::ZERO, bvh: None });
+                srcs.push(Src { mesh: snap, group, off: Vec3::ZERO, bvh: OnceLock::new() });
             } else {
                 for &o in offs.iter() {
-                    srcs.push(Src { mesh: snap.clone(), group, off: o, bvh: None });
+                    srcs.push(Src { mesh: snap.clone(), group, off: o, bvh: OnceLock::new() });
                 }
             }
         }
@@ -873,7 +903,7 @@ impl AttrCarry {
 
     /// Put the captured layers on `out` (the operation's result) and restore its faces'
     /// lineage. Returns a note when something could not be carried exactly.
-    pub fn finish(mut self, out: &mut PolyMesh) -> Option<String> {
+    pub fn finish(self, out: &mut PolyMesh) -> Option<String> {
         // Provenance per output face, then restore the lineage.
         let mut prov: Vec<Option<(usize, usize)>> = Vec::with_capacity(out.faces.len());
         for f in &mut out.faces {
@@ -916,7 +946,7 @@ impl AttrCarry {
             return None; // kept in place, or set (or cleared) by the operation itself
         }
         if h == self.input_topo {
-            out.attrs = self.input_attrs.clone();
+            out.attrs = self.input_attrs;
             if let Some(b) = moved_bones {
                 out.attrs.bones = b;
             }
@@ -948,7 +978,9 @@ impl AttrCarry {
         if specs.is_empty() || out.faces.is_empty() {
             return None;
         }
+        let mut at = timing::stage("carry: find the old corners");
         let rs = self.resolve(out, &prov);
+        at.next("carry: write the layers");
         let mut notes = Vec::new();
         if rs.filled > 0 {
             notes.push(format!("{} vertices far from the old surface took the values of their nearest neighbours", rs.filled));
@@ -1141,24 +1173,25 @@ impl AttrCarry {
         self.srcs.iter().enumerate().filter(move |(_, s)| s.group == g).map(|(i, _)| i)
     }
 
-    fn global_nearest(&mut self, p: Vec3, groups: &[bool]) -> Option<(usize, usize, f64)> {
+    fn global_nearest(&self, p: Vec3, groups: &[bool]) -> Option<(usize, usize, f64)> {
         let mut best: Option<(usize, usize, f64)> = None;
         for si in 0..self.srcs.len() {
             if !groups.get(self.srcs[si].group).copied().unwrap_or(false) {
                 continue;
             }
-            let s = &mut self.srcs[si];
+            let s = &self.srcs[si];
             if s.mesh.faces.is_empty() {
                 continue;
             }
-            if s.bvh.is_none() {
-                let mut m = s.mesh.clone();
-                if s.off != Vec3::ZERO {
-                    m.translate(s.off);
+            let bvh = s.bvh.get_or_init(|| {
+                if s.off == Vec3::ZERO {
+                    return TriBvh::build(&s.mesh);
                 }
-                s.bvh = Some(TriBvh::build(&m));
-            }
-            if let Some(hit) = s.bvh.as_ref().and_then(|b| b.closest_point(p)) {
+                let mut m = s.mesh.clone();
+                m.translate(s.off);
+                TriBvh::build(&m)
+            });
+            if let Some(hit) = bvh.closest_point(p) {
                 if best.is_none_or(|b| hit.dist_sq < b.2) {
                     best = Some((si, hit.face_idx, hit.dist_sq));
                 }
@@ -1204,7 +1237,7 @@ impl AttrCarry {
         Some(Resolution { verts, corners, faces, filled: 0, kept: true })
     }
 
-    fn resolve(&mut self, out: &PolyMesh, prov: &[Option<(usize, usize)>]) -> Resolution {
+    fn resolve(&self, out: &PolyMesh, prov: &[Option<(usize, usize)>]) -> Resolution {
         let nv = out.verts.len();
         let nf = out.faces.len();
         let mut bb = Aabb::empty();
@@ -1239,8 +1272,9 @@ impl AttrCarry {
             carry.srcs_of_group(g).filter(|&si| j < carry.srcs[si].mesh.faces.len()).collect()
         };
         // Corner alignments of copied faces: out face -> (src, src corner per out corner).
-        let mut align: Vec<Option<(usize, SmallVec<[usize; 8]>)>> = vec![None; nf];
-        let mut align_done = vec![false; nf];
+        type Copied = Option<(usize, SmallVec<[usize; 8]>)>;
+        let align: Vec<OnceLock<Copied>> = (0..nf).map(|_| OnceLock::new()).collect();
+        let align = |fi: usize| align[fi].get_or_init(|| self.align_face(out, fi, prov[fi]));
         let mut contributing = vec![false; self.orig_lineage.len()];
         contributing[0] = true;
         for p in prov.iter().flatten() {
@@ -1248,15 +1282,17 @@ impl AttrCarry {
                 *c = true;
             }
         }
-        let mut verts: Vec<Res> = vec![Res::None; nv];
-        let mut resolved = vec![false; nv];
-        for vi in 0..nv {
+        let vertex = |vi: usize| -> Res {
             if vfaces[vi].is_empty() {
-                continue;
+                return Res::None;
             }
             let p = self.read_at(out.verts[vi]);
             let mut best: Option<(f64, Res)> = None;
             for &(fi, _) in &vfaces[vi] {
+                // Nothing beats a point on the input itself.
+                if matches!(&best, Some((d, Res::Face { src, .. })) if *d == 0.0 && self.srcs[*src].group == 0) {
+                    break;
+                }
                 let Some((g, j)) = prov[fi] else { continue };
                 for si in cands(self, g, j) {
                     let s = &self.srcs[si];
@@ -1273,51 +1309,34 @@ impl AttrCarry {
                     }
                 }
             }
-            if let Some((d, r)) = &best {
-                if *d <= eps_on {
-                    verts[vi] = r.clone();
-                    resolved[vi] = true;
-                    continue;
-                }
+            if best.as_ref().is_some_and(|(d, _)| *d <= eps_on) {
+                return best.map_or(Res::None, |b| b.1);
             }
             // A corner of a copied (congruent) face.
-            let mut matched = false;
             for &(fi, ci) in &vfaces[vi] {
-                if !align_done[fi] {
-                    align_done[fi] = true;
-                    align[fi] = self.align_face(out, fi, prov[fi]);
-                }
-                if let Some((si, map)) = &align[fi] {
+                if let Some((si, map)) = align(fi) {
                     let (_, j) = prov[fi].expect("faces with an alignment have a provenance");
                     let mut w = SmallVec::new();
                     w.push((map[ci], 1.0));
-                    verts[vi] = Res::Face { src: *si, face: j, w };
-                    resolved[vi] = true;
-                    matched = true;
-                    break;
+                    return Res::Face { src: *si, face: j, w };
                 }
-            }
-            if matched {
-                continue;
             }
             let far = (vlen[vi] * 1.0).fmax(diag * 1e-4);
             if let Some((d, r)) = best {
-                if d <= far * far {
-                    verts[vi] = r;
-                    resolved[vi] = true;
-                }
-                continue;
+                return if d <= far * far { r } else { Res::None };
             }
             // No provenance: the nearest point of the old surface.
-            if let Some((si, fj, d2)) = self.global_nearest(p, &contributing) {
-                if d2 <= far * far {
+            match self.global_nearest(p, &contributing) {
+                Some((si, fj, d2)) if d2 <= far * far => {
                     let s = &self.srcs[si];
                     let (_, w) = face_weights(&s.mesh, fj, s.off, p);
-                    verts[vi] = Res::Face { src: si, face: fj, w };
-                    resolved[vi] = true;
+                    Res::Face { src: si, face: fj, w }
                 }
+                _ => Res::None,
             }
-        }
+        };
+        let mut verts: Vec<Res> = crate::par::runs(nv, 1000, |run| run.map(vertex).collect::<Vec<_>>()).into_iter().flatten().collect();
+        let resolved: Vec<bool> = verts.iter().map(|r| matches!(r, Res::Face { .. })).collect();
         // Unresolved vertices: nearest resolved vertex along the edges; whole shells without
         // any: the nearest point of the old surface.
         let mut filled = 0;
@@ -1332,7 +1351,7 @@ impl AttrCarry {
                 }
             }
             let mut q: VecDeque<usize> = (0..nv).filter(|&i| resolved[i]).collect();
-            let mut seen = resolved.clone();
+            let mut seen = resolved;
             while let Some(v) = q.pop_front() {
                 for &u in &adj[v] {
                     if !seen[u] {
@@ -1358,81 +1377,83 @@ impl AttrCarry {
         // that does not stamp lineage, e.g. a midpoint split) takes the old face nearest its
         // centroid, so all its corners read one old face: at a UV seam the vertex alone would
         // pick any of the faces around it.
-        let off = corner_offsets(out);
-        let mut corners: Vec<Res> = vec![Res::None; off[nf]];
-        let mut src_vfaces: Vec<Option<Vec<SmallVec<[usize; 6]>>>> = vec![None; self.srcs.len()];
-        for (fi, f) in out.faces.iter().enumerate() {
-            if prov[fi].is_none() {
-                if let Some((si, fj, _)) = self.global_nearest(out.face_centroid(fi), &contributing) {
-                    let vf = src_vfaces[si].get_or_insert_with(|| vertex_faces(&self.srcs[si].mesh));
-                    let plan = self.unstamped_corners(out, fi, si, fj, vf, eps_on, &vlen, diag);
-                    for (ci, r) in plan.into_iter().enumerate() {
-                        if let Some(r) = r {
-                            corners[off[fi] + ci] = r;
-                        }
+        let src_vfaces: Vec<OnceLock<Vec<SmallVec<[usize; 6]>>>> = self.srcs.iter().map(|_| OnceLock::new()).collect();
+        let corners_of = |fi: usize, corners: &mut Vec<Res>| {
+            let f = &out.faces[fi];
+            let mut plan: SmallVec<[Option<Res>; 8]> = SmallVec::new();
+            let mut old: SmallVec<[(usize, FacePoly); 2]> = SmallVec::new();
+            match prov[fi] {
+                None => {
+                    if let Some((si, fj, _)) = self.global_nearest(out.face_centroid(fi), &contributing) {
+                        let vf = src_vfaces[si].get_or_init(|| vertex_faces(&self.srcs[si].mesh));
+                        plan = self.unstamped_corners(out, fi, si, fj, vf, eps_on, &vlen, diag);
                     }
                 }
+                Some((g, j)) => old.extend(cands(self, g, j).into_iter().map(|si| (si, FacePoly::new(&self.srcs[si].mesh, j, self.srcs[si].off)))),
             }
             let mut tris = None;
-            for (ci, &v) in f.verts.iter().enumerate() {
-                let oi = off[fi] + ci;
-                if !matches!(corners[oi], Res::None) {
-                    continue;
+            let mut corner = |ci: usize, v: usize| -> Res {
+                if let Some(r) = plan.get_mut(ci).and_then(|r| r.take()) {
+                    return r;
                 }
-                if let Some((g, j)) = prov[fi] {
-                    let pt = self.read_at(out.verts[v]);
-                    let mut best: Option<(f64, Res)> = None;
-                    for si in cands(self, g, j) {
-                        let s = &self.srcs[si];
-                        let (d, w) = face_weights(&s.mesh, j, s.off, pt);
-                        if best.as_ref().is_none_or(|b| d < b.0) {
-                            best = Some((d, Res::Face { src: si, face: j, w }));
-                        }
+                let Some((_, j)) = prov[fi] else { return verts[v].clone() };
+                let pt = self.read_at(out.verts[v]);
+                let mut best: Option<(f64, Res)> = None;
+                for (si, poly) in &old {
+                    if best.as_ref().is_some_and(|b| b.0 == 0.0) {
+                        break;
                     }
-                    if let Some((d, r)) = &best {
-                        if *d <= eps_on {
-                            corners[oi] = r.clone();
-                            continue;
-                        }
+                    let (d, w) = poly.weights(pt);
+                    if best.as_ref().is_none_or(|b| d < b.0) {
+                        best = Some((d, Res::Face { src: *si, face: j, w }));
                     }
-                    if !align_done[fi] {
-                        align_done[fi] = true;
-                        align[fi] = self.align_face(out, fi, prov[fi]);
-                    }
-                    if let Some((si, map)) = &align[fi] {
-                        let mut w = SmallVec::new();
-                        w.push((map[ci], 1.0));
-                        corners[oi] = Res::Face { src: *si, face: j, w };
-                        continue;
-                    }
-                    // Flat pieces joined again: the face reaches over several old ones but names only
-                    // one. Outside that one, read the old face that lies under this corner.
-                    if best.as_ref().is_some_and(|(d, _)| *d > eps_on) {
-                        let tris = tris.get_or_insert_with(|| out.triangulate_face_corners(fi));
-                        if let Some(t) = tris.iter().find(|t| t.contains(&ci)) {
-                            let mid = (out.verts[f.verts[t[0]]] + out.verts[f.verts[t[1]]] + out.verts[f.verts[t[2]]]) * (1.0 / 3.0);
-                            let inside = self.read_at(out.verts[v] + (mid - out.verts[v]) * 1e-3);
-                            if let Some((si, fj, d2)) = self.global_nearest(inside, &contributing) {
-                                let s = &self.srcs[si];
-                                let (d, w) = face_weights(&s.mesh, fj, s.off, pt);
-                                if d2 <= eps_on && d <= eps_on {
-                                    corners[oi] = Res::Face { src: si, face: fj, w };
-                                    continue;
-                                }
+                }
+                if best.as_ref().is_some_and(|(d, _)| *d <= eps_on) {
+                    return best.map_or(Res::None, |b| b.1);
+                }
+                if let Some((si, map)) = align(fi) {
+                    let mut w = SmallVec::new();
+                    w.push((map[ci], 1.0));
+                    return Res::Face { src: *si, face: j, w };
+                }
+                // Flat pieces joined again: the face reaches over several old ones but names only
+                // one. Outside that one, read the old face that lies under this corner.
+                if best.is_some() {
+                    let tris = tris.get_or_insert_with(|| out.triangulate_face_corners(fi));
+                    if let Some(t) = tris.iter().find(|t| t.contains(&ci)) {
+                        let mid = (out.verts[f.verts[t[0]]] + out.verts[f.verts[t[1]]] + out.verts[f.verts[t[2]]]) * (1.0 / 3.0);
+                        let inside = self.read_at(out.verts[v] + (mid - out.verts[v]) * 1e-3);
+                        if let Some((si, fj, d2)) = self.global_nearest(inside, &contributing) {
+                            let s = &self.srcs[si];
+                            let (d, w) = face_weights(&s.mesh, fj, s.off, pt);
+                            if d2 <= eps_on && d <= eps_on {
+                                return Res::Face { src: si, face: fj, w };
                             }
                         }
                     }
-                    if let Some((d, r)) = best {
-                        let far = vlen[v].fmax(diag * 1e-4);
-                        if d <= far * far {
-                            corners[oi] = r;
-                            continue;
-                        }
+                }
+                if let Some((d, r)) = best {
+                    let far = vlen[v].fmax(diag * 1e-4);
+                    if d <= far * far {
+                        return r;
                     }
                 }
-                corners[oi] = verts[v].clone();
+                verts[v].clone()
+            };
+            for (ci, &v) in f.verts.iter().enumerate() {
+                corners.push(corner(ci, v));
             }
-        }
+        };
+        let corners: Vec<Res> = crate::par::runs(nf, 500, |run| {
+            let mut c = Vec::with_capacity(run.len() * 4);
+            for fi in run {
+                corners_of(fi, &mut c);
+            }
+            c
+        })
+        .into_iter()
+        .flatten()
+        .collect();
         // Faces: their origin, else the old face nearest the centroid.
         let mut faces: Vec<Option<(usize, usize)>> = vec![None; nf];
         for fi in 0..nf {
@@ -1618,16 +1639,16 @@ impl AttrCarry {
                 }
             }
             for (rev, sh) in orders {
-                let map: SmallVec<[usize; 8]> = (0..k).map(|i| if rev { (sh + k - i) % k } else { (sh + i) % k }).collect();
+                let map = |i: usize| if rev { (sh + k - i) % k } else { (sh + i) % k };
                 let ok = (0..k).all(|a| {
                     (1..k).all(|step| {
                         let b = (a + step) % k;
-                        ((p[a] - p[b]).len() - (q[map[a]] - q[map[b]]).len()).abs() <= tol
+                        ((p[a] - p[b]).len() - (q[map(a)] - q[map(b)]).len()).abs() <= tol
                     })
                 });
                 if ok {
                     // Must actually have moved (else the on-face rule already applied).
-                    return Some((si, map));
+                    return Some((si, (0..k).map(map).collect()));
                 }
             }
         }

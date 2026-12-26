@@ -8,7 +8,7 @@
 use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// Options of [`laplacian_smooth_blender`] (Blender's names and defaults in brackets).
 #[derive(Debug, Clone)]
@@ -98,7 +98,7 @@ pub fn laplacian_smooth_blender(mesh: &PolyMesh, o: &BlenderLaplacianOpts) -> Re
         return Ok(pos);
     }
     // Unique edges in first-seen order.
-    let mut edge_ix: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut edge_ix: HashMap<(usize, usize), usize> = HashMap::default();
     let mut edges: Vec<(usize, usize)> = Vec::new();
     for f in &mesh.faces {
         let n = f.verts.len();
@@ -189,7 +189,7 @@ pub fn laplacian_smooth_blender(mesh: &PolyMesh, o: &BlenderLaplacianOpts) -> Re
         }
     }
     // fill_laplacian_matrix (off-diagonal entries, summed per (row, col)).
-    let mut off: Vec<HashMap<usize, f64>> = vec![HashMap::new(); nv];
+    let mut off: Vec<HashMap<usize, f64>> = vec![HashMap::default(); nv];
     let mut add = |r: usize, c: usize, v: f64| {
         if r == c {
             return; // never happens for a valid face; keeps the diagonal separate
@@ -365,7 +365,7 @@ pub fn laplacian_smooth_blender_edit(mesh: &PolyMesh, o: &BlenderLaplacianOpts, 
     let selected = |i: usize| sel.is_none_or(|s| s[i]);
     let face_sel: Vec<bool> = mesh.faces.iter().map(|f| f.verts.iter().all(|&v| selected(v))).collect();
     // Edges with their face count, in first-seen order.
-    let mut edge_ix: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut edge_ix: HashMap<(usize, usize), usize> = HashMap::default();
     let mut edges: Vec<((usize, usize), usize)> = Vec::new();
     for f in &mesh.faces {
         let n = f.verts.len();
@@ -466,7 +466,7 @@ pub fn laplacian_smooth_blender_edit(mesh: &PolyMesh, o: &BlenderLaplacianOpts, 
         // fill_laplacian_matrix; entries towards unselected (locked, value 0) vertices drop out.
         // A row of an unselected vertex (an unselected open edge next to a selected vertex) stays in
         // Blender's least-squares system with a zero right-hand side.
-        let mut off: Vec<HashMap<usize, f64>> = vec![HashMap::new(); nv];
+        let mut off: Vec<HashMap<usize, f64>> = vec![HashMap::default(); nv];
         let mut add = |r: usize, c: usize, v: f64| {
             if r != c && selected(c) {
                 *off[r].entry(c).or_insert(0.0) += v;

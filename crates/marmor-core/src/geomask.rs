@@ -8,7 +8,7 @@ use crate::bvh::TriBvh;
 use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// An edge at least this sharp counts whatever its faces' size.
 const SHARP_DEG: f64 = 28.0;
@@ -41,134 +41,54 @@ impl Seg {
     }
 }
 
-/// Nearest sharp edges, within a fixed reach.
-pub struct EdgeField {
-    segs: Vec<Seg>,
-    grid: HashMap<(i32, i32, i32), Vec<u32>>,
-    cell: f64,
+/// What a lookup needs of an edge, for one reach.
+struct Near {
+    a: Vec3,
+    ab: Vec3,
+    n: Vec3,
+    strength: f64,
+    slack: f64,
+}
+
+/// The edges of one kind for lookups of one reach.
+struct Grid {
     reach: f64,
+    convex: bool,
+    segs: Vec<Near>,
+    /// Per grid cell and item ([`Grid::key`]): a run of `list`, the edges within reach of the cell.
+    cells: HashMap<u64, (u32, u32)>,
+    list: Vec<u32>,
+    origin: Vec3,
+    cell: f64,
+}
+
+/// Nearest sharp edges, for the kinds and reaches named when it is built.
+pub struct EdgeField {
+    grids: Vec<Grid>,
 }
 
 impl EdgeField {
-    /// Collect the edges of `items`. `reach`: the largest distance that will be asked for (0: none).
-    pub fn build(items: &[&PolyMesh], reach: f64) -> Self {
-        let mut field = Self { segs: Vec::new(), grid: HashMap::new(), cell: 1.0, reach };
-        if !(reach.is_finite() && reach > 0.0) {
-            return field;
-        }
+    /// Collect the edges of `items`. `wanted`: every `(reach, convex)` that will be asked for.
+    pub fn build(items: &[&PolyMesh], wanted: &[(f64, bool)]) -> Self {
+        let mut asked: Vec<(f64, bool)> = wanted.iter().copied().filter(|w| w.0.is_finite() && w.0 > 0.0).collect();
+        asked.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        asked.dedup();
+        let Some(&(widest_reach, _)) = asked.last() else { return Self { grids: Vec::new() } };
         let mut bb = Aabb::empty();
-        for (k, m) in items.iter().enumerate() {
-            m.verts.iter().for_each(|&p| bb.include(p));
-            field.collect(m, k as u32);
-        }
+        items.iter().for_each(|m| m.verts.iter().for_each(|&p| bb.include(p)));
+        let segs = crate::par::each(items.len(), |k| collect(items[k], k as u32, widest_reach));
         // A finer grid than this would cost more memory than it saves time.
         let widest = bb.size().x.fmax(bb.size().y).fmax(bb.size().z);
-        field.cell = reach.fmax(widest / 256.0);
-        for i in 0..field.segs.len() {
-            field.insert(i);
-        }
-        field
-    }
-
-    fn collect(&mut self, m: &PolyMesh, item: u32) {
-        let normals: Vec<Vec3> = (0..m.faces.len()).map(|f| m.face_normal(f)).collect();
-        // (face, runs a -> b) of each edge, in face order.
-        let mut edges: HashMap<(usize, usize), Vec<(usize, bool)>> = HashMap::with_capacity(m.faces.len() * 2);
-        let mut order = Vec::new();
-        for (fi, f) in m.faces.iter().enumerate() {
-            for i in 0..f.verts.len() {
-                let (a, b) = (f.verts[i], f.verts[(i + 1) % f.verts.len()]);
-                let e = edges.entry((a.min(b), a.max(b))).or_insert_with(|| {
-                    order.push((a.min(b), a.max(b)));
-                    Vec::with_capacity(2)
-                });
-                e.push((fi, a < b));
-            }
-        }
-        for key in order {
-            let fs = &edges[&key];
-            let (a, b) = (m.verts[key.0], m.verts[key.1]);
-            let dir = (b - a).normalized();
-            if dir.len_sq() < 0.5 {
-                continue;
-            }
-            let (convex, n, half, radius) = match fs.as_slice() {
-                [(f, _)] => (true, normals[*f], 0.0, 0.0),
-                [(f, fwd), (g, _)] => {
-                    let (n1, n2) = (normals[*f], normals[*g]);
-                    let along = if *fwd { dir } else { -dir };
-                    let turn = n1.cross(n2).dot(along);
-                    let angle = turn.abs().fatan2(n1.dot(n2));
-                    if angle < FLAT_DEG.to_radians() {
-                        continue;
-                    }
-                    let width = |f: usize| m.faces[f].verts.iter().fold(0.0f64, |w, &v| w.fmax((m.verts[v] - a).cross(dir).len()));
-                    let w = width(*f).fmin(width(*g));
-                    (turn > 0.0, (n1 + n2).normalized(), w * 0.5, if angle >= SHARP_DEG.to_radians() { 0.0 } else { w / angle })
-                }
-                _ => continue,
-            };
-            let seg = Seg { a, b, n, item, convex, half, radius };
-            if seg.at(self.reach).0 > 0.0 {
-                self.segs.push(seg);
-            }
-        }
-    }
-
-    fn key(&self, p: Vec3) -> (i32, i32, i32) {
-        let k = |v: f64| (v / self.cell).floor() as i32;
-        (k(p.x), k(p.y), k(p.z))
-    }
-
-    /// File a segment in every cell within reach of it, so a lookup reads one cell.
-    fn insert(&mut self, i: usize) {
-        let (a, b, r) = (self.segs[i].a, self.segs[i].b, self.reach + self.segs[i].at(self.reach).1);
-        let steps = ((b - a).len() / self.cell).ceil().fmax(1.0) as usize;
-        for s in 0..steps {
-            let (p, q) = (a.lerp(b, s as f64 / steps as f64), a.lerp(b, (s + 1) as f64 / steps as f64));
-            let (lo, hi) = (self.key(p.min(q) - Vec3::splat(r)), self.key(p.max(q) + Vec3::splat(r)));
-            for x in lo.0..=hi.0 {
-                for y in lo.1..=hi.1 {
-                    for z in lo.2..=hi.2 {
-                        let v = self.grid.entry((x, y, z)).or_default();
-                        if v.last() != Some(&(i as u32)) && !v.contains(&(i as u32)) {
-                            v.push(i as u32);
-                        }
-                    }
-                }
-            }
-        }
+        Self { grids: crate::par::each(asked.len(), |i| Grid::build(segs.iter().flatten(), asked[i], bb.min, (2.0 * asked[i].0).fmax(widest / 256.0))) }
     }
 
     fn nearest(&self, p: Vec3, n: Vec3, item: u32, reach: f64, convex: bool) -> (f64, f64) {
-        let mut best = (f64::INFINITY, 0.0);
-        let Some(list) = self.grid.get(&self.key(p)) else { return best };
-        let mut score = f64::INFINITY;
-        for &i in list {
-            let s = &self.segs[i as usize];
-            // An edge on the far side of a thin plate does not wear this side.
-            if s.item != item || s.convex != convex || s.n.dot(n) < 0.12 {
-                continue;
-            }
-            // Measured with this mask's own reach: the field may be built for a much wider one.
-            let (strength, slack) = s.at(reach);
-            if strength <= 0.0 {
-                continue;
-            }
-            let ab = s.b - s.a;
-            let t = ((p - s.a).dot(ab) / ab.len_sq().fmax(1e-300)).clamp(0.0, 1.0);
-            let d = ((p - s.a - ab * t).len() - slack).fmax(0.0);
-            // A weak edge counts as if it were farther away.
-            let k = d + (1.0 - strength) * reach;
-            if k < score {
-                score = k;
-                best = (d, strength);
-            }
-        }
-        best
+        let grid = self.grids.iter().find(|g| g.reach == reach && g.convex == convex);
+        grid.map_or((f64::INFINITY, 0.0), |g| g.nearest(p, n, item))
     }
 
-    /// `(distance, strength 0..1)` of the nearest outward edge (infinite beyond reach).
+    /// `(distance, strength 0..1)` of the nearest outward edge (infinite beyond reach). `reach` must
+    /// be one that the field was built for.
     pub fn convex(&self, p: Vec3, n: Vec3, item: u32, reach: f64) -> (f64, f64) {
         self.nearest(p, n, item, reach, true)
     }
@@ -177,13 +97,142 @@ impl EdgeField {
     pub fn concave(&self, p: Vec3, n: Vec3, item: u32, reach: f64) -> (f64, f64) {
         self.nearest(p, n, item, reach, false)
     }
+}
 
-    pub fn len(&self) -> usize {
-        self.segs.len()
+/// The edges of a part that count for masks up to `reach` wide.
+fn collect(m: &PolyMesh, item: u32, reach: f64) -> Vec<Seg> {
+    let mut segs = Vec::new();
+    let normals: Vec<Vec3> = (0..m.faces.len()).map(|f| m.face_normal(f)).collect();
+    // (face, runs a -> b) of each edge, in face order.
+    let mut edges: HashMap<(usize, usize), Vec<(usize, bool)>> = crate::hash::map_for(m.faces.len() * 2);
+    let mut order = Vec::new();
+    for (fi, f) in m.faces.iter().enumerate() {
+        for i in 0..f.verts.len() {
+            let (a, b) = (f.verts[i], f.verts[(i + 1) % f.verts.len()]);
+            let e = edges.entry((a.min(b), a.max(b))).or_insert_with(|| {
+                order.push((a.min(b), a.max(b)));
+                Vec::with_capacity(2)
+            });
+            e.push((fi, a < b));
+        }
+    }
+    for key in order {
+        let fs = &edges[&key];
+        let (a, b) = (m.verts[key.0], m.verts[key.1]);
+        let dir = (b - a).normalized();
+        if dir.len_sq() < 0.5 {
+            continue;
+        }
+        let (convex, n, half, radius) = match fs.as_slice() {
+            [(f, _)] => (true, normals[*f], 0.0, 0.0),
+            [(f, fwd), (g, _)] => {
+                let (n1, n2) = (normals[*f], normals[*g]);
+                let along = if *fwd { dir } else { -dir };
+                let turn = n1.cross(n2).dot(along);
+                let angle = turn.abs().fatan2(n1.dot(n2));
+                if angle < FLAT_DEG.to_radians() {
+                    continue;
+                }
+                let width = |f: usize| m.faces[f].verts.iter().fold(0.0f64, |w, &v| w.fmax((m.verts[v] - a).cross(dir).len()));
+                let w = width(*f).fmin(width(*g));
+                (turn > 0.0, (n1 + n2).normalized(), w * 0.5, if angle >= SHARP_DEG.to_radians() { 0.0 } else { w / angle })
+            }
+            _ => continue,
+        };
+        let seg = Seg { a, b, n, item, convex, half, radius };
+        if seg.at(reach).0 > 0.0 {
+            segs.push(seg);
+        }
+    }
+    segs
+}
+
+impl Grid {
+    fn build<'a>(all: impl Iterator<Item = &'a Seg>, (reach, convex): (f64, bool), low: Vec3, cell: f64) -> Self {
+        // No edge reaches farther than twice `reach` beyond the parts, which is at most a cell.
+        let mut g = Grid { reach, convex, segs: Vec::new(), cells: HashMap::default(), list: Vec::new(), origin: low - Vec3::splat(3.0 * cell), cell };
+        let mut items = Vec::new();
+        for s in all.filter(|s| s.convex == convex) {
+            // Measured with this mask's own reach: another one may be much wider.
+            let (strength, slack) = s.at(reach);
+            if strength > 0.0 {
+                g.segs.push(Near { a: s.a, ab: s.b - s.a, n: s.n, strength, slack });
+                items.push(s.item);
+            }
+        }
+        // Every edge is filed in all cells within reach of it, so a lookup reads one cell.
+        let mut filed: Vec<(u64, u32)> = crate::par::runs(g.segs.len(), 256, |run| {
+            let mut out = Vec::new();
+            for i in run {
+                let s = &g.segs[i];
+                let first = out.len();
+                let r = Vec3::splat(reach + s.slack);
+                let steps = (s.ab.len() / cell).ceil().fmax(1.0) as usize;
+                for k in 0..steps {
+                    let (p, q) = (s.a + s.ab * (k as f64 / steps as f64), s.a + s.ab * ((k + 1) as f64 / steps as f64));
+                    let (lo, hi) = (g.at(p.min(q) - r), g.at(p.max(q) + r));
+                    for x in lo[0]..=hi[0] {
+                        for y in lo[1]..=hi[1] {
+                            for z in lo[2]..=hi[2] {
+                                out.extend(Self::key([x, y, z], items[i]).map(|k| (k, i as u32)));
+                            }
+                        }
+                    }
+                }
+                // Neighbouring steps share cells.
+                out[first..].sort_unstable();
+                let mut kept = first;
+                for j in first..out.len() {
+                    if j == first || out[j] != out[kept - 1] {
+                        out[kept] = out[j];
+                        kept += 1;
+                    }
+                }
+                out.truncate(kept);
+            }
+            out
+        })
+        .concat();
+        crate::par::sort(&mut filed);
+        for run in filed.chunk_by(|a, b| a.0 == b.0) {
+            g.cells.insert(run[0].0, (g.list.len() as u32, run.len() as u32));
+            g.list.extend(run.iter().map(|e| e.1));
+        }
+        g
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.segs.is_empty()
+    /// The cell that holds a point.
+    fn at(&self, p: Vec3) -> [i64; 3] {
+        let q = p - self.origin;
+        [q.x, q.y, q.z].map(|v| crate::noise::floor_cell(v / self.cell).1)
+    }
+
+    /// A cell and an item in one number; `None` outside the grid.
+    fn key(c: [i64; 3], item: u32) -> Option<u64> {
+        let fits = c.iter().all(|v| (0..4096).contains(v));
+        fits.then(|| (c[0] as u64) << 52 | (c[1] as u64) << 40 | (c[2] as u64) << 28 | u64::from(item & 0x0fff_ffff))
+    }
+
+    fn nearest(&self, p: Vec3, n: Vec3, item: u32) -> (f64, f64) {
+        let mut best = (f64::INFINITY, 0.0);
+        let Some(&(first, count)) = Self::key(self.at(p), item).and_then(|k| self.cells.get(&k)) else { return best };
+        let mut score = f64::INFINITY;
+        for &i in &self.list[first as usize..(first + count) as usize] {
+            let s = &self.segs[i as usize];
+            // An edge on the far side of a thin plate does not wear this side.
+            if s.n.dot(n) < 0.12 {
+                continue;
+            }
+            let t = ((p - s.a).dot(s.ab) / s.ab.len_sq().fmax(1e-300)).clamp(0.0, 1.0);
+            let d = ((p - s.a - s.ab * t).len() - s.slack).fmax(0.0);
+            // A weak edge counts as if it were farther away.
+            let k = d + (1.0 - s.strength) * self.reach;
+            if d < self.reach && k < score {
+                score = k;
+                best = (d, s.strength);
+            }
+        }
+        best
     }
 }
 
@@ -211,11 +260,9 @@ pub fn occlusion(bvh: &TriBvh, p: Vec3, n: Vec3, reach: f64, rays: u32, turn: f6
         let (s, c) = phi.fsin_cos();
         let r = u.sqrt();
         let dir = t * (r * c) + b * (r * s) + n * (1.0 - u).fmax(0.0).sqrt();
-        if let Some(h) = bvh.raycast(from, dir, None) {
-            if h.t < reach {
-                let k = 1.0 - h.t / reach;
-                sum += k * (2.0 - k);
-            }
+        if let Some(h) = bvh.raycast_range(from, dir, 1e-7, reach, None) {
+            let k = 1.0 - h.t / reach;
+            sum += k * (2.0 - k);
         }
     }
     sum / rays.max(1) as f64
@@ -261,7 +308,7 @@ pub fn thickness(bvh: &TriBvh, p: Vec3, n: Vec3, reach: f64, rays: u32, turn: f6
         let (s, c) = (std::f64::consts::TAU * (radical(i) + turn)).fsin_cos();
         let r = u.sqrt();
         let dir = t * (r * c) + b * (r * s) - n * (1.0 - u).sqrt();
-        sum += bvh.raycast(from, dir, None).map_or(reach, |h| h.t.fmin(reach));
+        sum += bvh.raycast_range(from, dir, 1e-7, reach, None).map_or(reach, |h| h.t);
     }
     sum / (rays.max(1) as f64 * reach.fmax(1e-300))
 }

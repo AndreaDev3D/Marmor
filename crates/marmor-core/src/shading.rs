@@ -23,7 +23,7 @@ use crate::marks::{self, UnionFind};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use crate::normals::{corner_fans, Weighting};
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 /// Opening angles within this of a straight angle (or a full turn) count as flat.
@@ -62,7 +62,7 @@ pub fn corner_normals(mesh: &PolyMesh, angle_deg: Option<f64>, sharp: &HashSet<(
         proxy.faces.extend(extra);
         let pn = corner_normals(&proxy, angle_deg, sharp, w);
         // Map each corner of a bent face to a proxy triangle holding that vertex.
-        let mut at: HashMap<(usize, usize), Vec3> = HashMap::new();
+        let mut at: HashMap<(usize, usize), Vec3> = HashMap::default();
         let mut k = first;
         for &fi in &bent {
             let tris = shading_tris(mesh, fi);
@@ -106,8 +106,8 @@ pub fn corner_normals(mesh: &PolyMesh, angle_deg: Option<f64>, sharp: &HashSet<(
         }
     }
     let patch: Vec<usize> = (0..nf).map(|fi| uf.find(fi)).collect();
-    let mut p_area: HashMap<usize, f64> = HashMap::new();
-    let mut p_norm: HashMap<usize, Vec3> = HashMap::new();
+    let mut p_area: HashMap<usize, f64> = HashMap::default();
+    let mut p_norm: HashMap<usize, Vec3> = HashMap::default();
     for fi in 0..nf {
         if valid[fi] {
             *p_area.entry(patch[fi]).or_insert(0.0) += area[fi];
@@ -160,17 +160,17 @@ pub fn corner_normals(mesh: &PolyMesh, angle_deg: Option<f64>, sharp: &HashSet<(
     }
 
     // Patch borders: directed edges of a patch's faces whose other side is not in the patch.
-    let mut owner: HashMap<(usize, usize), usize> = HashMap::with_capacity(nf * 4);
+    let mut owner: HashMap<(usize, usize), usize> = crate::hash::map_for(nf * 4);
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
             owner.insert((f.verts[i], f.verts[(i + 1) % k]), fi);
         }
     }
-    let mut next_b: HashMap<(usize, usize), usize> = HashMap::new();
-    let mut prev_b: HashMap<(usize, usize), usize> = HashMap::new();
-    let mut fan_at: HashMap<(usize, usize), usize> = HashMap::new();
-    let mut loops_of: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
+    let mut next_b: HashMap<(usize, usize), usize> = HashMap::default();
+    let mut prev_b: HashMap<(usize, usize), usize> = HashMap::default();
+    let mut fan_at: HashMap<(usize, usize), usize> = HashMap::default();
+    let mut loops_of: HashMap<usize, Vec<(usize, usize)>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         if !valid[fi] {
             continue;
@@ -191,7 +191,7 @@ pub fn corner_normals(mesh: &PolyMesh, angle_deg: Option<f64>, sharp: &HashSet<(
 
     // 4. Points on a straight stretch of patch border: interpolate between its end corners.
     let mut flat_fans: Vec<(usize, usize, usize)> = Vec::new(); // (fan, patch, vertex)
-    let mut first_patch: HashMap<usize, (usize, f64, usize)> = HashMap::new();
+    let mut first_patch: HashMap<usize, (usize, f64, usize)> = HashMap::default();
     for fi in 0..nf {
         if !valid[fi] {
             continue;

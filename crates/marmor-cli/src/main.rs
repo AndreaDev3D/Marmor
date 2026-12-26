@@ -11,7 +11,7 @@
 //!   marmor skills [NAME] | marmor skills --install [DIR]
 //!   marmor version | --version | -V
 
-use marmor_core::{LintOptions, MeshInvariants, Scene, Unit};
+use marmor_core::{timing, LintOptions, MeshInvariants, Scene, Unit};
 use marmor_lang::{
     eval_script, is_invariant_violation_err, spec_topic, Dialect, SPEC_COMPACT, SPEC_PIPE,
     SPEC_PIPE_GBNF,
@@ -29,7 +29,7 @@ fn print_help() {
         "marmor {VERSION} — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\
          \n\
          USAGE:\n\
-           marmor eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--critique] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n\
+           marmor eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--critique] [--timings] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n\
            marmor lint [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n\
            marmor render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n\
            marmor render ... --view VIEW --scale PX_PER_UNIT --size WxH [--center X,Y,Z | --origin-px PX,PY] [--right AX --up AX] [--mode shaded|mask] [--bg studio|white|transparent] --out view.png\n\
@@ -64,6 +64,7 @@ fn print_help() {
            --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n\
            --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n\
            --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n\
+           --timings             Print where the time went: slowest statements, operations and bake stages (stderr)\n\
            --critique            Run deterministic craftsmanship lint & assembly contact checks\n\
            --json                Emit machine-readable JSON observation to stdout\n\
          \n\
@@ -278,6 +279,7 @@ fn main() {
     let mut allow_fs_import = true;
     let mut fs_import_root: Option<PathBuf> = None;
     let mut critique = is_lint_cmd;
+    let mut timings = false;
     let mut include_raw_box = false;
     let mut as_json = false;
     let mut export_scene = false;
@@ -511,6 +513,10 @@ fn main() {
                 fs_import_root = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
+            "--timings" => {
+                timings = true;
+                i += 1;
+            }
             "--critique" => {
                 critique = true;
                 i += 1;
@@ -658,7 +664,16 @@ fn main() {
         scene.unit = u;
     }
 
-    match eval_script(&mut scene, dialect, &src) {
+    if timings {
+        timing::start();
+    }
+    let result = eval_script(&mut scene, dialect, &src);
+    // A script that failed late is worth measuring too.
+    let show = || timing::report(14).iter().for_each(|t| eprintln!("{t}"));
+    if result.is_err() {
+        show();
+    }
+    match result {
         Ok(obs) => {
             let total_objs = scene.part_names().len() + scene.total_instance_count();
             let wrote_any = !is_fit_cmd && (!out_paths.is_empty() || render_path.is_some() || draw_path.is_some());
@@ -669,6 +684,7 @@ fn main() {
                 );
             }
             for out in &out_paths {
+                let _timed = timing::scope(timing::Kind::Statement, || format!("write {}", out.display()));
                 if export_scene {
                     if let Err(e) = scene.export_scene_path(out) {
                         eprintln!("ERR: scene export failed: {e}");
@@ -738,6 +754,7 @@ fn main() {
                 }
                 eprintln!("NOTE: measured render {} -> {}", spec.describe(), png.display());
             } else if let Some(ref png) = render_path {
+                let _timed = timing::scope(timing::Kind::Statement, || format!("render {}", png.display()));
                 let res = if export_scene {
                     scene.render_preview_scene_view(png, render_size, &render_view)
                 } else {
@@ -806,6 +823,7 @@ fn main() {
                     }
                 }
             }
+            show();
             if strict && !obs.ok {
                 process::exit(3);
             }

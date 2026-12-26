@@ -17,7 +17,8 @@ use crate::mesh::PolyMesh;
 use crate::render::{axis_label, encode_png_rgba, fmt_num, parse_axis, silhouette_mask, view_axes, MeasuredCamera};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use crate::hash::HashMap;
+use std::collections::BTreeMap;
 
 /// Default bilateral profile tolerance, in reference-image pixels.
 pub const DEFAULT_TOL_PX: f64 = 2.0;
@@ -922,7 +923,7 @@ pub fn fit_reference(
     opts: &FitOptions,
 ) -> Result<FitOutput, String> {
     let t0 = std::time::Instant::now();
-    let mut images: HashMap<String, RgbaImage> = HashMap::new();
+    let mut images: HashMap<String, RgbaImage> = HashMap::default();
     let mut get_image = |path: &str| -> Result<RgbaImage, String> {
         if let Some(img) = images.get(path) {
             return Ok(img.clone());
@@ -1477,7 +1478,7 @@ fn cluster_deviations(
     let cand: Vec<&Sample> = samples.iter().filter(|s| s.d.abs() > thr + 1e-12 && s.d.abs() > 0.0).collect();
     // link radius: 2 image px on the lattice
     let r = (4.0 * k).ceil() as i64;
-    let mut cells: HashMap<(i64, i64, bool), Vec<usize>> = HashMap::new();
+    let mut cells: HashMap<(i64, i64, bool), Vec<usize>> = HashMap::default();
     for (i, s) in cand.iter().enumerate() {
         cells
             .entry((s.li as i64 / r, s.lj as i64 / r, s.d > 0.0))

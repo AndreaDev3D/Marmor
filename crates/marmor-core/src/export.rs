@@ -306,7 +306,7 @@ struct PackedGlbPrim {
 /// strictly unit-length normals for compact, engine-clean glTF 2.0 export.
 /// Positions are scaled by `scale` (`unit.meters_per_unit()`) to glTF metres.
 fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<PackedGlbPrim>, String> {
-    use std::collections::HashMap;
+    use crate::hash::HashMap;
     let face_tris = mesh.export_triangles()?;
     let pos_quant = 1e6 / scale.clamp(1e-12, 1.0);
     let conv = |p: Vec3| -> [f32; 3] {
@@ -388,7 +388,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
             indices: Vec::new(),
             bmin: [f32::INFINITY; 3],
             bmax: [f32::NEG_INFINITY; 3],
-            cache: HashMap::new(),
+            cache: HashMap::default(),
         })
         .collect();
 
@@ -1017,7 +1017,8 @@ pub fn write_scene_glb_bytes_with_rig(
         choose_scene_pack_strategy, deduplicate_scene_nodes, partition_spatial_cells,
         ClusterPackFeatures, DedupInstance, ScenePackStrategy,
     };
-    use std::collections::{BTreeMap, HashMap};
+    use crate::hash::HashMap;
+    use std::collections::BTreeMap;
 
     let k = unit.meters_per_unit();
     if nodes.is_empty() {
@@ -1039,7 +1040,7 @@ pub fn write_scene_glb_bytes_with_rig(
             (Vec::new(), Vec::new(), nodes.to_vec())
         };
         {
-            let mut ptr_map: HashMap<usize, usize> = HashMap::new();
+            let mut ptr_map: HashMap<usize, usize> = HashMap::default();
             for n in &plain {
                 if n.mesh.faces.is_empty() || n.mesh.verts.is_empty() {
                     continue;
@@ -1069,7 +1070,7 @@ pub fn write_scene_glb_bytes_with_rig(
     let mut bviews: Vec<serde_json::Value> = Vec::new();
     let mut accessors: Vec<serde_json::Value> = Vec::new();
     let mut gltf_materials: Vec<serde_json::Value> = Vec::new();
-    let mut mat_dedup: HashMap<String, usize> = HashMap::new();
+    let mut mat_dedup: HashMap<String, usize> = HashMap::default();
     let mut images = GltfImages::default();
     let mut used_extensions: BTreeSet<&'static str> = BTreeSet::new();
     let mut gltf_meshes: Vec<serde_json::Value> = Vec::new();
@@ -1187,7 +1188,7 @@ pub fn write_scene_glb_bytes_with_rig(
 
     let mut gltf_nodes: Vec<serde_json::Value> = Vec::new();
     let mut root_node_indices: Vec<usize> = Vec::new();
-    let mut group_node_map: HashMap<String, usize> = HashMap::new();
+    let mut group_node_map: HashMap<String, usize> = HashMap::default();
     let mut group_children: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
 
     let ensure_group = |group_path: &str,
@@ -1278,7 +1279,7 @@ pub fn write_scene_glb_bytes_with_rig(
         let mut cmax = [f64::NEG_INFINITY; 3];
         let mut has_rot = false;
         let mut has_nonunif = false;
-        let mut group_counts: HashMap<Option<&str>, usize> = HashMap::new();
+        let mut group_counts: HashMap<Option<&str>, usize> = HashMap::default();
         for &ii in idxs {
             let inst = &instances[ii];
             let c = inst.trs.apply_point(proto_center);
@@ -1313,7 +1314,7 @@ pub fn write_scene_glb_bytes_with_rig(
         proto_strategies[pi] = choose_scene_pack_strategy(&feats);
     }
     // Parents and children of rig links need their own nodes.
-    let rigged: std::collections::HashSet<&str> = rig
+    let rigged: crate::hash::HashSet<&str> = rig
         .iter()
         .flat_map(|(name, r)| std::iter::once(*name).chain(r.parent))
         .collect();
@@ -1323,12 +1324,12 @@ pub fn write_scene_glb_bytes_with_rig(
         }
     }
     // Moving parts with lower levels of detail hanging on them (see `crate::rig`).
-    let levelled: std::collections::HashSet<&str> =
+    let levelled: crate::hash::HashSet<&str> =
         rig.iter().filter_map(|(name, r)| r.parent.filter(|p| crate::rig::lower_level(name) == Some(*p))).collect();
     let mut gltf_skins: Vec<serde_json::Value> = Vec::new();
     // Parts with the same bones in the same place (levels of detail, armour over a body) share one skeleton.
     let mut skeletons: Vec<(Option<&str>, crate::instancing::Trs, &[crate::attributes::Bone])> = Vec::new();
-    let mut name_to_node: HashMap<&str, (usize, crate::instancing::Trs)> = HashMap::new();
+    let mut name_to_node: HashMap<&str, (usize, crate::instancing::Trs)> = HashMap::default();
     let mut pending_children: Vec<(usize, &str, crate::instancing::Trs)> = Vec::new();
 
     let mut emitted_gpu_proto = vec![false; prototypes.len()];
@@ -1752,7 +1753,7 @@ fn obj_shading(mesh: &PolyMesh) -> Option<(Vec<Vec<Vec3>>, Vec<bool>)> {
 /// flat faces, and `f v`, `v/vt`, `v//vn` or `v/vt/vn`. `offsets` = (v, vt, vn) written before.
 /// `mtl` names each material slot for `usemtl` (empty = no materials written).
 fn write_obj_part(out: &mut Vec<u8>, mesh: &PolyMesh, offsets: &mut [usize; 3], mtl: &[String]) -> std::io::Result<()> {
-    use std::collections::HashMap;
+    use crate::hash::HashMap;
     let has_uv = obj_has_uv(mesh);
     let shading = obj_shading(mesh);
     for v in &mesh.verts {
@@ -1771,7 +1772,7 @@ fn write_obj_part(out: &mut Vec<u8>, mesh: &PolyMesh, offsets: &mut [usize; 3], 
     let mut vn_index: Vec<Vec<usize>> = Vec::new();
     let mut vn_count = 0usize;
     if let Some((normals, _)) = &shading {
-        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut seen: HashMap<String, usize> = HashMap::default();
         for cs in normals {
             let mut row = Vec::with_capacity(cs.len());
             for n in cs {

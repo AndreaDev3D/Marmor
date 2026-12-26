@@ -376,7 +376,7 @@ pub fn faces_like(m: &mut PolyMesh, reference: &[Vec<usize>]) {
     if reference.len() != m.faces.len() {
         return;
     }
-    let mut by_set: std::collections::HashMap<Vec<usize>, Vec<usize>> = std::collections::HashMap::new();
+    let mut by_set: crate::hash::HashMap<Vec<usize>, Vec<usize>> = crate::hash::HashMap::default();
     for (fi, f) in m.faces.iter().enumerate() {
         let mut key: Vec<usize> = f.verts.to_vec();
         key.sort_unstable();

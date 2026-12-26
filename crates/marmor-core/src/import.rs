@@ -6,7 +6,7 @@ use crate::mesh::{Material, PolyMesh};
 use crate::texture::{AlphaMode, MaterialMaps, Texture, UvTransform};
 use serde_json::Value;
 use smallvec::SmallVec;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -193,7 +193,7 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
     // kept faces' points are then numbered in the order of their first `v` line.
     let mut rep: Vec<usize> = (0..raw_verts.len()).collect();
     if let Some(k) = weld_scale {
-        let mut cells: HashMap<(i64, i64, i64), usize> = HashMap::new();
+        let mut cells: HashMap<(i64, i64, i64), usize> = HashMap::default();
         for (vi, &p) in raw_verts.iter().enumerate() {
             rep[vi] = *cells.entry(weld_key_at(p, k)).or_insert(vi);
         }
@@ -285,7 +285,7 @@ fn apply_obj_smoothing(mesh: &mut PolyMesh, groups: &[Option<u32>]) {
         return;
     }
     mesh.smooth_angle_deg = Some(180.0);
-    let mut owner: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut owner: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -339,7 +339,7 @@ pub fn read_stl_bytes_opts(bytes: &[u8], weld: f64) -> Result<PolyMesh, String> 
         let n_tris = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
         if n_tris > 0 && n_tris <= MAX_IMPORT_FACES && 84 + n_tris * 50 == bytes.len() {
             let mut mesh = PolyMesh::new();
-            let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::with_capacity(n_tris);
+            let mut weld: HashMap<(i64, i64, i64), usize> = crate::hash::map_for(n_tris);
             for i in 0..n_tris {
                 let base = 84 + i * 50 + 12; // skip normal (12 bytes)
                 let mut tri = [0usize; 3];
@@ -369,7 +369,7 @@ pub fn read_stl_bytes_opts(bytes: &[u8], weld: f64) -> Result<PolyMesh, String> 
     // Fallback: ASCII STL
     let text = std::str::from_utf8(bytes).map_err(|_| "STL is neither valid binary nor UTF-8 ASCII".to_string())?;
     let mut mesh = PolyMesh::new();
-    let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::new();
+    let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::default();
     let mut cur: Vec<usize> = Vec::with_capacity(3);
     for line in text.lines() {
         let l = line.trim();
@@ -765,11 +765,11 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
     }
 
     let mut out = PolyMesh::new();
-    let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::new();
-    let mut mat_map: HashMap<usize, u16> = HashMap::new();
-    let mut images = GlbImages { gltf: &gltf, bin, cache: HashMap::new(), budget: crate::texture::MAX_LIVE_PIXELS_SANDBOX };
+    let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::default();
+    let mut mat_map: HashMap<usize, u16> = HashMap::default();
+    let mut images = GlbImages { gltf: &gltf, bin, cache: HashMap::default(), budget: crate::texture::MAX_LIVE_PIXELS_SANDBOX };
     // UV set read by each textured material slot.
-    let mut uv_sets: HashMap<u16, usize> = HashMap::new();
+    let mut uv_sets: HashMap<u16, usize> = HashMap::default();
     // The second UV map per face, for materials whose occlusion image is laid out on it.
     let mut second: Vec<Vec<[f32; 2]>> = Vec::new();
 

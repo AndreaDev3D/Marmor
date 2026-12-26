@@ -28,7 +28,7 @@ use crate::shrinkwrap_blender::{shrinkwrap_blender, BlenderWrap, WrapMethod};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, Face, PolyMesh};
 use smallvec::SmallVec;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// Face budget for `subdivs` refinement; levels that would exceed it are skipped and reported.
 pub const MAX_WRAP_FACES: usize = 200_000;
@@ -189,7 +189,7 @@ fn used_vert_mask(mesh: &PolyMesh) -> Vec<bool> {
 
 /// Every edge is shared by exactly two faces (a closed shell, so volume is meaningful).
 fn is_closed(mesh: &PolyMesh) -> bool {
-    let mut count: HashMap<(usize, usize), u32> = HashMap::with_capacity(mesh.faces.len() * 2);
+    let mut count: HashMap<(usize, usize), u32> = crate::hash::map_for(mesh.faces.len() * 2);
     for f in &mesh.faces {
         let n = f.verts.len();
         for k in 0..n {
@@ -266,7 +266,7 @@ fn nearest_hit(bvh: &TriBvh, p: Vec3, eps: f64) -> Option<(f64, Vec3, Vec3)> {
 }
 
 fn unique_edges(mesh: &PolyMesh) -> Vec<(usize, usize)> {
-    let mut seen: HashSet<(usize, usize)> = HashSet::with_capacity(mesh.faces.len() * 2);
+    let mut seen: HashSet<(usize, usize)> = crate::hash::set_for(mesh.faces.len() * 2);
     let mut out = Vec::with_capacity(mesh.faces.len() * 2);
     for f in &mesh.faces {
         let n = f.verts.len();
@@ -504,7 +504,7 @@ pub fn subdivide_linear_ex(mesh: &PolyMesh, levels: usize, max_faces: usize, op_
         next.materials = cur.materials.clone();
         next.smooth_angle_deg = cur.smooth_angle_deg;
         next.weighted_normals = cur.weighted_normals;
-        let mut mids: HashMap<(usize, usize), usize> = HashMap::with_capacity(cur.faces.len() * 2);
+        let mut mids: HashMap<(usize, usize), usize> = crate::hash::map_for(cur.faces.len() * 2);
         let mut mid = |a: usize, b: usize, verts: &mut Vec<Vec3>| -> usize {
             *mids.entry(edge_key(a, b)).or_insert_with(|| {
                 verts.push((verts[a] + verts[b]) * 0.5);

@@ -11,7 +11,7 @@ use marmor_core::math::Vec3;
 use marmor_core::selection::VertSelector;
 use marmor_core::selector::{EdgeSelector, FaceSelector};
 use marmor_core::PolyMesh;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 
 /// Pipe ops handled here (also callable as `op(part, ...)`).
 pub(super) const OPS: &[&str] = &[
@@ -516,7 +516,7 @@ pub(super) fn domain_ctx(mesh: &PolyMesh, domain: Domain) -> Vec<(Vec3, Vec3)> {
         Domain::Face => (0..mesh.faces.len()).map(|f| (mesh.face_centroid(f), mesh.face_normal(f).normalized())).collect(),
         Domain::Edge => {
             let fns: Vec<Vec3> = (0..mesh.faces.len()).map(|f| mesh.face_normal(f).normalized()).collect();
-            let mut acc: HashMap<(usize, usize), Vec3> = HashMap::new();
+            let mut acc: HashMap<(usize, usize), Vec3> = HashMap::default();
             for (fi, f) in mesh.faces.iter().enumerate() {
                 let k = f.verts.len();
                 for i in 0..k {
@@ -2117,7 +2117,7 @@ fn shape_key(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, 
     let mut offs = vec![Vec3::ZERO; n];
     if let Some(m) = mix {
         // New Shape from Mix: the key is the current mix (clamped, muted keys left out).
-        let pairs = named_values(&[], &HashMap::from([("mix".to_string(), m.clone())]), "mix", ctx)?;
+        let pairs = named_values(&[], &[("mix".to_string(), m.clone())].into_iter().collect(), "mix", ctx)?;
         let vals: Vec<(String, f64)> = pairs.into_iter().map(|(n, v)| v.as_num(ctx).map(|x| (n, x))).collect::<Result<_, _>>()?;
         offs = marmor_core::shape_keys::mix_offsets(mesh, &vals).map_err(|e| format!("{ctx}: {e}"))?;
     } else if let Some(v) = sources[0] {

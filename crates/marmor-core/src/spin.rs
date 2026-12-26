@@ -22,7 +22,7 @@ use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::SmallVec;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// Options of [`spin_faces`], [`spin_edges`] and [`spin_copies`].
 #[derive(Clone, Copy, Debug)]
@@ -158,7 +158,7 @@ pub fn spin_faces(mesh: &PolyMesh, faces: &[usize], o: &SpinOpts, op_id: u32) ->
         return Err("spin: the face selection matched no face".into());
     }
     // Directed edges -> face.
-    let mut half: HashMap<(usize, usize), usize> = HashMap::with_capacity(mesh.faces.len() * 4);
+    let mut half: HashMap<(usize, usize), usize> = crate::hash::map_for(mesh.faces.len() * 4);
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = f.verts.len();
         for i in 0..n {
@@ -206,7 +206,7 @@ pub fn spin_faces(mesh: &PolyMesh, faces: &[usize], o: &SpinOpts, op_id: u32) ->
     };
     let axis_pts: HashSet<usize> = rverts.iter().copied().filter(|&v| on_axis(mesh.verts[v], o.center, k, tol)).collect();
     // ring[s][v]: the vertex standing for v after s steps (s = 0 is v itself).
-    let mut ring: Vec<HashMap<usize, usize>> = vec![HashMap::new(); steps + 1];
+    let mut ring: Vec<HashMap<usize, usize>> = vec![HashMap::default(); steps + 1];
     for (s, r) in ring.iter_mut().enumerate().skip(1) {
         let last = s == steps;
         let verts: &[usize] = if last { &rverts } else { &bverts };
@@ -287,7 +287,7 @@ pub fn spin_edges(mesh: &PolyMesh, edges: &[(usize, usize)], o: &SpinOpts, op_id
     if full {
         return Err("spin: a full turn of boundary edges closes onto the part itself; use an angle below 360".into());
     }
-    let mut half: HashMap<(usize, usize), usize> = HashMap::with_capacity(mesh.faces.len() * 4);
+    let mut half: HashMap<(usize, usize), usize> = crate::hash::map_for(mesh.faces.len() * 4);
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = f.verts.len();
         for i in 0..n {
@@ -319,7 +319,7 @@ pub fn spin_edges(mesh: &PolyMesh, edges: &[(usize, usize)], o: &SpinOpts, op_id
     verts.dedup();
     let axis_pts: HashSet<usize> = verts.iter().copied().filter(|&v| on_axis(mesh.verts[v], o.center, k, tol)).collect();
     let mut out = mesh.clone();
-    let mut ring: Vec<HashMap<usize, usize>> = vec![HashMap::new(); steps + 1];
+    let mut ring: Vec<HashMap<usize, usize>> = vec![HashMap::default(); steps + 1];
     for (s, r) in ring.iter_mut().enumerate() {
         for &v in &verts {
             let id = if s == 0 || axis_pts.contains(&v) { v } else { out.add_vert(rotate(mesh.verts[v], o.center, k, theta * s as f64 / steps as f64)) };

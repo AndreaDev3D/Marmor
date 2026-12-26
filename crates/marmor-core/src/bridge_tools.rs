@@ -26,7 +26,7 @@ use crate::loop_tools::subdivide_ring_edges;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use crate::ring_interp::RingShape;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// How several loops are connected (Blender: Connect Loops).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -367,7 +367,7 @@ pub fn bridge_paths(paths: &[WirePath], o: &BridgeOpts, op_id: u32) -> Result<(B
     let mut m = PolyMesh::new();
     let ids: Vec<Vec<usize>> = paths.iter().map(|p| p.pts.iter().map(|&q| m.add_vert(q)).collect()).collect();
     // Each path's running order, fixed by the first pair that uses it.
-    let mut fixed: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut fixed: HashMap<usize, Vec<usize>> = HashMap::default();
     let mut rungs = Vec::new();
     // Closed loops face away from the loops' axis: (first face, faces, outward score) per strip.
     let mut strips: Vec<(usize, usize, f64)> = Vec::new();
@@ -479,7 +479,7 @@ pub fn bridge_part(mesh: &PolyMesh, loops: Option<&[usize]>, o: &BridgeOpts, op_
                 let n = f.verts.len();
                 (0..n).any(|k| f.verts[k] == u && f.verts[(k + 1) % n] == v)
             });
-            let mut half: HashSet<(usize, usize)> = HashSet::new();
+            let mut half: HashSet<(usize, usize)> = HashSet::default();
             for f in &m.faces {
                 let n = f.verts.len();
                 for k in 0..n {
@@ -523,7 +523,7 @@ pub fn bridge_part(mesh: &PolyMesh, loops: Option<&[usize]>, o: &BridgeOpts, op_
     let mut out = if o.merge {
         // Collapse every rung to the factor point and drop the strip.
         let mut remap: Vec<usize> = (0..m.verts.len()).collect();
-        let mut strip_faces = HashSet::new();
+        let mut strip_faces = HashSet::default();
         for (first, rs) in &merged {
             for &(a, b) in rs {
                 m.verts[a] = m.verts[a].lerp(m.verts[b], o.merge_factor);

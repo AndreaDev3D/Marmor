@@ -11,7 +11,7 @@ use crate::fmath::Fmath;
 use crate::edit::Falloff;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// How the points between the two loops are placed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,7 +162,7 @@ fn face_tangent(mesh: &PolyMesh, a: usize, b: usize, fnorm: Vec3) -> Vec3 {
 /// Surface handle direction at loop point `v`: the in-face tangents of the loop edges at `v`
 /// over all their faces, summed; when they cancel (a loop in the middle of a band), only the
 /// faces of the ring itself.
-fn surface_tangent(mesh: &PolyMesh, v: usize, loop_edges: &[(usize, usize)], ring_faces: &std::collections::HashSet<usize>, half: &HashMap<(usize, usize), usize>, fnorm: &[Vec3]) -> Vec3 {
+fn surface_tangent(mesh: &PolyMesh, v: usize, loop_edges: &[(usize, usize)], ring_faces: &crate::hash::HashSet<usize>, half: &HashMap<(usize, usize), usize>, fnorm: &[Vec3]) -> Vec3 {
     let mut all = Vec3::ZERO;
     let mut inner = Vec3::ZERO;
     for &(p, q) in loop_edges {
@@ -184,7 +184,7 @@ fn surface_tangent(mesh: &PolyMesh, v: usize, loop_edges: &[(usize, usize)], rin
 
 /// New point positions for `cuts` cuts on each ring edge of `ring`: `out[i][c]` is cut `c + 1`
 /// (from the A side) on edge `pairs[i]`. `ring_faces` are the faces between the loops.
-pub fn ring_points(mesh: &PolyMesh, ring: &RingPair, ring_faces: &std::collections::HashSet<usize>, cuts: usize, shape: &RingShape) -> Vec<Vec<Vec3>> {
+pub fn ring_points(mesh: &PolyMesh, ring: &RingPair, ring_faces: &crate::hash::HashSet<usize>, cuts: usize, shape: &RingShape) -> Vec<Vec<Vec3>> {
     let n = ring.pairs.len();
     let res = cuts + 2;
     let pa: Vec<Vec3> = ring.pairs.iter().map(|p| mesh.verts[p.0]).collect();
@@ -270,7 +270,7 @@ pub fn ring_points(mesh: &PolyMesh, ring: &RingPair, ring_faces: &std::collectio
             return out;
         }
         RingInterp::Surface => {
-            let mut half: HashMap<(usize, usize), usize> = HashMap::with_capacity(mesh.faces.len() * 4);
+            let mut half: HashMap<(usize, usize), usize> = crate::hash::map_for(mesh.faces.len() * 4);
             for (fi, f) in mesh.faces.iter().enumerate() {
                 let k = f.verts.len();
                 for i in 0..k {

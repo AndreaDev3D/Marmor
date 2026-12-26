@@ -11,7 +11,7 @@ use crate::attributes::{self as at, AttrType, Domain, Role};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use crate::shape_keys::SCULPT_MASK;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// How `assign` combines a new weight with the stored one (Blender's Assign / Add / Subtract).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -433,7 +433,7 @@ pub fn flip_name(name: &str) -> Option<String> {
 pub fn mirror_map(mesh: &PolyMesh, axis: usize, tol: f64) -> Vec<Option<usize>> {
     let cell = tol.fmax(1e-12) * 2.0;
     let key = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
-    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::default();
     for (i, p) in mesh.verts.iter().enumerate() {
         grid.entry(key(*p)).or_default().push(i);
     }

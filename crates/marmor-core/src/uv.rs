@@ -12,7 +12,8 @@ use crate::uv_policy::{
     UV_SPLIT_FEATURE_DIM,
 };
 use serde::Serialize;
-use std::collections::{HashMap, HashSet, VecDeque};
+use crate::hash::{HashMap, HashSet};
+use std::collections::VecDeque;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UvStats {
@@ -91,7 +92,7 @@ struct Chart {
 /// Split a face list into face-edge-connected components so no UV chart ever has disconnected islands.
 fn split_connected_components(faces: &[usize], face_nbrs: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let set: HashSet<usize> = faces.iter().copied().collect();
-    let mut seen: HashSet<usize> = HashSet::with_capacity(faces.len());
+    let mut seen: HashSet<usize> = crate::hash::set_for(faces.len());
     let mut comps = Vec::new();
     let mut q = VecDeque::new();
     for &start in faces {
@@ -294,7 +295,7 @@ fn segment_charts(
 }
 
 fn has_chart_boundary(mesh: &PolyMesh, faces: &[usize]) -> bool {
-    let mut ec: HashMap<(usize, usize), usize> = HashMap::with_capacity(faces.len() * 3);
+    let mut ec: HashMap<(usize, usize), usize> = crate::hash::map_for(faces.len() * 3);
     for &fi in faces {
         let vs = &mesh.faces[fi].verts;
         let k = vs.len();
@@ -360,7 +361,7 @@ fn count_bad_uv_tris(
 /// Project a single chart via planar orthonormal basis (exact 0-distortion for flat charts)
 /// OR Least Squares Conformal Maps (LSCM) via pure-Rust sparse Conjugate Gradient for curved charts!
 fn solve_chart_lscm(mesh: &PolyMesh, faces: &[usize]) -> Chart {
-    let mut g2l: HashMap<usize, usize> = HashMap::new();
+    let mut g2l: HashMap<usize, usize> = HashMap::default();
     let mut local_to_global: Vec<usize> = Vec::new();
     let mut face_local_verts: Vec<Vec<usize>> = Vec::with_capacity(faces.len());
     let mut area_3d = 0.0f64;
@@ -420,13 +421,13 @@ fn solve_chart_lscm(mesh: &PolyMesh, faces: &[usize]) -> Chart {
         }
 
         // Find boundary vertices of this chart and pin the 2 farthest apart (classic LSCM pinning!)
-        let mut ec: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut ec: HashMap<(usize, usize), usize> = HashMap::default();
         for t in &tris {
             for &(a, b) in &[(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 *ec.entry(edge_key(a, b)).or_insert(0) += 1;
             }
         }
-        let mut bverts: HashSet<usize> = HashSet::new();
+        let mut bverts: HashSet<usize> = HashSet::default();
         for (&(a, b), &c) in &ec {
             if c == 1 {
                 bverts.insert(a);
@@ -494,7 +495,7 @@ fn solve_chart_lscm(mesh: &PolyMesh, faces: &[usize]) -> Chart {
             init_uv[pin0] = p0_uv;
             init_uv[pin1] = p1_uv;
 
-            let mut ata: Vec<HashMap<usize, f64>> = vec![HashMap::new(); nf_dof];
+            let mut ata: Vec<HashMap<usize, f64>> = vec![HashMap::default(); nf_dof];
             let mut atb = vec![0.0f64; nf_dof];
 
             for &[i0, i1, i2] in &tris {

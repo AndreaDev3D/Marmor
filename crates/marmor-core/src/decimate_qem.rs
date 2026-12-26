@@ -88,7 +88,7 @@ pub fn decimate_blender(mesh: &PolyMesh, o: &CollapseOpts, op_id: u32) -> Result
 
 /// Edges not shared by exactly two faces in opposite directions, and the midpoint of the first.
 fn open_edges(mesh: &PolyMesh) -> (usize, crate::math::Vec3) {
-    let mut count: std::collections::HashMap<(usize, usize), (u32, i32)> = std::collections::HashMap::new();
+    let mut count: crate::hash::HashMap<(usize, usize), (u32, i32)> = crate::hash::HashMap::default();
     for f in &mesh.faces {
         let n = f.verts.len();
         for i in 0..n {

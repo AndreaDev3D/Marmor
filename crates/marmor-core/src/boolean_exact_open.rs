@@ -26,7 +26,7 @@ use super::{
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 use smallvec::SmallVec;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// A scored arrangement: the part's fragments classed by side (see the module docs).
 pub(crate) struct ScoreArrangement {
@@ -71,8 +71,8 @@ fn subdivide_open(
     connectors: &mut Vec<(u32, u32)>,
 ) -> Option<()> {
     let rim: HashSet<u32> = boundary.iter().copied().collect();
-    let mut adj: HashMap<u32, SmallVec<[u32; 2]>> = HashMap::new();
-    let mut seen: HashSet<u64> = HashSet::new();
+    let mut adj: HashMap<u32, SmallVec<[u32; 2]>> = HashMap::default();
+    let mut seen: HashSet<u64> = HashSet::default();
     for &(p, q, _) in segs {
         if p == q || !seen.insert(ekey(p, q)) {
             continue;
@@ -160,7 +160,7 @@ fn subdivide_open(
 fn snap_slit_ends(segs_a: &mut HashMap<u32, Vec<Seg>>, idx: &[[u32; 3]], pts_a: &mut EdgePoints, gpos: &mut [Vec3]) {
     let mut tris: Vec<u32> = segs_a.keys().copied().collect();
     tris.sort_unstable();
-    let mut ren: HashMap<u32, u32> = HashMap::new();
+    let mut ren: HashMap<u32, u32> = HashMap::default();
     for ti in tris {
         let t = idx[ti as usize];
         let mut rim: SmallVec<[u32; 8]> = SmallVec::new();
@@ -172,8 +172,8 @@ fn snap_slit_ends(segs_a: &mut HashMap<u32, Vec<Seg>>, idx: &[[u32; 3]], pts_a: 
             }
         }
         let size = (1..3).map(|k| (gpos[t[k] as usize] - gpos[t[0] as usize]).len()).fold(0.0, f64::fmax);
-        let mut adj: HashMap<u32, SmallVec<[u32; 2]>> = HashMap::new();
-        let mut seen: HashSet<u64> = HashSet::new();
+        let mut adj: HashMap<u32, SmallVec<[u32; 2]>> = HashMap::default();
+        let mut seen: HashSet<u64> = HashSet::default();
         for &(p, q, _) in &segs_a[&ti] {
             if p == q || !seen.insert(ekey(p, q)) {
                 continue;
@@ -221,7 +221,7 @@ fn snap_slit_ends(segs_a: &mut HashMap<u32, Vec<Seg>>, idx: &[[u32; 3]], pts_a: 
     // carries that much further along it (a line ending on a vertex, nearly along a diagonal of
     // the face: 2e-7 of the diagonal). Left there, the chain stops on the diagonal, not on the
     // vertex, the line and its link enclose nothing, and the cut comes back as the face it was.
-    let mut nb: HashMap<u32, SmallVec<[u32; 2]>> = HashMap::new();
+    let mut nb: HashMap<u32, SmallVec<[u32; 2]>> = HashMap::default();
     for segs in segs_a.values() {
         for &(p, q, _) in segs {
             for (u, v) in [(p, q), (q, p)] {
@@ -232,7 +232,7 @@ fn snap_slit_ends(segs_a: &mut HashMap<u32, Vec<Seg>>, idx: &[[u32; 3]], pts_a: 
             }
         }
     }
-    let mut ren: HashMap<u32, u32> = HashMap::new();
+    let mut ren: HashMap<u32, u32> = HashMap::default();
     let mut keys: Vec<u64> = pts_a.on_edge.keys().copied().collect();
     keys.sort_unstable();
     for key in keys {
@@ -330,7 +330,7 @@ pub(crate) fn exact_score(
 
     let mut pts_a = EdgePoints::default();
     let mut pts_b = EdgePoints::default();
-    let mut segs_a: HashMap<u32, Vec<Seg>> = HashMap::new();
+    let mut segs_a: HashMap<u32, Vec<Seg>> = HashMap::default();
     let mut cands: Vec<u32> = Vec::with_capacity(64);
     for (ia, ta) in sa.tris.iter().enumerate() {
         bvh_b.query_aabb(&ta.aabb, 1e-9, &mut cands);
@@ -434,7 +434,7 @@ pub(crate) fn exact_score(
     let mut connectors: Vec<(u32, u32)> = Vec::new();
     let mut boundary: Vec<u32> = Vec::new();
     let mut pieces: Vec<[u32; 3]> = Vec::new();
-    let mut seg_of: HashMap<u64, u32> = HashMap::new();
+    let mut seg_of: HashMap<u64, u32> = HashMap::default();
     for (ti, t) in sa.idx.iter().enumerate() {
         let tsegs = segs_a.get(&(ti as u32)).unwrap_or(&none);
         if !tri_split[ti] {
@@ -531,7 +531,7 @@ pub(crate) fn exact_score(
             neg[r] -= vote;
         }
     }
-    let mut class_of: HashMap<usize, u8> = HashMap::new();
+    let mut class_of: HashMap<usize, u8> = HashMap::default();
     let mut next_class = 3u32;
     let mut frag_class = vec![0u8; n];
     for (fi, class) in frag_class.iter_mut().enumerate() {

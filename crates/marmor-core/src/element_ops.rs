@@ -4,7 +4,7 @@
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// Dual Mesh: one vertex per face (the mean of its corners) and one face per vertex, joining the
 /// faces around it in order. On an open surface boundary vertices get no face (Blender's default,
@@ -12,7 +12,7 @@ use std::collections::HashMap;
 /// a closed 2-manifold with the same genus; dual faces are generally not planar.
 pub fn dual_mesh(mesh: &PolyMesh, op_id: u32) -> Result<PolyMesh, String> {
     // Directed edge (a, b) -> face holding it.
-    let mut owner: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut owner: HashMap<(usize, usize), usize> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = f.verts.len();
         for i in 0..n {
@@ -117,7 +117,7 @@ pub fn scale_elements(mesh: &mut PolyMesh, elements: &[Vec<usize>], factor: f64,
         return Err(format!("factor must be finite (got {factor})"));
     }
     // Union-find over vertices of the selected elements.
-    let mut parent: HashMap<usize, usize> = HashMap::new();
+    let mut parent: HashMap<usize, usize> = HashMap::default();
     fn find(p: &mut HashMap<usize, usize>, x: usize) -> usize {
         let mut r = x;
         while p[&r] != r {
@@ -147,7 +147,7 @@ pub fn scale_elements(mesh: &mut PolyMesh, elements: &[Vec<usize>], factor: f64,
         v.sort_unstable();
         v
     };
-    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::default();
     for &v in &verts {
         let r = find(&mut parent, v);
         groups.entry(r).or_default().push(v);
@@ -177,7 +177,7 @@ pub fn flip_faces(mesh: &PolyMesh, selected: Option<&[usize]>) -> Result<(PolyMe
     }
     let n = mesh.faces.len();
     // Connected pieces over shared edges.
-    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {

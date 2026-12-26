@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Three times as fast:** four textured game assets that took 86 to 132 s to build now take 27 to 42 s on a
+  six-core PC, with the same geometry. Rays go through a wider tree, noise is remembered from one texel to the
+  next, edge wear and dirt look up only the edges near them, booleans and checks skip what a step
+  did not change, and more of the work runs on every core.
+- **Where the time goes:** `marmor eval --timings` lists the slowest lines and operations of a script.
 - **Hand-laid cages:** `polyhedron(points, faces, tags=, weights=)` builds a mesh from its points and
   faces, with named faces and bone weights, for characters whose edge loops are planned.
 - **Rigged game assets:** `game_ready()` keeps the bones and weights of a character on every level of

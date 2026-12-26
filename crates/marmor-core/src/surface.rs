@@ -19,7 +19,7 @@ use crate::mesh::{edge_key, Material, PolyMesh};
 use crate::selector::FaceSelector;
 use crate::spatial::ContactKind;
 use smallvec::SmallVec;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// How an open surface is made solid again; appended to every "needs a solid" refusal.
 pub const MAKE_SOLID_HINT: &str =
@@ -70,7 +70,7 @@ fn weld_tol(mesh: &PolyMesh) -> f64 {
 /// starts at its smallest vertex index, so the numbering is stable for `loops=` arguments.
 pub fn boundary_loops(mesh: &PolyMesh) -> Vec<Vec<usize>> {
     let adj = mesh.build_adjacency();
-    let mut next: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut next: HashMap<usize, Vec<usize>> = HashMap::default();
     for (&(a, b), fs) in &adj.edge_faces {
         if fs.len() != 1 {
             continue;
@@ -126,7 +126,7 @@ pub fn boundary_loops(mesh: &PolyMesh) -> Vec<Vec<usize>> {
 /// Split a closed vertex chain that revisits vertices into simple loops.
 fn split_simple(chain: Vec<usize>, out: &mut Vec<Vec<usize>>) {
     let mut stack: Vec<usize> = Vec::with_capacity(chain.len());
-    let mut pos: HashMap<usize, usize> = HashMap::new();
+    let mut pos: HashMap<usize, usize> = HashMap::default();
     for v in chain {
         if let Some(&i) = pos.get(&v) {
             let sub: Vec<usize> = stack.drain(i..).collect();

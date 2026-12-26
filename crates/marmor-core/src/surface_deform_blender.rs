@@ -486,7 +486,7 @@ impl<'a> Topo<'a> {
         if mesh.faces.is_empty() {
             return Err("the target has no faces (Blender: \"Target has no faces\")".into());
         }
-        let mut index: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
+        let mut index: crate::hash::HashMap<(usize, usize), usize> = crate::hash::HashMap::default();
         let mut edges = Vec::new();
         let mut corner_edges = Vec::with_capacity(mesh.faces.len());
         for f in &mesh.faces {

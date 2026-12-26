@@ -14,7 +14,7 @@
 use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 use std::sync::Arc;
 
 /// glTF-ready Translation / Rotation (unit quaternion `[x,y,z,w]`) / Scale transform.
@@ -670,9 +670,9 @@ pub fn deduplicate_scene_nodes<'a>(nodes: &[SceneExportNode<'a>]) -> Deduplicate
         ..Default::default()
     };
 
-    let mut ptr_to_proto: HashMap<usize, usize> = HashMap::new();
-    let mut ptr_to_sig: HashMap<usize, MeshSignature> = HashMap::new();
-    let mut buckets: HashMap<MeshSignature, Vec<ProtoEntry<'a>>> = HashMap::new();
+    let mut ptr_to_proto: HashMap<usize, usize> = HashMap::default();
+    let mut ptr_to_sig: HashMap<usize, MeshSignature> = HashMap::default();
+    let mut buckets: HashMap<MeshSignature, Vec<ProtoEntry<'a>>> = HashMap::default();
 
     for node in nodes {
         if node.mesh.faces.is_empty() || node.mesh.verts.is_empty() {

@@ -13,7 +13,7 @@ use marmor_core::paint_presets::{self as presets, Tag, Weather};
 use marmor_core::selector::FaceSelector;
 use marmor_core::texture::Texture;
 use marmor_core::PolyMesh;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 use std::sync::Arc;
 
 /// Pipe ops handled here (also callable as `op(part, ...)`).

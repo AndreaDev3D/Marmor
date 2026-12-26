@@ -11,7 +11,7 @@
 use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 type V3 = [f32; 3];
 
@@ -506,7 +506,7 @@ fn symmetry_map(bm: &BMesh, axis: usize, limit: f32) -> Vec<Option<usize>> {
     let cell = (limit * 2.0).fmax(f32::MIN_POSITIVE);
     #[expect(clippy::cast_possible_truncation, reason = "grid cell index")]
     let key = |p: V3| [(p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64, (p[2] / cell).floor() as i64];
-    let mut grid: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
+    let mut grid: HashMap<[i64; 3], Vec<usize>> = HashMap::default();
     for e in 0..n {
         grid.entry(key(mid(e))).or_default().push(e);
     }
@@ -990,7 +990,7 @@ fn joined_faces(bm: &BMesh, join: &[usize]) -> Vec<CollapsedFace> {
             continue;
         }
         // Outline: loops whose edge has no other loop in the group.
-        let mut next: HashMap<usize, usize> = HashMap::new();
+        let mut next: HashMap<usize, usize> = HashMap::default();
         let mut simple = true;
         for &f in group {
             for l in bm.face_loops(f) {
@@ -1051,7 +1051,7 @@ pub(crate) fn decimate_collapse(mesh: &PolyMesh, o: &CollapseOpts) -> (Vec<Vec3>
         v.no = f32v(n);
     }
     // Edges in the mesh's order.
-    let mut emap: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut emap: HashMap<(usize, usize), usize> = HashMap::default();
     let key = |a: usize, b: usize| if a < b { (a, b) } else { (b, a) };
     if let Some(es) = o.edges {
         for &[a, b] in es {

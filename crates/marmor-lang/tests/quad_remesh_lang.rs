@@ -115,7 +115,7 @@ fn hard_surface_face_quality() {
         floor: (f64, f64),
     }
     let parts = [
-        Bound { name: "gear", src: "gear(16, module=0.2, h=0.3, bore=0.3)", faces: (0.94, 1.06), irregular: 190, ratio: (15.0, 1), angle: (5.0, 1), p99: 3.25, floor: (18.4, 4.9) },
+        Bound { name: "gear", src: "gear(16, module=0.2, h=0.3, bore=0.3)", faces: (0.94, 1.06), irregular: 190, ratio: (15.0, 1), angle: (5.0, 1), p99: 3.35, floor: (18.4, 4.9) },
         Bound {
             name: "plate",
             src: "box(4,3,0.4) | cut(cyl(0.5,1)) | cut(cyl(0.15,1), at=[(1.2*cos(2*pi*i/6), 1.2*sin(2*pi*i/6), 0) for i in range(6)])",

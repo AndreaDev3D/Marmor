@@ -59,7 +59,7 @@ pub fn shells(mesh: &PolyMesh) -> (Vec<u32>, usize) {
         }
         x
     }
-    let mut first: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::with_capacity(nf * 3);
+    let mut first: crate::hash::HashMap<(usize, usize), usize> = crate::hash::map_for(nf * 3);
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = f.verts.len();
         for i in 0..n {
@@ -79,7 +79,7 @@ pub fn shells(mesh: &PolyMesh) -> (Vec<u32>, usize) {
         }
     }
     let mut id = vec![u32::MAX; nf];
-    let mut root_id: std::collections::HashMap<usize, u32> = std::collections::HashMap::new();
+    let mut root_id: crate::hash::HashMap<usize, u32> = crate::hash::HashMap::default();
     for (fi, idf) in id.iter_mut().enumerate() {
         let r = find(&mut parent, fi);
         let n = root_id.len() as u32;

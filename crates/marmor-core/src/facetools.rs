@@ -12,7 +12,7 @@ use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, Face, PolyMesh};
 use smallvec::SmallVec;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 /// What a face tool changed (for the note line).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -268,7 +268,7 @@ pub fn beautify(mesh: &PolyMesh, angle_deg: f64, only: Option<&[usize]>) -> Resu
     let sel: Option<HashSet<usize>> = only.map(|s| s.iter().copied().collect());
     let mut flips = 0usize;
     for _pass in 0..64 {
-        let mut edges: HashSet<(usize, usize)> = HashSet::new();
+        let mut edges: HashSet<(usize, usize)> = HashSet::default();
         for f in &out.faces {
             let n = f.verts.len();
             for i in 0..n {
@@ -376,7 +376,7 @@ pub fn edge_split(mesh: &PolyMesh, angle_deg: Option<f64>, extra: &[(usize, usiz
     }
     let mut out = mesh.clone();
     out.verts.clear();
-    let mut new_index: HashMap<usize, usize> = HashMap::new();
+    let mut new_index: HashMap<usize, usize> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         for (k, &v) in f.verts.iter().enumerate() {
             let root = find(&mut parent, corner_base[fi] + k);

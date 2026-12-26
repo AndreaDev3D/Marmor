@@ -239,7 +239,7 @@ fn island_ids(mesh: &PolyMesh) -> Vec<u8> {
             }
         }
     }
-    let mut id_of_root: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+    let mut id_of_root: crate::hash::HashMap<usize, usize> = crate::hash::HashMap::default();
     let mut ids = vec![0usize; n];
     for (v, id) in ids.iter_mut().enumerate() {
         let r = find(&mut parent, v);

@@ -38,7 +38,8 @@ use crate::mesh::{edge_key, PolyMesh};
 use crate::selector::EdgeSelector;
 use smallvec::SmallVec;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 const ANG_EPS: f64 = 1e-9;
@@ -311,7 +312,7 @@ struct Topo {
 
 impl Topo {
     fn new(mesh: &PolyMesh) -> Self {
-        let mut dir = HashMap::with_capacity(mesh.faces.len() * 4);
+        let mut dir = crate::hash::map_for(mesh.faces.len() * 4);
         let mut vcorners = vec![Vec::new(); mesh.verts.len()];
         for (fi, f) in mesh.faces.iter().enumerate() {
             let n = f.verts.len();
@@ -529,7 +530,7 @@ struct GapRec {
 /// `corner_rule="inside"` closes the chain and is mirror-symmetric.
 fn adjust_offsets(recs: &[GapRec], offs: &HashMap<(usize, usize), f64>, closed_chains: bool) -> HashMap<(usize, usize, usize), f64> {
     let n = recs.len();
-    let mut at: HashMap<(usize, usize, usize), (usize, bool)> = HashMap::with_capacity(2 * n);
+    let mut at: HashMap<(usize, usize, usize), (usize, bool)> = crate::hash::map_for(2 * n);
     for (i, r) in recs.iter().enumerate() {
         at.insert((r.v, r.e1.0, r.e1.1), (i, true));
         at.insert((r.v, r.e2.0, r.e2.1), (i, false));
@@ -540,7 +541,7 @@ fn adjust_offsets(recs: &[GapRec], offs: &HashMap<(usize, usize), f64>, closed_c
     let spec = |v: usize, side: (usize, usize)| offs.get(&edge_key(v, side.0)).copied().unwrap_or(0.0);
     let mut visited = vec![false; n];
     let mut adj: Vec<Option<usize>> = vec![None; n];
-    let mut out = HashMap::new();
+    let mut out = HashMap::default();
     for anchor in 0..n {
         if visited[anchor] || !recs[anchor].eon {
             continue;
@@ -773,8 +774,8 @@ fn plan_vertex_sided(
     let idx: Vec<usize> = (0..k).filter(|&j| bev[j]).collect();
     let nb = idx.len();
     let mut gaps = Vec::with_capacity(nb);
-    let mut gap_after = HashMap::new();
-    let mut gap_before = HashMap::new();
+    let mut gap_after = HashMap::default();
+    let mut gap_before = HashMap::default();
     let mut recs = Vec::with_capacity(nb);
     for (gi, &b) in idx.iter().enumerate() {
         let b2 = idx[(gi + 1) % nb];
@@ -1090,7 +1091,7 @@ fn apply_miters(mesh: &PolyMesh, v: usize, fan: &[Corner], idx: &[usize], gaps: 
     }
     // Boundary corners of every gap, first and last (for the outer miter's neighbours).
     let mut ends: Vec<(Vec3, Vec3)> = gaps.iter().map(|g| (verts[g.entries[g.pa].vid], verts[g.entries[g.pb].vid])).collect();
-    let mut corners: HashMap<usize, (Vec3, Vec3)> = HashMap::new();
+    let mut corners: HashMap<usize, (Vec3, Vec3)> = HashMap::default();
     for &(gi, _, outer, co) in &todo {
         if !outer {
             let (d1, d2) = (dir(idx[gi]), dir(idx[(gi + 1) % nb]));
@@ -1415,7 +1416,7 @@ impl CustomSides {
         for q in tab.iter().take(segs) {
             full += (q.1 + q.0) / (2.0 * segs as f32);
         }
-        let start = if plans.is_empty() { HashMap::new() } else { profile_starts(mesh, plans, verts, bev) };
+        let start = if plans.is_empty() { HashMap::default() } else { profile_starts(mesh, plans, verts, bev) };
         Self { tab, tab2, full: f64::from(full), start }
     }
 
@@ -1441,7 +1442,7 @@ impl CustomSides {
 /// of its two boundary points at its lower vertex, or the one after the edge where they are level.
 fn profile_starts(mesh: &PolyMesh, plans: &BTreeMap<usize, VertexPlan>, verts: &[Vec3], bev: &HashSet<(usize, usize)>) -> HashMap<(usize, usize), bool> {
     let mut order: Vec<(usize, usize)> = Vec::new();
-    let mut seen: HashSet<(usize, usize)> = HashSet::new();
+    let mut seen: HashSet<(usize, usize)> = HashSet::default();
     for f in &mesh.faces {
         let n = f.verts.len();
         for i in 0..n {
@@ -1491,7 +1492,7 @@ fn profile_starts(mesh: &PolyMesh, plans: &BTreeMap<usize, VertexPlan>, verts: &
             }
         }
     };
-    let mut start: HashMap<(usize, usize), bool> = HashMap::new();
+    let mut start: HashMap<(usize, usize), bool> = HashMap::default();
     for &(a, b) in &order {
         if start.contains_key(&(a, b)) {
             continue;
@@ -1973,7 +1974,7 @@ fn grid_fill(verts: &mut Vec<Vec3>, sides: &[Vec<usize>], vm: &crate::bevel_vmes
             verts[id] = vm.get(a, b, c);
         }
     }
-    let mut inner: HashMap<(usize, usize, usize), usize> = HashMap::new();
+    let mut inner: HashMap<(usize, usize, usize), usize> = HashMap::default();
     for i in 0..n {
         for jj in 1..=segs / 2 {
             for kk in 1..=segs {
@@ -2030,7 +2031,7 @@ fn patch_folds(verts: &[Vec3], faces: &[Poly], custom: bool) -> bool {
     if faces.iter().zip(&normals).any(|(f, &n)| !face_ok(verts, f, n)) {
         return true;
     }
-    let mut owner: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut owner: HashMap<(usize, usize), usize> = HashMap::default();
     for (fi, f) in faces.iter().enumerate() {
         for i in 0..f.len() {
             owner.insert((f[i], f[(i + 1) % f.len()]), fi);
@@ -2085,7 +2086,7 @@ struct EdgeInfo {
 }
 
 fn edge_infos(mesh: &PolyMesh, topo: &Topo, edges: &[(usize, usize)]) -> HashMap<(usize, usize), EdgeInfo> {
-    let mut out = HashMap::new();
+    let mut out = HashMap::default();
     for &(u, v) in edges {
         let (Some(&(fl, _)), Some(&(fr, _))) = (topo.dir.get(&(u, v)), topo.dir.get(&(v, u))) else { continue };
         let t = (mesh.verts[v] - mesh.verts[u]).normalized();
@@ -2164,7 +2165,7 @@ fn build_edge_bevel(
         }
     }
     // Cut points on unbevelled edges must stay on their edge (and not cross the other end's cut).
-    let mut cut_sum: HashMap<(usize, usize), f64> = HashMap::new();
+    let mut cut_sum: HashMap<(usize, usize), f64> = HashMap::default();
     for c in &cuts {
         *cut_sum.entry(edge_key(c.v, c.other)).or_insert(0.0) += c.t;
     }
@@ -2178,7 +2179,7 @@ fn build_edge_bevel(
         .map(|(&e, _)| e)
         .collect();
     if !over.is_empty() {
-        let mut slid: HashSet<(usize, usize)> = HashSet::new();
+        let mut slid: HashSet<(usize, usize)> = HashSet::default();
         for (&v, plan) in plans.iter_mut() {
             for gi in 0..plan.gaps.len() {
                 let gap = &plan.gaps[gi];
@@ -2207,7 +2208,7 @@ fn build_edge_bevel(
     }
 
     // Corner sequences of the original faces.
-    let mut face_seq: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut face_seq: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for (&v, plan) in &plans {
         for gap in &plan.gaps {
             for (i, seq) in gap_corner_seqs(gap).into_iter().enumerate() {
@@ -2222,7 +2223,7 @@ fn build_edge_bevel(
     let custom = opts.custom_profile.as_ref().filter(|_| segs > 1).map(|cp| CustomSides::new(cp, segs, mesh, &plans, &verts, bev));
 
     // Profiles at every bevelled edge end, oriented in increasing chart angle at that vertex.
-    let mut prof: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut prof: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     let mut new_faces: Vec<(Poly, &'static str, u16)> = Vec::new();
     let mut band: Vec<crate::bevel_uv::BandFace> = Vec::new();
     for (&v, plan) in &plans {
@@ -2235,7 +2236,7 @@ fn build_edge_bevel(
         let cutoff = opts.vmesh_cutoff && segs > 1 && nb >= 3 && !is_pipe(mesh, plan, v);
         let mut mids: Vec<Vec3> = Vec::new();
         // Blender's profile middle of each bevelled edge here (`project_to_edge`), for the grid.
-        let mut bl_mid: HashMap<usize, Vec3> = HashMap::new();
+        let mut bl_mid: HashMap<usize, Vec3> = HashMap::default();
         // (The grid's cube-corner map is kept aside under Cutoff: where a cutoff face would cross
         // itself, the corner falls back to the grid, profiles included.)
         let grid_tri = (nb == 3 && tri_corner(mesh, topo, v, plan, offs, opts)).then(|| {
@@ -2595,7 +2596,7 @@ fn closed_loops(bev: &HashSet<(usize, usize)>) -> Option<Vec<Vec<usize>>> {
     if adj.values().any(|n| n.len() != 2 || n[0] == n[1]) {
         return None;
     }
-    let mut seen: HashSet<usize> = HashSet::new();
+    let mut seen: HashSet<usize> = HashSet::default();
     let mut loops = Vec::new();
     for &s in adj.keys() {
         if seen.contains(&s) {
@@ -2772,7 +2773,7 @@ fn tube_bevel(
         let new: Vec<bool> = out.verts.iter().map(|&p| !old.contains(&crate::bevel_curve::pkey(p))).collect();
         let w = offs.values().copied().fold(f64::INFINITY, f64::fmin);
         if w.is_finite() && w > 0.0 {
-            let n = crate::bevel_curve::merge_hairs(&mut out, &new, &HashSet::new(), TUBE_HAIR * w);
+            let n = crate::bevel_curve::merge_hairs(&mut out, &new, &HashSet::default(), TUBE_HAIR * w);
             if n > 0 {
                 out.compact_unused_verts();
                 split_bent_new_faces(&mut out, &old);
@@ -2809,11 +2810,11 @@ fn build_vertex_bevel(
 ) -> Result<PolyMesh, Fail> {
     let segs = opts.segments.max(1);
     let selset: HashSet<usize> = sel.iter().copied().collect();
-    let custom = opts.custom_profile.as_ref().filter(|_| segs > 1).map(|cp| CustomSides::new(cp, segs, mesh, &BTreeMap::new(), &[], &HashSet::new()));
+    let custom = opts.custom_profile.as_ref().filter(|_| segs > 1).map(|cp| CustomSides::new(cp, segs, mesh, &BTreeMap::new(), &[], &HashSet::default()));
     let mut verts = mesh.verts.clone();
-    let mut face_seq: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut face_seq: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     let mut new_faces: Vec<(Poly, &'static str, u16)> = Vec::new();
-    let mut cut_sum: HashMap<(usize, usize), f64> = HashMap::new();
+    let mut cut_sum: HashMap<(usize, usize), f64> = HashMap::default();
     for &v in sel {
         let fan = topo.fan(mesh, v)?;
         let k = fan.len();
@@ -3031,7 +3032,7 @@ fn unspike<T>(c: &mut Vec<T>, id: impl Fn(&T) -> usize) {
 /// Err when a vertex has more than one stretch of selected faces or the lines do not meet.
 pub(crate) fn inset_corner_points(mesh: &PolyMesh, sel: &HashSet<usize>, amount: f64, only: Option<&HashSet<usize>>) -> Result<HashMap<usize, Vec3>, String> {
     let topo = Topo::new(mesh);
-    let mut bev: HashSet<(usize, usize)> = HashSet::new();
+    let mut bev: HashSet<(usize, usize)> = HashSet::default();
     for (&(a, b), &(f, _)) in &topo.dir {
         if let Some(&(g, _)) = topo.dir.get(&(b, a)) {
             if sel.contains(&f) && !sel.contains(&g) {
@@ -3046,7 +3047,7 @@ pub(crate) fn inset_corner_points(mesh: &PolyMesh, sel: &HashSet<usize>, amount:
     if let Some(only) = only {
         bverts.retain(|v| only.contains(v));
     }
-    let mut out = HashMap::with_capacity(bverts.len());
+    let mut out = crate::hash::map_for(bverts.len());
     let mut scratch = mesh.verts.clone();
     for v in bverts {
         scratch.truncate(mesh.verts.len());
@@ -3120,7 +3121,7 @@ pub fn finish_shading(before: &PolyMesh, out: &mut PolyMesh, op_id: u32, harden_
         return;
     }
     let is_new = |f: &crate::mesh::Face| f.op_id == op_id && (f.has_tag("bevel") || f.has_tag("bevel_corner") || f.has_tag("bevel_cap") || f.has_tag("fillet"));
-    let mut owner: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut owner: HashMap<(usize, usize), usize> = HashMap::default();
     for (fi, f) in out.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -3152,12 +3153,12 @@ pub fn finish_shading(before: &PolyMesh, out: &mut PolyMesh, op_id: u32, harden_
     let on_border: HashSet<usize> = border.iter().flat_map(|&(a, b)| [a, b]).collect();
     // The old faces' area-weighted normal at each border point: per smooth fan for the old
     // faces (a sharp edge of theirs stays sharp), over the whole point for the new faces.
-    let mut fan_n: HashMap<usize, Vec3> = HashMap::new();
-    let mut point_n: HashMap<usize, Vec3> = HashMap::new();
+    let mut fan_n: HashMap<usize, Vec3> = HashMap::default();
+    let mut point_n: HashMap<usize, Vec3> = HashMap::default();
     // Inside the band (points only new faces share): the new faces' area-weighted normal, so the
     // band blends from one segment to the next whatever the part's auto-smooth angle (two
     // segments on a right angle turn 45 degrees each).
-    let mut band_n: HashMap<usize, Vec3> = HashMap::new();
+    let mut band_n: HashMap<usize, Vec3> = HashMap::default();
     for (fi, f) in out.faces.iter().enumerate() {
         if is_new(f) {
             let n = out.face_normal(fi);
@@ -3313,7 +3314,7 @@ fn band_seams(before: &PolyMesh, out: &PolyMesh, kind: &dyn Fn(&crate::mesh::Fac
         let t = (mid - ea).dot(e) / l2;
         (-1e-9..=1.0 + 1e-9).contains(&t).then(|| (mid - (ea + e * t)).len())
     };
-    let mut owner: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut owner: HashMap<(usize, usize), usize> = HashMap::default();
     for (fi, f) in out.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -3352,7 +3353,7 @@ fn old_strengths(before: &PolyMesh, out: &PolyMesh, kinds: &[u8]) -> Option<Vec<
     let bb = before.aabb();
     let eps = if bb.is_valid() { bb.size().len() * 1e-7 } else { 1e-9 };
     let key = |n: Vec3| [(n.x * 1e5).round() as i64, (n.y * 1e5).round() as i64, (n.z * 1e5).round() as i64];
-    let mut by_normal: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
+    let mut by_normal: HashMap<[i64; 3], Vec<usize>> = HashMap::default();
     for fi in 0..before.faces.len() {
         let n = before.face_normal(fi);
         if n.len_sq() > 1e-30 {
@@ -3451,7 +3452,7 @@ impl BandInner {
 /// region are marked sharp (the part's own marks are carried over first).
 fn mark_rim_sharp(before: &PolyMesh, out: &mut PolyMesh, op_id: u32) {
     let is_rim = |f: &crate::mesh::Face| f.op_id == op_id && f.has_tag("rim");
-    let mut owner: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut owner: HashMap<(usize, usize), usize> = HashMap::default();
     for (fi, f) in out.faces.iter().enumerate() {
         let k = f.verts.len();
         for i in 0..k {
@@ -3493,7 +3494,7 @@ fn inset_region_shape(mesh: &PolyMesh, selected: &[usize], amount: f64, depth: f
     }
     let sel: HashSet<usize> = selected.iter().copied().collect();
     let topo = Topo::new(mesh);
-    let mut bev: HashSet<(usize, usize)> = HashSet::new();
+    let mut bev: HashSet<(usize, usize)> = HashSet::default();
     for (&(a, b), &(f, _)) in &topo.dir {
         if let Some(&(g, _)) = topo.dir.get(&(b, a)) {
             if sel.contains(&f) && !sel.contains(&g) {
@@ -3568,7 +3569,7 @@ fn inset_region_shape(mesh: &PolyMesh, selected: &[usize], amount: f64, depth: f
                     return Ok(out);
                 }
                 let mut moved = out.clone();
-                let mut done: HashSet<usize> = HashSet::new();
+                let mut done: HashSet<usize> = HashSet::default();
                 for &(f, n) in &inner_faces {
                     for &v in &out.faces[f].verts {
                         if done.insert(v) {
@@ -3674,7 +3675,7 @@ fn curve_inset_depth(
     let first_region = mesh.faces.len() - sel.len();
     let rim_faces: Vec<usize> = (first_region..out.faces.len()).filter(|&f| out.faces[f].has_tag("rim")).collect();
     let inner_set: HashSet<usize> = inner.iter().copied().collect();
-    let mut dir_owner: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut dir_owner: HashMap<(usize, usize), usize> = HashMap::default();
     for (fi, f) in out.faces.iter().enumerate() {
         let n = f.verts.len();
         for i in 0..n {
@@ -3742,7 +3743,7 @@ fn curve_inset_depth(
     };
     let rim_set: HashSet<usize> = rim_faces.iter().copied().collect();
     let split_bent = |keep_rim: bool| -> (Vec<crate::mesh::Face>, HashSet<usize>, HashSet<usize>) {
-        let (mut faces, mut rims, mut inners) = (Vec::with_capacity(moved.faces.len()), HashSet::new(), HashSet::new());
+        let (mut faces, mut rims, mut inners) = (Vec::with_capacity(moved.faces.len()), HashSet::default(), HashSet::default());
         for (fi, f) in moved.faces.iter().enumerate() {
             let bent = f.verts.len() > 3 && flat_in(out, fi) && !flat_in(&moved, fi);
             let tris = if bent && !(keep_rim && rim_set.contains(&fi)) { delaunay_tris(out, fi) } else { Vec::new() };
@@ -3834,7 +3835,7 @@ fn inset_depth(mesh: &PolyMesh, out: &PolyMesh, sel: &HashSet<usize>, depth: f64
     let field = crate::extrude::even_offsets(mesh, &moving, &normals, depth).map_err(|e| e.replacen("extrude:", "inset:", 1))?;
     let n_orig = mesh.verts.len();
     let same_verts = out.verts.len() >= n_orig && (0..n_orig).all(|i| out.verts[i] == mesh.verts[i]);
-    let mut offsets: HashMap<usize, Vec3> = HashMap::new();
+    let mut offsets: HashMap<usize, Vec3> = HashMap::default();
     if same_verts {
         // Home face of each new point: the moving original face that contains it (else the first).
         let mut homes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
@@ -3971,7 +3972,7 @@ fn inset_planar_refill(
     // Connected components of the selection.
     let mut sorted: Vec<usize> = sel.iter().copied().collect();
     sorted.sort_unstable();
-    let mut comp_of: HashMap<usize, usize> = HashMap::new();
+    let mut comp_of: HashMap<usize, usize> = HashMap::default();
     let mut comps: Vec<Vec<usize>> = Vec::new();
     for &s in &sorted {
         if comp_of.contains_key(&s) {
@@ -4033,7 +4034,7 @@ fn inset_planar_refill(
             (u, n.cross(u))
         };
         let to2 = |p: Vec3| ((p - origin).dot(u), (p - origin).dot(w));
-        let mut seen: HashSet<usize> = HashSet::new();
+        let mut seen: HashSet<usize> = HashSet::default();
         let mut loops: Vec<Vec<usize>> = Vec::new();
         for &s in next.keys() {
             if seen.contains(&s) {
@@ -4214,7 +4215,7 @@ fn build_inset(
         _ => false,
     };
     let sliding: HashSet<usize> = match slide {
-        Slide::Never => HashSet::new(),
+        Slide::Never => HashSet::default(),
         Slide::All => bverts.iter().copied().collect(),
         Slide::LongCuts => cuts
             .iter()
@@ -4236,7 +4237,7 @@ fn build_inset(
         }
     }
     // Cut points on edges inside the active side must stay on their edge.
-    let mut cut_sum: HashMap<(usize, usize), f64> = HashMap::new();
+    let mut cut_sum: HashMap<(usize, usize), f64> = HashMap::default();
     for c in &cuts {
         let (Some(&(f, _)), Some(&(g, _))) = (topo.dir.get(&(c.v, c.other)), topo.dir.get(&(c.other, c.v))) else { continue };
         if active(f) && active(g) {
@@ -4251,7 +4252,7 @@ fn build_inset(
             return fit(format!("the border runs past the end of edge {a}-{b} (length {len:.4})"));
         }
     }
-    let mut face_seq: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut face_seq: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for plan in plans.values() {
         for gap in &plan.gaps {
             if !active(plan.fan[gap.cs[0]].face) {
@@ -4475,8 +4476,8 @@ fn complete_seams(mesh: &PolyMesh, topo: &Topo, sel: &[(usize, usize)]) -> Vec<(
     }
     let ends: Vec<usize> = nbr.iter().filter(|(_, n)| n.len() == 1).map(|(&v, _)| v).collect();
     let mut added: Vec<(usize, usize)> = Vec::new();
-    let mut taken: HashSet<(usize, usize)> = HashSet::new();
-    let mut closed: HashSet<usize> = HashSet::new();
+    let mut taken: HashSet<(usize, usize)> = HashSet::default();
+    let mut closed: HashSet<usize> = HashSet::default();
     for &start in &ends {
         if closed.contains(&start) {
             continue;
@@ -4566,7 +4567,7 @@ pub fn fillet_any(mesh: &PolyMesh, sel: &EdgeSelector, r: f64, segs: usize, op_i
     let short_chain = {
         let edges = &picked;
         let short = edges.iter().filter(|&&(a, b)| (mesh.verts[a] - mesh.verts[b]).len() < r).count();
-        let mut at: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut at: HashMap<usize, Vec<usize>> = HashMap::default();
         for &(a, b) in edges {
             at.entry(a).or_default().push(b);
             at.entry(b).or_default().push(a);
@@ -4622,7 +4623,7 @@ fn adds_crumbs(before: &PolyMesh, out: &PolyMesh) -> bool {
             m.face_area(fi) < 1e-6 * longest
         };
         let small = (0..m.faces.len()).filter(|&f| needle(f)).count();
-        let mut owner: HashMap<(usize, usize), usize> = HashMap::with_capacity(m.faces.len() * 4);
+        let mut owner: HashMap<(usize, usize), usize> = crate::hash::map_for(m.faces.len() * 4);
         for (fi, f) in m.faces.iter().enumerate() {
             let k = f.verts.len();
             for i in 0..k {
@@ -4720,7 +4721,7 @@ fn bevel_edges_searching(mesh: &PolyMesh, edges: &[(usize, usize)], opts: &Bevel
     let min_bend = angle_limit_rad(opts.angle_deg);
     let mut flat = 0usize;
     let mut unweighted = 0usize;
-    let mut bev: HashSet<(usize, usize)> = HashSet::new();
+    let mut bev: HashSet<(usize, usize)> = HashSet::default();
     let mut flat_edges: Vec<(usize, usize)> = Vec::new();
     for &(u, v) in edges {
         let (Some(&(f0, _)), Some(&(f1, _))) = (topo.dir.get(&(u, v)), topo.dir.get(&(v, u))) else { continue };
@@ -4925,7 +4926,7 @@ fn bevel_edges_searching(mesh: &PolyMesh, edges: &[(usize, usize)], opts: &Bevel
         }
         // 4. Merge side vertices that sit inside the band into the chain, then rebuild.
         let mut work = merged.clone();
-        let mut forbidden: HashSet<(usize, usize)> = HashSet::new();
+        let mut forbidden: HashSet<(usize, usize)> = HashSet::default();
         let mut changed = false;
         for _ in 0..64 {
             let topo = Topo::new(&work);
@@ -5209,7 +5210,7 @@ fn bevel_chains(mesh: &PolyMesh, chains: &[Vec<(usize, usize)>], opts: &BevelOpt
 fn absorb_edge_slivers(m: &mut PolyMesh) -> usize {
     let mut removed = 0;
     loop {
-        let mut owner: HashMap<(usize, usize), usize> = HashMap::with_capacity(m.faces.len() * 4);
+        let mut owner: HashMap<(usize, usize), usize> = crate::hash::map_for(m.faces.len() * 4);
         for (fi, f) in m.faces.iter().enumerate() {
             let k = f.verts.len();
             for (i, &v) in f.verts.iter().enumerate() {
@@ -5273,12 +5274,12 @@ fn absorb_edge_slivers(m: &mut PolyMesh) -> usize {
 /// selected edges) whose length is mostly in `bev` already. Returns how many were added.
 fn keep_mostly_sharp_loops(mesh: &PolyMesh, bev: &mut HashSet<(usize, usize)>, flat: &[(usize, usize)]) -> usize {
     let flat_set: HashSet<(usize, usize)> = flat.iter().copied().collect();
-    let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut adj: HashMap<usize, Vec<usize>> = HashMap::default();
     for &(a, b) in bev.iter().chain(flat) {
         adj.entry(a).or_default().push(b);
         adj.entry(b).or_default().push(a);
     }
-    let mut seen: HashSet<usize> = HashSet::new();
+    let mut seen: HashSet<usize> = HashSet::default();
     let mut add: Vec<(usize, usize)> = Vec::new();
     let mut starts: Vec<usize> = flat.iter().map(|e| e.0).collect();
     starts.sort_unstable();
@@ -5495,7 +5496,7 @@ fn blender_limit(mesh: &PolyMesh, bev: &HashSet<(usize, usize)>, offs: &HashMap<
 /// two corner cuts meet along an edge.
 fn blender_vertex_limit(mesh: &PolyMesh, vs: &[usize], opts: &BevelOptions) -> f64 {
     let sel: HashSet<usize> = vs.iter().copied().collect();
-    let mut seen: HashSet<(usize, usize)> = HashSet::new();
+    let mut seen: HashSet<(usize, usize)> = HashSet::default();
     let mut limit = f64::INFINITY;
     for f in &mesh.faces {
         let n = f.verts.len();
@@ -5571,7 +5572,7 @@ fn offsets_for(
     opts: &BevelOptions,
     s: f64,
 ) -> Result<HashMap<(usize, usize), f64>, String> {
-    let mut out = HashMap::with_capacity(bev.len());
+    let mut out = crate::hash::map_for(bev.len());
     for &(a, b) in bev {
         let info = infos.get(&(a, b)).ok_or_else(|| format!("edge {a}-{b} is no longer a manifold edge"))?;
         let nlen = if opts.mode == WidthMode::Percent { neighbour_len(mesh, topo, bev, a, b) } else { 0.0 };
@@ -5623,7 +5624,7 @@ fn collapse_band_vertices(
     let flat_target: HashSet<usize> = cands.iter().filter(|c| !c.0).map(|c| c.2).collect();
     cands.retain(|c| !c.0 || !flat_target.contains(&c.2));
     cands.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3)));
-    let mut touched: HashSet<usize> = HashSet::new();
+    let mut touched: HashSet<usize> = HashSet::default();
     let mut changed = false;
     for (_, _, u, v) in cands {
         if touched.contains(&u) || touched.contains(&v) {
@@ -5813,7 +5814,7 @@ fn leg_lines(mesh: &PolyMesh, topo: &Topo, bev: &HashSet<(usize, usize)>, amount
         WidthMode::Absolute => false,
         _ => return None,
     };
-    let mut out = SideLines::with_capacity(bev.len() * 2);
+    let mut out = crate::hash::map_for(bev.len() * 2);
     for &(a, b) in bev {
         let key = edge_key(a, b);
         let amount = amount * edge_factor(opts, key);

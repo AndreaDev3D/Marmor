@@ -23,7 +23,7 @@ use crate::marks::{self, EdgeMark, UnionFind};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::uv_pack::{self, PackItem, PackOptions};
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,13 +143,13 @@ pub(crate) struct Island {
 
 impl Island {
     fn boundary_loops(&self) -> Vec<Vec<usize>> {
-        let mut cnt: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut cnt: HashMap<(usize, usize), usize> = HashMap::default();
         for t in &self.tris {
             for i in 0..3 {
                 *cnt.entry(edge_key(t[i], t[(i + 1) % 3])).or_insert(0) += 1;
             }
         }
-        let mut next: HashMap<usize, usize> = HashMap::new();
+        let mut next: HashMap<usize, usize> = HashMap::default();
         for t in &self.tris {
             for i in 0..3 {
                 let (a, b) = (t[i], t[(i + 1) % 3]);
@@ -158,7 +158,7 @@ impl Island {
                 }
             }
         }
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::default();
         let mut keys: Vec<usize> = next.keys().copied().collect();
         keys.sort_unstable();
         let mut loops = Vec::new();
@@ -190,7 +190,7 @@ impl Island {
     /// or a closed band (two or more boundary loops where one of them does not turn: the rims of
     /// a tube, unlike a hole in a flat face, whose loop turns a full circle).
     fn uncut_reason(&self, mesh: &PolyMesh) -> Option<String> {
-        let mut edges: HashSet<(usize, usize)> = HashSet::new();
+        let mut edges: HashSet<(usize, usize)> = HashSet::default();
         for c in &self.corner_uv {
             for (i, &a) in c.iter().enumerate() {
                 edges.insert(edge_key(a, c[(i + 1) % c.len()]));
@@ -217,7 +217,7 @@ impl Island {
     }
 
     fn has_boundary(&self) -> bool {
-        let mut cnt: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut cnt: HashMap<(usize, usize), usize> = HashMap::default();
         for t in &self.tris[..self.n_real] {
             for i in 0..3 {
                 *cnt.entry(edge_key(t[i], t[(i + 1) % 3])).or_insert(0) += 1;
@@ -368,7 +368,7 @@ pub(crate) fn angle_charts(mesh: &PolyMesh, faces: &[usize], topo: &Topology, cu
 
 /// Build the island over `faces`, splitting UV vertices across `cut` edges.
 pub(crate) fn build_island(mesh: &PolyMesh, faces: &[usize], topo: &Topology, cut: &dyn Fn((usize, usize), usize, usize) -> bool) -> Island {
-    let mut local: HashMap<usize, usize> = HashMap::with_capacity(faces.len());
+    let mut local: HashMap<usize, usize> = crate::hash::map_for(faces.len());
     let mut off = Vec::with_capacity(faces.len());
     let mut n = 0;
     for (i, &f) in faces.iter().enumerate() {
@@ -391,7 +391,7 @@ pub(crate) fn build_island(mesh: &PolyMesh, faces: &[usize], topo: &Topology, cu
             uf.union(off[i] + c[1], off[j] + c[3]);
         }
     }
-    let mut id: HashMap<usize, usize> = HashMap::new();
+    let mut id: HashMap<usize, usize> = HashMap::default();
     let mut pos = Vec::new();
     let mut corner_uv = Vec::with_capacity(faces.len());
     for (i, &f) in faces.iter().enumerate() {
@@ -483,7 +483,7 @@ struct Sparse {
 
 impl Sparse {
     fn new(n: usize) -> Self {
-        Self { rows: vec![HashMap::new(); n] }
+        Self { rows: vec![HashMap::default(); n] }
     }
     fn add(&mut self, r: usize, c: usize, v: f64) {
         *self.rows[r].entry(c).or_insert(0.0) += v;
@@ -723,7 +723,7 @@ fn abf_angles(isl: &Island, refs3: &[[[f64; 2]; 3]]) -> Vec<[f64; 3]> {
     let nt = isl.tris.len();
     let beta: Vec<[f64; 3]> = refs3.iter().map(|q| tri_angles(q).map(|a| a.clamp(1e-3, PI - 1e-3))).collect();
     // Interior vertices: not on a boundary edge.
-    let mut cnt: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut cnt: HashMap<(usize, usize), usize> = HashMap::default();
     for t in &isl.tris {
         for i in 0..3 {
             *cnt.entry(edge_key(t[i], t[(i + 1) % 3])).or_insert(0) += 1;
@@ -948,7 +948,7 @@ pub(crate) fn solve_island(isl: &Island, method: UnwrapMethod, iterations: usize
     let locked = pins.len() >= 2;
     // Mirror the pins (and the result back) when the pinned layout runs clockwise.
     let mirror = locked && {
-        let mut at: HashMap<usize, [f64; 2]> = HashMap::new();
+        let mut at: HashMap<usize, [f64; 2]> = HashMap::default();
         at.extend(pins.iter().copied());
         let (mut up, mut down) = (0.0, 0.0);
         for t in &isl.tris[..isl.n_real] {
@@ -1288,7 +1288,7 @@ pub(crate) fn islands_as_items(mesh: &PolyMesh, only: Option<&HashSet<usize>>) -
         }
         let isl = blender_face_order(mesh, &isl);
         let mut pts: Vec<[f64; 2]> = Vec::new();
-        let mut key: HashMap<(usize, i64, i64), usize> = HashMap::new();
+        let mut key: HashMap<(usize, i64, i64), usize> = HashMap::default();
         let mut corner_pt = Vec::with_capacity(isl.len());
         let mut tris = Vec::new();
         for &f in &isl {
@@ -1320,7 +1320,7 @@ pub(crate) fn islands_as_items(mesh: &PolyMesh, only: Option<&HashSet<usize>>) -
 fn blender_face_order(mesh: &PolyMesh, isl: &[usize]) -> Vec<usize> {
     let Some(&seed) = isl.iter().min() else { return Vec::new() };
     let close = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() <= 1e-5 && (a[1] - b[1]).abs() <= 1e-5;
-    let mut by_edge: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut by_edge: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for &f in isl {
         let v = &mesh.faces[f].verts;
         for (k, &a) in v.iter().enumerate() {
@@ -1332,7 +1332,7 @@ fn blender_face_order(mesh: &PolyMesh, isl: &[usize]) -> Vec<usize> {
         let fc = &mesh.faces[f];
         fc.verts.iter().position(|&x| x == v).and_then(|i| fc.uvs.get(i).copied())
     };
-    let mut seen: HashSet<usize> = HashSet::from([seed]);
+    let mut seen: HashSet<usize> = [seed].into_iter().collect();
     let mut stack = vec![seed];
     let mut out = Vec::with_capacity(isl.len());
     while let Some(f) = stack.pop() {

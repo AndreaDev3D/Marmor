@@ -20,7 +20,8 @@ use crate::mesh::{edge_key, PolyMesh};
 use crate::selector::{parse_combined, Combinable, EdgeSelector, FaceSelector};
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use crate::hash::HashMap;
+use std::collections::{BinaryHeap, VecDeque};
 
 /// Element kind a selection is evaluated for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1362,7 +1363,7 @@ fn mirror_mask(t: &Topo, kind: Kind, m: &[bool], axis: char) -> Vec<bool> {
     let tol = t.bb.size().len().fmax(1e-12) * 1e-6;
     let cell = tol * 4.0;
     let key = |p: Vec3| ((p.x / cell).round() as i64, (p.y / cell).round() as i64, (p.z / cell).round() as i64);
-    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::default();
     for i in (0..n).filter(|&i| m[i]) {
         grid.entry(key(t.pos(kind, i))).or_default().push(i);
     }

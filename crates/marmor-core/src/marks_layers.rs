@@ -66,7 +66,7 @@ pub fn inject(mesh: &mut PolyMesh) -> Option<Before> {
         if list.is_empty() {
             continue;
         }
-        let set: std::collections::HashSet<(usize, usize)> = list.iter().map(|&(a, b)| crate::mesh::edge_key(a, b)).collect();
+        let set: crate::hash::HashSet<(usize, usize)> = list.iter().map(|&(a, b)| crate::mesh::edge_key(a, b)).collect();
         let data: Vec<f32> = edges.iter().map(|e| if set.contains(e) { 1.0 } else { 0.0 }).collect();
         push(mesh, name, Domain::Edge, AttrType::Bool, data);
     }

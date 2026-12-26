@@ -9,7 +9,8 @@ use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
 use crate::units::Unit;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use crate::hash::{HashMap, HashSet};
+use std::collections::{BTreeMap, VecDeque};
 
 /// A merged coplanar face region (e.g. a flat mounting face, plate top/bottom, or flange wall).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -460,7 +461,7 @@ fn fit_circle_2d(pts: &[(f64, f64)]) -> Option<(f64, f64, f64)> {
 }
 
 fn build_face_adjacency(mesh: &PolyMesh, face_valid: &[bool]) -> Vec<Vec<usize>> {
-    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         if !face_valid[fi] {
             continue;
@@ -635,7 +636,7 @@ fn detect_cylinders(
 
         // Grow connected patch cluster whose normals stay perpendicular to `init_axis`
         // and transition smoothly across shared edges.
-        let mut cluster_set: HashSet<usize> = HashSet::new();
+        let mut cluster_set: HashSet<usize> = HashSet::default();
         let mut cluster: Vec<usize> = Vec::new();
         let mut queue = VecDeque::new();
         cluster_set.insert(p0);
@@ -924,7 +925,7 @@ fn detect_symmetry(
         )
     };
 
-    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::with_capacity(mesh.verts.len());
+    let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = crate::hash::map_for(mesh.verts.len());
     for (vi, &v) in mesh.verts.iter().enumerate() {
         if v.is_finite() {
             grid.entry(cell_of(v)).or_default().push(vi);

@@ -1106,7 +1106,7 @@ pub fn neighbours(mesh: &PolyMesh) -> Vec<Vec<usize>> {
 
 /// Vertices on open edges (an edge used by one face).
 pub fn boundary_verts(mesh: &PolyMesh) -> Vec<bool> {
-    let mut count: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
+    let mut count: crate::hash::HashMap<(usize, usize), usize> = crate::hash::HashMap::default();
     for f in &mesh.faces {
         let n = f.verts.len();
         for k in 0..n {
@@ -1419,7 +1419,7 @@ pub fn corrective_smooth_with(
             *wi *= g;
         }
     }
-    let mut edge_faces: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
+    let mut edge_faces: crate::hash::HashMap<(usize, usize), usize> = crate::hash::HashMap::default();
     for f in &mesh.faces {
         let n = f.verts.len();
         for k in 0..n {

@@ -6,7 +6,7 @@ use super::{elem_sel_arg, whole_count, Parser, Val};
 use marmor_core::dissolve as dz;
 use marmor_core::edit::ElemSel;
 use marmor_core::PolyMesh;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 
 fn num(pos: &[Val], kw: &HashMap<String, Val>, idx: usize, keys: &[&str], default: f64, ctx: &str) -> Result<f64, String> {
     match keys.iter().find_map(|k| kw.get(*k)).or_else(|| pos.get(idx)) {
@@ -47,7 +47,7 @@ impl Parser<'_> {
             self.scene.push_note(format!("separate: '{target}' is a single {}; nothing to separate", if by == "material" { "material" } else { "shell" }));
             return Ok(pieces.len());
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = marmor_core::hash::HashSet::default();
         for (name, _) in &pieces {
             if !seen.insert(name.clone()) {
                 return Err(format!("{ctx}: two pieces would both be named '{name}'"));

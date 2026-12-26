@@ -1192,8 +1192,8 @@ fn union_all(parts: Vec<PolyMesh>, op_id: u32) -> Result<PolyMesh, String> {
 /// Blender's cap index of every vertex of one ring of a glyph's loops (`ids[loop][point]`,
 /// Marmor's order, reversed from Blender's), and the count: the loops in turn. A vertex shared
 /// by several points (merged by an inset) keeps its first index.
-fn cap_indices(ids: &[Vec<usize>]) -> (std::collections::HashMap<usize, usize>, usize) {
-    let mut idx = std::collections::HashMap::new();
+fn cap_indices(ids: &[Vec<usize>]) -> (crate::hash::HashMap<usize, usize>, usize) {
+    let mut idx = crate::hash::HashMap::default();
     let mut total = 0;
     for l in ids {
         let n = l.len();

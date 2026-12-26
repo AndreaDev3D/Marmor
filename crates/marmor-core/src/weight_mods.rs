@@ -58,7 +58,7 @@ pub fn mask_smooth(mesh: &PolyMesh, keep: &[bool], weights: &[f64], threshold: f
         }
     }
     // One new vertex per cut edge, keyed by the edge.
-    let mut cuts: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
+    let mut cuts: crate::hash::HashMap<(usize, usize), usize> = crate::hash::HashMap::default();
     let mut cut = |a: usize, b: usize, verts: &mut Vec<Vec3>| -> (usize, f64) {
         let (w1, w2) = (weights[a], weights[b]);
         let fac = if (w2 - w1).abs() > 0.0 { (threshold - w1) / (w2 - w1) } else { 0.5 };
@@ -136,7 +136,7 @@ pub fn mask_smooth(mesh: &PolyMesh, keep: &[bool], weights: &[f64], threshold: f
 }
 
 fn has_open_edges(m: &PolyMesh) -> bool {
-    let mut count: std::collections::HashMap<(usize, usize), u32> = std::collections::HashMap::new();
+    let mut count: crate::hash::HashMap<(usize, usize), u32> = crate::hash::HashMap::default();
     for f in &m.faces {
         let k = f.verts.len();
         for i in 0..k {

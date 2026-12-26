@@ -5,7 +5,7 @@ use super::super::{check_allowed_kwargs, check_positional_count, Parser, Val};
 use marmor_core::math::Vec3;
 use marmor_core::sculpt::{self as sc, Automask, Brush, DetailMode, Falloff, SculptOpts};
 use marmor_core::PolyMesh;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 
 pub(super) const OPS: &[&str] = &["sculpt", "detail_flood_fill", "sculpt_expand"];
 

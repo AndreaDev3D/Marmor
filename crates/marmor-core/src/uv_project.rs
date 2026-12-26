@@ -16,7 +16,7 @@ use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::uv_pack::{self, PackItem, PackOptions, PackShape};
 use crate::uv_unwrap::{face_components, Distortion, Topology};
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 use std::f64::consts::PI;
 
 /// Projection frame: `right`, `up`, and `dir` towards the viewer / pole axis.
@@ -418,7 +418,7 @@ fn polar_project(mesh: &PolyMesh, faces: &[usize], o: &ProjectOptions, c: Vec3) 
     }
     // Preserve Seams: flood across non-seam edges, carrying the branch of u.
     let seams: HashSet<(usize, usize)> = mesh.marks.seams.iter().map(|&(a, b)| edge_key(a, b)).collect();
-    let mut adj: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut adj: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for (k, &f) in faces.iter().enumerate() {
         let fv = &mesh.faces[f].verts;
         for i in 0..fv.len() {
@@ -995,7 +995,7 @@ pub fn follow_active_quads(mesh: &mut PolyMesh, seed: usize, mode: FollowMode, f
         None => (0..mesh.faces.len()).filter(|&i| mesh.faces[i].verts.len() == 4).collect(),
     };
     // Edge rings for length_average: opposite edges of a quad share a ring.
-    let mut edge_id: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut edge_id: HashMap<(usize, usize), usize> = HashMap::default();
     for &f in &allowed {
         let v = &mesh.faces[f].verts;
         for i in 0..4 {
@@ -1013,7 +1013,7 @@ pub fn follow_active_quads(mesh: &mut PolyMesh, seed: usize, mode: FollowMode, f
             uf.union(a, b);
         }
     }
-    let mut ring_sum: HashMap<usize, (f64, usize)> = HashMap::new();
+    let mut ring_sum: HashMap<usize, (f64, usize)> = HashMap::default();
     for (&(a, b), &id) in &edge_id {
         let r = uf.find(id);
         let e = ring_sum.entry(r).or_insert((0.0, 0));
@@ -1032,7 +1032,7 @@ pub fn follow_active_quads(mesh: &mut PolyMesh, seed: usize, mode: FollowMode, f
     };
     // Seed UVs.
     let made_seed = mesh.faces[seed].uvs.len() != 4;
-    let mut uv: HashMap<usize, Vec<[f64; 2]>> = HashMap::new();
+    let mut uv: HashMap<usize, Vec<[f64; 2]>> = HashMap::default();
     if made_seed {
         let v = mesh.faces[seed].verts.clone();
         let w = edge_len(&mut uf, v[0], v[1]);
@@ -1042,7 +1042,7 @@ pub fn follow_active_quads(mesh: &mut PolyMesh, seed: usize, mode: FollowMode, f
         uv.insert(seed, mesh.faces[seed].uvs.iter().map(|p| [p[0] as f64, p[1] as f64]).collect());
     }
     // Walk across shared edges.
-    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut edge_faces: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for &f in &allowed {
         let v = &mesh.faces[f].verts;
         for i in 0..4 {
@@ -1254,7 +1254,7 @@ pub fn smart_project(mesh: &mut PolyMesh, o: &SmartOptions) -> Result<(usize, us
         }
     }
     // Each face to the first best direction, projected by axis_dominant_v3_to_m3.
-    let mut best: HashMap<usize, usize> = HashMap::new();
+    let mut best: HashMap<usize, usize> = HashMap::default();
     for &(_, f) in &thick {
         let n = normal[&f];
         let mut b = (dot(n, dirs[0]), 0usize);
@@ -1281,7 +1281,7 @@ pub fn smart_project(mesh: &mut PolyMesh, o: &SmartOptions) -> Result<(usize, us
     for g in &groups {
         let (n1, n2) = frames[best[&g[0]]];
         let mut pts: Vec<[f64; 2]> = Vec::new();
-        let mut id: HashMap<usize, usize> = HashMap::new();
+        let mut id: HashMap<usize, usize> = HashMap::default();
         let mut corner = Vec::with_capacity(g.len());
         let mut tris = Vec::new();
         for &f in g {

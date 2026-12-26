@@ -25,8 +25,9 @@
 use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Face, LineageId, PolyMesh};
+use crate::timing;
 use smallvec::SmallVec;
-use std::collections::HashSet;
+use crate::hash::HashSet;
 use std::f64::consts::PI;
 
 #[path = "boolean_exact.rs"]
@@ -153,8 +154,10 @@ impl TriBvh {
             };
         }
         let mut indices: Vec<u32> = (0..n as u32).collect();
+        // Side by side in memory: the triangles themselves are large and read out of order.
+        let centroids: Vec<Vec3> = tris.iter().map(|t| t.centroid).collect();
         let mut nodes = Vec::with_capacity(n / 2 + 2);
-        Self::build_rec(tris, &mut indices, &mut nodes, 0, n);
+        Self::build_rec(tris, &centroids, &mut indices, &mut nodes, 0);
         let root_aabb = nodes[0].aabb;
         let uniform_ray_pad = root_aabb.size().len_sq() <= 100.0;
         Self {
@@ -165,27 +168,25 @@ impl TriBvh {
         }
     }
 
-    fn build_rec(tris: &[Tri], indices: &mut [u32], nodes: &mut Vec<BvhNode>, start: usize, end: usize) -> u32 {
-        let mut aabb = Aabb::empty();
+    /// The subtree over `indices`, which begin at `start` in the tree's list, added to `nodes`.
+    fn build_rec(tris: &[Tri], centroids: &[Vec3], indices: &mut [u32], nodes: &mut Vec<BvhNode>, start: usize) -> u32 {
+        let count = indices.len();
+        let node_idx = nodes.len() as u32;
+        nodes.push(BvhNode { aabb: Aabb::empty(), left: start as u32, right: 0, count: count as u32 });
+        if count <= 8 {
+            let aabb = &mut nodes[node_idx as usize].aabb;
+            for &idx in indices.iter() {
+                let t = &tris[idx as usize];
+                aabb.min = aabb.min.min(t.aabb.min);
+                aabb.max = aabb.max.max(t.aabb.max);
+            }
+            return node_idx;
+        }
         let mut cmin = Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
         let mut cmax = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-        for &idx in &indices[start..end] {
-            let t = &tris[idx as usize];
-            aabb.min = aabb.min.min(t.aabb.min);
-            aabb.max = aabb.max.max(t.aabb.max);
-            cmin = cmin.min(t.centroid);
-            cmax = cmax.max(t.centroid);
-        }
-        let count = end - start;
-        let node_idx = nodes.len() as u32;
-        nodes.push(BvhNode {
-            aabb,
-            left: start as u32,
-            right: 0,
-            count: count as u32,
-        });
-        if count <= 8 {
-            return node_idx;
+        for &idx in indices.iter() {
+            cmin = cmin.min(centroids[idx as usize]);
+            cmax = cmax.max(centroids[idx as usize]);
         }
         let ext = cmax - cmin;
         let axis = if ext.x >= ext.y && ext.x >= ext.z {
@@ -195,10 +196,10 @@ impl TriBvh {
         } else {
             2
         };
-        let mid = start + count / 2;
-        indices[start..end].select_nth_unstable_by(mid - start, |&a, &b| {
-            let ca = tris[a as usize].centroid;
-            let cb = tris[b as usize].centroid;
+        let mid = count / 2;
+        indices.select_nth_unstable_by(mid, |&a, &b| {
+            let ca = centroids[a as usize];
+            let cb = centroids[b as usize];
             let (va, vb) = match axis {
                 0 => (ca.x, cb.x),
                 1 => (ca.y, cb.y),
@@ -206,11 +207,31 @@ impl TriBvh {
             };
             va.total_cmp(&vb).then_with(|| a.cmp(&b))
         });
-        let left = Self::build_rec(tris, indices, nodes, start, mid);
-        let right = Self::build_rec(tris, indices, nodes, mid, end);
-        nodes[node_idx as usize].left = left;
-        nodes[node_idx as usize].right = right;
-        nodes[node_idx as usize].count = 0;
+        let (il, ir) = indices.split_at_mut(mid);
+        let left = node_idx + 1;
+        let right = if count > 3_000 {
+            // The right half on its own, then moved behind the left one.
+            let sub = |ix: &mut [u32], at: usize| {
+                let mut n = Vec::with_capacity(ix.len() / 2 + 2);
+                Self::build_rec(tris, centroids, ix, &mut n, at);
+                n
+            };
+            let (r, ()) = crate::par::both(true, || sub(ir, start + mid), || { Self::build_rec(tris, centroids, il, nodes, start); });
+            let base = nodes.len() as u32;
+            nodes.extend(r.into_iter().map(|mut n| {
+                if n.count == 0 {
+                    n.left += base;
+                    n.right += base;
+                }
+                n
+            }));
+            base
+        } else {
+            Self::build_rec(tris, centroids, il, nodes, start);
+            Self::build_rec(tris, centroids, ir, nodes, start + mid)
+        };
+        let (a, b) = (nodes[left as usize].aabb, nodes[right as usize].aabb);
+        nodes[node_idx as usize] = BvhNode { aabb: Aabb { min: a.min.min(b.min), max: a.max.max(b.max) }, left, right, count: 0 };
         node_idx
     }
 
@@ -1148,6 +1169,17 @@ impl<'a> PreparedCsgA<'a> {
         }
     }
 
+    /// The faces of a result that can cross another one although the operands do not: all but the
+    /// pieces of A whose points the kernel left where they were. Two of those lie on A's surface.
+    fn touched(&self, res: &PolyMesh) -> Vec<bool> {
+        let of_a = SrcPlanes::new(&self.tris_a, &[]);
+        KEEP_VERTS.with(|k| {
+            let k = k.borrow();
+            let still: Vec<bool> = res.verts.iter().map(|p| k.contains(&vert_bits(*p))).collect();
+            res.faces.iter().map(|f| !(f.verts.iter().all(|&v| still[v]) && of_a.side_of(f.lineage) == Some(0))).collect()
+        })
+    }
+
     fn run(&mut self, b: &PolyMesh, op: BoolOp, b_tag: Option<&str>, op_id: u32) -> (PolyMesh, usize) {
         if self.tris_a.is_empty() {
             let m = match op {
@@ -1173,31 +1205,15 @@ impl<'a> PreparedCsgA<'a> {
         let tris_a = &self.tris_a;
         let bvh_a = &self.bvh_a;
 
-        // Only spawn an OS thread for very large meshes (>=8,000 tris) on native targets (never wasm32).
-        #[cfg(not(target_arch = "wasm32"))]
-        let out_tris = if tris_a.len() + tris_b.len() >= 8_000 {
-            std::thread::scope(|s| {
-                let h_b = s.spawn(|| process_csg_side(&tris_b, tris_a, bvh_a, op, false));
-                let mut out_a = process_csg_side(tris_a, &tris_b, &bvh_b, op, true);
-                // A panic on the worker side must not turn into a silently missing half of the result.
-                let out_b = h_b.join().unwrap_or_else(|p| std::panic::resume_unwind(p));
-                out_a.extend(out_b);
-                out_a
-            })
-        } else {
-            let mut out_a = process_csg_side(tris_a, &tris_b, &bvh_b, op, true);
-            let out_b = process_csg_side(&tris_b, tris_a, bvh_a, op, false);
-            out_a.extend(out_b);
-            out_a
-        };
-        #[cfg(target_arch = "wasm32")]
-        let out_tris = {
-            let mut out_a = process_csg_side(tris_a, &tris_b, &bvh_b, op, true);
-            let out_b = process_csg_side(&tris_b, tris_a, bvh_a, op, false);
-            out_a.extend(out_b);
-            out_a
-        };
+        // Both sides at once when there is enough to do.
+        let (mut out_tris, out_b) = crate::par::both(
+            tris_a.len() + tris_b.len() >= 2_000,
+            || process_csg_side(tris_a, &tris_b, &bvh_b, op, true),
+            || process_csg_side(&tris_b, tris_a, bvh_a, op, false),
+        );
+        out_tris.extend(out_b);
 
+        let _timed = timing::stage("boolean: stitch");
         let (mut m, bad) = assemble_clean_mesh(out_tris, &self.tag_table, op_id, &SrcPlanes::new(&self.tris_a, &tris_b));
         m.materials = self.merged_mats.clone();
         m.smooth_angle_deg = self.a.smooth_angle_deg;
@@ -1418,7 +1434,7 @@ fn flip_flat_slivers(m: &mut PolyMesh, moved: &[bool], old: &[Vec3]) -> usize {
     }
     let mut flipped = 0usize;
     // Directed edge -> face, for the faces' neighbours.
-    let mut half: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::with_capacity(m.faces.len() * 3);
+    let mut half: crate::hash::HashMap<(usize, usize), usize> = crate::hash::map_for(m.faces.len() * 3);
     for (fi, f) in m.faces.iter().enumerate() {
         if f.verts.len() == 3 {
             for k in 0..3 {
@@ -1810,7 +1826,7 @@ thread_local! {
     /// Vertices of the operands of the boolean running on this thread (exact bit patterns in the
     /// kernel's coordinates): the coplanar clean-up keeps them, so `boolean_op` can restore the
     /// operands' polygons afterwards.
-    static KEEP_VERTS: std::cell::RefCell<std::collections::HashSet<[u64; 3]>> = std::cell::RefCell::new(std::collections::HashSet::new());
+    static KEEP_VERTS: std::cell::RefCell<crate::hash::HashSet<[u64; 3]>> = std::cell::RefCell::new(crate::hash::HashSet::default());
 }
 
 fn vert_bits(p: Vec3) -> [u64; 3] {
@@ -2863,7 +2879,7 @@ fn prune_folded_flaps(mesh: &mut PolyMesh) {
             area2 / max_e < 2e-3
         };
 
-        let mut to_remove: HashSet<usize> = HashSet::new();
+        let mut to_remove: HashSet<usize> = HashSet::default();
         let mut visited = vec![false; nf];
         for seed in 0..nf {
             if visited[seed] || !is_sliver(seed) {
@@ -3042,9 +3058,12 @@ pub fn boolean_op(
 ) -> Result<PolyMesh, String> {
     // Every face carries its source face through the kernel, so the faces it triangulated can be
     // merged back into polygons afterwards (untouched faces come back as they were).
+    let mut at = timing::stage("boolean: stamp the faces");
     let (sa, la) = crate::face_restore::stamp_sources(a, 0);
     let (sb, lb) = crate::face_restore::stamp_sources(b, 1);
+    at.next("boolean: the rest");
     let res = boolean_op_unchecked(&sa, &sb, op, b_name, op_id)?;
+    at.next("boolean: restore the polygons");
     if let Some(msg) = silent_noop_reason(a, b, op, &res) {
         return Err(msg);
     }
@@ -3460,8 +3479,11 @@ fn boolean_op_unchecked(
 
     let tag_str = b_name.map(|n| format!("bool:{n}"));
     let _keep = KeepVerts::set(&[a_ref, b_ref]);
+    let mut at = timing::stage("boolean: read the part");
     let mut prep_a = PreparedCsgA::new(a_ref, b_ref);
+    at.next("boolean: split");
     let (res, bad0) = prep_a.run(b_ref, op, tag_str.as_deref(), op_id);
+    at.next("boolean: check for folds");
     if bad0 == 0 && !res.faces.is_empty() {
         // Closed and oriented is not enough: stitching fragments by distance can fold a face over
         // its neighbour on a busy seam. When two clean operands give a folded result, rebuild it
@@ -3473,7 +3495,7 @@ fn boolean_op_unchecked(
             n > 0
         });
         if forced
-            || (check_self_intersections(&res, SELF_INTERSECTION_BUDGET) == OverlapCheck::Overlap
+            || (check_self_intersections_near(&res, &prep_a.touched(&res), SELF_INTERSECTION_BUDGET).0 == OverlapCheck::Overlap
                 && check_self_intersections(a_ref, SELF_INTERSECTION_BUDGET) != OverlapCheck::Overlap
                 && check_self_intersections(b_ref, SELF_INTERSECTION_BUDGET) != OverlapCheck::Overlap)
         {
@@ -3504,6 +3526,7 @@ fn boolean_op_unchecked(
         return Ok(res);
     }
 
+    at.next("boolean: exact kernel");
     // The fast pass left open or unoriented edges: build the result again with exact predicates
     // and shared crossing points (no welding, no tool nudge), before trying nudged tools.
     if let Some(m) = exact::exact_boolean(a_ref, b_ref, op, tag_str.as_deref(), op_id, &prep_a.merged_mats, &prep_a.b_mat_remap) {
@@ -3821,7 +3844,7 @@ fn contact_extent(a: &PolyMesh, b: &PolyMesh, bvh_a: &crate::bvh::TriBvh, bvh_b:
     let on = |bvh: &crate::bvh::TriBvh, p: Vec3| bvh.closest_point(p).is_some_and(|h| h.dist <= tiny);
     let mut segs: Vec<(Vec3, Vec3)> = Vec::new();
     for (m, other) in [(a, bvh_b), (b, bvh_a)] {
-        let mut seen: HashSet<(usize, usize)> = HashSet::new();
+        let mut seen: HashSet<(usize, usize)> = HashSet::default();
         for f in &m.faces {
             let n = f.verts.len();
             for e in 0..n {
@@ -4591,37 +4614,49 @@ fn overlap_pass(
     };
 
     // Shell id rides in `tag_idx`; `first_tri[c]` is the first triangle of shell c.
-    let mut tris: Vec<Tri> = Vec::with_capacity(mesh.faces.len() * 2);
-    let mut first_tri: Vec<u32> = vec![u32::MAX; nc];
-    for (cid, c_faces) in comp_faces.iter().enumerate() {
-        for &fi in c_faces {
-            for [a, b, c] in mesh.triangulate_face(fi) {
-                if let Some(t) = Tri::from_verts_rel(xf(mesh.verts[a]), xf(mesh.verts[b]), xf(mesh.verts[c]), cid as u32, 0, 0) {
-                    if first_tri[cid] == u32::MAX {
-                        first_tri[cid] = tris.len() as u32;
-                    }
-                    tris.push(t);
-                }
+    let faces: Vec<(u32, u32)> = comp_faces.iter().enumerate().flat_map(|(c, f)| f.iter().map(move |&fi| (c as u32, fi as u32))).collect();
+    let read = |run: std::ops::Range<usize>| {
+        let mut out: Vec<Tri> = Vec::with_capacity(run.len() * 2);
+        for &(cid, fi) in &faces[run] {
+            for [a, b, c] in mesh.triangulate_face(fi as usize) {
+                out.extend(Tri::from_verts_rel(xf(mesh.verts[a]), xf(mesh.verts[b]), xf(mesh.verts[c]), cid, 0, 0));
             }
         }
+        out
+    };
+    let tris: Vec<Tri> = crate::par::runs(faces.len(), 1000, read).into_iter().flatten().collect();
+    let mut first_tri: Vec<u32> = vec![u32::MAX; nc];
+    for (i, t) in tris.iter().enumerate().rev() {
+        first_tri[t.tag_idx as usize] = i as u32;
     }
     let bvh = TriBvh::build(&tris);
     let start = *spent;
 
-    // Triangle-triangle crossing or coplanar face overlap between different shells
-    let mut hits: Vec<u32> = Vec::with_capacity(32);
-    for (i, ta) in tris.iter().enumerate() {
-        bvh.query_aabb(&ta.aabb, aabb_eps, &mut hits);
-        *spent += hits.len() as u64 + 1;
-        for &j in &hits {
-            let j = j as usize;
-            if j <= i {
-                continue;
+    // Triangle-triangle crossing or coplanar face overlap between different shells: whether a run
+    // of triangles meets one, and the candidates looked at up to it.
+    let look = |run: std::ops::Range<usize>| -> (u64, bool) {
+        let mut work = 0u64;
+        let mut hits: Vec<u32> = Vec::with_capacity(32);
+        for i in run {
+            let ta = &tris[i];
+            bvh.query_aabb(&ta.aabb, aabb_eps, &mut hits);
+            work += hits.len() as u64 + 1;
+            for &j in &hits {
+                let j = j as usize;
+                if j > i && tris[j].tag_idx != ta.tag_idx && tris_overlap_3d(ta, &tris[j], 1.0) {
+                    return (work, true);
+                }
             }
-            let tb = &tris[j];
-            if tb.tag_idx != ta.tag_idx && tris_overlap_3d(ta, tb, 1.0) {
-                return Some(OverlapCheck::Overlap);
+            if work > budget {
+                break;
             }
+        }
+        (work, false)
+    };
+    for (work, met) in crate::par::runs(tris.len(), 1000, look) {
+        *spent += work;
+        if met && *spent - start <= budget {
+            return Some(OverlapCheck::Overlap);
         }
         if *spent - start > budget {
             return None;
@@ -4818,18 +4853,25 @@ fn self_intersection_pass(mesh: &PolyMesh, focus: Option<&[bool]>, frame: Option
     let mut tris: Vec<Tri> = Vec::with_capacity(mesh.faces.len() * 2);
     let mut tri_v: Vec<[usize; 3]> = Vec::with_capacity(mesh.faces.len() * 2);
     let mut tri_focus: Vec<bool> = Vec::with_capacity(mesh.faces.len() * 2);
-    for fi in 0..mesh.faces.len() {
-        let foc = focus.is_none_or(|f| f.get(fi).copied().unwrap_or(true));
-        for [a, b, c] in mesh.triangulate_face(fi) {
-            if a == b || b == c || c == a {
-                continue;
-            }
-            if let Some(t) = Tri::from_verts_rel(xf(mesh.verts[a]), xf(mesh.verts[b]), xf(mesh.verts[c]), 0, 0, 0) {
-                tris.push(t);
-                tri_v.push([a, b, c]);
-                tri_focus.push(foc);
+    let read = |faces: std::ops::Range<usize>| {
+        let mut out = Vec::with_capacity(faces.len() * 2);
+        for fi in faces {
+            let foc = focus.is_none_or(|f| f.get(fi).copied().unwrap_or(true));
+            for [a, b, c] in mesh.triangulate_face(fi) {
+                if a == b || b == c || c == a {
+                    continue;
+                }
+                if let Some(t) = Tri::from_verts_rel(xf(mesh.verts[a]), xf(mesh.verts[b]), xf(mesh.verts[c]), 0, 0, 0) {
+                    out.push((t, [a, b, c], foc));
+                }
             }
         }
+        out
+    };
+    for (t, v, f) in crate::par::runs(mesh.faces.len(), 1000, read).into_iter().flatten() {
+        tris.push(t);
+        tri_v.push(v);
+        tri_focus.push(f);
     }
     let nt = tris.len();
     if nt < 2 {
@@ -4841,54 +4883,67 @@ fn self_intersection_pass(mesh: &PolyMesh, focus: Option<&[bool]>, frame: Option
         return (OverlapCheck::Clear, None);
     }
     let bvh = if focus.is_some() { TriBvh::build(&fidx.iter().map(|&i| tris[i]).collect::<Vec<Tri>>()) } else { TriBvh::build(&tris) };
-    let mut hits: Vec<u32> = Vec::with_capacity(32);
-
-    for i in 0..nt {
-        let vi = tri_v[i];
-        let ti = &tris[i];
-        bvh.query_aabb(&ti.aabb, aabb_eps, &mut hits);
-        work = work.saturating_add(hits.len() as u64 + 1);
+    // The first pair found in a run of triangles, and the candidates looked at up to it.
+    let look = |run: std::ops::Range<usize>| -> (u64, Option<Vec3>) {
+        let mut work: u64 = 0;
+        let mut hits: Vec<u32> = Vec::with_capacity(32);
+        for i in run {
+            let vi = tri_v[i];
+            let ti = &tris[i];
+            bvh.query_aabb(&ti.aabb, aabb_eps, &mut hits);
+            work = work.saturating_add(hits.len() as u64 + 1);
+            if work > budget {
+                return (work, None);
+            }
+            for &j_u32 in &hits {
+                let j = if focus.is_some() { fidx[j_u32 as usize] } else { j_u32 as usize };
+                // Each pair once: from its lower index when both sides are visited.
+                if j == i || (j < i && tri_focus[i]) {
+                    continue;
+                }
+                let vj = tri_v[j];
+                // Skip topologically adjacent triangles sharing any vertex
+                if vi[0] == vj[0] || vi[0] == vj[1] || vi[0] == vj[2]
+                    || vi[1] == vj[0] || vi[1] == vj[1] || vi[1] == vj[2]
+                    || vi[2] == vj[0] || vi[2] == vj[1] || vi[2] == vj[2]
+                {
+                    continue;
+                }
+                let tj = &tris[j];
+                // Skip triangles meeting at a coincident unwelded vertex
+                let mut shares_pos = false;
+                'pos_chk: for p in &ti.v {
+                    for q in &tj.v {
+                        if (*p - *q).len_sq() <= weld_sq {
+                            shares_pos = true;
+                            break 'pos_chk;
+                        }
+                    }
+                }
+                if shares_pos {
+                    continue;
+                }
+                if tris_overlap_3d(ti, tj, 1.0) {
+                    let witness = (mesh.verts[vi[0]]
+                        + mesh.verts[vi[1]]
+                        + mesh.verts[vi[2]]
+                        + mesh.verts[vj[0]]
+                        + mesh.verts[vj[1]]
+                        + mesh.verts[vj[2]])
+                        * (1.0 / 6.0);
+                    return (work, Some(witness));
+                }
+            }
+        }
+        (work, None)
+    };
+    for (w, witness) in crate::par::runs(nt, 1000, look) {
+        work = work.saturating_add(w);
         if work > budget {
             return (OverlapCheck::Unverified, None);
         }
-        for &j_u32 in &hits {
-            let j = if focus.is_some() { fidx[j_u32 as usize] } else { j_u32 as usize };
-            // Each pair once: from its lower index when both sides are visited.
-            if j == i || (j < i && tri_focus[i]) {
-                continue;
-            }
-            let vj = tri_v[j];
-            // Skip topologically adjacent triangles sharing any vertex
-            if vi[0] == vj[0] || vi[0] == vj[1] || vi[0] == vj[2]
-                || vi[1] == vj[0] || vi[1] == vj[1] || vi[1] == vj[2]
-                || vi[2] == vj[0] || vi[2] == vj[1] || vi[2] == vj[2]
-            {
-                continue;
-            }
-            let tj = &tris[j];
-            // Skip triangles meeting at a coincident unwelded vertex
-            let mut shares_pos = false;
-            'pos_chk: for p in &ti.v {
-                for q in &tj.v {
-                    if (*p - *q).len_sq() <= weld_sq {
-                        shares_pos = true;
-                        break 'pos_chk;
-                    }
-                }
-            }
-            if shares_pos {
-                continue;
-            }
-            if tris_overlap_3d(ti, tj, 1.0) {
-                let witness = (mesh.verts[vi[0]]
-                    + mesh.verts[vi[1]]
-                    + mesh.verts[vi[2]]
-                    + mesh.verts[vj[0]]
-                    + mesh.verts[vj[1]]
-                    + mesh.verts[vj[2]])
-                    * (1.0 / 6.0);
-                return (OverlapCheck::Overlap, Some(witness));
-            }
+        if witness.is_some() {
+            return (OverlapCheck::Overlap, witness);
         }
     }
     (OverlapCheck::Clear, None)

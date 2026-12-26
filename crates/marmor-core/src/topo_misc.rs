@@ -14,7 +14,7 @@ use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::selection::VertSelector;
 use crate::selector::EdgeSelector;
-use std::collections::HashSet;
+use crate::hash::HashSet;
 
 fn finish_delete(tool: &str, mesh: &PolyMesh, drop: &[bool]) -> Result<(PolyMesh, usize), String> {
     let n = drop.iter().filter(|&&d| d).count();
@@ -129,7 +129,7 @@ pub fn snap_to_symmetry(
     // Grid of the target side for nearest-mirror lookups.
     let cell = threshold.fmax(1e-12) * 2.0;
     let key = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
-    let mut grid: std::collections::HashMap<(i64, i64, i64), Vec<usize>> = std::collections::HashMap::new();
+    let mut grid: crate::hash::HashMap<(i64, i64, i64), Vec<usize>> = crate::hash::HashMap::default();
     let src_side = |c: f64| if from_positive { c > threshold } else { c < -threshold };
     let dst_side = |c: f64| if from_positive { c < -threshold } else { c > threshold };
     for (v, &p) in mesh.verts.iter().enumerate().take(n) {

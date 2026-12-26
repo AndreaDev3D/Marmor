@@ -8,7 +8,7 @@ use marmor_core::math::Vec3;
 use marmor_core::selector::FaceSelector;
 use marmor_core::surface::{self as fs, EdgeExtrude, FillMode};
 use marmor_core::PolyMesh;
-use std::collections::HashMap;
+use marmor_core::hash::HashMap;
 
 /// Ops whose input must be a closed solid.
 fn base_needs_solid(op: &str) -> bool {

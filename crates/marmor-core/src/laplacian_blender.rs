@@ -150,7 +150,7 @@ fn rhs(l: &[Vec<(usize, f64)>], n: usize, anchors: &[(usize, Vec3)], b: &[Vec3])
 /// each face's closing edge first, an edge listed where it first appears).
 fn vert_rings(mesh: &PolyMesh) -> Vec<Vec<usize>> {
     let mut ring: Vec<Vec<usize>> = vec![Vec::new(); mesh.verts.len()];
-    let mut seen: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    let mut seen: crate::hash::HashSet<(usize, usize)> = crate::hash::HashSet::default();
     for f in &mesh.faces {
         let v = &f.verts;
         for i in 0..v.len() {

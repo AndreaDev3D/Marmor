@@ -3048,7 +3048,7 @@ pub fn remesh_octree_report(
 /// Blender's; only the shared vertices are duplicated (the two pieces touch with no gap).
 /// Returns the (original, copy) pairs of the vertices added.
 pub fn split_pinches(m: &mut PolyMesh, guide: Option<&[[f32; 3]]>) -> Vec<(usize, usize)> {
-    use std::collections::HashMap;
+    use crate::hash::HashMap;
     let pos: Vec<Vec3> = match guide {
         Some(g) if g.len() == m.verts.len() => g.iter().map(|p| Vec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))).collect(),
         _ => m.verts.clone(),
@@ -3058,7 +3058,7 @@ pub fn split_pinches(m: &mut PolyMesh, guide: Option<&[[f32; 3]]>) -> Vec<(usize
         (0..n).fold(Vec3::ZERO, |s, i| s + pos[f[i]].cross(pos[f[(i + 1) % n]])).normalized()
     };
     let key = |a: usize, b: usize| (a.min(b), a.max(b));
-    let mut edges: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut edges: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
     for (fi, f) in m.faces.iter().enumerate() {
         let n = f.verts.len();
         for i in 0..n {
@@ -3066,7 +3066,7 @@ pub fn split_pinches(m: &mut PolyMesh, guide: Option<&[[f32; 3]]>) -> Vec<(usize
         }
     }
     // Pair the faces around every edge used more than twice.
-    let mut partner: HashMap<((usize, usize), usize), usize> = HashMap::new();
+    let mut partner: HashMap<((usize, usize), usize), usize> = HashMap::default();
     let mut crowded: Vec<(&(usize, usize), &Vec<usize>)> = edges.iter().filter(|(_, fs)| fs.len() > 2 && fs.len() % 2 == 0).collect();
     crowded.sort();
     for (&(a, b), fs) in crowded {
@@ -3179,7 +3179,7 @@ pub fn split_pinches(m: &mut PolyMesh, guide: Option<&[[f32; 3]]>) -> Vec<(usize
 
 /// True when an edge of `m` is used by more than two faces.
 fn has_crowded_edge(m: &PolyMesh) -> bool {
-    let mut seen: std::collections::HashMap<(usize, usize), u8> = std::collections::HashMap::new();
+    let mut seen: crate::hash::HashMap<(usize, usize), u8> = crate::hash::HashMap::default();
     for f in &m.faces {
         let n = f.verts.len();
         for i in 0..n {

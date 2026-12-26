@@ -10,7 +10,7 @@
 use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// Element core shapes (Blender's metaball types).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,7 +198,7 @@ pub fn make_metaball(elems: &[MetaElem], threshold: f64, cell: f64, op_id: u32) 
     }
 
     let mut m = PolyMesh::new();
-    let mut edge_vert: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut edge_vert: HashMap<(usize, usize), usize> = HashMap::default();
     let mut tris: Vec<[usize; 3]> = Vec::new();
     // Cube corner c = x + 2y + 4z; six tetrahedra around the 0-7 diagonal.
     const TETS: [[usize; 4]; 6] = [[0, 1, 3, 7], [0, 3, 2, 7], [0, 2, 6, 7], [0, 6, 4, 7], [0, 4, 5, 7], [0, 5, 1, 7]];

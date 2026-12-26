@@ -31,7 +31,7 @@ use super::{
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Face, Material, PolyMesh};
 use smallvec::SmallVec;
-use std::collections::{HashMap, HashSet};
+use crate::hash::{HashMap, HashSet};
 
 type Q = [i64; 3];
 type TagTable = Vec<SmallVec<[String; 2]>>;
@@ -155,7 +155,7 @@ fn build_side(
     tag_table: &mut TagTable,
     jitter: u32,
 ) -> Side {
-    let mut canon: HashMap<Q, u32> = HashMap::with_capacity(mesh.verts.len());
+    let mut canon: HashMap<Q, u32> = crate::hash::map_for(mesh.verts.len());
     let mut pos: Vec<Vec3> = Vec::with_capacity(mesh.verts.len());
     let mut q: Vec<Q> = Vec::with_capacity(mesh.verts.len());
     let mut vid: Vec<u32> = Vec::with_capacity(mesh.verts.len());
@@ -468,14 +468,14 @@ fn has_needles(m: &PolyMesh) -> bool {
 /// neighbour split at `b`. No geometry moves and every other edge keeps its two faces.
 fn flip_slivers(m: &mut PolyMesh) {
     for _pass in 0..12 {
-        let mut edge_faces: HashMap<u64, SmallVec<[u32; 2]>> = HashMap::with_capacity(m.faces.len() * 3 / 2);
+        let mut edge_faces: HashMap<u64, SmallVec<[u32; 2]>> = crate::hash::map_for(m.faces.len() * 3 / 2);
         for (fi, f) in m.faces.iter().enumerate() {
             for k in 0..3 {
                 edge_faces.entry(ekey(f.verts[k] as u32, f.verts[(k + 1) % 3] as u32)).or_default().push(fi as u32);
             }
         }
         let mut touched = vec![false; m.faces.len()];
-        let mut added: HashSet<u64> = HashSet::new();
+        let mut added: HashSet<u64> = HashSet::default();
         let mut any = false;
         for fi in 0..m.faces.len() {
             if touched[fi] {
@@ -653,7 +653,7 @@ struct Region {
 fn subdivide(boundary: &[u32], segs: &[Seg], normal: Vec3, gpos: &[Vec3], out: &mut Vec<[u32; 3]>) -> Option<()> {
     // Local numbering and a winding-preserving projection onto the dominant plane.
     let mut gids: Vec<u32> = boundary.to_vec();
-    let mut local: HashMap<u32, u32> = HashMap::with_capacity(boundary.len() + segs.len() * 2);
+    let mut local: HashMap<u32, u32> = crate::hash::map_for(boundary.len() + segs.len() * 2);
     for (i, &g) in boundary.iter().enumerate() {
         if local.insert(g, i as u32).is_some() {
             return give_up("a rim point listed twice");
@@ -849,7 +849,7 @@ fn split_side(
     let mut votes: Vec<f64> = Vec::with_capacity(subs.capacity());
     let mut boundary: Vec<u32> = Vec::new();
     let mut pieces: Vec<[u32; 3]> = Vec::new();
-    let mut seg_of: HashMap<u64, u32> = HashMap::new();
+    let mut seg_of: HashMap<u64, u32> = HashMap::default();
     let none: Vec<Seg> = Vec::new();
     for (ti, t) in side.idx.iter().enumerate() {
         let tsegs = segs.get(&(ti as u32)).unwrap_or(&none);
@@ -1097,9 +1097,9 @@ fn exact_attempt(
 
     let mut pts_a = EdgePoints::default();
     let mut pts_b = EdgePoints::default();
-    let mut segs_a: HashMap<u32, Vec<Seg>> = HashMap::new();
-    let mut segs_b: HashMap<u32, Vec<Seg>> = HashMap::new();
-    let mut constraints: HashSet<u64> = HashSet::new();
+    let mut segs_a: HashMap<u32, Vec<Seg>> = HashMap::default();
+    let mut segs_b: HashMap<u32, Vec<Seg>> = HashMap::default();
+    let mut constraints: HashSet<u64> = HashSet::default();
     let mut cands: Vec<u32> = Vec::with_capacity(64);
     // The candidates come from the unsnapped triangles; the predicates see them snapped, shifted
     // and jittered by up to about 30 grid steps, so the boxes are padded by that much.
@@ -1355,8 +1355,8 @@ pub(crate) fn exact_imprint(a: &PolyMesh, b: &PolyMesh, attempt: u32) -> Result<
 
     let mut pts_a = EdgePoints::default();
     let mut pts_b = EdgePoints::default();
-    let mut segs_a: HashMap<u32, Vec<Seg>> = HashMap::new();
-    let mut constraints: HashSet<u64> = HashSet::new();
+    let mut segs_a: HashMap<u32, Vec<Seg>> = HashMap::default();
+    let mut constraints: HashSet<u64> = HashSet::default();
     let mut cands: Vec<u32> = Vec::with_capacity(64);
     for (ia, ta) in sa.tris.iter().enumerate() {
         bvh_b.query_aabb(&ta.aabb, 1e-9, &mut cands);

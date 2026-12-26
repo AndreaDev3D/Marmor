@@ -5,7 +5,8 @@ use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
-use std::collections::{BTreeMap, HashMap};
+use crate::hash::HashMap;
+use std::collections::BTreeMap;
 
 pub type LineageId = u64;
 
@@ -231,7 +232,7 @@ impl PolyMesh {
         // (imprint, knife, seams) does not change it (crate::shading).
         if let Some(angle) = self.smooth_angle_deg {
             let w = if self.weighted_normals { crate::normals::Weighting::AreaAngle } else { crate::normals::Weighting::Angle };
-            return crate::shading::corner_normals(self, Some(angle), &std::collections::HashSet::new(), w);
+            return crate::shading::corner_normals(self, Some(angle), &crate::hash::HashSet::default(), w);
         }
         let nf = self.faces.len();
         let face_n: Vec<Vec3> = (0..nf).map(|fi| self.face_normal(fi)).collect();
@@ -479,8 +480,8 @@ impl PolyMesh {
     }
 
     pub fn build_adjacency(&self) -> EdgeAdjacency {
-        let mut edge_faces: HashMap<(usize, usize), SmallVec<[usize; 2]>> = HashMap::new();
-        let mut directed_counts: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut edge_faces: HashMap<(usize, usize), SmallVec<[usize; 2]>> = HashMap::default();
+        let mut directed_counts: HashMap<(usize, usize), usize> = HashMap::default();
         for (fi, f) in self.faces.iter().enumerate() {
             let n = f.verts.len();
             for i in 0..n {
@@ -680,51 +681,69 @@ impl PolyMesh {
             return;
         }
         let tol_sq = tol * tol;
-        // Inline `x` into sort key so 99% of sort comparisons avoid indirect `verts[idx]` cache misses.
-        let mut order: Vec<(f64, u32)> = self
+        // Points with the same coordinates first: a triangle soup names each point about six times.
+        let mut first: HashMap<[u64; 3], u32> = crate::hash::map_for(nv / 4);
+        let mut points: Vec<Vec3> = Vec::with_capacity(nv / 4);
+        let same: Vec<u32> = self
             .verts
             .iter()
-            .enumerate()
-            .map(|(i, v)| (v.x, i as u32))
+            .map(|v| {
+                *first.entry([v.x.to_bits(), v.y.to_bits(), v.z.to_bits()]).or_insert_with(|| {
+                    points.push(*v);
+                    points.len() as u32 - 1
+                })
+            })
             .collect();
-        let verts = &self.verts;
+        // Inline `x` into sort key so 99% of sort comparisons avoid indirect `points[idx]` cache misses.
+        let mut order: Vec<(f64, u32)> = points.iter().enumerate().map(|(i, v)| (v.x, i as u32)).collect();
         order.sort_unstable_by(|&(ax, ai), &(bx, bi)| {
             ax.total_cmp(&bx).then_with(|| {
-                let va = verts[ai as usize];
-                let vb = verts[bi as usize];
+                let va = points[ai as usize];
+                let vb = points[bi as usize];
                 va.y.total_cmp(&vb.y)
                     .then_with(|| va.z.total_cmp(&vb.z))
                     .then_with(|| ai.cmp(&bi))
             })
         });
 
-        let mut remap: Vec<usize> = vec![0; nv];
-        let mut new_verts: Vec<Vec3> = Vec::with_capacity(nv);
-        // `new_verts` is emitted in non-decreasing X order, so scanning backwards stops as soon as `p.x - q.x > tol`.
-        for &(_, orig_u32) in &order {
-            let orig_i = orig_u32 as usize;
-            let p = verts[orig_i];
-            let mut found = None;
-            let mut k = new_verts.len();
-            while k > 0 {
-                k -= 1;
-                let q = new_verts[k];
-                if p.x - q.x > tol {
-                    break;
-                }
-                if (p - q).len_sq() <= tol_sq {
-                    found = Some(k);
-                    break;
+        let mut remap: Vec<usize> = vec![0; points.len()];
+        let mut new_verts: Vec<Vec3> = Vec::with_capacity(points.len());
+        // The new points of each cell of a coarse grid, the last one first (`before`: the one before
+        // it): a point joins the last new one within `tol`, nearly always looked for in one cell.
+        let cell = (tol * 64.0).fmax(1e-300);
+        let mut last: HashMap<[i64; 3], u32> = crate::hash::map_for(points.len());
+        let mut before: Vec<u32> = Vec::with_capacity(points.len());
+        for &(_, i) in &order {
+            let p = points[i as usize];
+            let near = |v: f64| [((v - tol) / cell).floor() as i64, ((v + tol) / cell).floor() as i64];
+            let (nx, ny, nz) = (near(p.x), near(p.y), near(p.z));
+            let mut found: Option<u32> = None;
+            for x in nx[0]..=nx[1] {
+                for y in ny[0]..=ny[1] {
+                    for z in nz[0]..=nz[1] {
+                        let mut k = last.get(&[x, y, z]).copied().unwrap_or(u32::MAX);
+                        while k != u32::MAX && found.is_none_or(|f| k > f) {
+                            if (p - new_verts[k as usize]).len_sq() <= tol_sq {
+                                found = Some(k);
+                                break;
+                            }
+                            k = before[k as usize];
+                        }
+                    }
                 }
             }
-            if let Some(ni) = found {
-                remap[orig_i] = ni;
-            } else {
-                let ni = new_verts.len();
-                new_verts.push(p);
-                remap[orig_i] = ni;
-            }
+            remap[i as usize] = match found {
+                Some(k) => k as usize,
+                None => {
+                    let k = new_verts.len() as u32;
+                    new_verts.push(p);
+                    let own = [p.x, p.y, p.z].map(|v| (v / cell).floor() as i64);
+                    before.push(last.insert(own, k).unwrap_or(u32::MAX));
+                    k as usize
+                }
+            };
         }
+        let remap: Vec<usize> = same.iter().map(|&i| remap[i as usize]).collect();
 
         self.verts = new_verts;
         let mut clean_faces: Vec<Face> = Vec::with_capacity(self.faces.len());

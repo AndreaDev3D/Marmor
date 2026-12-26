@@ -8,7 +8,7 @@ use crate::marks::topo_hash;
 use crate::math::Vec3;
 use crate::mesh::{edge_key, Face, PolyMesh};
 use smallvec::smallvec;
-use std::collections::HashMap;
+use crate::hash::HashMap;
 
 /// Subdivision sharpness of a crease weight `c` in `0..=1`: `10 * c^2`, as Blender (checked
 /// against Blender 5.1 vertex positions); a crease of 1 stays sharp at every level.
@@ -144,7 +144,7 @@ fn cc_step(mesh: &PolyMesh, crease_cos: Option<f64>, sharp: &HashMap<(usize, usi
     let ep_base = out.verts.len();
     out.verts.extend_from_slice(&edge_pts);
     let mut face_src = Vec::with_capacity(n_faces * 4);
-    let mut next_sharp: HashMap<(usize, usize), f64> = HashMap::new();
+    let mut next_sharp: HashMap<(usize, usize), f64> = HashMap::default();
     for (ei, &(u, v)) in edge_keys.iter().enumerate() {
         let s = edge_s[ei];
         let ns = if s.is_infinite() { f64::INFINITY } else { (s - 1.0).fmax(0.0) };
@@ -396,7 +396,7 @@ pub(crate) type Sharpness = (HashMap<(usize, usize), f64>, Vec<f64>);
 /// surface in `subsurf_limit`).
 pub(crate) fn subsurf_state(mesh: &PolyMesh, levels: usize, crease_deg: Option<f64>, op_id: u32) -> (PolyMesh, Sharpness) {
     let edges = at::mesh_edges(mesh);
-    let mut sharp: HashMap<(usize, usize), f64> = HashMap::new();
+    let mut sharp: HashMap<(usize, usize), f64> = HashMap::default();
     if let Some(l) = at::layer(mesh, CREASE_EDGE) {
         let vals = at::adapt(mesh, l, Domain::Edge);
         for (i, &e) in edges.iter().enumerate() {
