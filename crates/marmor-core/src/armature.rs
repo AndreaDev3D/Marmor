@@ -7,6 +7,9 @@ use crate::attributes::{self as at, Bone};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
 
+mod influence;
+pub use influence::{skin_influence_report, SkinInfluenceReport};
+
 /// Distance from `p` to the segment `a..b`.
 fn seg_dist(p: Vec3, a: Vec3, b: Vec3) -> f64 {
     let ab = b - a;
