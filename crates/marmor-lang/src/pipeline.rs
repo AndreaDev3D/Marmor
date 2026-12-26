@@ -2919,9 +2919,13 @@ impl<'a> Parser<'a> {
                     Some(Val::Num(d)) => Some(*d),
                     Some(v) => v.as_bool(&ctx)?.then_some(marmor_core::import::WELD_DISTANCE),
                 };
-                self.scene
-                    .load_asset_mesh_opts(path_or_key, &marmor_core::import::ImportOptions { yup, weld })
-                    .map_err(|e| format!("{ctx}: {e}"))?
+                let (mesh, warning) = self.scene
+                    .load_asset_mesh_report(path_or_key, &marmor_core::import::ImportOptions { yup, weld })
+                    .map_err(|e| format!("{ctx}: {e}"))?;
+                if let Some(warning) = warning {
+                    self.scene.push_warning(format!("{ctx}: {warning}"));
+                }
+                mesh
             }
             "plane" | "circle" | "grid" => surface_ops::primitive(name, &pos, &kw, &ctx, op_id)?,
             "screw" | "skin" => mods_ops::primitive(self, name, &pos, &kw, &ctx, op_id)?,
