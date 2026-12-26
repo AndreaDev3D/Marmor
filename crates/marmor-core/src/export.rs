@@ -350,9 +350,9 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
     let corner_base = crate::attributes::corner_offsets(mesh);
     let shape_keys = crate::shape_keys::shape_keys(mesh);
     // Rust callers can bypass the language checks.
+    let skin = crate::armature::checked_joints_weights(mesh)?;
     let bones = crate::attributes::bones(mesh);
     if !bones.is_empty() {
-        crate::armature::check_bones(bones)?;
         for b in bones {
             let head = b.head * scale;
             let local = b.parent.map_or(head, |p| head - bones[p].head * scale);
@@ -361,7 +361,6 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
             }
         }
     }
-    let skin = crate::armature::joints_weights(mesh);
 
     // Tangents for normal-mapped materials, so every viewer uses the frame the map was baked in.
     // The active UV map must be the face UVs they are built from.
@@ -1034,6 +1033,13 @@ pub fn write_scene_glb_bytes_with_rig(
     let k = unit.meters_per_unit();
     if nodes.is_empty() {
         return Err("cannot export empty scene to GLB".into());
+    }
+
+    // Each instance needs its own joints. Check the total before allocating nodes and matrices.
+    const MAX_SCENE_JOINTS: usize = 65_536;
+    let joints = nodes.iter().fold(0usize, |n, node| n.saturating_add(node.mesh.attrs.bones.len()));
+    if joints > MAX_SCENE_JOINTS {
+        return Err(format!("GLB scene exceeds {MAX_SCENE_JOINTS} joints across instances; export fewer skinned parts at once"));
     }
 
     // Rigged parts (in a parent/child link) keep their own mesh: a deduplicated node would carry

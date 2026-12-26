@@ -297,6 +297,9 @@ pub fn bones(mesh: &PolyMesh) -> &[Bone] {
 
 /// Store the armature bones.
 pub fn set_bones(mesh: &mut PolyMesh, bones: Vec<Bone>) {
+    if mesh.attrs.layers.is_empty() {
+        mesh.attrs.topo = topo_hash(mesh);
+    }
     mesh.attrs.bones = bones;
 }
 
@@ -355,7 +358,7 @@ pub fn domain_len(mesh: &PolyMesh, d: Domain) -> usize {
 
 /// True when the stored layers belong to the mesh's current topology.
 pub fn valid(mesh: &PolyMesh) -> bool {
-    !mesh.attrs.layers.is_empty() && mesh.attrs.topo == topo_hash(mesh)
+    (!mesh.attrs.layers.is_empty() || !mesh.attrs.bones.is_empty()) && mesh.attrs.topo == topo_hash(mesh)
 }
 
 /// Drop stale layers and stamp the (possibly empty) set with the current topology. Every
@@ -406,6 +409,8 @@ pub fn check_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) const MAX_LAYERS: usize = 256;
+
 /// Index of the layer `name`, creating it (zero-filled) when missing. An existing layer with
 /// another domain or type is an error.
 pub fn ensure_layer(mesh: &mut PolyMesh, name: &str, domain: Domain, ty: AttrType, role: Role) -> Result<usize, String> {
@@ -429,7 +434,7 @@ pub fn ensure_layer(mesh: &mut PolyMesh, name: &str, domain: Domain, ty: AttrTyp
         }
         return Ok(i);
     }
-    if mesh.attrs.layers.len() >= 256 {
+    if mesh.attrs.layers.len() >= MAX_LAYERS {
         return Err("at most 256 attribute layers per part".into());
     }
     let n = domain_len(mesh, domain);
@@ -847,6 +852,8 @@ impl AttrCarry {
             if !valid(&snap) {
                 snap.attrs = Attributes::default();
             }
+            // Only the input rig survives. Copy the operand's layers without its bones.
+            snap.attrs.bones.clear();
             orig_lineage.push(stamp(m, group));
             if offs.is_empty() {
                 srcs.push(Src { mesh: snap, group, off: Vec3::ZERO, bvh: None });

@@ -6,7 +6,7 @@ use crate::fmath::Fmath;
 use crate::attributes::{self as at, Bone};
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Distance from `p` to the segment `a..b`.
 fn seg_dist(p: Vec3, a: Vec3, b: Vec3) -> f64 {
@@ -16,13 +16,16 @@ fn seg_dist(p: Vec3, a: Vec3, b: Vec3) -> f64 {
     (a + ab * t - p).len()
 }
 
+/// Limit memory use. glTF joint indices can hold more bones.
+pub const MAX_BONES: usize = 4096;
+
 /// Check a bone list: unique names, finite points, parents listed before children.
 pub fn check_bones(bones: &[Bone]) -> Result<(), String> {
     if bones.is_empty() {
         return Err("an armature needs at least one bone".into());
     }
-    if bones.len() > 256 {
-        return Err("at most 256 bones".into());
+    if bones.len() > MAX_BONES {
+        return Err(format!("at most {MAX_BONES} bones"));
     }
     let mut names = HashSet::with_capacity(bones.len());
     for (i, b) in bones.iter().enumerate() {
@@ -54,39 +57,140 @@ pub(crate) fn joint_children(bones: &[Bone], first: usize) -> Vec<Vec<usize>> {
     children
 }
 
-/// Automatic weights by distance (Blender's "With Automatic Weights" uses bone heat; this is
-/// the envelope-like distance version): each vertex weighs every bone by `1 / d^falloff` to the
-/// bone segment, keeps the 4 strongest and normalizes them to sum 1. Writes one vertex group per
-/// bone (replacing groups of the same name).
-pub fn auto_weights(mesh: &mut PolyMesh, bones: &[Bone], falloff: f64) -> Result<(), String> {
-    let n = mesh.verts.len();
-    let mut w = vec![vec![0.0f64; bones.len()]; n];
-    for (i, p) in mesh.verts.iter().enumerate() {
-        let d: Vec<f64> = bones.iter().map(|b| seg_dist(*p, b.head, b.tail)).collect();
-        if let Some(k) = d.iter().position(|&x| x < 1e-9) {
-            w[i][k] = 1.0;
+// Create all groups when they fit. Otherwise skip missing groups.
+// A vertex can still belong to a group with weight zero.
+fn sparse_groups(mesh: &PolyMesh, bones: &[Bone]) -> bool {
+    let count = bones.len() * 2;
+    if count > at::MAX_LAYERS {
+        return true;
+    }
+    let layers = at::layers(mesh);
+    if layers.len() + count <= at::MAX_LAYERS {
+        return false;
+    }
+    let names: HashSet<_> = bones.iter().map(|b| b.name.as_str()).collect();
+    count + layers.iter().filter(|l| !names.contains(l.name.trim_end_matches("!m"))).count() > at::MAX_LAYERS
+}
+
+/// Keep existing weights. Add missing groups only if they all fit.
+pub fn bind_groups(mesh: &mut PolyMesh, bones: &[Bone]) -> Result<(), String> {
+    check_bones(bones)?;
+    let sparse = sparse_groups(mesh, bones);
+    let layers: HashMap<_, _> = at::layers(mesh).iter().map(|l| (l.name.as_str(), l)).collect();
+    let mut needed = layers.len();
+    let mut groups = Vec::new();
+    for b in bones {
+        if sparse && !layers.contains_key(b.name.as_str()) {
             continue;
         }
-        let mut raw: Vec<(f64, usize)> = d.iter().enumerate().map(|(k, &x)| (x.fpowf(-falloff), k)).collect();
-        raw.sort_by(|a, b| b.0.total_cmp(&a.0));
-        raw.truncate(4);
-        let sum: f64 = raw.iter().map(|r| r.0).sum();
-        for (x, k) in raw {
-            w[i][k] = x / sum;
-        }
-    }
-    for (k, b) in bones.iter().enumerate() {
-        // Replace the group: vertices with a weight above 0 belong to it.
-        crate::attributes::remove(mesh, &b.name);
-        let mut g = crate::vgroups::Group::open(mesh, &b.name)?;
-        for (i, row) in w.iter().enumerate() {
-            if row[k] > 0.0 {
-                g.set(i, row[k]);
+        for (name, ty) in [(&b.name, at::AttrType::Float), (&at::members_name(&b.name), at::AttrType::Bool)] {
+            if let Some(l) = layers.get(name.as_str()) {
+                if l.domain != at::Domain::Point || l.ty != ty {
+                    return Err(format!("bone '{}': incompatible attribute '{name}'", b.name));
+                }
+            } else {
+                needed += 1;
             }
         }
-        g.write(mesh);
+        groups.push(&b.name);
+    }
+    if needed > at::MAX_LAYERS {
+        return Err(format!("active groups exceed the {} attribute layers per part", at::MAX_LAYERS));
+    }
+    for name in groups {
+        crate::vgroups::ensure(mesh, name)?;
     }
     Ok(())
+}
+
+// Build new groups separately so a failed bind keeps the old weights.
+fn replace_weights<T>(
+    mesh: &mut PolyMesh,
+    bones: &[Bone],
+    write: impl FnOnce(&mut PolyMesh, bool) -> Result<T, String>,
+) -> Result<T, String> {
+    check_bones(bones)?;
+    check_pair_budget(mesh, bones)?;
+    let sparse = sparse_groups(mesh, bones);
+    let valid = at::valid(mesh);
+    let topo = mesh.attrs.topo;
+    let original = std::mem::take(&mut mesh.attrs.layers);
+    let result = write(mesh, sparse);
+    let generated = std::mem::replace(&mut mesh.attrs.layers, original);
+    mesh.attrs.topo = topo;
+    let value = result?;
+    let names: HashSet<_> = bones.iter().map(|b| b.name.as_str()).collect();
+    let keep = |l: &at::Layer| valid && !names.contains(l.name.trim_end_matches("!m"));
+    if mesh.attrs.layers.iter().filter(|l| keep(l)).count() + generated.len() > at::MAX_LAYERS {
+        return Err(format!("active groups exceed the {} attribute layers per part", at::MAX_LAYERS));
+    }
+    mesh.attrs.layers.retain(keep);
+    at::refresh(mesh);
+    mesh.attrs.layers.extend(generated);
+    Ok(value)
+}
+
+// Limit work for solvers that visit every bone for each vertex.
+// The old layer limit allowed at most 128 bones.
+pub(crate) fn check_pair_budget(mesh: &PolyMesh, bones: &[Bone]) -> Result<(), String> {
+    const MAX_PAIRS: usize = 8 * 1024 * 1024;
+    if bones.len() > at::MAX_LAYERS / 2 && mesh.verts.len().saturating_mul(bones.len()) > MAX_PAIRS {
+        return Err(format!("exceeds {MAX_PAIRS} bone-vertex pairs; use weights=\"none\" and paint groups instead of automatic weights or envelopes"));
+    }
+    Ok(())
+}
+
+fn write_group(mesh: &mut PolyMesh, bone: &Bone, sparse: bool, weights: impl Iterator<Item = (usize, f64)>) -> Result<(), String> {
+    let mut weights = weights.peekable();
+    if sparse && weights.peek().is_none() {
+        return Ok(());
+    }
+    if mesh.attrs.layers.len() + 2 > at::MAX_LAYERS {
+        return Err(format!("bone '{}': active groups exceed the {} attribute layers per part", bone.name, at::MAX_LAYERS));
+    }
+    let mut g = crate::vgroups::Group::open(mesh, &bone.name)?;
+    for (i, w) in weights {
+        g.set(i, w);
+    }
+    g.write(mesh);
+    Ok(())
+}
+
+/// Keep the four strongest weights. Break ties in bone order.
+/// A vertex on a bone follows only the first matching bone.
+pub fn auto_weights(mesh: &mut PolyMesh, bones: &[Bone], falloff: f64) -> Result<(), String> {
+    replace_weights(mesh, bones, |mesh, sparse| {
+        let mut groups = vec![Vec::new(); bones.len()];
+        for (i, &p) in mesh.verts.iter().enumerate() {
+            let mut best = [(0.0, 0); 4];
+            for (k, b) in bones.iter().enumerate() {
+                let d = seg_dist(p, b.head, b.tail);
+                if d < 1e-9 {
+                    best = [(1.0, k), (0.0, 0), (0.0, 0), (0.0, 0)];
+                    break;
+                }
+                let w = d.fpowf(-falloff);
+                if w > best[3].0 {
+                    let j = best.partition_point(|&(x, _)| x >= w);
+                    best[j..].rotate_right(1);
+                    best[j] = (w, k);
+                }
+            }
+            let sum: f64 = best.iter().map(|r| r.0).sum();
+            if !sum.is_finite() || sum <= 0.0 {
+                return Err(format!("cannot normalize automatic weights for vertex {i}"));
+            }
+            for (w, k) in best {
+                if w > 0.0 {
+                    groups[k].push((i, w / sum));
+                }
+            }
+        }
+        for (bone, group) in bones.iter().zip(groups) {
+            write_group(mesh, bone, sparse, group.into_iter())?;
+        }
+        Ok(())
+    })
 }
 
 /// Rotation matrix (rows) from Euler XYZ degrees (applied X, then Y, then Z).
@@ -168,18 +272,22 @@ pub fn envelope_factor(p: Vec3, head: Vec3, tail: Vec3, rad_head: f64, rad_tail:
 /// same names are replaced. `rad_head`, `rad_tail`, `dist` are Blender's bone defaults
 /// (0.1, 0.05, 0.25) unless given.
 pub fn envelope_weights(mesh: &mut PolyMesh, bones: &[Bone], rad_head: f64, rad_tail: f64, dist: f64) -> Result<(), String> {
-    for b in bones {
-        crate::attributes::remove(mesh, &b.name);
-        let mut g = crate::vgroups::Group::open(mesh, &b.name)?;
-        for (i, p) in mesh.verts.iter().enumerate() {
-            let f = envelope_factor(*p, b.head, b.tail, rad_head, rad_tail, dist);
-            if f != 0.0 {
-                g.set(i, f);
-            }
-        }
-        g.write(mesh);
+    if [rad_head, rad_tail, dist].iter().any(|x| !x.is_finite() || *x < 0.0) {
+        return Err("envelope radii and distance must be finite and nonnegative".into());
     }
-    Ok(())
+    replace_weights(mesh, bones, |mesh, sparse| {
+        let mut group = Vec::new();
+        for b in bones {
+            for (i, p) in mesh.verts.iter().enumerate() {
+                let f = envelope_factor(*p, b.head, b.tail, rad_head, rad_tail, dist);
+                if f != 0.0 {
+                    group.push((i, f));
+                }
+            }
+            write_group(mesh, b, sparse, group.drain(..))?;
+        }
+        Ok(())
+    })
 }
 
 /// Closest point to `p` on the segment `a..b`.
@@ -210,6 +318,10 @@ fn angle_at(v1: Vec3, v2: Vec3, v3: Vec3) -> f64 {
 /// limit). Groups named after the bones are replaced. Returns a warning when a bone could not be
 /// solved.
 pub fn heat_weights(mesh: &mut PolyMesh, bones: &[Bone]) -> Result<Option<String>, String> {
+    replace_weights(mesh, bones, |mesh, sparse| solve_heat(mesh, bones, sparse))
+}
+
+fn solve_heat(mesh: &mut PolyMesh, bones: &[Bone], sparse: bool) -> Result<Option<String>, String> {
     let n = mesh.verts.len();
     let v = mesh.verts.clone();
     // Triangles as Blender tessellates polygons for the Laplacian (fan from the first corner).
@@ -382,8 +494,7 @@ pub fn heat_weights(mesh: &mut PolyMesh, bones: &[Bone]) -> Result<Option<String
         }
     }
     let mut warning = None;
-    let mut out_w: Vec<Vec<f64>> = Vec::with_capacity(bones.len());
-    for (j, _bone) in bones.iter().enumerate() {
+    for (j, b) in bones.iter().enumerate() {
         let mut rhs = vec![0.0f64; n];
         for i in 0..n {
             if closest[i][j] {
@@ -402,27 +513,17 @@ pub fn heat_weights(mesh: &mut PolyMesh, bones: &[Bone]) -> Result<Option<String
                 warning.get_or_insert_with(|| "bone heat: no solution for one or more bones".to_string());
             }
         }
-        out_w.push(w);
-    }
-    let limit = |x: f64| {
-        if x < 0.025 {
-            0.0
-        } else if x < 0.05 {
-            (x - 0.025) / (0.05 - 0.025) * 0.05
-        } else {
-            x
-        }
-    };
-    for (j, b) in bones.iter().enumerate() {
-        crate::attributes::remove(mesh, &b.name);
-        let mut g = crate::vgroups::Group::open(mesh, &b.name)?;
-        for (i, &wi) in out_w[j].iter().enumerate() {
-            let x = limit(wi);
-            if x > 0.0 {
-                g.set(i, x);
-            }
-        }
-        g.write(mesh);
+        let group = w.into_iter().enumerate().filter_map(|(i, x)| {
+            let weight = if x < 0.025 {
+                return None;
+            } else if x < 0.05 {
+                (x - 0.025) / (0.05 - 0.025) * 0.05
+            } else {
+                x
+            };
+            (weight > 0.0).then_some((i, weight))
+        });
+        write_group(mesh, b, sparse, group)?;
     }
     Ok(warning)
 }
@@ -502,19 +603,64 @@ pub fn pose_with(mesh: &PolyMesh, rot: &[(String, Vec3)], preserve_volume: bool)
 /// Per-vertex glTF skin attributes: `JOINTS_0` indices and `WEIGHTS_0` weights.
 pub type SkinData = (Vec<[u16; 4]>, Vec<[f32; 4]>);
 
-/// Per-vertex glTF skin data: up to 4 joint indices and weights (normalized), from the vertex
-/// groups named after the bones. `None` when the part has no armature.
+/// A bone's weights and optional group membership.
+/// Read the layers once so missing groups do not trigger repeated topology checks.
+pub(crate) struct BoneGroup<'a> {
+    pub index: usize,
+    pub weights: &'a [f32],
+    pub members: Option<&'a [f32]>,
+}
+
+pub(crate) fn bone_groups(mesh: &PolyMesh) -> Result<Vec<BoneGroup<'_>>, String> {
+    let layers: HashMap<_, _> = at::layers(mesh).iter().map(|l| (l.name.as_str(), l)).collect();
+    let mut groups = Vec::new();
+    for (index, b) in at::bones(mesh).iter().enumerate() {
+        let Some(l) = layers.get(b.name.as_str()) else { continue };
+        if l.domain != at::Domain::Point || l.ty != at::AttrType::Float || l.data.len() != mesh.verts.len()
+            || l.data.iter().any(|w| !(0.0..=1.0).contains(w))
+        {
+            return Err(format!("bone '{}': expected one finite weight in 0..1 per vertex", b.name));
+        }
+        let members = if let Some(m) = layers.get(at::members_name(&b.name).as_str()) {
+            if m.domain != at::Domain::Point || m.ty != at::AttrType::Bool || m.data.len() != mesh.verts.len()
+                || m.data.iter().zip(&l.data).any(|(&flag, &w)| !flag.is_finite() || (flag <= 0.5 && w > 0.0))
+            {
+                return Err(format!("bone '{}': invalid group membership; assign weights with vgroup()", b.name));
+            }
+            Some(m.data.as_slice())
+        } else {
+            None
+        };
+        groups.push(BoneGroup { index, weights: &l.data, members });
+    }
+    Ok(groups)
+}
+
+/// Return up to four normalized weights per vertex, or None for a missing or invalid rig.
+/// Use the GLB writer to get a validation error.
 pub fn joints_weights(mesh: &PolyMesh) -> Option<SkinData> {
+    checked_joints_weights(mesh).ok().flatten()
+}
+
+pub(crate) fn checked_joints_weights(mesh: &PolyMesh) -> Result<Option<SkinData>, String> {
     let bones = at::bones(mesh);
     if bones.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let ws: Vec<Option<Vec<f64>>> = bones.iter().map(|b| at::point_weights(mesh, &b.name)).collect();
+    check_bones(bones)?;
+    let groups = bone_groups(mesh)?;
     let mut j = Vec::with_capacity(mesh.verts.len());
     let mut w = Vec::with_capacity(mesh.verts.len());
+    let mut v = Vec::new();
     for i in 0..mesh.verts.len() {
-        let mut v: Vec<(f64, usize)> = ws.iter().enumerate().filter_map(|(k, x)| x.as_ref().map(|x| (x[i], k))).filter(|x| x.0 > 0.0).collect();
-        v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        v.clear();
+        for g in &groups {
+            let weight = g.weights[i];
+            if weight > 0.0 {
+                v.push((weight as f64, g.index));
+            }
+        }
+        v.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         v.truncate(4);
         let sum: f64 = v.iter().map(|x| x.0).sum();
         let mut jj = [0u16; 4];
@@ -531,7 +677,7 @@ pub fn joints_weights(mesh: &PolyMesh) -> Option<SkinData> {
         j.push(jj);
         w.push(ww);
     }
-    Some((j, w))
+    Ok(Some((j, w)))
 }
 
 /// When `to` is an affine image of `from` (a move, rotation, scale or mirror of the whole

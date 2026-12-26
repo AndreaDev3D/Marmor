@@ -2331,6 +2331,9 @@ fn bone_list(v: &Val, ctx: &str) -> Result<Vec<at::Bone>, String> {
     let Val::List(items) = v else {
         return Err(format!("{ctx}: bones= takes [(\"name\", (hx,hy,hz), (tx,ty,tz)[, \"parent\"]), ...]"))
     };
+    if items.len() > marmor_core::armature::MAX_BONES {
+        return Err(format!("{ctx}: at most {} bones", marmor_core::armature::MAX_BONES));
+    }
     let mut out = Vec::with_capacity(items.len());
     let mut indices = HashMap::with_capacity(items.len());
     for it in items {
@@ -2368,6 +2371,9 @@ fn bones_from_rig(p: &Parser, mesh: &PolyMesh, ctx: &str) -> Result<Vec<at::Bone
     let named: Vec<(&String, Vec3)> = rigs.iter().filter(|(n, _)| !p.scene.is_level_of_moving_part(n)).filter_map(|(n, r)| r.pivot.map(|pv| (n, pv))).collect();
     if named.is_empty() {
         return Err(format!("{ctx}: bones=\"joints\" needs parts with pivots (pivot()/joint()); none found"));
+    }
+    if named.len() > marmor_core::armature::MAX_BONES {
+        return Err(format!("{ctx}: at most {} bones", marmor_core::armature::MAX_BONES));
     }
     let indices: HashMap<_, _> = named.iter().enumerate().map(|(i, (n, _))| (*n, i)).collect();
     let mut children = vec![Vec::new(); named.len()];
@@ -2421,7 +2427,6 @@ fn armature_op(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String
         Val::Str(s) if s == "joints" || s == "rig" => bones_from_rig(p, mesh, ctx)?,
         v => bone_list(v, ctx)?,
     };
-    marmor_core::armature::check_bones(&bones).map_err(|e| format!("{ctx}: {e}"))?;
     let mode = kw.get("weights").map(|v| v.as_str(ctx).map(str::to_ascii_lowercase)).transpose()?.unwrap_or_else(|| "auto".into());
     let falloff = kw.get("falloff").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(2.0);
     if !(0.5..=8.0).contains(&falloff) {
@@ -2449,15 +2454,14 @@ fn armature_op(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String
             marmor_core::armature::envelope_weights(&mut out, &bones, rh, rt, d).map_err(|e| format!("{ctx}: {e}"))?
         }
         "none" | "groups" => {
-            for b in &bones {
-                marmor_core::vgroups::ensure(&mut out, &b.name).map_err(|e| format!("{ctx}: {e}"))?;
-            }
+            marmor_core::armature::bind_groups(&mut out, &bones).map_err(|e| format!("{ctx}: {e}"))?;
         }
         o => return Err(format!("{ctx}: weights must be \"auto\", \"heat\", \"envelope\" or \"none\" (got '{o}')")),
     }
-    let names: Vec<String> = bones.iter().map(|b| b.name.clone()).collect();
+    let names: Vec<_> = bones.iter().take(10).map(|b| b.name.as_str()).collect();
+    let rest = if bones.len() > names.len() { format!(", +{} more", bones.len() - names.len()) } else { String::new() };
+    p.scene.push_note(format!("armature: {} bones ({}{rest}), weights {mode}", bones.len(), names.join(", ")));
     at::set_bones(&mut out, bones);
-    p.scene.push_note(format!("armature: {} bones ({}), weights {mode}", names.len(), names.join(", ")));
     Ok(out)
 }
 

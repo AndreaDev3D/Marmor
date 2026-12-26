@@ -256,3 +256,111 @@ fn glb_checks_global_and_parent_relative_joint_range() {
         assert!(write_glb_bytes(&mesh, true).unwrap_err().contains("f32"));
     }
 }
+
+fn chain(n: usize) -> Vec<Bone> {
+    (0..n).map(|i| Bone {
+        name: format!("j{i}"),
+        head: Vec3::Z * i as f64,
+        tail: Vec3::Z * (i + 1) as f64,
+        parent: i.checked_sub(1),
+        ext: Default::default(),
+    }).collect()
+}
+
+#[test]
+fn sparse_binding_round_trips_the_last_joint_and_poses_it() {
+    let mut m = make_box(2.0, 2.0, 2.0, 1);
+    let bones = chain(arm::MAX_BONES);
+    arm::bind_groups(&mut m, &bones).unwrap();
+    at::set_bones(&mut m, bones);
+    assert!(at::layers(&m).is_empty());
+    assert_eq!(at::bones(&marmor_core::attr_tools::subsurf(&m, 1, None, 2)).len(), 4096);
+    let mut group = marmor_core::vgroups::Group::open(&mut m, "j4095").unwrap();
+    group.set(0, 1.0);
+    group.set(1, 0.0);
+    group.write(&mut m);
+    let encoded = serde_json::to_vec(&m).unwrap();
+    let mut copy: PolyMesh = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(copy.attrs, m.attrs);
+    let sorted = marmor_core::vgroups::sort(&mut copy, true).unwrap();
+    assert_eq!(sorted, ["j4095"]);
+    let (json, bin) = glb_parts(&write_glb_bytes(&copy, true).unwrap());
+    assert_eq!(json["skins"][0]["joints"][4095], 4096);
+    let ja = json["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"].as_u64().unwrap() as usize;
+    let (bytes, _) = view(&json, &bin, ja);
+    assert!(bytes.chunks_exact(8).any(|v| u16::from_le_bytes([v[0], v[1]]) == 4095));
+    for dqs in [false, true] {
+        let posed = arm::pose_with(&copy, &[("j4095".into(), Vec3::Z * 90.0)], dqs).unwrap();
+        let p = copy.verts[0];
+        assert!((posed.verts[0] - Vec3::new(-p.y, p.x, p.z)).len() < 1e-8);
+        assert_eq!(posed.verts[1..], copy.verts[1..]);
+    }
+}
+
+#[test]
+fn weight_limits_are_checked_before_replacing_groups() {
+    let (mut mesh, bones) = leg();
+    arm::auto_weights(&mut mesh, &bones, 2.0).unwrap();
+    let before = mesh.attrs.clone();
+    let many = chain(129);
+    assert!(arm::envelope_weights(&mut mesh, &many, 500.0, 500.0, 1.0).unwrap_err().contains("active groups"));
+    assert_eq!(mesh.attrs, before);
+    let bones = chain(4096);
+    assert!(arm::check_bones(&chain(4097)).is_err());
+    mesh.verts.resize(2049, Vec3::ZERO);
+    assert!(arm::auto_weights(&mut mesh, &bones, 2.0).unwrap_err().contains("pairs"));
+    assert!(arm::heat_weights(&mut mesh, &bones).unwrap_err().contains("pairs"));
+    assert_eq!(mesh.attrs, before);
+}
+
+#[test]
+fn bad_weight_data_fails_pose_and_export() {
+    let (mut m, bones) = leg();
+    arm::auto_weights(&mut m, &bones, 2.0).unwrap();
+    at::set_bones(&mut m, bones);
+    for value in [-0.5, 1.5, f32::NAN, f32::INFINITY] {
+        m.attrs.layers[0].data[0] = value;
+        assert!(write_glb_bytes(&m, true).unwrap_err().contains("weight"));
+        assert!(arm::pose(&m, &[]).is_err());
+    }
+    m.attrs.layers[0].data[0] = 1.0;
+    m.attrs.layers[1].data[0] = 0.0;
+    assert!(write_glb_bytes(&m, true).unwrap_err().contains("membership"));
+    m.attrs.layers[0].data.clear();
+    assert!(arm::pose(&m, &[]).is_err());
+}
+
+#[test]
+fn shared_instances_count_towards_the_scene_joint_limit() {
+    let mut mesh = make_box(1.0, 1.0, 1.0, 1);
+    at::set_bones(&mut mesh, chain(4096));
+    let mut scene = marmor_core::Scene::new();
+    let transforms = vec![marmor_core::instancing::Trs::IDENTITY; 17];
+    scene.add_instances("copies", mesh, transforms, None).unwrap();
+    assert!(scene.export_scene_glb_bytes(true).unwrap_err().to_string().contains("65536 joints"));
+}
+
+#[test]
+fn sparse_solvers_keep_only_positive_groups_and_break_ties_by_bone_order() {
+    let mut m = make_box(1.0, 1.0, 1.0, 1);
+    let mut bones = chain(342);
+    for b in &mut bones {
+        b.head = Vec3::ZERO;
+        b.tail = Vec3::Z;
+    }
+    arm::auto_weights(&mut m, &bones, 2.0).unwrap();
+    assert_eq!(at::vertex_groups(&m), ["j0", "j1", "j2", "j3"]);
+    assert_eq!(at::point_weights(&m, "j0").unwrap(), vec![0.25; 8]);
+    for b in &mut bones[..341] {
+        b.head.x = 100.0;
+        b.tail.x = 100.0;
+    }
+    arm::envelope_weights(&mut m, &bones, 2.0, 2.0, 1.0).unwrap();
+    assert_eq!(at::vertex_groups(&m), ["j341"]);
+    assert_eq!(at::point_weights(&m, "j341").unwrap(), vec![1.0; 8]);
+    bones[341].tail = Vec3::Z * 0.1;
+    assert!(arm::heat_weights(&mut m, &bones).unwrap().is_none());
+    assert_eq!(at::vertex_groups(&m), ["j341"]);
+    let w = at::point_weights(&m, "j341").unwrap();
+    assert!(w.iter().all(|x| (x - 1.0).abs() < 1e-5));
+}
