@@ -622,42 +622,7 @@ pub fn read_glb_bytes_with_opts(bytes: &[u8], yup_override: Option<bool>) -> Res
 /// vertices keep the file's order (each primitive's POSITION accessor in turn).
 pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: Option<f64>) -> Result<PolyMesh, String> {
     let weld_scale = weld_scale(weld_dist)?;
-    if bytes.len() < 20 {
-        return Err("GLB too short".into());
-    }
-    if bytes.len() > MAX_IMPORT_BYTES {
-        return Err(format!("GLB exceeds max size ({MAX_IMPORT_BYTES} bytes)"));
-    }
-    let magic = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    if magic != 0x4654_6C67 {
-        return Err("GLB invalid magic header (expected 'glTF')".into());
-    }
-    let version = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
-    if version != 2 {
-        return Err(format!("unsupported GLB version {version} (expected 2)"));
-    }
-    let mut off = 12usize;
-    let mut json_slice: Option<&[u8]> = None;
-    let mut bin_slice: Option<&[u8]> = None;
-    while bytes.len().saturating_sub(off) >= 8 {
-        let clen = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]) as usize;
-        let ctype = u32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
-        off += 8;
-        let end = off.checked_add(clen).ok_or("GLB chunk length overflow")?;
-        if end > bytes.len() {
-            return Err("GLB chunk length out of bounds".into());
-        }
-        let chunk = &bytes[off..end];
-        if ctype == 0x4E4F_534A {
-            json_slice = Some(chunk);
-        } else if ctype == 0x004E_4942 {
-            bin_slice = Some(chunk);
-        }
-        off = end;
-    }
-    let json_bytes = json_slice.ok_or("GLB missing JSON chunk")?;
-    let bin = bin_slice.ok_or("GLB missing BIN chunk")?;
-    let gltf: Value = serde_json::from_slice(json_bytes).map_err(|e| format!("GLB JSON parse: {e}"))?;
+    let (gltf, bin) = glb_document(bytes, false)?;
 
     // Determine whether to convert glTF Y-up -> Marmor Z-up: (x, y, z) -> (x, -z, y).
     // Standard glTF 2.0 is strictly Y-up; legacy marmor-core 0.2/0.4 GLBs without `asset.extras.marmor_yup`
@@ -1016,6 +981,74 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
         crate::marks::set_second_uvs(&mut out, crate::bake::ao::UV_MAP, second);
     }
     Ok(out)
+}
+
+mod preflight;
+pub use preflight::{inspect_glb, GlbImportReport};
+
+fn glb_document(bytes: &[u8], strict: bool) -> Result<(Value, &[u8]), String> {
+    if bytes.len() < 20 {
+        return Err("GLB too short".into());
+    }
+    if bytes.len() > MAX_IMPORT_BYTES {
+        return Err(format!("GLB exceeds max size ({MAX_IMPORT_BYTES} bytes)"));
+    }
+    let magic = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    if magic != 0x4654_6C67 {
+        return Err("GLB invalid magic header (expected 'glTF')".into());
+    }
+    let version = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    if version != 2 {
+        return Err(format!("unsupported GLB version {version} (expected 2)"));
+    }
+    if strict && u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize != bytes.len() {
+        return Err("GLB length does not match the header".into());
+    }
+    let mut off = 12usize;
+    let mut json_slice: Option<&[u8]> = None;
+    let mut bin_slice: Option<&[u8]> = None;
+    while bytes.len().saturating_sub(off) >= 8 {
+        let clen = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]) as usize;
+        let ctype = u32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
+        if strict {
+            if clen % 4 != 0 {
+                return Err("GLB chunk is not four-byte aligned".into());
+            }
+            if json_slice.is_none() && ctype != 0x4E4F_534A {
+                return Err("GLB must start with JSON".into());
+            }
+            if (ctype == 0x4E4F_534A && json_slice.is_some()) || (ctype == 0x004E_4942 && bin_slice.is_some()) {
+                return Err("GLB has duplicate JSON or BIN chunks".into());
+            }
+        }
+        off += 8;
+        let end = off.checked_add(clen).ok_or("GLB chunk length overflow")?;
+        if end > bytes.len() {
+            return Err("GLB chunk length out of bounds".into());
+        }
+        let chunk = &bytes[off..end];
+        if ctype == 0x4E4F_534A {
+            json_slice = Some(chunk);
+        } else if ctype == 0x004E_4942 {
+            bin_slice = Some(chunk);
+        }
+        off = end;
+    }
+    if strict && off != bytes.len() {
+        return Err("GLB has an incomplete chunk header".into());
+    }
+    let json_bytes = json_slice.ok_or("GLB missing JSON chunk")?;
+    let bin = bin_slice.ok_or("GLB missing BIN chunk")?;
+    let gltf: Value = serde_json::from_slice(json_bytes).map_err(|e| format!("GLB JSON parse: {e}"))?;
+    Ok((gltf, bin))
+}
+
+/// Like [`read_glb_bytes_opts`], but refuse any skin, morph or animation
+/// declarations before decoding geometry. The check covers inactive meshes too.
+pub fn read_static_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: Option<f64>) -> Result<PolyMesh, String> {
+    // Preflight ends here so its JSON is freed before the regular import.
+    inspect_glb(bytes)?.require_static()?;
+    read_glb_bytes_opts(bytes, yup_override, weld_dist)
 }
 
 /// Import mesh bytes by format extension (`glb`, `obj`, `stl`) with optional `yup` override for `.glb`.
