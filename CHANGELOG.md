@@ -9,12 +9,20 @@
   came out without bones.
 - **Soft colour changes:** `paint(..., mask="noise", softness=0.5)` fades the noise gradually, for skin,
   shell and rock. The fixed narrow edge looked like camouflage at full texture size.
+- **Paint strokes that lie on the surface:** `paint(..., stroke=, snap=true)` lays the points of a stroke, and
+  the stretches between them, on the part. A crack or a stripe no longer breaks up where the surface is
+  rounder than the list of points.
+- **Faster bakes with many strokes:** strokes far from a texel are ruled out at once. A creature's skin with
+  18 stroke layers took 67 s where it took 111 s, with the same bytes.
 
 ### Fixed
 
 - **Edge wear on small parts:** a face counted as a narrow, fully worn chamfer when it was narrower than
   the widest paint effect anywhere in the model (often `dirt`), so bolts, rails and grips came out
   covered in pale chips. Each layer now measures faces against its own width.
+- **Parts that hang over others in a bake:** `bake(from=)` and `game_ready()` painted a cuff, a strap or a hem
+  onto the surface under it when the gap was small. Each point of the detailed model now goes to the
+  surface it is nearest to.
 - **Open shells in game assets:** the lower levels of a model with open surfaces (armour plates, leaves)
   were reported as broken solids. They stay surfaces now.
 

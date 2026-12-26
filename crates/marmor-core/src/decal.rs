@@ -144,7 +144,7 @@ pub fn builtin(name: &str, size: [f64; 2], color: Option<[u8; 3]>, second: Optio
             let a = (y.fatan2(x).to_degrees() + 360.0 + 30.0).rem_euclid(120.0);
             if d > 0.5 {
                 None
-            } else if d > 0.465 || d < 0.08 || ((0.13..0.4).contains(&d) && (60.0..120.0).contains(&a)) {
+            } else if !(0.08..=0.465).contains(&d) || ((0.13..0.4).contains(&d) && (60.0..120.0).contains(&a)) {
                 Some(second.unwrap_or(black))
             } else {
                 Some(color.unwrap_or(yellow))

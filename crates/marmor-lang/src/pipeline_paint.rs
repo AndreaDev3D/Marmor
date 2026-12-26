@@ -4,6 +4,7 @@
 
 use super::{check_allowed_kwargs, check_positional_count, material_faces, Parser, Val};
 use marmor_core::bake::{self, BakeOptions, BakeReport, MapKind, UvMode};
+use marmor_core::bvh::TriBvh;
 use marmor_core::fmath::Fmath;
 use marmor_core::game_ready::{self, Collision, GameOptions};
 use marmor_core::math::{Aabb, Vec3};
@@ -33,7 +34,7 @@ pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
         "smart_mat" => &["name", "color", "wear", "rust", "dirt", "scratches", "dust", "seed", "scale", "faces", "tag", "metallic", "roughness"],
         "paint" => &[
             "color", "metallic", "roughness", "emissive", "emissive_strength", "height", "opacity", "faces", "tag", "mask", "amount", "softness", "scale", "pattern", "width",
-            "angle", "mapping", "image", "stroke", "radius", "falloff", "seed", "weathered", "stretch",
+            "angle", "mapping", "image", "stroke", "snap", "radius", "falloff", "seed", "weathered", "stretch",
         ],
         "edge_wear" => &["width", "amount", "irregularity", "reveal", "primer", "depth", "seed", "faces", "tag"],
         "dirt" => &["amount", "cavities", "bottom", "radius", "color", "seed", "faces", "tag"],
@@ -65,7 +66,7 @@ pub(super) fn max_positional(op: &str) -> Option<usize> {
 pub(super) fn usage(op: &str) -> Option<&'static str> {
     Some(match op {
         "smart_mat" => "smart_mat(\"painted_steel\", color=, wear=0..1, rust=, dirt=, scratches=, dust=, seed=0, scale=part diagonal, faces=)",
-        "paint" => "paint(color=, metallic=, roughness=, emissive=, height=, opacity=1, faces=sel, mask=\"noise\"|\"cells\"|\"veins\"|\"cracks\"|\"edges\"|\"cavities\"|\"crevices\"|\"ridges\"|\"occlusion\"|\"up\"|\"down\"|\"top\"|\"bottom\"|[...], amount=0.5, scale=, stretch=(x,y,z), pattern=, width=, angle=, mapping=, image=, stroke=[(x,y,z),...] or a list of strokes, radius=, falloff=)",
+        "paint" => "paint(color=, metallic=, roughness=, emissive=, height=, opacity=1, faces=sel, mask=\"noise\"|\"cells\"|\"veins\"|\"cracks\"|\"edges\"|\"cavities\"|\"crevices\"|\"ridges\"|\"occlusion\"|\"up\"|\"down\"|\"top\"|\"bottom\"|[...], amount=0.5, scale=, stretch=(x,y,z), pattern=, width=, angle=, mapping=, image=, stroke=[(x,y,z),...] or a list of strokes, snap=false, radius=, falloff=)",
         "edge_wear" => "edge_wear(width=, amount=0.4, irregularity=0.7, reveal=\"steel\"|colour, primer=true, depth=, seed=0, faces=)",
         "dirt" => "dirt(amount=0.4, cavities=0.85, bottom=0.45, radius=, color=, seed=0, faces=)",
         "dust" => "dust(amount=0.4, direction=(0,0,1), scale=, color=, seed=0, faces=)",
@@ -216,7 +217,7 @@ pub(super) fn dispatch(p: &mut Parser, mesh: &PolyMesh, op: &str, pos: &[Val], k
                 smart_mat(p, &mut out, pos, kw, tag, diag, ctx)?;
                 return Ok(out);
             }
-            "paint" => (vec![paint_layer(p, pos, kw, tag, diag, ctx)?], under),
+            "paint" => (vec![paint_layer(p, mesh, pos, kw, tag, diag, ctx)?], under),
             "edge_wear" => {
                 let bare = bare(kw, "steel", ctx)?;
                 let w = length(kw, "width", inherited(mesh, "wear", |m| if let Mask::EdgeWear { width, .. } = m { Some(*width) } else { None }).unwrap_or(diag * 0.011), ctx)?;
@@ -306,7 +307,7 @@ fn mapping(kw: &Kw, d: Mapping, ctx: &str) -> Result<Mapping, String> {
     text(kw, "mapping", ctx)?.map_or(Ok(d), |s| Mapping::parse(s).map_err(|e| format!("{ctx}: {e}")))
 }
 
-fn paint_layer(p: &mut Parser, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &str) -> Result<Layer, String> {
+fn paint_layer(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &str) -> Result<Layer, String> {
     let mut l = Layer { space: tag.space, opacity: num(kw, "opacity", 1.0, 0.0, 1.0, ctx)? as f32, color: color(kw, "color", ctx)?, ..Layer::default() };
     if let Some(v) = pos.first() {
         l.color = Some(to_linear(v.as_rgba(ctx)?));
@@ -411,12 +412,37 @@ fn paint_layer(p: &mut Parser, pos: &[Val], kw: &Kw, tag: Tag, diag: f64, ctx: &
                     .collect::<Result<Vec<_>, String>>()
             })
             .collect::<Result<Vec<_>, String>>()?;
-        l.masks.push(Mask::Stroke { lines, falloff: num(kw, "falloff", 0.3, 0.0, 1.0, ctx)? });
+        let lines = if flag(kw, "snap", false, ctx)? { snap_strokes(mesh, &lines, diag) } else { lines };
+        l.masks.push(Mask::stroke(&lines, num(kw, "falloff", 0.3, 0.0, 1.0, ctx)?));
+    } else if kw.contains_key("snap") {
+        return Err(format!("{ctx}: snap= lays a stroke on the surface; give stroke= as well"));
     }
     if l.color.is_none() && l.image.is_none() && l.metallic.is_none() && l.roughness.is_none() && l.emissive.is_none() && l.height == 0.0 {
         return Err(format!("{ctx}: nothing to paint; give color=, image=, metallic=, roughness=, emissive= or height="));
     }
     Ok(l)
+}
+
+/// Strokes laid on the surface: every point moves to the nearest place on it, and long stretches get
+/// points in between, so that the paint follows a rounded part instead of cutting through it.
+fn snap_strokes(mesh: &PolyMesh, lines: &[Vec<(Vec3, f64)>], diag: f64) -> Vec<Vec<(Vec3, f64)>> {
+    let bvh = TriBvh::build(mesh);
+    let on = |p: Vec3| bvh.closest_point(p).map_or(p, |h| h.point);
+    lines
+        .iter()
+        .map(|l| {
+            let mut out: Vec<(Vec3, f64)> = l.first().map(|&(p, r)| (on(p), r)).into_iter().collect();
+            for w in l.windows(2) {
+                let ((a, ra), (b, rb)) = (w[0], w[1]);
+                let n = ((b - a).len() / ra.fmax(rb).fmax(diag * 0.002)).ceil().clamp(1.0, 256.0) as usize;
+                out.extend((1..=n).map(|k| {
+                    let t = k as f64 / n as f64;
+                    (on(a + (b - a) * t), ra + (rb - ra) * t)
+                }));
+            }
+            out
+        })
+        .collect()
 }
 
 /// Points rust runs from, each with a radius: listed points, the separate shells of another part,

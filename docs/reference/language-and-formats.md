@@ -1029,7 +1029,7 @@ can = box(1, 0.6, 1.4) | bevel(all, 0.04, 2)
 - **Grain:** `stretch=(x, y, z)` draws the `noise` mask out along that direction, as many times as the vector is long (1 to 100). `stretch=(0, 0, 6)` gives streaks six times as long as wide. Use one layer per limb, limited with `faces=`, when the limbs point different ways.
 - **Patterns:** `stripes`, `checker`, `grid`, `dots`, `bricks`, `hex`, `weave`, `planks`, `tread`, with `scale=` (one repeat), `width=` (0 to 1) and `angle=`.
 - **Mapping:** `mapping="box"` (the default for patterns), `"triplanar"` (the default for `image=`), `"cylindrical"` (patterns round a pipe or drum), `"world"` (does not move with the part) or `"uv"`. `"uv"` uses the UVs the part already has, for example from `sheet(..., uv=true)` or `uv_fit`; an `image=` fills the 0..1 square once unless you give `scale=`. A part without UVs is refused, because the bake makes its own later.
-- **Strokes:** `stroke=[(x,y,z), ...]` paints along a path with `radius=` and `falloff=`; `stroke=[[...], [...]]` takes several paths in one layer. A fourth number per point scales the radius.
+- **Strokes:** `stroke=[(x,y,z), ...]` paints along a path with `radius=` and `falloff=`; `stroke=[[...], [...]]` takes several paths in one layer. A fourth number per point scales the radius. The distance counts in space, so a thin line needs points on the surface: `snap=true` moves them there and fills in long stretches, for cracks, stripes and seams on rounded or subdivided parts.
 - **Decals:** `position=(right, up)` counts from the middle of `face`. On a round part leave out `face` and give a point `(x, y, z)` on the surface. Built in: `hazard_stripes`, `warning`, `high_voltage`, `radiation`, `arrow`, `chevrons`, `circle`, `ring`, `cross`, `panel`, `frame`, `barcode`, `gauge`, `vent`.
 - **Order:** later layers cover earlier ones. `weathered=true` puts a `paint` or decal under the weathering instead of on top.
 - **Joined pieces** take the target's material and paint. `add(b, material_mode="transfer")` keeps each piece's own.
@@ -1055,7 +1055,7 @@ bake(resolution=512)
 | `ao_rays=24`, `ao_distance=` | Occlusion quality, and how far away a surface still shades. |
 | `maps=[...]` | Further images: `height`, `ao`, `curvature`, `thickness`, `position`, `world_normal`, `id`. They come out as [texture files](#texture-files), not in the `.glb`. |
 | `focus=["screen"]`, `focus_scale=3` | Parts that get more texels than the rest, 1 to 16 times as many per unit of length: small screens, gauges and labels in a large scene. |
-| `from=`, `cage=` | Read a detailed model onto this one (operation only). `cage` is the search distance, measured from the two models by default. |
+| `from=`, `cage=` | Read a detailed model onto this one (operation only). `cage` is the search distance, measured from the two models by default. Parts of this model that hang closer over it than that (a cuff over a hand) are kept out. |
 
 High to low: model the detail, then bake it onto something simple in the same place.
 

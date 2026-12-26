@@ -890,8 +890,19 @@ struct Hit {
     b: [f64; 3],
 }
 
-/// The source surface seen from a point of target `k`.
-fn project(src: &Surface, k: u32, p: Vec3, n: Vec3, cage: f64, near: bool) -> Option<Hit> {
+/// The targets as rays meet them: one tree per target when each reads only its own source, or one of
+/// them all.
+fn target_trees(targets: &[&PolyMesh], src: &Surface) -> Vec<TriBvh> {
+    if !src.own.is_empty() {
+        return targets.iter().map(|m| TriBvh::build(m)).collect();
+    }
+    let mut all = PolyMesh::new();
+    targets.iter().for_each(|m| all.append_mesh(m));
+    vec![TriBvh::build(&all)]
+}
+
+/// The source surface seen from a point of target `k`. `over`: see [`target_trees`].
+fn project(src: &Surface, over: &[TriBvh], k: u32, p: Vec3, n: Vec3, cage: f64, near: bool) -> Option<Hit> {
     let (bvh, first) = src.own.get(k as usize).map_or((&src.bvh, 0), |o| (&o.0, o.1 as usize));
     let hit = |face: usize, at: Vec3| {
         let face = face + first;
@@ -905,16 +916,44 @@ fn project(src: &Surface, k: u32, p: Vec3, n: Vec3, cage: f64, near: bool) -> Op
     };
     // From the cage inwards: the outermost surface facing the same way is the visible one. It may
     // lie deeper than the cage is high, as the floor of a recess does.
+    //
+    // It may also belong to another part of the target that hangs over the point (a cuff over a
+    // hand): a source point is the business of the target surface nearest to it. Then a surface
+    // behind it that lies closer to the point is the right one.
+    let over = over.get(k as usize).or(over.first());
+    let off = |at: Vec3| (at - p).len();
+    // About 1 when the target is nowhere nearer than here, near 0 on another part of it.
+    let own = |at: Vec3| {
+        let d = off(at);
+        if d <= cage * 1e-3 { 1.0 } else { over.and_then(|b| b.closest_point(at)).map_or(1.0, |c| c.dist / d) }
+    };
     let mut from = p + n * cage;
     let mut left = 7.0 * cage;
-    for _ in 0..6 {
+    // The closest surface so far, and whether the outermost one clearly belongs elsewhere.
+    let mut best: Option<(usize, Vec3)> = None;
+    let mut foreign = false;
+    for turn in 0..10 {
+        if turn >= 6 && best.is_none() {
+            break;
+        }
         let Some(h) = bvh.raycast(from, -n, None).filter(|h| h.t <= left) else { break };
-        if h.normal.dot(n) > 0.05 {
-            return Some(hit(h.face_idx, h.point));
+        if h.normal.dot(n) > 0.05 && best.is_none_or(|b| off(h.point) < off(b.1)) {
+            // The outermost is only given up for a closer one, so it may be judged strictly.
+            let own = own(h.point);
+            if own > if best.is_none() { 0.8 } else { 0.5 } {
+                return Some(hit(h.face_idx, h.point));
+            }
+            foreign |= best.is_none() && own <= 0.5;
+            if best.is_none() || foreign {
+                best = Some((h.face_idx, h.point));
+            }
         }
         let step = h.t + cage * 1e-5;
         from = from - n * step;
         left -= step;
+    }
+    if let Some((face, at)) = best {
+        return Some(hit(face, at));
     }
     // `near`: beside an opening, take the surface next to it.
     let c = bvh.closest_point(p).filter(|_| near)?;
@@ -965,7 +1004,7 @@ fn mask_key(cells: &[Cell], src: &Surface, occ: &[&PolyMesh], reach: f64, rays: 
 
 /// Occlusion and thickness over the atlas, at a reduced size.
 #[expect(clippy::too_many_arguments, reason = "one call site; the arguments are the bake's own locals")]
-fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, reach: f64, rays: u32, side: usize, full: usize, want_thickness: bool, cage: f64) -> MaskMap {
+fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, reach: f64, rays: u32, side: usize, full: usize, want_thickness: bool, over: &[TriBvh], cage: f64) -> MaskMap {
     let k = side as f64 / full as f64;
     let small: Vec<Cell> = cells
         .iter()
@@ -994,7 +1033,7 @@ fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, reach: f64, rays
                     let q = lerp3(&c.p, w);
                     inside[i] = m;
                     let n = lerp3(&c.n, w).normalized();
-                    let q = if c.same.is_some() { q } else { project(src, c.target, q, n, cage, true).map_or(q, |h| lerp3(&src.tris[h.tri as usize].p, h.b)) };
+                    let q = if c.same.is_some() { q } else { project(src, over, c.target, q, n, cage, true).map_or(q, |h| lerp3(&src.tris[h.tri as usize].p, h.b)) };
                     let turn = paint::cell_rand(x as i64, y as i64, 1, 0xA0);
                     let occ = if rays > 0 { geomask::occlusion(occluders, q, n, reach, rays, turn) } else { 0.0 };
                     let th = if want_thickness { geomask::thickness(&src.bvh, q, n, reach, rays.max(8), turn) } else { 1.0 };
@@ -1146,6 +1185,7 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         (None, Some(high)) => fitting_cage(targets, high, src.diag),
         (None, None) => src.diag * 0.02,
     };
+    let over = if source.is_some() { target_trees(targets, &src) } else { Vec::new() };
 
     // Target triangles in the atlas.
     let mut cells = Vec::new();
@@ -1207,7 +1247,7 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                 own = TriBvh::build(&all);
                 &own
             };
-            let m = Arc::new(ray_masks(&cells, &src, occluders, reach, o.rays, mask_side, side, want_thickness, cage));
+            let m = Arc::new(ray_masks(&cells, &src, occluders, reach, o.rays, mask_side, side, want_thickness, &over, cage));
             cache.entries.push((key, Arc::clone(&m)));
             if cache.entries.len() > 6 {
                 cache.entries.remove(0);
@@ -1260,7 +1300,7 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                         let n = lerp3(&c.n, b).normalized();
                         let (tri, sb) = match c.same {
                             Some(t) => (t, b),
-                            None => match project(&src, c.target, lerp3(&c.p, b), n, cage, !o.cutout) {
+                            None => match project(&src, &over, c.target, lerp3(&c.p, b), n, cage, !o.cutout) {
                                 Some(h) => (h.tri, h.b),
                                 None => {
                                     missed += usize::from(a.n == 0);

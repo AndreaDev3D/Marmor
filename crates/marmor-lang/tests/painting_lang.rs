@@ -619,6 +619,41 @@ fn one_paint_layer_takes_several_strokes() {
 }
 
 #[test]
+fn what_hangs_over_a_surface_is_not_baked_onto_it() {
+    // A red sleeve hangs 0.1 above a white bar: closer than the bake looks for the sculpt. The
+    // sculpted sleeve reaches a little further than the simple one.
+    let both = |end: f64, level: &str| {
+        format!(
+            "cyl(0.5, 4) | mat(\"m\", color=(1,1,1)) | add(revolve([(0.6,-0.5),(0.8,-0.5),(0.8,{end}),(0.6,{end}),(0.6,-0.5)], segs=32) | mat(\"m2\", color=(1,0,0)), material_mode=\"transfer\"){level}"
+        )
+    };
+    let s = run(&format!("_high = {}\nlow = {} | bake(from=_high, resolution=1024, cage=0.5)", both(0.53, " | triangulate()"), both(0.5, "")));
+    let m = s.get_part("low").unwrap();
+    let c = |x: f64, z: f64| at(m, maps(m).base_color.as_ref().unwrap(), [x, 0.0, z], [1.0, 0.0, 0.0]);
+    assert!(c(0.8, 0.2)[1] < 40, "the sleeve is red: {:?}", c(0.8, 0.2));
+    for z in [-0.3, 0.2, 0.45, 0.515, 0.6, 1.5] {
+        assert!(c(0.5, z)[1] > 200, "the bar is white at {z}: {:?}", c(0.5, z));
+    }
+}
+
+#[test]
+fn a_snapped_stroke_lies_on_the_surface() {
+    // The straight line between the two ends runs well inside the ball.
+    let ball = |more: &str| run(&format!("a = sphere(1) | subsurf(1) | mat(\"m\", color=(0,0,0)) | paint((1,1,1), stroke=[(1.2,0,0),(0,0,1.2)], radius=0.1{more})\nbake(resolution=512)"));
+    let on = |s: &Scene, d: [f64; 3]| {
+        let m = s.get_part("a").unwrap();
+        let k = 0.5f64.sqrt();
+        let p = if d[0] * d[2] != 0.0 { [k, 0.0, k] } else { d };
+        at(m, maps(m).base_color.as_ref().unwrap(), p, p)[0] > 128
+    };
+    let (plain, snapped) = (ball(""), ball(", snap=true"));
+    assert!(!on(&plain, [1.0, 0.0, 1.0]) && !on(&plain, [1.0, 0.0, 0.0]));
+    assert!(on(&snapped, [1.0, 0.0, 1.0]) && on(&snapped, [1.0, 0.0, 0.0]) && on(&snapped, [0.0, 0.0, 1.0]));
+    assert!(!on(&snapped, [0.0, 1.0, 0.0]) && !on(&snapped, [-1.0, 0.0, 0.0]));
+    assert!(fails("a = box(1,1,1) | paint(\"#FFFFFF\", snap=true)").contains("stroke="));
+}
+
+#[test]
 fn a_picture_on_a_sheet_follows_its_own_uvs() {
     let grid = "[[(-1,-1,0),(0,-1,0.2),(1,-1,0)],[(-1,0,0),(0,0,0.4),(1,0,0)],[(-1,1,0),(0,1,0.2),(1,1,0)]]";
     let s = run(&format!("a = sheet({grid}, t=0.05, uv=true)"));

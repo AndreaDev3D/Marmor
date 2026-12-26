@@ -166,8 +166,8 @@ pub enum Mask {
     Scratches { density: f64, length: f64, width: f64, seed: u64 },
     /// A placed image; its alpha is the mask and its colour replaces the layer's.
     Decal(Decal),
-    /// Brush strokes: poly paths with a radius per point.
-    Stroke { lines: Vec<Vec<(Vec3, f64)>>, falloff: f64 },
+    /// Brush strokes: poly paths with a radius per point, see [`Mask::stroke`].
+    Stroke { pieces: Vec<StrokePiece>, falloff: f64 },
     /// 0 at `from` to 1 at `to`, measured along `dir` as fractions of the item's extent.
     Gradient { dir: Vec3, from: f64, to: f64 },
     /// Facing `dir`: smoothstep of the cosine between `lo` and `hi`.
@@ -179,6 +179,15 @@ pub enum Mask {
     Relief { reach: f64, below: bool, lo: f64, hi: f64 },
     /// Everything the inner mask leaves out.
     Not(Box<Mask>),
+}
+
+/// A short stretch of a brush stroke with the box that holds all it can cover, so that a texel far
+/// from it is done with one comparison.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StrokePiece {
+    points: Vec<(Vec3, f64)>,
+    lo: Vec3,
+    hi: Vec3,
 }
 
 /// A flat image placed on the surface.
@@ -433,6 +442,30 @@ fn pattern(kind: PatternKind, x: f64, y: f64, width: f64, foot: f64, columns: i6
 }
 
 impl Mask {
+    /// Brush strokes along `lines`, each point with its own radius.
+    pub fn stroke(lines: &[Vec<(Vec3, f64)>], falloff: f64) -> Mask {
+        const SEGMENTS: usize = 8;
+        let piece = |points: &[(Vec3, f64)]| {
+            let r = points.iter().fold(0.0f64, |r, p| r.fmax(p.1));
+            let mut b = Aabb::empty();
+            points.iter().for_each(|p| b.include(p.0));
+            StrokePiece { points: points.to_vec(), lo: b.min - Vec3::new(r, r, r), hi: b.max + Vec3::new(r, r, r) }
+        };
+        let mut pieces = Vec::new();
+        for l in lines.iter().filter(|l| !l.is_empty()) {
+            let mut i = 0;
+            loop {
+                let end = (i + SEGMENTS).min(l.len() - 1);
+                pieces.push(piece(&l[i..=end]));
+                i = end;
+                if i + 1 >= l.len() {
+                    break;
+                }
+            }
+        }
+        Mask::Stroke { pieces, falloff }
+    }
+
     /// `(coverage, colour override)` at a site. `below`: the coverage so far; masks that need noise
     /// skip it when nothing is left to cover.
     fn eval(&self, s: &Site<'_>) -> (f64, Option<[f32; 3]>) {
@@ -611,12 +644,16 @@ impl Mask {
                 }
                 (a, Some([c[0], c[1], c[2]].map(crate::export::srgb_to_linear)))
             }
-            Mask::Stroke { lines, falloff } => {
+            Mask::Stroke { pieces, falloff } => {
                 let mut v = 0.0f64;
                 let at = |d: f64, r: f64| {
                     if r <= 0.0 { 0.0 } else { 1.0 - smoothstep(1.0 - falloff.clamp(0.01, 1.0), 1.0, d / r) }
                 };
-                for points in lines {
+                let p = s.rest;
+                for StrokePiece { points, lo, hi } in pieces {
+                    if p.x < lo.x || p.y < lo.y || p.z < lo.z || p.x > hi.x || p.y > hi.y || p.z > hi.z {
+                        continue;
+                    }
                     if let [(p, r)] = points.as_slice() {
                         v = v.fmax(at((s.rest - *p).len(), *r));
                     }
@@ -701,6 +738,10 @@ pub struct Look {
 impl Layer {
     /// Coverage and colour override of the layer at a site.
     fn cover(&self, s: &Site<'_>) -> (f64, Option<[f32; 3]>) {
+        // A stroke covers little of a part and is quick to rule out: look at it before any noise.
+        if self.masks.len() > 1 && self.masks.iter().any(|m| matches!(m, Mask::Stroke { .. }) && m.eval(s).0 <= 0.0) {
+            return (0.0, None);
+        }
         let mut a = self.opacity as f64;
         let mut tint = None;
         for m in &self.masks {

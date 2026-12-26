@@ -221,7 +221,9 @@ game_ready(target_tris=6000, texture_size=1024, name="limb")
 - **Rings at a joint:** four or five close together, turned step by step from one bone's direction to the next like the slices of an orange. Wide spacing elsewhere.
 - **Weights go on ring by ring**, by how far the ring is past the joint: 0.9/0.1, 0.65/0.35, 0.35/0.65, 0.1/0.9. `subsurf` blends them. Every point needs at least one bone, and three are enough.
 - **Hard shells over a joint** (armour, a gauntlet) end in a rim that turns inwards, with the soft joint coming out of the hole. Cut the rim away on the inside of the bend, or it goes into the next limb.
+- **Edges in the drawing are edges in the cage.** A sculpt rounds things off, it does not make a plate crisp. For a folded plate, bend whole rows of the net and lay two rows 0.5 to 1 % of the part apart along the fold. For a limb with hard corners, give the ring its 8 points as four close pairs, not at equal angles.
 - **What never bends is a part of its own** on one bone, weight 1: plates, skull, teeth, claws, blades. Overlap plates by a third, and push their front edge under the plate before, or skin shows between them.
+- Look at the cage in plain grey beside the drawing, from the same four sides, before any sculpting. A wrong outline is quick to fix here and slow to fix after the bake.
 - `polyhedron` and `subsurf` do not accept a cage that crosses itself. Look for crossings on `subsurf(1)` and on the sculpt level: some only show there.
 
 **The bones**
@@ -232,19 +234,22 @@ game_ready(target_tris=6000, texture_size=1024, name="limb")
 
 **The sculpt and the paint**
 
-- 200,000 faces is the limit of one part. A body of 2,700 quads takes `subsurf(3)`. Cracks finer than that are paint with depth: `paint(..., stroke=, radius=, height=-0.12)`.
+- 200,000 faces is the limit of one part. A body of 2,700 quads takes `subsurf(3)`. A groove needs four faces across it; anything finer turns into a row of worm-like lumps. Cracks, chips and growth lines are paint with depth: `paint(..., stroke=, snap=true, radius=, height=-0.12)`.
 - Strokes that make the skin pass through itself are refused as a whole. Try each set alone at 1, 0.75 and 0.5 of its strength and keep the strongest that works, then all sets together; the wide `flatten` strokes give way first.
-- Paint strokes count the distance in space: if the points hang above the skin, make `radius` larger than that gap, and lay parallel strokes closer than `radius`, or a stripe looks like a comb.
+- Paint strokes count the distance in space, so a thin line along the points of the cage comes out broken. `snap=true` lays it on the surface. Lay parallel strokes closer than `radius`, or a stripe looks like a comb.
+- Pale lines along the ridges and rims of a shell do more for a drawn look than any noise: one stroke per ridge, `falloff=0.95`, broken up by a soft `mask="noise"`.
+- Take the colours from the drawing with a colour picker, several spots per material, and use the middle one.
+- For a quick look, bake only the parts you changed at half `resolution`. Judge the finished look at full size.
 - `softness=0.5` on every large `mask="noise"` layer. The default edge is for chipped paint and gives skin camouflage spots.
 - Blend the borders of the tags: one stroke along the border ring with `falloff=1` in the colour of the neighbour.
 
 **Test it before you hand it over**
 
-- `target_tris` above the sum of the parts, so that the first level keeps its quads and loops.
+- `target_tris` above the sum of the parts, so that the first level keeps its quads and loops. The report must say the same number twice (`61816 -> 61816 tris`).
 - Pose it: jaw open, one step, one extreme bend of every joint. No fold, no shell inside another limb, feet on the ground.
 - Write a `RIG.md`: bones with parents, a safe range per joint, what each bone moves.
 
-**What a real one took:** a plated beast 1.8 m long, 27 parts, 52 bones, 3,000 cage faces for the skin and 3,700 for shells, teeth and claws; 23 parts sculpted; @@TOOK@@
+**What a real one took:** a plated beast 1.8 m long, 29 parts, 52 bones, 2,700 cage faces for the skin and 4,200 for shells, teeth and claws; 23 parts sculpted; levels of 61,816, 30,881 and 12,416 triangles on one skeleton; 6 minutes for the full 4096 px bake on 12 threads, 1 minute for the skin alone at half size.
 
 ## 8. When It Does Not Look Right
 
