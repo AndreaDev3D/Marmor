@@ -623,7 +623,16 @@ pub fn read_glb_bytes_with_opts(bytes: &[u8], yup_override: Option<bool>) -> Res
 pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: Option<f64>) -> Result<PolyMesh, String> {
     let weld_scale = weld_scale(weld_dist)?;
     let (gltf, bin) = glb_document(bytes, false)?;
+    decode_glb(gltf, bin, yup_override, weld_scale, None)
+}
 
+fn decode_glb(
+    gltf: Value,
+    bin: &[u8],
+    yup_override: Option<bool>,
+    weld_scale: Option<f64>,
+    mut losses: Option<&mut preflight::Losses>,
+) -> Result<PolyMesh, String> {
     // Determine whether to convert glTF Y-up -> Marmor Z-up: (x, y, z) -> (x, -z, y).
     // Standard glTF 2.0 is strictly Y-up; legacy marmor-core 0.2/0.4 GLBs without `asset.extras.marmor_yup`
     // were emitted Z-up and are preserved transparently for backwards compatibility.
@@ -742,7 +751,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
         let Some(mobj) = meshes_arr.get(mesh_idx) else { continue };
         let Some(prims) = mobj.get("primitives").and_then(|v| v.as_array()) else { continue };
         let flip_winding = mat4_det3(&world_m) < 0.0;
-        for prim in prims {
+        for (prim_idx, prim) in prims.iter().enumerate() {
             // Mode defaults to 4 (TRIANGLES)
             let mode = prim.get("mode").and_then(|v| v.as_u64()).unwrap_or(4);
             if mode != 4 {
@@ -884,12 +893,14 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                 });
 
             // The UV set the texture reads; without a texture the first, for one that comes later.
-            let uvs: Option<Vec<[f32; 2]>> = Some(mat_slot.and_then(|s| uv_sets.get(&s)).copied().unwrap_or(0))
+            let primary = mat_slot.and_then(|s| uv_sets.get(&s)).copied().unwrap_or(0);
+            let uvs: Option<Vec<[f32; 2]>> = Some(primary)
                 .and_then(|set| prim.get("attributes")?.get(format!("TEXCOORD_{set}"))?.as_u64())
                 .and_then(|a| read_glb_uvs(&gltf, bin, a as usize))
                 .filter(|v| v.len() == pos_count);
-            let uvs2: Option<Vec<[f32; 2]>> = mat_slot
-                .filter(|s| out.materials.get(*s as usize).is_some_and(|m| m.maps.as_ref().is_some_and(|x| x.occlusion_uv2)))
+            let separate_ao = mat_slot
+                .filter(|s| out.materials.get(*s as usize).is_some_and(|m| m.maps.as_ref().is_some_and(|x| x.occlusion_uv2)));
+            let uvs2: Option<Vec<[f32; 2]>> = separate_ao
                 .and_then(|_| prim.get("attributes")?.get("TEXCOORD_1")?.as_u64())
                 .and_then(|a| read_glb_uvs(&gltf, bin, a as usize))
                 .filter(|v| v.len() == pos_count);
@@ -939,6 +950,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                 (0..pos_count).collect()
             };
 
+            let first_face = out.faces.len();
             for corners in indices.chunks_exact(3) {
                 let tri = [local_v[corners[0]], local_v[corners[1]], local_v[corners[2]]];
                 if out.faces.len() >= MAX_IMPORT_FACES {
@@ -965,6 +977,9 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                     }
                 }
             }
+            if let Some(report) = losses.as_deref_mut().filter(|_| out.faces.len() > first_face) {
+                report.record(mesh_idx, prim_idx, prim, accessors, (primary, uvs.is_some()), separate_ao.map(|_| uvs2.is_some()));
+            }
         }
     }
 
@@ -984,7 +999,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
 }
 
 mod preflight;
-pub use preflight::{inspect_glb, GlbImportReport};
+pub use preflight::{inspect_glb, read_glb_bytes_with_losses, GlbImportReport, GlbLossReason, GlbPrimitiveLoss};
 
 fn glb_document(bytes: &[u8], strict: bool) -> Result<(Value, &[u8]), String> {
     if bytes.len() < 20 {
@@ -1046,9 +1061,9 @@ fn glb_document(bytes: &[u8], strict: bool) -> Result<(Value, &[u8]), String> {
 /// Like [`read_glb_bytes_opts`], but refuse any skin, morph or animation
 /// declarations before decoding geometry. The check covers inactive meshes too.
 pub fn read_static_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: Option<f64>) -> Result<PolyMesh, String> {
-    // Preflight ends here so its JSON is freed before the regular import.
-    inspect_glb(bytes)?.require_static()?;
-    read_glb_bytes_opts(bytes, yup_override, weld_dist)
+    let (gltf, bin) = glb_document(bytes, true)?;
+    GlbImportReport::inspect(&gltf).require_static()?;
+    decode_glb(gltf, bin, yup_override, weld_scale(weld_dist)?, None)
 }
 
 /// Import mesh bytes by format extension (`glb`, `obj`, `stl`) with optional `yup` override for `.glb`.
