@@ -1,6 +1,7 @@
 //! Point and corner indices always refer to the mesh supplied for this export.
 
-use super::{encode_glb, pack_glb_primitives};
+use super::{encode_glb, encode_scene_glb, pack_glb_primitives, PackedGlbPrim};
+use crate::instancing::{GlbSceneOptions, SceneExportNode};
 use crate::{PolyMesh, Unit};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -106,6 +107,64 @@ pub fn match_triangles(source: &[IndexedTriangle], draw: &[[usize; 3]]) -> Resul
     Ok(out)
 }
 
+/// A source polygon and its face-local corners in the requested ring order.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct PolygonMatch {
+    pub source: usize,
+    pub corners: Vec<usize>,
+    pub reversed: bool,
+}
+
+/// Match a permutation of all input faces by point IDs around each boundary.
+/// The first corner may change and a reversal is reported. Any other change to
+/// the edge sequence fails, even when the point sets agree.
+pub fn match_polygons(mesh: &PolyMesh, draw: &[impl AsRef<[usize]>]) -> Result<Vec<PolygonMatch>, String> {
+    check_faces(mesh)?;
+    if draw.len() != mesh.faces.len() {
+        return Err(format!("expected {} polygons, got {}", mesh.faces.len(), draw.len()));
+    }
+    // Each face has unique points. Start at the smallest and visit its smaller neighbour first.
+    let key = |ring: &[usize]| {
+        let mut ids = ring.to_vec();
+        let start = ids.iter().enumerate().min_by_key(|(_, v)| *v).expect("nonempty ring").0;
+        ids.rotate_left(start);
+        if ids[1] > ids[ids.len() - 1] {
+            ids[1..].reverse();
+        }
+        ids
+    };
+    let mut lookup = HashMap::with_capacity(draw.len());
+    for (i, face) in mesh.faces.iter().enumerate() {
+        if let Some(other) = lookup.insert(key(&face.verts), i) {
+            return Err(format!("ambiguous source polygons {other} and {i}"));
+        }
+    }
+    let mut out = Vec::with_capacity(draw.len());
+    for (i, ring) in draw.iter().enumerate() {
+        let ring = ring.as_ref();
+        if ring.len() < 3 {
+            return Err(format!("draw polygon {i} has fewer than three corners"));
+        }
+        let source = lookup
+            .remove(&key(ring))
+            .ok_or_else(|| format!("unknown or repeated draw polygon {i}"))?;
+        let face = &mesh.faces[source].verts;
+        let offset = face.iter().position(|&id| id == ring[0]).expect("matched points");
+        let mut corners: Vec<_> = (0..face.len()).collect();
+        corners.rotate_left(offset);
+        let reversed = face[corners[1]] != ring[1];
+        if reversed {
+            corners[1..].reverse();
+        }
+        out.push(PolygonMatch {
+            source,
+            corners,
+            reversed,
+        });
+    }
+    Ok(out)
+}
+
 /// One flag per source face. Reverse flagged faces to agree across shared edges.
 /// Uses point IDs across UV seams. The first face in each component keeps its
 /// winding, so this does not choose an outside. Open boundaries are allowed.
@@ -205,6 +264,15 @@ pub fn write_glb_bytes_with_map(
     yup: bool,
     unit: Unit,
 ) -> Result<(Vec<u8>, Vec<GlbPrimitiveMap>), String> {
+    let (prims, maps) = pack_mapped(mesh, yup, unit)?;
+    Ok((encode_glb(mesh, yup, unit, &prims)?, maps))
+}
+
+pub(super) fn pack_mapped(
+    mesh: &PolyMesh,
+    yup: bool,
+    unit: Unit,
+) -> Result<(Vec<PackedGlbPrim>, Vec<GlbPrimitiveMap>), String> {
     check_faces(mesh)?;
     check_glb_rows(mesh, unit.meters_per_unit())?;
     let bones = crate::attributes::bones(mesh);
@@ -226,5 +294,55 @@ pub fn write_glb_bytes_with_map(
     let mut maps = vec![GlbPrimitiveMap::default(); mesh.materials.len().max(1)];
     let prims = pack_glb_primitives(mesh, yup, unit.meters_per_unit(), Some(&mut maps))?;
     maps.retain(|map| !map.corners.is_empty());
-    Ok((encode_glb(mesh, yup, unit, &prims)?, maps))
+    if prims.is_empty() {
+        return Err("cannot export empty mesh to GLB".into());
+    }
+    Ok((prims, maps))
+}
+
+/// One entry per emitted GLB mesh, in `meshes` order.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct GlbMeshMap {
+    /// (Input node index, GLB node index) for each instance of this mesh.
+    pub nodes: Vec<(usize, usize)>,
+    pub primitives: Vec<GlbPrimitiveMap>,
+}
+
+/// Write one named GLB node per nonempty input, keeping groups and transforms.
+/// Only instances sharing the same `Arc` share a mesh. Point and corner indices
+/// refer to the untransformed input mesh. No geometric matching or GPU batching.
+pub fn write_scene_glb_bytes_with_map(
+    nodes: &[SceneExportNode<'_>],
+    yup: bool,
+    unit: Unit,
+) -> Result<(Vec<u8>, Vec<GlbMeshMap>), String> {
+    let opts = GlbSceneOptions {
+        yup,
+        deduplicate: false,
+        gpu_instancing: false,
+        preserve_node_names: true,
+    };
+    for (i, node) in nodes.iter().enumerate() {
+        if node.mesh.faces.is_empty() {
+            continue;
+        }
+        if node.mesh.verts.is_empty() {
+            return Err(format!("node {i} has faces but no points"));
+        }
+        let trs = &node.trs;
+        let norm: f64 = trs.rotation.iter().map(|q| q * q).sum();
+        if !norm.is_finite()
+            || (norm - 1.0).abs() > 1e-4
+            || trs.scale.iter().any(|s| !(*s as f32).is_finite())
+            || trs
+                .translation
+                .iter()
+                .any(|t| !((*t * unit.meters_per_unit()) as f32).is_finite())
+        {
+            return Err(format!("invalid transform on node {i}"));
+        }
+    }
+    let mut maps = Vec::new();
+    let bytes = encode_scene_glb(nodes, unit, opts, &Default::default(), Some(&mut maps))?;
+    Ok((bytes, maps))
 }

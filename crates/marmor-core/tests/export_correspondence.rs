@@ -1,10 +1,13 @@
 use marmor_core::attributes::{set_bones, Bone};
 use marmor_core::export::{
-    indexed_triangles, match_triangles, relative_winding, write_glb_bytes, write_glb_bytes_with_map, GlbPrimitiveMap,
+    indexed_triangles, match_polygons, match_triangles, relative_winding, write_glb_bytes, write_glb_bytes_with_map,
+    write_scene_glb_bytes_with_map, GlbPrimitiveMap,
 };
+use marmor_core::instancing::{SceneExportNode, Trs};
 use marmor_core::math::Vec3;
 use marmor_core::{armature, shape_keys, vgroups, Material, PolyMesh, Unit};
 use serde_json::Value;
+use std::sync::Arc;
 
 fn fixture() -> PolyMesh {
     let mut m = PolyMesh::new();
@@ -315,6 +318,151 @@ fn mapped_export_checks_only_referenced_positions_in_metres() {
     assert!(err.contains("point 4") && err.contains("f32"));
     let (bytes, maps) = write_glb_bytes_with_map(&mesh, true, Unit::Centimeter).expect("fits after scaling");
     check_draw(&mesh, &bytes, &maps);
+}
+
+#[test]
+fn polygon_matches_keep_ring_order_and_reject_permuted_edges() {
+    let mut mesh = fixture();
+    let mut draw = vec![vec![10, 11, 12, 8, 9], vec![3, 0, 1, 2], vec![6, 7, 5], vec![4, 3, 0]];
+    let matches = match_polygons(&mesh, &draw).expect("permuted faces");
+    for (i, m) in matches.iter().enumerate() {
+        assert_eq!(m.source, [1, 0, 3, 2][i]);
+        assert_eq!(m.reversed, i == 0 || i == 3);
+        let face = &mesh.faces[m.source];
+        assert_eq!(m.corners.iter().map(|&c| face.verts[c]).collect::<Vec<_>>(), draw[i]);
+    }
+    assert!(match_polygons(&mesh, &draw[1..]).is_err());
+    draw[0].swap(1, 2);
+    assert!(match_polygons(&mesh, &draw).is_err());
+    draw[0] = draw[1].clone();
+    assert!(match_polygons(&mesh, &draw).is_err());
+    draw[0].clear();
+    assert!(match_polygons(&mesh, &draw).is_err());
+    mesh.faces[1].verts = vec![0, 3, 2, 1].into();
+    assert!(match_polygons(&mesh, &draw)
+        .expect_err("ambiguous")
+        .contains("ambiguous"));
+}
+
+#[test]
+fn mapped_scene_shares_only_the_same_source_and_keeps_node_transforms() {
+    let mut mesh = fixture();
+    mesh.materials[2].name = "second".into();
+    let shared = Arc::new(mesh.clone());
+    let identical = Arc::new(mesh.clone());
+    // Two coincident points exchange IDs without changing any packed attributes.
+    mesh.faces[0].verts[0] = 5;
+    mesh.faces[2].verts[0] = 5;
+    mesh.faces[3].verts[0] = 0;
+    let renumbered = Arc::new(mesh);
+    let empty = Arc::new(PolyMesh::new());
+    let placed = Trs {
+        translation: [100., 200., 300.],
+        rotation: [0., 0., 1., 0.],
+        scale: [2., 3., 4.],
+    };
+    let nodes = [
+        SceneExportNode {
+            name: "empty",
+            group: None,
+            mesh: &empty,
+            trs: Trs::IDENTITY,
+        },
+        SceneExportNode {
+            name: "base",
+            group: Some("parts/one"),
+            mesh: &shared,
+            trs: Trs::IDENTITY,
+        },
+        SceneExportNode {
+            name: "new_ids",
+            group: None,
+            mesh: &renumbered,
+            trs: Trs::IDENTITY,
+        },
+        SceneExportNode {
+            name: "placed",
+            group: Some("parts/two"),
+            mesh: &shared,
+            trs: placed,
+        },
+        SceneExportNode {
+            name: "copy",
+            group: None,
+            mesh: &identical,
+            trs: Trs::IDENTITY,
+        },
+    ];
+    let (bytes, maps) = write_scene_glb_bytes_with_map(&nodes, true, Unit::Centimeter).expect("scene");
+    let (doc, bin) = chunks(&bytes);
+    assert_eq!(doc["meshes"].as_array().expect("meshes").len(), 3);
+    assert_eq!(maps.len(), 3);
+    assert_eq!(maps[0].nodes.iter().map(|n| n.0).collect::<Vec<_>>(), [1, 3]);
+    assert_ne!(maps[0].primitives, maps[1].primitives);
+    assert_eq!(maps[0].primitives, maps[2].primitives);
+    let mut covered = Vec::new();
+    for (id, map) in maps.iter().enumerate() {
+        for &(src, dst) in &map.nodes {
+            covered.push(src);
+            let node = &doc["nodes"][dst];
+            assert_eq!(node["mesh"], id);
+            assert_eq!(node["name"], nodes[src].name);
+            if src == 3 {
+                assert_eq!(node["translation"], serde_json::json!([1.0, 3.0, -2.0]));
+                assert_eq!(node["scale"], serde_json::json!([2.0, 4.0, 3.0]));
+                assert_eq!(node["rotation"][1].as_f64().expect("Y rotation").abs(), 1.);
+            }
+        }
+        let src = nodes[map.nodes[0].0].mesh;
+        let (single, expected) = write_glb_bytes_with_map(src, true, Unit::Centimeter).expect("one mesh");
+        let (local, local_bin) = chunks(&single);
+        assert_eq!(map.primitives, expected);
+        let primitives = doc["meshes"][id]["primitives"].as_array().expect("primitives");
+        assert_eq!(primitives.len(), 2);
+        for (i, p) in primitives.iter().enumerate() {
+            let q = &local["meshes"][0]["primitives"][i];
+            assert_eq!(view(&doc, bin, &p["indices"]), view(&local, local_bin, &q["indices"]));
+            for name in ["POSITION", "NORMAL", "TEXCOORD_0"] {
+                assert_eq!(
+                    view(&doc, bin, &p["attributes"][name]),
+                    view(&local, local_bin, &q["attributes"][name])
+                );
+            }
+        }
+    }
+    covered.sort_unstable();
+    assert_eq!(covered, [1, 2, 3, 4]);
+}
+
+#[test]
+fn mapped_scene_rejects_bad_transforms_and_invalid_uv_rows() {
+    let mut mesh = Arc::new(fixture());
+    for trs in [
+        Trs {
+            translation: [f64::INFINITY, 0., 0.],
+            ..Trs::IDENTITY
+        },
+        Trs {
+            rotation: [0.; 4],
+            ..Trs::IDENTITY
+        },
+    ] {
+        let n = SceneExportNode {
+            name: "part",
+            group: None,
+            mesh: &mesh,
+            trs,
+        };
+        assert!(write_scene_glb_bytes_with_map(&[n], false, Unit::Meter).is_err());
+    }
+    Arc::make_mut(&mut mesh).faces[0].uvs.pop();
+    let n = SceneExportNode {
+        name: "part",
+        group: None,
+        mesh: &mesh,
+        trs: Trs::IDENTITY,
+    };
+    assert!(write_scene_glb_bytes_with_map(&[n], false, Unit::Meter).is_err());
 }
 
 #[test]
