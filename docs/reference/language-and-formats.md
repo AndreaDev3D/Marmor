@@ -87,8 +87,13 @@ Comparisons inside coordinate selectors still need quotes.
 
 Both motion queries return the minimum sampled gap. As with `clearance`,
 touching and overlapping solids both give zero. Require a **positive** gap
-to exclude either. The query note includes the first pose with the minimum
-and a point on the moving solid. `steps=24` gives 24 equal intervals and 25
+to exclude either. The note gives the pose, a point on the moving solid and
+the contact class under the default lint tolerances. Positive gaps are
+`DISJOINT` or `NEAR_GAP`. At zero gap, the first `INTERSECTING` sample takes
+priority over `CONTACT` (flush contact). Otherwise the first minimum wins.
+Very shallow overlaps can fall within the contact tolerance.
+
+`steps=24` gives 24 equal intervals and 25
 poses including both endpoints. Choose 1 to 256 intervals. Positive `tol`
 adds a pose beyond each end in the same units as the travel. A script can
 measure up to 8,192 motion poses and batched sections in total.

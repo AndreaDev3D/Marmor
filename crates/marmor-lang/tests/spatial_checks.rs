@@ -157,6 +157,51 @@ fn slide_reports_interior_contact_and_checks_both_travel_extremes() {
 }
 
 #[test]
+fn slide_distinguishes_small_gaps_flush_contact_and_overlap() {
+    let mut scene = Scene::new();
+    run(&mut scene, "a = box(1); b = box(1, at=(3,0,0))").expect("parts");
+    for (dist, class) in [("1", "DISJOINT"), ("1.9999", "NEAR_GAP"), ("2", "CONTACT")] {
+        let query = format!("slide_clear(a,b,dir=(1,0,0),dist={dist},steps=1)");
+        let text = run(&mut scene, &query).expect("sampled translation");
+        assert!(
+            text.contains(&format!("dist={dist}, class={class}")),
+            "{text}"
+        );
+    }
+    // At 2 the faces touch, at 2.5 and 3 they overlap, at 4 they touch again.
+    let text = run(
+        &mut scene,
+        "assert slide_clear(a,b,dir=(1,0,0),dist=4,steps=8) == 0",
+    )
+    .expect("overlap takes priority");
+    assert!(
+        text.contains("minimum gap 0 at dist=2.5, class=INTERSECTING"),
+        "{text}"
+    );
+    let err = run(
+        &mut scene,
+        "assert slide_clear(a,b,dir=(1,0,0),dist=2,steps=1,tol=0.5) > 0",
+    )
+    .expect_err("overtravel goes beyond the touching pose");
+    assert!(err.contains("dist=2.5, class=INTERSECTING"), "{err}");
+}
+
+#[test]
+fn swing_prefers_an_intersection_over_initial_contact() {
+    let mut scene = Scene::new();
+    run(
+        &mut scene,
+        "a = box(1,at=(1,0,0)); b = box(1,at=(0,0.25,0))",
+    )
+    .expect("parts");
+    let query = "swing_clear(a,b,origin=(0.5,-0.5,0),axis=(0,0,1),steps=1";
+    let touch = run(&mut scene, &format!("assert {query},deg=-90) == 0")).expect("initial contact");
+    assert!(touch.contains("deg=0, class=CONTACT"), "{touch}");
+    let hit = run(&mut scene, &format!("assert {query},deg=90) == 0")).expect("sampled overlap");
+    assert!(hit.contains("deg=90, class=INTERSECTING"), "{hit}");
+}
+
+#[test]
 fn swing_uses_world_origin_degrees_and_signed_arc() {
     let mut scene = Scene::new();
     run(

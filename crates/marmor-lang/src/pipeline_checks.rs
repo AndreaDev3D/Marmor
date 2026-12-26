@@ -3,7 +3,8 @@
 use super::{check_finite, whole_count, Parser, Tok, Val, MAX_BATCH_POINTS, MAX_TOTAL_COMP_STEPS};
 use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
-use marmor_core::{spatial, PolyMesh};
+use marmor_core::spatial::{self, ContactKind};
+use marmor_core::{LintOptions, PolyMesh};
 use std::collections::HashMap;
 
 impl Parser<'_> {
@@ -158,8 +159,12 @@ impl Parser<'_> {
         self.reserve_samples(count, ctx)?;
 
         // Generate each pose from the original mesh, including both endpoints
-        // and any tolerance extremes. Report the first sample tied for minimum.
+        // and any tolerance extremes. At zero gap, prefer a sampled overlap
+        // to an earlier touch. Otherwise keep the first pose tied for minimum.
         let mut posed = moving.clone();
+        let obstacle_bounds = obstacle.aabb();
+        let grazing = LintOptions::default().grazing_ratio;
+        let mut kind = ContactKind::Disjoint;
         let mut minimum = f64::INFINITY;
         let mut at = 0.0;
         let mut closest = [0.0; 3];
@@ -181,14 +186,35 @@ impl Parser<'_> {
             }
             let report = spatial::clearance(&posed, obstacle);
             let distance = check_finite(report.min_distance, ctx)?;
-            if distance < minimum {
-                minimum = distance;
-                at = t;
-                closest = report.closest_a;
+            let can_improve_class = distance == 0.0 && kind == ContactKind::FlushContact;
+            if distance >= minimum && !can_improve_class {
+                continue;
             }
+            let candidate = if distance == 0.0 {
+                spatial::classify_contact(&posed, obstacle, grazing).0
+            } else {
+                // Use the lint threshold with the measured surface gap. No
+                // second triangle search is needed for separated solids.
+                let mut bounds = posed.aabb();
+                bounds.include(obstacle_bounds.min);
+                bounds.include(obstacle_bounds.max);
+                if distance < grazing * bounds.size().len().fmax(1e-9) {
+                    ContactKind::NearGap
+                } else {
+                    ContactKind::Disjoint
+                }
+            };
+            if distance == minimum && candidate != ContactKind::Intersecting {
+                continue;
+            }
+            minimum = distance;
+            kind = candidate;
+            at = t + 0.0; // Print the initial pose as 0 even for negative travel.
+            closest = report.closest_a;
         }
         self.scene.push_note(format!(
-            "{name}: minimum gap {minimum} at {travel}={at}, closest point {closest:?} ({count} samples)"
+            "{name}: minimum gap {minimum} at {travel}={at}, class={}, closest point {closest:?} ({count} samples)",
+            kind.as_str()
         ));
         Ok(Val::Num(minimum))
     }
