@@ -50,6 +50,52 @@ Authoritative specification for Marmor's two modeling dialects, semantic selecto
 | Materials | `mat(name, color=(r, g, b[, a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r, g, b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)`, `color(r, g, b[, a], alpha=)` (display sRGB converted to linear RGB in glTF `.glb` export; a colour is also written `"#RRGGBB"` or `"#RRGGBBAA"`). Images: [Image textures](#image-textures). |
 | Queries, state, and units | `clearance(a, b)`, `section(part, z)`, `units("m\|cm\|mm\|um\|in\|ft")`, `checkpoint(tag)`, `rollback(tag)`, `undo()`, `del(name)` |
 
+## Checking dimensions and fit
+
+Use `assert` to stop a script before export when a measurement fails.
+The evaluator restores the scene to its state before the entire script,
+including scalars, units and checkpoints. The strict CLI exits with code 3
+on a false condition. Syntax and argument errors still exit with code 1.
+
+```text
+units("mm")
+block = box(8, 6, 4)
+stop = box(2, 2, 2, at=(9, 0, 0))
+assert clearance(block, stop) >= 4, "check the stop location"
+areas = section(block, [-1, 0, 1])
+assert abs(min(areas) - 48) < 0.001
+assert section_loops(block, 0) == 1
+assert slide_clear(block, stop, dir=(1,0,0), dist=3, tol=0.25) >= 0.5
+```
+
+An assertion takes a boolean or one comparison between finite numbers
+(`<`, `<=`, `==`, `!=`, `>=`, `>`). The optional message is a quoted string.
+Equality is exact. Use an explicit tolerance for floating-point measurements.
+The failure reports the line, both values and their difference.
+Comparisons inside coordinate selectors still need quotes.
+
+- `section(part, z)` returns horizontal cross-section area in squared scene
+  units. `section_loops(part, z)` returns the number of loops, including
+  holes. Loop counts and batches require a solid. Both accept up to 512 heights
+  as a nonempty list and return a list in the same order, including repeats.
+  The default height is zero. Use `pick(areas, 1)` to read the second result.
+- `slide_clear(moving, obstacle, dir=(1,0,0), dist=3)` translates the first
+  solid along the given direction by a signed distance in scene units.
+- `swing_clear(moving, obstacle, origin=(0,0,0), axis=(0,0,1), deg=90)`
+  rotates it through a signed angle in degrees about a world-space axis.
+  Directions and axes are normalized. The original parts stay in place.
+
+Both motion queries return the minimum sampled gap. As with `clearance`,
+touching and overlapping solids both give zero. Require a **positive** gap
+to exclude either. The query note includes the first pose with the minimum
+and a point on the moving solid. `steps=24` gives 24 equal intervals and 25
+poses including both endpoints. Choose 1 to 256 intervals. Positive `tol`
+adds a pose beyond each end in the same units as the travel. A script can
+measure up to 8,192 motion poses and batched sections in total.
+
+These are discrete rigid poses. They can miss contact between samples.
+They do not measure penetration depth, deform a mesh or simulate joints.
+
 ## Semantic selectors
 
 | Selector kind | Built-in selectors |

@@ -410,6 +410,8 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         ),
         "scene" => Ok(
             "Marmor-Pipe // Multi-Object Scene Graph, Hierarchy & Instancing:\n\
+             - `assert clearance(a,b) >= 0.001, \"gap\"` checks finite numbers (< <= == != >= >), rolling back the whole script on failure. `section(p,z)` gives area and `section_loops(p,z)` counts loops. Both take one height or a list.\n\
+             - `slide_clear(a,b,dir=(1,0,0),dist=1)` and `swing_clear(a,b,origin=(0,0,0),axis=(0,0,1),deg=90)` give minimum gap at sampled poses (steps=24 intervals, tol=0 extra travel at both ends). Contact and overlap give zero. Require a positive margin.\n\
              - `part = expr | group(\"pavilion/drum\")` or `group(\"pavilion/drum\", [\"a\", \"b\"])` — build nested glTF parent/child node hierarchies with zero booleans.\n\
              - `wheel = expr | pivot((x,y,z))` (or `\"center\"`/`\"bottom\"`/`\"top\"`; statement form `pivot(\"wheel\", (x,y,z))`) — local origin the part exports and rotates around. Geometry stays in world space.\n\
              - `wheel = expr | joint(\"hub\", \"revolute\", axis=\"y\", limits=(lo,hi), pivot=(x,y,z))` (or `joint(\"wheel\", \"hub\", ...)`) — nest the part under its parent node with a parent-local transform; type `revolute` (deg limits) | `prismatic` (length limits) | `fixed`; written to glTF `extras.marmor_joint`. Rigged parts are never deduplicated. Chain parent to child: frame -> arm -> knuckle -> hub -> wheel, one motion per joint. A car faces -Y with the origin on the ground: suspension `prismatic` z, steering `revolute` z, wheel `revolute` x at its centre.\n\
