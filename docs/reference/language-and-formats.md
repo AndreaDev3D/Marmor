@@ -1313,6 +1313,8 @@ Named per-element data stored on a part (Blender's attributes; `marmor spec --to
 
 Above 128 bones, automatic, envelope and heat weighting and envelope posing allow up to 8,388,608 bone-vertex pairs. For larger meshes use `weights="none"` with painted groups and leave envelope posing off. GLB scenes have a limit of 65,536 joints counting every instance.
 
+**GLB skin fidelity.** The skin stores translations to joint heads and translation-only inverse binds. Export keeps the four strongest positive weights in descending order, using bone order for ties, then normalizes. Unweighted vertices follow joint zero. Scene observations warn about both truncation and fallback. The byte writers alone return no warnings about these conversions. Check the observation before export. Posing can use more influences than GLB export.
+
 Built-in fields, readable by name in any per-element expression (`attr(expr=)`, `vcolor(expr=)`, `displace(expr=)`, `set_position`); a stored attribute or a script variable of the same name wins. On a domain where a field is not defined it is computed on its own and interpolated (averages), as a Geometry Nodes field input is. Checked against Blender 5.1's nodes on a bevelled box, a sphere, a cylinder and an L-shaped union joined into one mesh (164 vertices, 306 edges, 150 faces): every value within 1e-6.
 
 | Field | Domains | Blender node |

@@ -152,3 +152,20 @@ fn large_armatures_keep_hierarchy_without_allocating_empty_groups() {
     }
     assert!(err(&rig(4097, true)).contains("4096 bones"));
 }
+
+#[test]
+fn glb_warns_about_loss_on_the_final_weights() {
+    let mut src = rig(12, false);
+    assert!(run(&src).1.contains("joint 0"));
+    for i in 0..4 {
+        src.push_str(&format!(" | vgroup(\"j{i}\",weight=0.5)"));
+    }
+    assert!(!run(&src).1.contains("WARN"));
+    let (s, text) = run(&format!("{src} | vgroup(\"j4\",weight=0.5)"));
+    assert!(text.contains("four strongest"), "{text}");
+    let m = part(&s, "body");
+    assert_eq!(at::point_weights(m, "j4").unwrap()[0], 0.5);
+    let (j, w) = marmor_core::armature::joints_weights(m).unwrap();
+    assert_eq!(j[0], [0, 1, 2, 3]);
+    assert_eq!(w[0], [0.25; 4]);
+}

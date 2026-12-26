@@ -636,6 +636,34 @@ pub(crate) fn bone_groups(mesh: &PolyMesh) -> Result<Vec<BoneGroup<'_>>, String>
     Ok(groups)
 }
 
+/// Count vertices whose GLB weights will differ from the stored groups.
+pub(crate) fn skin_warnings(mesh: &PolyMesh, name: &str, warnings: &mut Vec<String>) {
+    if at::bones(mesh).is_empty() {
+        return;
+    }
+    let groups = match bone_groups(mesh) {
+        Ok(groups) => groups,
+        Err(e) => {
+            warnings.push(format!("part '{name}': {e}"));
+            return;
+        }
+    };
+    let mut counts = vec![0u16; mesh.verts.len()];
+    for group in groups {
+        for (n, &w) in counts.iter_mut().zip(group.weights) {
+            *n = n.saturating_add(u16::from(w > 0.0));
+        }
+    }
+    let over = counts.iter().filter(|&&n| n > 4).count();
+    let empty = counts.iter().filter(|&&n| n == 0).count();
+    if over > 0 {
+        warnings.push(format!("part '{name}': GLB keeps only the four strongest weights on {over} vertices and renormalizes them"));
+    }
+    if empty > 0 {
+        warnings.push(format!("part '{name}': GLB assigns {empty} unweighted vertices to joint 0"));
+    }
+}
+
 /// Return up to four normalized weights per vertex, or None for a missing or invalid rig.
 /// Use the GLB writer to get a validation error.
 pub fn joints_weights(mesh: &PolyMesh) -> Option<SkinData> {

@@ -1810,6 +1810,7 @@ impl Scene {
         let mut lower_levels = 0;
         for (name, entry) in &self.parts {
             let inv = &entry.inv;
+            crate::armature::skin_warnings(&entry.mesh, name, &mut warnings);
             let mut part_has_issue = false;
             if inv.surface {
                 if !inv.is_valid_surface() {
@@ -1908,6 +1909,9 @@ impl Scene {
                 .instances
                 .iter()
                 .map(|(k, v)| {
+                    if let Some(proto) = v.first() {
+                        crate::armature::skin_warnings(&proto.mesh, k, &mut warnings);
+                    }
                     if let Some(g) = v.first().and_then(|e| e.group.as_deref()) {
                         format!("{k} x{} [{g}]", v.len())
                     } else {

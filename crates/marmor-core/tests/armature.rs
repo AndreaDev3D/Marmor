@@ -368,6 +368,7 @@ fn shared_instances_count_towards_the_scene_joint_limit() {
     let mut scene = marmor_core::Scene::new();
     let transforms = vec![marmor_core::instancing::Trs::IDENTITY; 17];
     scene.add_instances("copies", mesh, transforms, None).unwrap();
+    assert_eq!(scene.observe(0.0, None).warnings.iter().filter(|w| w.contains("joint 0")).count(), 1);
     assert!(scene.export_scene_glb_bytes(true).unwrap_err().to_string().contains("65536 joints"));
 }
 
