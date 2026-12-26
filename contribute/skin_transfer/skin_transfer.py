@@ -85,39 +85,75 @@ def rest_matrix(t, q):
     ]
 
 
-def inverse_bind(m):
-    # For a rigid transform the inverse is (R transpose, -R transpose * t).
-    # glTF stores its columns consecutively.
-    rotation = [v for row in m[:3] for v in (*row[:3], 0)]
-    translation = [-sum(row[k] * row[3] for row in m[:3]) for k in range(3)]
-    return rotation + translation + [1]
+def bind_matrix(values):
+    require(len(values) == 16 and all(map(number, values)) and values[3::4] == [0, 0, 0, 1],
+            "Expected a column-major affine matrix")
+    a, b, c, _, d, e, f, _, g, h, i, *_ = values
+    determinant = a * (e*i - f*h) - d * (b*i - c*h) + g * (b*f - c*e)
+    require(number(determinant) and determinant != 0, "Singular bind matrix")
+    return [values[i::4] for i in range(4)]
 
 
-def add_skeleton(doc, data, joints):
+def local_inverse(m, scale):
+    # For T * R * S, apply inverse translation, transpose rotation, then divide by scale.
+    require(len(scale) == 3 and all(number(v) and v != 0 for v in scale), "Invalid joint scale")
+    result = []
+    for k in range(3):
+        row = [m[i][k] / scale[k] for i in range(3)]
+        result.append(row + [-sum(row[i] * m[i][3] for i in range(3))])
+    return result + [[0, 0, 0, 1]]
+
+
+def product(a, b):
+    return [[sum(x*y for x, y in zip(row, col)) for col in zip(*b)] for row in a]
+
+
+def add_skeleton(doc, data, joints, binding):
+    identity = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    mesh_bind = bind_matrix(binding.get("mesh_bind", identity))
+    supplied = binding.get("inverse_binds")
+    if supplied is not None:
+        require(len(supplied) == len(joints), "Expected one inverse bind per joint")
     require(1 <= len(joints) <= 65536, "Expected 1 to 65536 joints")
-    world = []
+    binds = []
     names = set()
     for i, joint in enumerate(joints):
-        require(set(joint) <= {"name", "parent", "translation", "rotation"},
-                "Only rigid joint transforms are supported")
+        require(set(joint) <= {"name", "parent", "translation", "rotation", "scale"},
+                "Unknown joint field")
         name, parent = joint["name"], joint.get("parent")
         require(isinstance(name, str) and name.strip() and name not in names, "Invalid or duplicate joint name")
         names.add(name)
         t = joint.get("translation", [0, 0, 0])
         q = joint.get("rotation", [0, 0, 0, 1])
         q, matrix = rest_matrix(t, q)
-        node = {"name": name, "translation": t, "rotation": q}
+        scale = joint.get("scale", [1, 1, 1])
+        inverse = local_inverse(matrix, scale)
+        node = {"name": name, "translation": t, "rotation": q, "scale": scale}
         if i == 0:
             require(parent is None, "The first joint must be the root")
             doc["scenes"][0]["nodes"].append(1)
         else:
             require(type(parent) is int and 0 <= parent < i, "List each parent before its children")
             doc["nodes"][parent + 1].setdefault("children", []).append(i + 1)
-            matrix = [[sum(a*b for a, b in zip(row, col)) for col in zip(*matrix)]
-                      for row in world[parent]]
-        world.append(matrix)
+        # Inverse of parent * local is local^-1 * parent^-1.
+        bind = product(inverse, mesh_bind if i == 0 else binds[parent])
+        binds.append(bind)
         doc["nodes"].append(node)
-    bind = append_rows(doc, data, "bind", map(inverse_bind, world))
+
+    def columns():
+        for i, bind in enumerate(binds):
+            if supplied is not None:
+                source = bind_matrix(supplied[i])
+                require(all(math.isclose(a, b, rel_tol=1e-5, abs_tol=1e-6)
+                            for r, s in zip(source, bind) for a, b in zip(r, s)),
+                        f"Inverse bind for joint {i} does not match the rest pose")
+                bind = source
+            values = [v for col in zip(*bind) for v in col]
+            # Reject a transform that becomes singular when packed as floats.
+            bind_matrix(list(struct.unpack("<16f", struct.pack("<16f", *values))))
+            yield values
+
+    bind = append_rows(doc, data, "bind", columns())
     doc["skins"] = [{"joints": list(range(1, len(joints) + 1)), "skeleton": 1,
                      "inverseBindMatrices": bind}]
     doc["nodes"][0]["skin"] = 0
@@ -217,12 +253,16 @@ def attach_skin(glb, binding):
         doc, data = read_mesh(glb)
         joints = binding["joints"]
         weights = [normalized(row, len(joints), i) for i, row in enumerate(binding["weights"])]
+        limit = binding.get("max_influences", len(joints))
+        require(type(limit) is int and limit > 0, "Invalid destination influence limit")
+        for point, row in enumerate(weights):
+            require(len(row) <= limit, f"Point {point} exceeds the destination limit of {limit} influences")
         primitives = doc["meshes"][0]["primitives"]
         require(len(primitives) == len(maps), "Expected one map per primitive")
         # Resolve all references before extending either table.
         for prim, mapping in zip(primitives, maps):
             check_primitive(doc, data, prim, mapping["points"], weights)
-        add_skeleton(doc, data, joints)
+        add_skeleton(doc, data, joints, binding)
         for prim, mapping in zip(primitives, maps):
             add_weights(doc, data, prim, mapping["points"], weights)
         return write_mesh(doc, data)

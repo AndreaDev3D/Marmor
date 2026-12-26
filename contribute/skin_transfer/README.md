@@ -48,10 +48,18 @@ Path("binding.json").write_text(json.dumps(binding), encoding="utf-8")
 
 - List one root first, then each child after its parent. Joint names must
   be unique. Local rest transforms use Y-up metres and unit quaternions
-  in `[x, y, z, w]` order. Omitted transforms are identity.
+  in `[x, y, z, w]` order. Use `scale` for three nonzero axis factors.
+  Omitted transforms are identity.
+- Optional `mesh_bind` maps mesh coordinates to world space at rest.
+  Supply `inverse_binds` in joint order to check and preserve authored
+  matrices. Use 16 numbers per matrix in column-major order. A mismatch
+  with the rest pose stops the transfer.
 - Give each source point a nonempty list of `[joint index, weight]` pairs.
   Both indices start at zero. For example, `[[[0, 1]], [[0, 1], [1, 3]], [[1, 1]]]`
   describes three points. Use positive weights and list each joint once.
+- Set `max_influences` to the limit of your destination. For a reader that
+  only uses the first four weights, set it to 4. A point above this limit
+  stops the transfer. Without a limit the example writes all influences.
 - Run `python skin_transfer.py mesh.glb binding.json skinned.glb`.
   The output path must be new.
 
@@ -59,10 +67,10 @@ Path("binding.json").write_text(json.dumps(binding), encoding="utf-8")
 
 Use one untransformed mesh with tightly packed positions and triangle
 indices. This example keeps the original buffers and morph targets,
-adds rigid joint transforms and inverse bind matrices, and normalizes
+adds joint transforms and inverse bind matrices, and normalizes
 all influences together. It writes another joint and weight set for
 every four influences. [Some readers only use the first set](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#skinned-mesh-attributes).
 Check a known pose in the destination tool.
 
-There is no animation import, joint scale, retargeting or weight generation.
+There is no animation import, retargeting or weight generation.
 Use trusted exports and validate the result before delivery.

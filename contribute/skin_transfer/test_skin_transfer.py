@@ -221,3 +221,118 @@ class SkinTransferTest(unittest.TestCase):
         for index, prim in enumerate(doc["meshes"][0]["primitives"]):
             joint_ids = rows(doc, data, prim["attributes"]["JOINTS_0"], "4H")
             self.assertEqual(joint_ids[0][0], index)
+
+    def test_parent_turn_and_child_roll(self):
+        glb, binding = fixture()
+        s = math.sqrt(0.5)
+        binding["joints"] = [
+            dict(name="root", translation=[2, 3, 0], rotation=[0, 0, s, s]),
+            dict(name="tip", parent=0, translation=[1, 0, 0], rotation=[s, 0, 0, s]),
+        ]
+        binding["weights"][0] = [[1, 1]]
+        binding["weights"][2] = [[0, 1], [1, 3]]
+        doc, data = unpack(attach_skin(glb, binding))
+        attrs = doc["meshes"][0]["primitives"][0]["attributes"]
+        binds = rows(doc, data, doc["skins"][0]["inverseBindMatrices"], "16f")
+        positions = rows(doc, data, attrs["POSITION"], "3f")
+        joints = rows(doc, data, attrs["JOINTS_0"], "4H")
+        weights = rows(doc, data, attrs["WEIGHTS_0"], "4f")
+
+        def posed(point, joint, turn):
+            # Apply the exported inverse bind, then the two local transforms.
+            m = binds[joint]
+            x, y, z = (sum(m[k * 4 + i] * v for k, v in enumerate((*point, 1))) for i in range(3))
+            if joint == 1:
+                x, y, z = (1 + x, -z, y) if turn else (1 + x, -y, -z)
+            return (2 - x, 3 - y, z) if turn else (2 - y, 3 + x, z)
+
+        # A quarter turn about world Z at (2,3,0) or a tip roll about world Y at (2,4,0).
+        for i, (x, y, z) in enumerate(positions):
+            t = [1, 0, 0.75, 1, 0][i]
+            rolled = (x + t * (2 + z - x), y, z + t * (2 - x - z))
+            for turn, expected in [(True, (5 - y, 1 + x, z)), (False, rolled)]:
+                with self.subTest(row=i, turn=turn):
+                    points = [posed(positions[i], joint, turn) for joint in joints[i]]
+                    for coords, value in zip(zip(*points), expected):
+                        self.assertAlmostEqual(sum(c * w for c, w in zip(coords, weights[i])), value, places=6)
+
+    def test_influence_set_boundaries_and_limit(self):
+        glb, binding = fixture()
+        binding["joints"] += [dict(name=f"joint{i}", parent=0) for i in range(1, 12)]
+        for count in (1, 4, 5, 8, 9, 12):
+            with self.subTest(count=count):
+                binding["weights"][2] = [[i, i + 1] for i in range(count)]
+                doc, data = unpack(attach_skin(glb, binding))
+                attrs = doc["meshes"][0]["primitives"][0]["attributes"]
+                sets = (count + 3) // 4
+                for name in ("JOINTS", "WEIGHTS"):
+                    self.assertEqual({k for k in attrs if k.startswith(name)}, {f"{name}_{n}" for n in range(sets)})
+                found = {}
+                for n in range(sets):
+                    ids = rows(doc, data, attrs[f"JOINTS_{n}"], "4H")[2]
+                    values = rows(doc, data, attrs[f"WEIGHTS_{n}"], "4f")[2]
+                    found.update((i, v) for i, v in zip(ids, values) if v)
+                self.assertEqual(set(found), set(range(count)))
+                for i, v in found.items():
+                    self.assertAlmostEqual(v, (i + 1) / sum(range(1, count + 1)))
+                limited = dict(binding, max_influences=4)
+                if count <= 4:
+                    attach_skin(glb, limited)
+                else:
+                    with self.assertRaises(ValueError):
+                        attach_skin(glb, limited)
+
+    def test_preserves_two_morphs_and_tiny_delta(self):
+        glb, binding = fixture()
+        doc, data = unpack(glb)
+        mesh = doc["meshes"][0]
+        prim = mesh["primitives"][0]
+        tiny = 2 ** -30
+        delta = struct.pack("<3f", tiny, 0, 0) * 5
+        doc["bufferViews"].append(dict(buffer=0, byteOffset=len(data), byteLength=len(delta)))
+        doc["buffers"][0]["byteLength"] += len(delta)
+        original = doc["accessors"][prim["targets"][0]["POSITION"]]
+        doc["accessors"].append(dict(original, bufferView=len(doc["bufferViews"]) - 1,
+                                     min=[tiny, 0, 0], max=[tiny, 0, 0]))
+        prim["targets"].append({"POSITION": len(doc["accessors"]) - 1})
+        mesh["extras"]["targetNames"].append("Nudge")
+        mesh["weights"].append(0.5)
+        glb = pack(doc, data + delta)
+        binding["export_id"] = export_id(glb, binding["maps"])
+        result, packed = unpack(attach_skin(glb, binding))
+        out = result["meshes"][0]
+        self.assertEqual(out["weights"], mesh["weights"])
+        self.assertEqual(out["extras"], mesh["extras"])
+        targets = out["primitives"][0]["targets"]
+        self.assertEqual(targets, prim["targets"])
+        for target in targets:
+            index = target["POSITION"]
+            self.assertEqual(rows(result, packed, index, "3f"), rows(doc, data + delta, index, "3f"))
+
+    def test_scaled_parent_and_supplied_binds(self):
+        glb, binding = fixture()
+        binding["joints"] = [
+            dict(name="root", scale=[2, 4, 1], translation=[1, 0, 0]),
+            dict(name="tip", parent=0, translation=[1, 0, 0]),
+        ]
+        # The mesh starts at x=5. The root is at x=1 and its child at x=3.
+        binding["mesh_bind"] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1]
+        expected = [[0.5, 0, 0, 0, 0, 0.25, 0, 0, 0, 0, 1, 0, x, 0, 0, 1] for x in (2, 1)]
+        glb_auto = attach_skin(glb, binding)
+        doc, data = unpack(glb_auto)
+        binds = rows(doc, data, doc["skins"][0]["inverseBindMatrices"], "16f")
+        self.assertEqual(list(map(list, binds)), expected)
+        binding["inverse_binds"] = expected
+        self.assertEqual(attach_skin(glb, binding), glb_auto)
+        binding["inverse_binds"][1][12] = 0
+        with self.assertRaisesRegex(ValueError, "joint 1"):
+            attach_skin(glb, binding)
+
+    def test_refuses_singular_transforms(self):
+        glb, binding = fixture()
+        with self.assertRaises(ValueError):
+            attach_skin(glb, dict(binding, mesh_bind=[0] * 15 + [1]))
+        for scale in ([1, 0, 1], [1, math.inf, 1], [1, 1, 1e50]):
+            binding["joints"][0]["scale"] = scale
+            with self.assertRaises(ValueError):
+                attach_skin(glb, binding)
