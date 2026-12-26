@@ -603,16 +603,11 @@ fn read_glb_colors(gltf: &Value, bin: &[u8], id: &Value, count: usize) -> Result
         if sparse && (view.get("byteStride").is_some() || view.get("target").is_some()) {
             return Err("sparse views must be tightly packed and have no target");
         }
-        let stride = match view.get("byteStride") {
-            None => width,
-            Some(s) => {
-                let step = uint(s)?;
-                if !(width..=252).contains(&step) || step % 4 != 0 {
-                    return Err("invalid byte stride");
-                }
-                step
-            }
-        };
+        // Dense RGB bytes and shorts need padding even in a dedicated view.
+        let stride = view.get("byteStride").map(uint).transpose()?.unwrap_or(width);
+        if !sparse && (!(width..=252).contains(&stride) || stride % 4 != 0) {
+            return Err("invalid byte stride");
+        }
         let start = offset(view)?;
         let local = offset(source)?;
         let alignment = if sparse { unit } else { 4 };
@@ -645,10 +640,10 @@ fn read_glb_colors(gltf: &Value, bin: &[u8], id: &Value, count: usize) -> Result
     let mut colors = if acc.get("bufferView").is_some() {
         rows(acc, count, size, width, false)?.map(decode).collect::<Result<Vec<_>, _>>()?
     } else {
-        if acc.get("byteOffset").is_some() || acc.get("sparse").is_none() {
-            return Err("missing buffer view");
+        if acc.get("byteOffset").is_some() {
+            return Err("byteOffset requires a buffer view");
         }
-        // Sparse-only accessors start at zero. RGB has implicit opaque alpha.
+        // Without a view, all channels start at zero. RGB has implicit opaque alpha.
         vec![[0.0, 0.0, 0.0, if channels == 3 { 1.0 } else { 0.0 }]; count]
     };
     if let Some(sparse) = acc.get("sparse") {

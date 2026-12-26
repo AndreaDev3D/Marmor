@@ -177,6 +177,38 @@ fn sparse_colours_override_interleaved_or_implicit_values() {
 }
 
 #[test]
+fn absent_buffer_view_starts_at_zero_even_without_sparse_overrides() {
+    let (mut doc, bin) = triangle();
+    for (kind, alpha) in [("VEC3", 1.0), ("VEC4", 0.0)] {
+        doc["accessors"][1] = json!({"componentType":5126,"type":kind,"count":3});
+        let mesh = read_glb_bytes(&glb(&doc, &bin)).expect("implicit zero colours");
+        let colors = corner_colors(&mesh).expect("corner colours");
+        assert_eq!(colors, [[0.0, 0.0, 0.0, alpha]; 3]);
+    }
+    doc["accessors"][1]["byteOffset"] = json!(0);
+    let err = read_glb_bytes(&glb(&doc, &bin)).expect_err("offset without a buffer view");
+    assert!(err.contains("COLOR_0"), "{err}");
+}
+
+#[test]
+fn dense_integer_rgb_needs_padding_between_vertices() {
+    let (mut doc, mut bin) = triangle();
+    bin.extend([0; 24]);
+    doc["buffers"][0]["byteLength"] = json!(72);
+    doc["bufferViews"].as_array_mut().expect("views").push(
+        json!({"buffer":0, "byteOffset":48, "byteLength":24}),
+    );
+    for (component, stride) in [(5121, 4), (5123, 8)] {
+        doc["accessors"][1] = json!({"bufferView":1,"componentType":component,"type":"VEC3","count":3,"normalized":true});
+        let err = read_glb_bytes(&glb(&doc, &bin)).expect_err("unaligned dense RGB");
+        assert!(err.contains("stride"), "{err}");
+        doc["bufferViews"][1]["byteStride"] = json!(stride);
+        read_glb_bytes(&glb(&doc, &bin)).expect("padded dense RGB");
+        doc["bufferViews"][1].as_object_mut().expect("view").remove("byteStride");
+    }
+}
+
+#[test]
 fn rejects_malformed_and_unsupported_color_accessors() {
     let (base, bin) = triangle();
     for (field, invalid) in [
