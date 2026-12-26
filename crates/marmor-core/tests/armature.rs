@@ -212,3 +212,204 @@ fn scene_glb_writes_a_skin_per_skinned_part() {
         assert!((s - 1.0).abs() < 1e-5);
     }
 }
+
+#[test]
+fn invalid_armatures_are_rejected_before_pose_or_export() {
+    let (mut mesh, mut bones) = leg();
+    let mut invalid = |bones: &[Bone]| {
+        at::set_bones(&mut mesh, bones.to_vec());
+        assert!(arm::pose(&mesh, &[]).is_err());
+        assert!(write_glb_bytes(&mesh, true).is_err());
+    };
+    for parent in [Some(1), Some(usize::MAX)] {
+        bones[1].parent = parent;
+        invalid(&bones);
+    }
+    bones[1].parent = Some(0);
+    bones[0].parent = Some(1);
+    invalid(&bones);
+    bones[0].parent = None;
+    bones[1].name = bones[0].name.clone();
+    invalid(&bones);
+    bones[1].name = "tip".into();
+    bones[1].ext.pose.scale[0] = f64::NAN;
+    invalid(&bones);
+    bones[1].ext.pose.scale[0] = 1.0;
+    bones[1].tail = bones[1].head;
+    invalid(&bones);
+    bones[1].head.x = -f64::MAX;
+    bones[1].tail.x = f64::MAX;
+    invalid(&bones);
+    bones[1].tail.z = f64::INFINITY;
+    invalid(&bones);
+}
+
+#[test]
+fn glb_checks_global_and_parent_relative_joint_range() {
+    let (mut mesh, mut bones) = leg();
+    for x in [1e40, 2e38] {
+        for (i, b) in bones.iter_mut().enumerate() {
+            b.head.x = if i == 0 { x } else { -x };
+            b.tail.x = b.head.x;
+        }
+        at::set_bones(&mut mesh, bones.clone());
+        assert!(write_glb_bytes(&mesh, true).unwrap_err().contains("f32"));
+    }
+}
+
+fn chain(n: usize) -> Vec<Bone> {
+    (0..n).map(|i| Bone {
+        name: format!("j{i}"),
+        head: Vec3::Z * i as f64,
+        tail: Vec3::Z * (i + 1) as f64,
+        parent: i.checked_sub(1),
+        ext: Default::default(),
+    }).collect()
+}
+
+#[test]
+fn sparse_binding_round_trips_the_last_joint_and_poses_it() {
+    let mut m = make_box(2.0, 2.0, 2.0, 1);
+    let bones = chain(arm::MAX_BONES);
+    arm::bind_groups(&mut m, &bones).unwrap();
+    at::set_bones(&mut m, bones);
+    assert!(at::layers(&m).is_empty());
+    assert_eq!(at::bones(&marmor_core::attr_tools::subsurf(&m, 1, None, 2)).len(), 4096);
+    let mut group = marmor_core::vgroups::Group::open(&mut m, "j4095").unwrap();
+    group.set(0, 1.0);
+    group.set(1, 0.0);
+    group.write(&mut m);
+    let encoded = serde_json::to_vec(&m).unwrap();
+    let mut copy: PolyMesh = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(copy.attrs, m.attrs);
+    let sorted = marmor_core::vgroups::sort(&mut copy, true).unwrap();
+    assert_eq!(sorted, ["j4095"]);
+    let (json, bin) = glb_parts(&write_glb_bytes(&copy, true).unwrap());
+    assert_eq!(json["skins"][0]["joints"][4095], 4096);
+    let ja = json["meshes"][0]["primitives"][0]["attributes"]["JOINTS_0"].as_u64().unwrap() as usize;
+    let (bytes, _) = view(&json, &bin, ja);
+    assert!(bytes.chunks_exact(8).any(|v| u16::from_le_bytes([v[0], v[1]]) == 4095));
+    for dqs in [false, true] {
+        let posed = arm::pose_with(&copy, &[("j4095".into(), Vec3::Z * 90.0)], dqs).unwrap();
+        let p = copy.verts[0];
+        assert!((posed.verts[0] - Vec3::new(-p.y, p.x, p.z)).len() < 1e-8);
+        assert_eq!(posed.verts[1..], copy.verts[1..]);
+        let inherited = arm::pose_with(&copy, &[("j0".into(), Vec3::X * 90.0)], dqs).unwrap();
+        assert!((inherited.verts[0] - Vec3::new(p.x, -p.z, p.y)).len() < 1e-8);
+        assert_eq!(inherited.verts[1..], copy.verts[1..]);
+    }
+}
+
+#[test]
+fn weight_limits_are_checked_before_replacing_groups() {
+    let (mut mesh, bones) = leg();
+    arm::auto_weights(&mut mesh, &bones, 2.0).unwrap();
+    let before = mesh.attrs.clone();
+    let many = chain(129);
+    assert!(arm::envelope_weights(&mut mesh, &many, 500.0, 500.0, 1.0).unwrap_err().contains("active groups"));
+    assert_eq!(mesh.attrs, before);
+    let bones = chain(4096);
+    assert!(arm::check_bones(&chain(4097)).is_err());
+    mesh.verts.resize(2049, Vec3::ZERO);
+    assert!(arm::auto_weights(&mut mesh, &bones, 2.0).unwrap_err().contains("pairs"));
+    assert!(arm::heat_weights(&mut mesh, &bones).unwrap_err().contains("pairs"));
+    assert_eq!(mesh.attrs, before);
+}
+
+#[test]
+fn bad_weight_data_fails_pose_and_export() {
+    let (mut m, bones) = leg();
+    arm::auto_weights(&mut m, &bones, 2.0).unwrap();
+    at::set_bones(&mut m, bones);
+    for value in [-0.5, 1.5, f32::NAN, f32::INFINITY] {
+        m.attrs.layers[0].data[0] = value;
+        assert!(write_glb_bytes(&m, true).unwrap_err().contains("weight"));
+        assert!(arm::pose(&m, &[]).is_err());
+    }
+    m.attrs.layers[0].data[0] = 1.0;
+    m.attrs.layers[1].data[0] = 0.0;
+    assert!(write_glb_bytes(&m, true).unwrap_err().contains("membership"));
+    m.attrs.layers[0].data.clear();
+    assert!(arm::pose(&m, &[]).is_err());
+}
+
+#[test]
+fn separate_joint_roots_share_an_identity_parent_in_glb() {
+    let (mut mesh, mut bones) = leg();
+    bones[1].parent = None;
+    arm::auto_weights(&mut mesh, &bones, 2.0).unwrap();
+    at::set_bones(&mut mesh, bones);
+    let (json, _) = glb_parts(&write_glb_bytes(&mesh, true).unwrap());
+    assert_eq!(json["scenes"][0]["nodes"], serde_json::json!([0, 3]));
+    assert_eq!(json["nodes"][3]["children"], serde_json::json!([1, 2]));
+    assert_eq!(json["skins"][0]["joints"], serde_json::json!([1, 2]));
+}
+
+#[test]
+fn pivoted_skin_uses_local_joints_and_bind_matrices() {
+    let (mut mesh, bones) = leg();
+    arm::auto_weights(&mut mesh, &bones, 2.0).unwrap();
+    at::set_bones(&mut mesh, bones);
+    let mut scene = marmor_core::Scene::new();
+    scene.set_part("p", mesh).unwrap();
+    scene.set_part_pivot("p", marmor_core::rig::PivotSpec::Point(Vec3::X)).unwrap();
+    let (doc, bin) = glb_parts(&scene.export_scene_glb_bytes(true).unwrap());
+    let skin = &doc["skins"][0];
+    let arm = &doc["nodes"][skin["skeleton"].as_u64().unwrap() as usize];
+    let root = &doc["nodes"][skin["joints"][0].as_u64().unwrap() as usize];
+    assert_eq!(arm["translation"][0], 1.0);
+    assert_eq!(root["translation"][0], -1.0);
+    let (ibm, _) = view(&doc, &bin, skin["inverseBindMatrices"].as_u64().unwrap() as usize);
+    assert_eq!(f32::from_le_bytes(ibm[48..52].try_into().unwrap()), 1.0);
+    assert_eq!(at::bones(scene.get_part("p").unwrap())[0].head.x, 0.0);
+}
+
+#[test]
+fn shared_instances_count_towards_the_scene_joint_limit() {
+    let mut mesh = make_box(1.0, 1.0, 1.0, 1);
+    at::set_bones(&mut mesh, chain(4096));
+    let mut scene = marmor_core::Scene::new();
+    let transforms = vec![marmor_core::instancing::Trs::IDENTITY; 17];
+    scene.add_instances("copies", mesh, transforms, None).unwrap();
+    assert_eq!(scene.observe(0.0, None).warnings.iter().filter(|w| w.contains("joint 0")).count(), 1);
+    assert!(scene.export_scene_glb_bytes(true).unwrap_err().to_string().contains("65536 joints"));
+}
+
+#[test]
+fn sparse_solvers_keep_only_positive_groups_and_break_ties_by_bone_order() {
+    let mut m = make_box(1.0, 1.0, 1.0, 1);
+    let mut bones = chain(342);
+    for b in &mut bones {
+        b.head = Vec3::ZERO;
+        b.tail = Vec3::Z;
+    }
+    arm::auto_weights(&mut m, &bones, 2.0).unwrap();
+    assert_eq!(at::vertex_groups(&m), ["j0", "j1", "j2", "j3"]);
+    assert_eq!(at::point_weights(&m, "j0").unwrap(), vec![0.25; 8]);
+    for b in &mut bones[..341] {
+        b.head.x = 100.0;
+        b.tail.x = 100.0;
+    }
+    arm::envelope_weights(&mut m, &bones, 2.0, 2.0, 1.0).unwrap();
+    assert_eq!(at::vertex_groups(&m), ["j341"]);
+    assert_eq!(at::point_weights(&m, "j341").unwrap(), vec![1.0; 8]);
+    bones[341].tail = Vec3::Z * 0.1;
+    assert!(arm::heat_weights(&mut m, &bones).unwrap().is_none());
+    assert_eq!(at::vertex_groups(&m), ["j341"]);
+    let w = at::point_weights(&m, "j341").unwrap();
+    assert!(w.iter().all(|x| (x - 1.0).abs() < 1e-5));
+}
+
+#[test]
+fn weighting_cannot_erase_an_unrelated_shape_key() {
+    let mut m = make_box(1.0, 1.0, 1.0, 1);
+    let bones = chain(342);
+    let deltas = vec![Vec3::Z * 0.1; m.verts.len()];
+    marmor_core::shape_keys::set_shape_key(&mut m, "j341", &deltas).unwrap();
+    let before = m.attrs.clone();
+    assert!(arm::auto_weights(&mut m, &bones, 2.0).unwrap_err().contains("j341"));
+    assert!(arm::envelope_weights(&mut m, &bones, 0.1, 0.1, 0.1).is_err());
+    assert!(arm::heat_weights(&mut m, &bones).is_err());
+    assert!(arm::bind_groups(&mut m, &bones).is_err());
+    assert_eq!(m.attrs, before);
+}

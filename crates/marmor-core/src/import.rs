@@ -607,6 +607,7 @@ fn read_glb_uvs(gltf: &Value, bin: &[u8], acc_i: usize) -> Option<Vec<[f32; 2]>>
 
 /// Import a glTF 2.0 binary `.glb` mesh from bytes (positions, triangle indices, node transforms,
 /// PBR materials with the PNG / JPEG textures inside the file, and the UVs those textures use).
+/// Read static meshes only. Skip skins, morph targets and animations.
 /// By default (`yup_override = None`), converts glTF 2.0 Y-up coordinates into Marmor's Z-up convention
 /// `(x, y, z) -> (x, -z, y)`, while auto-detecting legacy `marmor-core 0.2`/`0.4` Z-up exports.
 pub fn read_glb_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
@@ -621,6 +622,10 @@ pub fn read_glb_bytes_with_opts(bytes: &[u8], yup_override: Option<bool>) -> Res
 /// [`read_glb_bytes_with_opts`] with a weld distance in the file's units (`None`: no weld). The
 /// vertices keep the file's order (each primitive's POSITION accessor in turn).
 pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: Option<f64>) -> Result<PolyMesh, String> {
+    read_glb_report(bytes, yup_override, weld_dist).map(|(mesh, _)| mesh)
+}
+
+fn read_glb_report(bytes: &[u8], yup_override: Option<bool>, weld_dist: Option<f64>) -> Result<(PolyMesh, Option<String>), String> {
     let weld_scale = weld_scale(weld_dist)?;
     if bytes.len() < 20 {
         return Err("GLB too short".into());
@@ -685,6 +690,11 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
     let meshes_arr = gltf.get("meshes").and_then(|v| v.as_array()).ok_or("GLB missing meshes")?;
     let mats_arr = gltf.get("materials").and_then(|v| v.as_array());
 
+    // Report omitted data once per file, even when many instances share a skin.
+    let nonempty = |v: &Value| v.as_array().is_some_and(|a| !a.is_empty());
+    let mut skin = nonempty(&gltf["skins"]);
+    let mut morph = false;
+
     // Build node world transforms -> (mesh_idx, world_matrix) starting from active scene roots
     let mut mesh_instances: Vec<(usize, [[f64; 4]; 4])> = Vec::new();
     if let Some(nodes) = gltf.get("nodes").and_then(|v| v.as_array()) {
@@ -737,6 +747,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                     "GLB node hierarchy exceeds max traversal budget ({MAX_GLB_NODE_VISITS}; possible cycle or DAG blowup)"
                 ));
             }
+            skin |= nodes[ni].get("skin").is_some();
             let local = node_local_matrix(&nodes[ni]);
             let world = mat4_mul(&parent_m, &local);
             if let Some(mi) = nodes[ni].get("mesh").and_then(|v| v.as_u64()) {
@@ -778,6 +789,9 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
         let Some(prims) = mobj.get("primitives").and_then(|v| v.as_array()) else { continue };
         let flip_winding = mat4_det3(&world_m) < 0.0;
         for prim in prims {
+            let attrs = &prim["attributes"];
+            skin |= attrs.get("JOINTS_0").is_some() || attrs.get("WEIGHTS_0").is_some();
+            morph |= nonempty(&prim["targets"]);
             // Mode defaults to 4 (TRIANGLES)
             let mode = prim.get("mode").and_then(|v| v.as_u64()).unwrap_or(4);
             if mode != 4 {
@@ -1015,7 +1029,18 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
         }
         crate::marks::set_second_uvs(&mut out, crate::bake::ao::UV_MAP, second);
     }
-    Ok(out)
+    let mut omitted = Vec::new();
+    if skin {
+        omitted.push("skinning (joints and weights)");
+    }
+    if morph {
+        omitted.push("morph targets");
+    }
+    if nonempty(&gltf["animations"]) {
+        omitted.push("animations");
+    }
+    let warning = (!omitted.is_empty()).then(|| format!("GLB import omits {}. Keep the original file for animated edits.", omitted.join(", ")));
+    Ok((out, warning))
 }
 
 /// Import mesh bytes by format extension (`glb`, `obj`, `stl`) with optional `yup` override for `.glb`.
@@ -1026,15 +1051,22 @@ pub fn import_mesh_bytes_with_opts(bytes: &[u8], ext: &str, yup: Option<bool>) -
 /// Import mesh bytes by format extension with [`ImportOptions`]; `load_mtl` finds an OBJ's
 /// `.mtl` libraries. STL is always welded (`weld: None` is refused).
 pub fn import_mesh_bytes_opts(bytes: &[u8], ext: &str, opts: &ImportOptions, load_mtl: &dyn Fn(&str) -> Option<String>) -> Result<PolyMesh, String> {
-    match ext.trim_start_matches('.').to_lowercase().as_str() {
-        "glb" => read_glb_bytes_opts(bytes, opts.yup, opts.weld),
+    import_mesh_bytes_report(bytes, ext, opts, load_mtl).map(|(mesh, _)| mesh)
+}
+
+pub(crate) fn import_mesh_bytes_report(
+    bytes: &[u8], ext: &str, opts: &ImportOptions, load_mtl: &dyn Fn(&str) -> Option<String>,
+) -> Result<(PolyMesh, Option<String>), String> {
+    let mesh = match ext.trim_start_matches('.').to_lowercase().as_str() {
+        "glb" => return read_glb_report(bytes, opts.yup, opts.weld),
         "obj" => read_obj_bytes_opts(bytes, load_mtl, opts.weld),
         "stl" => match opts.weld {
             Some(d) => read_stl_bytes_opts(bytes, d),
             None => Err("an STL file is always welded (it stores every triangle's corners apart); give a weld distance or leave weld= out".into()),
         },
         other => Err(format!("unsupported import extension '.{other}' (supported: .glb, .obj, .stl)")),
-    }
+    }?;
+    Ok((mesh, None))
 }
 
 /// Import mesh bytes by format extension (`glb`, `obj`, `stl`).
@@ -1050,6 +1082,10 @@ pub fn import_mesh_with_opts(path: &Path, yup: Option<bool>) -> Result<PolyMesh,
 /// Import mesh file from disk by extension with [`ImportOptions`] (an OBJ's `.mtl` libraries are
 /// read from beside it).
 pub fn import_mesh_opts(path: &Path, opts: &ImportOptions) -> Result<PolyMesh, String> {
+    import_mesh_report(path, opts).map(|(mesh, _)| mesh)
+}
+
+pub(crate) fn import_mesh_report(path: &Path, opts: &ImportOptions) -> Result<(PolyMesh, Option<String>), String> {
     let ext = path
         .extension()
         .and_then(|s| s.to_str())
@@ -1062,9 +1098,9 @@ pub fn import_mesh_opts(path: &Path, opts: &ImportOptions) -> Result<PolyMesh, S
             let file = Path::new(name).file_name()?;
             std::fs::read_to_string(dir.join(file)).ok()
         };
-        return import_mesh_bytes_opts(&bytes, ext, opts, &load);
+        return import_mesh_bytes_report(&bytes, ext, opts, &load);
     }
-    import_mesh_bytes_opts(&bytes, ext, opts, &|_: &str| None)
+    import_mesh_bytes_report(&bytes, ext, opts, &|_: &str| None)
 }
 
 /// Import mesh file from disk by extension (`.glb`, `.obj`, `.stl`).

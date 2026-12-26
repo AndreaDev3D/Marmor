@@ -635,29 +635,22 @@ pub fn sort(mesh: &mut PolyMesh, by_bone: bool) -> Result<Vec<String>, String> {
     if names.is_empty() {
         return Err("the part has no vertex groups".into());
     }
-    let mut order = names.clone();
+    let mut order = names;
     if by_bone {
         let bones = &mesh.attrs.bones;
         if bones.is_empty() {
             return Err("sorting by bone hierarchy needs bones (armature)".into());
         }
-        let mut seq: Vec<String> = Vec::new();
-        fn visit(bones: &[at::Bone], i: usize, seq: &mut Vec<String>) {
-            seq.push(bones[i].name.clone());
-            for (j, b) in bones.iter().enumerate() {
-                if b.parent == Some(i) {
-                    visit(bones, j, seq);
-                }
-            }
+        crate::armature::check_bones(bones)?;
+        let children = crate::armature::joint_children(bones, 0);
+        let mut stack: Vec<_> = (0..bones.len()).rev().filter(|&i| bones[i].parent.is_none()).collect();
+        let mut rank = HashMap::with_capacity(bones.len());
+        while let Some(i) = stack.pop() {
+            rank.insert(bones[i].name.as_str(), rank.len());
+            stack.extend(children[i].iter().rev().copied());
         }
-        for (i, b) in bones.iter().enumerate() {
-            if b.parent.is_none_or(|p| p >= bones.len()) {
-                visit(bones, i, &mut seq);
-            }
-        }
-        let mut first: Vec<String> = seq.into_iter().filter(|b| names.contains(b)).collect();
-        first.extend(names.iter().filter(|g| !first.contains(g)).cloned().collect::<Vec<_>>());
-        order = first;
+        // Stable sort leaves unrelated groups in their original order.
+        order.sort_by_key(|name| rank.get(name.as_str()).copied().unwrap_or(usize::MAX));
     } else {
         order.sort_by(|a, b| natural_cmp(a, b));
     }

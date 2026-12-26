@@ -551,6 +551,7 @@ struct Evaluated {
     len: Vec<f64>,
     dq: Vec<DualQuat>,
     bb: Vec<Option<BBoneCache>>,
+    last_child: Vec<Option<usize>>,
 }
 
 struct BBoneCache {
@@ -604,7 +605,7 @@ impl Default for Vec3Z {
 }
 
 /// Blender's `BKE_pchan_bbone_handles_get`.
-fn handles_get(bones: &[Bone], k: usize) -> (Option<usize>, Option<usize>) {
+fn handles_get(bones: &[Bone], k: usize, last_child: Option<usize>) -> (Option<usize>, Option<usize>) {
     let b = &bones[k];
     let prev = match b.ext.handle_start.kind {
         HandleKind::Auto => {
@@ -618,7 +619,7 @@ fn handles_get(bones: &[Bone], k: usize) -> (Option<usize>, Option<usize>) {
     };
     let next = match b.ext.handle_end.kind {
         // The last connected child (Blender's `pchan->child`).
-        HandleKind::Auto => bones.iter().enumerate().filter(|(_, c)| c.parent == Some(k) && c.ext.connected).map(|(j, _)| j).next_back(),
+        HandleKind::Auto => last_child,
         _ => b.ext.handle_end.bone,
     };
     (prev, next)
@@ -646,7 +647,13 @@ impl Evaluated {
         let chan: Vec<M4> = pose.iter().zip(&arm).map(|(p, a)| mul4(p, &inv4(a))).collect();
         let len: Vec<f64> = bones.iter().map(|b| (b.tail - b.head).len()).collect();
         let dq: Vec<DualQuat> = chan.iter().zip(&arm).map(|(c, a)| mat4_to_dquat(a, c)).collect();
-        let mut ev = Evaluated { arm, pose, chan, len, dq, bb: Vec::new() };
+        let mut last_child = vec![None; bones.len()];
+        for (i, b) in bones.iter().enumerate() {
+            if let (Some(p), true) = (b.parent, b.ext.connected) {
+                last_child[p] = Some(i);
+            }
+        }
+        let mut ev = Evaluated { arm, pose, chan, len, dq, bb: Vec::new(), last_child };
         ev.bb = (0..bones.len()).map(|k| if bones[k].ext.segments > 1 { Some(ev.bbone_cache(bones, k)) } else { None }).collect();
         ev
     }
@@ -671,7 +678,7 @@ impl Evaluated {
                 p.scale = s;
             }
         }
-        let (prev, next) = handles_get(bones, k);
+        let (prev, next) = handles_get(bones, k, self.last_child[k]);
         let imat = if rest {
             inv4(&self.arm[k])
         } else if p.do_scale {
@@ -1093,13 +1100,18 @@ fn bone_deform(ev: &Evaluated, k: usize, co: Vec3, w: f64, mx: &mut Mixer) {
 /// when enabled, by the envelopes of every deforming bone when no group moved it. The bones become
 /// the posed bones (the pose is applied as the new rest) and their pose channels are cleared.
 pub fn armature_deform(mesh: &PolyMesh, opts: &ArmatureOptions) -> Result<PolyMesh, String> {
-    let bones = at::bones(mesh).to_vec();
+    let bones = at::bones(mesh);
     if bones.is_empty() {
         return Err("the part has no armature (armature(bones=[...]) first)".into());
     }
+    crate::armature::check_bones(bones)?;
+    if opts.envelopes {
+        crate::armature::check_pair_budget(mesh, bones)?;
+    }
     let mut extra: Vec<Option<[[f64; 3]; 3]>> = vec![None; bones.len()];
+    let indices: std::collections::HashMap<_, _> = bones.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
     for (name, e) in &opts.world_rot {
-        let Some(k) = bones.iter().position(|b| &b.name == name) else {
+        let Some(&k) = indices.get(name.as_str()) else {
             let have: Vec<&str> = bones.iter().map(|b| b.name.as_str()).collect();
             return Err(format!("no bone '{name}' (bones: {})", have.join(", ")));
         };
@@ -1112,7 +1124,7 @@ pub fn armature_deform(mesh: &PolyMesh, opts: &ArmatureOptions) -> Result<PolyMe
             None => r,
         });
     }
-    let ev = Evaluated::new(&bones, &extra);
+    let ev = Evaluated::new(bones, &extra);
     let mask: Option<Vec<f64>> = match &opts.mask {
         None => None,
         Some(g) => Some(crate::vgroups::members(mesh, g).map(|_| at::point_weights(mesh, g).unwrap_or_default()).ok_or_else(|| format!("no vertex group '{g}'"))?),
@@ -1120,15 +1132,13 @@ pub fn armature_deform(mesh: &PolyMesh, opts: &ArmatureOptions) -> Result<PolyMe
     // Blender keeps a connected joint's radius in one place: the parent's tail radius is the
     // (last) connected child's head radius.
     let mut rad_tail: Vec<f64> = bones.iter().map(|b| b.ext.rad_tail).collect();
-    for b in &bones {
+    for b in bones {
         if let (Some(p), true) = (b.parent, b.ext.connected) {
             rad_tail[p] = b.ext.rad_head;
         }
     }
-    let groups: Vec<Option<(Vec<bool>, Vec<f64>)>> = bones
-        .iter()
-        .map(|b| if opts.vertex_groups && b.ext.deform { crate::vgroups::members(mesh, &b.name).map(|m| (m, at::point_weights(mesh, &b.name).unwrap_or_default())) } else { None })
-        .collect();
+    let mut groups = if opts.vertex_groups { crate::armature::bone_groups(mesh)? } else { Vec::new() };
+    groups.retain(|g| bones[g.index].ext.deform);
     let mut out = mesh.clone();
     for (i, p) in out.verts.iter_mut().enumerate() {
         let mut arm_w = 1.0;
@@ -1143,13 +1153,13 @@ pub fn armature_deform(mesh: &PolyMesh, opts: &ArmatureOptions) -> Result<PolyMe
         let mut mx = Mixer { dqs: opts.preserve_volume, delta: Vec3::ZERO, dq: DualQuat::ZERO };
         let mut contrib = 0.0;
         let mut deformed = false;
-        for (k, g) in groups.iter().enumerate() {
-            let Some((mem, w)) = g else { continue };
-            if !mem.get(i).copied().unwrap_or(false) {
+        for g in &groups {
+            let k = g.index;
+            let mut wt = g.weights[i] as f64;
+            if !g.members.map_or(wt > 0.0, |m| m[i] > 0.5) {
                 continue;
             }
             let b = &bones[k];
-            let mut wt = w[i];
             if b.ext.env_multiply {
                 wt *= distfactor(co, b.head, b.tail, b.ext.rad_head, rad_tail[k], b.ext.dist);
             }
@@ -1191,6 +1201,7 @@ pub fn armature_deform(mesh: &PolyMesh, opts: &ArmatureOptions) -> Result<PolyMe
             Bone { name: b.name.clone(), head, tail, parent: b.parent, ext }
         })
         .collect();
+    crate::armature::check_bones(&posed)?;
     at::set_bones(&mut out, posed);
     Ok(out)
 }

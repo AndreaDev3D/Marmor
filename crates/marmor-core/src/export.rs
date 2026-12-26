@@ -349,7 +349,18 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
     let layer_colors = crate::shape_keys::corner_colors(mesh);
     let corner_base = crate::attributes::corner_offsets(mesh);
     let shape_keys = crate::shape_keys::shape_keys(mesh);
-    let skin = crate::armature::joints_weights(mesh);
+    // Rust callers can bypass the language checks.
+    let skin = crate::armature::checked_joints_weights(mesh)?;
+    let bones = crate::attributes::bones(mesh);
+    if !bones.is_empty() {
+        for b in bones {
+            let head = b.head * scale;
+            let local = b.parent.map_or(head, |p| head - bones[p].head * scale);
+            if [head, local].iter().any(|v| v.to_f32_array().iter().any(|x| !x.is_finite())) {
+                return Err(format!("bone '{}': translation exceeds the glTF f32 range", b.name));
+            }
+        }
+    }
 
     // Tangents for normal-mapped materials, so every viewer uses the frame the map was baked in.
     // The active UV map must be the face UVs they are built from.
@@ -867,6 +878,7 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
         };
         let mut nodes = vec![serde_json::json!({"mesh":0,"name":"marmor_mesh","skin":0})];
         let mut roots = vec![0usize];
+        let children = crate::armature::joint_children(bones, 1);
         for (bi, b) in bones.iter().enumerate() {
             let h = conv(b.head);
             let t = match b.parent {
@@ -879,10 +891,9 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
                     h
                 }
             };
-            let children: Vec<usize> = bones.iter().enumerate().filter(|(_, c)| c.parent == Some(bi)).map(|(ci, _)| 1 + ci).collect();
             let mut n = serde_json::json!({"name": b.name, "translation": t});
-            if !children.is_empty() {
-                n["children"] = serde_json::json!(children);
+            if !children[bi].is_empty() {
+                n["children"] = serde_json::json!(children[bi]);
             }
             nodes.push(n);
         }
@@ -902,6 +913,12 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
         let joints: Vec<usize> = (1..=bones.len()).collect();
         bv_idx += 1;
         skins_json = format!(r#","skins":[{{"inverseBindMatrices":{acc_idx},"joints":{}}}]"#, serde_json::json!(joints));
+        // glTF requires a shared ancestor. Add it last to keep joint indices stable.
+        if roots.len() > 2 {
+            let parent = nodes.len();
+            nodes.push(serde_json::json!({"name":"armature", "children":&roots[1..]}));
+            roots = vec![0, parent];
+        }
         nodes_json = serde_json::Value::Array(nodes).to_string();
         scene_nodes = serde_json::json!(roots).to_string();
     }
@@ -1022,6 +1039,13 @@ pub fn write_scene_glb_bytes_with_rig(
     let k = unit.meters_per_unit();
     if nodes.is_empty() {
         return Err("cannot export empty scene to GLB".into());
+    }
+
+    // Each instance needs its own joints. Check the total before allocating nodes and matrices.
+    const MAX_SCENE_JOINTS: usize = 65_536;
+    let joints = nodes.iter().fold(0usize, |n, node| n.saturating_add(node.mesh.attrs.bones.len()));
+    if joints > MAX_SCENE_JOINTS {
+        return Err(format!("GLB scene exceeds {MAX_SCENE_JOINTS} joints across instances; export fewer skinned parts at once"));
     }
 
     // Rigged parts (in a parent/child link) keep their own mesh: a deduplicated node would carry
@@ -1401,6 +1425,7 @@ pub fn write_scene_glb_bytes_with_rig(
                     push_child_node(arm, inst.group, &mut gltf_nodes, &mut root_node_indices, &mut group_node_map, &mut group_children);
                     let arm_idx = gltf_nodes.len() - 1;
                     let first = gltf_nodes.len();
+                    let children = crate::armature::joint_children(bones, first);
                     for (bi, b) in bones.iter().enumerate() {
                         let h = conv(b.head);
                         let t = match b.parent {
@@ -1413,10 +1438,9 @@ pub fn write_scene_glb_bytes_with_rig(
                                 h
                             }
                         };
-                        let children: Vec<usize> = bones.iter().enumerate().filter(|(_, c)| c.parent == Some(bi)).map(|(ci, _)| first + ci).collect();
                         let mut n = serde_json::json!({"name": b.name, "translation": t});
-                        if !children.is_empty() {
-                            n["children"] = serde_json::json!(children);
+                        if !children[bi].is_empty() {
+                            n["children"] = serde_json::json!(children[bi]);
                         }
                         gltf_nodes.push(n);
                     }

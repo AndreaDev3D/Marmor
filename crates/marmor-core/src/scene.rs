@@ -377,6 +377,11 @@ impl Scene {
     /// [`Self::load_asset_mesh_with_opts`] with [`crate::import::ImportOptions`]: a weld distance
     /// in scene units (`None`: every point of the file stays its own vertex).
     pub fn load_asset_mesh_opts(&self, path_or_key: &str, opts: &crate::import::ImportOptions) -> Result<PolyMesh, String> {
+        self.load_asset_mesh_report(path_or_key, opts).map(|(mesh, _)| mesh)
+    }
+
+    /// Load a static mesh and report any skipped GLB skins, morph targets or animations.
+    pub fn load_asset_mesh_report(&self, path_or_key: &str, opts: &crate::import::ImportOptions) -> Result<(PolyMesh, Option<String>), String> {
         let ext = Path::new(path_or_key).extension().and_then(|s| s.to_str());
         let is_glb = ext.map_or(self.assets.contains_key(path_or_key), |e| e.eq_ignore_ascii_case("glb"));
         let k = self.unit.meters_per_unit();
@@ -389,8 +394,8 @@ impl Scene {
             }
         }
         let opts = &opts;
-        let mut mesh = if let Some(bytes) = self.assets.get(path_or_key) {
-            crate::import::import_mesh_bytes_opts(bytes, ext.unwrap_or("glb"), opts, &|_: &str| None)?
+        let (mut mesh, warning) = if let Some(bytes) = self.assets.get(path_or_key) {
+            crate::import::import_mesh_bytes_report(bytes, ext.unwrap_or("glb"), opts, &|_: &str| None)?
         } else if !self.allow_fs_import {
             return Err(format!(
                 "filesystem import disabled (--no-fs, sandboxed server or WASM); attach the file as an asset named '{path_or_key}' (request assets, or session.insertAsset(name, bytes) in JavaScript)"
@@ -412,9 +417,9 @@ impl Scene {
                         root.display()
                     ));
                 }
-                crate::import::import_mesh_opts(&canon_file, opts)?
+                crate::import::import_mesh_report(&canon_file, opts)?
             } else {
-                crate::import::import_mesh_opts(target_path, opts)?
+                crate::import::import_mesh_report(target_path, opts)?
             }
         };
         // glTF positions are always metres (and `.glb` export scales to
@@ -424,7 +429,7 @@ impl Scene {
             let s = 1.0 / k;
             mesh.scale(Vec3::new(s, s, s));
         }
-        Ok(mesh)
+        Ok((mesh, warning))
     }
 
     /// Load a mesh from attached in-memory assets or (if `allow_fs_import`) from disk.
@@ -621,6 +626,11 @@ impl Scene {
                 let entry = self.parts.get(name)?;
                 let mut m = (*entry.mesh).clone();
                 m.translate(-p);
+                // The armature node will carry the same pivot as the mesh.
+                for bone in &mut m.attrs.bones {
+                    bone.head = bone.head - p;
+                    bone.tail = bone.tail - p;
+                }
                 Some((name.as_str(), (Arc::new(m), p)))
             })
             .collect();
@@ -1800,6 +1810,7 @@ impl Scene {
         let mut lower_levels = 0;
         for (name, entry) in &self.parts {
             let inv = &entry.inv;
+            crate::armature::skin_warnings(&entry.mesh, name, &mut warnings);
             let mut part_has_issue = false;
             if inv.surface {
                 if !inv.is_valid_surface() {
@@ -1898,6 +1909,9 @@ impl Scene {
                 .instances
                 .iter()
                 .map(|(k, v)| {
+                    if let Some(proto) = v.first() {
+                        crate::armature::skin_warnings(&proto.mesh, k, &mut warnings);
+                    }
                     if let Some(g) = v.first().and_then(|e| e.group.as_deref()) {
                         format!("{k} x{} [{g}]", v.len())
                     } else {

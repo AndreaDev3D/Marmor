@@ -2331,13 +2331,17 @@ fn bone_list(v: &Val, ctx: &str) -> Result<Vec<at::Bone>, String> {
     let Val::List(items) = v else {
         return Err(format!("{ctx}: bones= takes [(\"name\", (hx,hy,hz), (tx,ty,tz)[, \"parent\"]), ...]"))
     };
-    let mut out: Vec<at::Bone> = Vec::new();
+    if items.len() > marmor_core::armature::MAX_BONES {
+        return Err(format!("{ctx}: at most {} bones", marmor_core::armature::MAX_BONES));
+    }
+    let mut out = Vec::with_capacity(items.len());
+    let mut indices = HashMap::with_capacity(items.len());
     for it in items {
         let Val::List(b) = it else { return Err(format!("{ctx}: each bone is (\"name\", head, tail[, \"parent\"])")) };
         if b.len() < 3 || b.len() > 5 {
             return Err(format!("{ctx}: each bone is (\"name\", head, tail[, \"parent\"][, roll])"));
         }
-        let name = b[0].as_str(ctx)?.trim().to_string();
+        let name = b[0].as_str(ctx)?.trim();
         let head = b[1].as_vec3(ctx)?;
         let tail = b[2].as_vec3(ctx)?;
         let (parent_v, roll_v) = match (b.get(3), b.get(4)) {
@@ -2347,12 +2351,13 @@ fn bone_list(v: &Val, ctx: &str) -> Result<Vec<at::Bone>, String> {
         let parent = match parent_v {
             None => None,
             Some(p) => {
-                let pn = p.as_str(ctx)?.trim().to_string();
-                Some(out.iter().position(|o| o.name == pn).ok_or_else(|| format!("{ctx}: bone '{name}': parent '{pn}' must be listed before it"))?)
+                let pn = p.as_str(ctx)?.trim();
+                Some(*indices.get(pn).ok_or_else(|| format!("{ctx}: bone '{name}': parent '{pn}' must be listed before it"))?)
             }
         };
         let ext = marmor_core::armature_blender::BoneExt { roll: roll_v.unwrap_or(0.0).to_radians(), ..Default::default() };
-        out.push(at::Bone { name, head, tail, parent, ext });
+        indices.insert(name, out.len());
+        out.push(at::Bone { name: name.into(), head, tail, parent, ext });
     }
     mark_connected(&mut out);
     Ok(out)
@@ -2367,40 +2372,49 @@ fn bones_from_rig(p: &Parser, mesh: &PolyMesh, ctx: &str) -> Result<Vec<at::Bone
     if named.is_empty() {
         return Err(format!("{ctx}: bones=\"joints\" needs parts with pivots (pivot()/joint()); none found"));
     }
-    // Parents before children.
-    let mut order: Vec<usize> = Vec::new();
-    let mut placed = vec![false; named.len()];
-    while order.len() < named.len() {
-        let before = order.len();
-        for (i, (n, _)) in named.iter().enumerate() {
-            if placed[i] {
-                continue;
-            }
-            let parent = rigs[*n].parent.as_ref();
-            let ready = match parent {
-                Some(pn) => !named.iter().any(|(m, _)| *m == pn) || named.iter().enumerate().any(|(j, (m, _))| *m == pn && placed[j]),
-                None => true,
-            };
-            if ready {
-                placed[i] = true;
-                order.push(i);
-            }
-        }
-        if order.len() == before {
-            return Err(format!("{ctx}: the joint hierarchy has a cycle"));
+    if named.len() > marmor_core::armature::MAX_BONES {
+        return Err(format!("{ctx}: at most {} bones", marmor_core::armature::MAX_BONES));
+    }
+    let indices: HashMap<_, _> = named.iter().enumerate().map(|(i, (n, _))| (*n, i)).collect();
+    let mut children = vec![Vec::new(); named.len()];
+    let mut order = Vec::with_capacity(named.len());
+    for (i, (n, _)) in named.iter().enumerate() {
+        if let Some(&parent) = rigs[*n].parent.as_ref().and_then(|p| indices.get(p)) {
+            children[parent].push(i);
+        } else {
+            order.push((0, i));
         }
     }
+    // Keep the old order. A child listed before its parent waits one more pass.
+    let mut cursor = 0;
+    while cursor < order.len() {
+        let (pass, i) = order[cursor];
+        for &j in &children[i] {
+            order.push((pass + usize::from(j < i), j));
+        }
+        cursor += 1;
+    }
+    if order.len() != named.len() {
+        return Err(format!("{ctx}: the joint hierarchy has a cycle"));
+    }
+    order.sort_unstable();
     let size = mesh.aabb().size().len().fmax(1e-6);
-    let mut bones: Vec<at::Bone> = Vec::new();
-    for &i in &order {
-        let (n, head) = (named[i].0, named[i].1);
-        let kids: Vec<Vec3> = named.iter().filter(|(m, _)| rigs[*m].parent.as_ref() == Some(n)).map(|x| x.1).collect();
-        let mut tail = if kids.is_empty() { head + Vec3::Z * (0.1 * size) } else { kids.iter().fold(Vec3::ZERO, |a, b| a + *b) * (1.0 / kids.len() as f64) };
-        if (tail - head).len() < 1e-9 {
+    let mut bones = Vec::with_capacity(named.len());
+    let mut parents = vec![None; named.len()];
+    for (_, i) in order {
+        let (n, head) = named[i];
+        let mut tail = Vec3::ZERO;
+        for &j in &children[i] {
+            tail += named[j].1;
+            parents[j] = Some(bones.len());
+        }
+        if !children[i].is_empty() {
+            tail = tail * (1.0 / children[i].len() as f64);
+        }
+        if children[i].is_empty() || (tail - head).len() < 1e-9 {
             tail = head + Vec3::Z * (0.1 * size);
         }
-        let parent = rigs[n].parent.as_ref().and_then(|pn| bones.iter().position(|b| &b.name == pn));
-        bones.push(at::Bone { name: n.clone(), head, tail, parent, ext: Default::default() });
+        bones.push(at::Bone { name: n.clone(), head, tail, parent: parents[i], ext: Default::default() });
     }
     mark_connected(&mut bones);
     Ok(bones)
@@ -2413,7 +2427,6 @@ fn armature_op(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String
         Val::Str(s) if s == "joints" || s == "rig" => bones_from_rig(p, mesh, ctx)?,
         v => bone_list(v, ctx)?,
     };
-    marmor_core::armature::check_bones(&bones).map_err(|e| format!("{ctx}: {e}"))?;
     let mode = kw.get("weights").map(|v| v.as_str(ctx).map(str::to_ascii_lowercase)).transpose()?.unwrap_or_else(|| "auto".into());
     let falloff = kw.get("falloff").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(2.0);
     if !(0.5..=8.0).contains(&falloff) {
@@ -2441,15 +2454,14 @@ fn armature_op(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String
             marmor_core::armature::envelope_weights(&mut out, &bones, rh, rt, d).map_err(|e| format!("{ctx}: {e}"))?
         }
         "none" | "groups" => {
-            for b in &bones {
-                marmor_core::vgroups::ensure(&mut out, &b.name).map_err(|e| format!("{ctx}: {e}"))?;
-            }
+            marmor_core::armature::bind_groups(&mut out, &bones).map_err(|e| format!("{ctx}: {e}"))?;
         }
         o => return Err(format!("{ctx}: weights must be \"auto\", \"heat\", \"envelope\" or \"none\" (got '{o}')")),
     }
-    let names: Vec<String> = bones.iter().map(|b| b.name.clone()).collect();
+    let names: Vec<_> = bones.iter().take(10).map(|b| b.name.as_str()).collect();
+    let rest = if bones.len() > names.len() { format!(", +{} more", bones.len() - names.len()) } else { String::new() };
+    p.scene.push_note(format!("armature: {} bones ({}{rest}), weights {mode}", bones.len(), names.join(", ")));
     at::set_bones(&mut out, bones);
-    p.scene.push_note(format!("armature: {} bones ({}), weights {mode}", names.len(), names.join(", ")));
     Ok(out)
 }
 

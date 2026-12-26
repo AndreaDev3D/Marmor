@@ -111,3 +111,61 @@ fn preserve_volume_envelope_heat_and_scene_skin() {
     let up = at::point_weights(part(&s, "env"), "upper").unwrap();
     assert!(up.iter().all(|&w| (0.0..=1.0).contains(&w)) && up.contains(&1.0));
 }
+
+#[test]
+fn joints_keep_left_to_right_pass_order_and_child_average() {
+    let (s, _) = run(
+        r#"z = box(1,1,1) | pivot((0,0,0))
+           b = box(1,1,1) | joint("z", "revolute", (1,0,0), pivot=(0,0,2))
+           a = box(1,1,1) | joint("b", "revolute", (1,0,0), pivot=(0,0,3))
+           c = box(1,1,1) | joint("b", "revolute", (1,0,0), pivot=(2,0,3))
+           body = box(1,1,1) | armature(bones="joints")"#,
+    );
+    let bones = at::bones(part(&s, "body"));
+    let order: Vec<_> = bones.iter().map(|b| (b.name.as_str(), b.parent)).collect();
+    assert_eq!(order, [("z", None), ("b", Some(0)), ("c", Some(1)), ("a", Some(1))]);
+    assert_eq!(bones[1].tail, Vec3::new(1.0, 0.0, 3.0));
+}
+
+fn rig(count: usize, deep: bool) -> String {
+    let bones = (0..count).map(|i| {
+        let parent = if i == 0 { String::new() } else { format!(",\"j{}\"", if deep { i-1 } else { 0 }) };
+        format!("(\"j{i}\",(0,0,{i}),(0,0,{}){parent})", i+1)
+    }).collect::<Vec<_>>().join(",");
+    format!("body = box(1,1,1,calc_uvs=false) | armature(bones=[{bones}],weights=\"none\")")
+}
+
+#[test]
+fn large_armatures_keep_hierarchy_without_allocating_empty_groups() {
+    for n in [1, 128, 129, 255, 256, 257, 342, 875, 1024, 2048, 4096] {
+        for deep in [false, true] {
+            let (s, _) = run(&format!("{} | move(1,0,0) | vgroup(\"j{}\")", rig(n, deep), n-1));
+            let m = part(&s, "body");
+            assert_eq!(at::bones(m).len(), n);
+            let last = &at::bones(m)[n-1];
+            assert_eq!(last.head.x, 1.0);
+            if n > 1 {
+                assert_eq!(last.parent, Some(if deep { n-2 } else { 0 }));
+            }
+            assert_eq!(at::vertex_groups(m).len(), if n <= 128 { n } else { 1 });
+        }
+    }
+    assert!(err(&rig(4097, true)).contains("4096 bones"));
+}
+
+#[test]
+fn glb_warns_about_loss_on_the_final_weights() {
+    let mut src = rig(12, false);
+    assert!(run(&src).1.contains("joint 0"));
+    for i in 0..4 {
+        src.push_str(&format!(" | vgroup(\"j{i}\",weight=0.5)"));
+    }
+    assert!(!run(&src).1.contains("WARN"));
+    let (s, text) = run(&format!("{src} | vgroup(\"j4\",weight=0.5)"));
+    assert!(text.contains("four strongest"), "{text}");
+    let m = part(&s, "body");
+    assert_eq!(at::point_weights(m, "j4").unwrap()[0], 0.5);
+    let (j, w) = marmor_core::armature::joints_weights(m).unwrap();
+    assert_eq!(j[0], [0, 1, 2, 3]);
+    assert_eq!(w[0], [0.25; 4]);
+}

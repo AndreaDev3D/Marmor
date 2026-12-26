@@ -435,7 +435,7 @@ pub(crate) fn subsurf_continue(mesh: &PolyMesh, levels: usize, crease_deg: Optio
         sharp = ns;
         vsharp = nv;
     }
-    if layers.is_empty() {
+    if layers.is_empty() && mesh.attrs.bones.is_empty() {
         cur.attrs = Attributes::default();
     }
     (cur, (sharp, vsharp))
