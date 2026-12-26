@@ -851,6 +851,24 @@ lean   = col | laplacian_deform([("z<-1.9", (0, 0, 0)), ("z>1.9", (1, 0, 0))], i
 turn   = col | laplacian_deform([("z<-1.9", (0, 0, 0)), ("z>1.9", (0, 0, 0), (0, 0, 90))])
 ```
 
+### Fit raised trim to a curved surface
+
+To tilt a strip's edges with a dome, project a flat guide onto it and let the strip follow the guide. The dome stays intact. The strip keeps its own faces and UVs.
+
+```text
+units("mm")
+dome = sphere(50, segs=64, rings=32)
+_flat = grid(36, 12, nx=24, ny=8) | move(0, 0, 55)
+_fit = _flat | shrinkwrap(dome, mode="project", dir="-z", snap="above_surface", offset=0.4)
+_strip = box(28, 4, 0.8, z0=55) | subdivide(3) | uv_project("cube")
+trim = _strip | surface_deform(_flat, _fit)
+clearance(trim, dome)
+```
+
+Place the underside on the flat guide. Leave a border around the strip so every vertex binds inside the grid. Check for `missed=0` on the projection. The 0.4 mm offset lifts the guide along the dome's normals. Faces between vertices can sit closer. Here the smallest measured gap is about 0.31 mm. If the trim cuts into the dome, increase the offset or subdivide the strip more finely.
+
+For a strip that should keep its thickness along Z, use `_strip | shrinkwrap(dome, mode="drape", dir="-z", offset=0.4)` directly. Use [imprint and separate](#knife-and-imprint) for a plate that must touch the dome exactly.
+
 ## UV tools
 
 UV operations write face-corner UV coordinates (exported as `TEXCOORD_0` in `.glb`, with further maps as `TEXCOORD_1`, ...) and never move a vertex. `marmor spec --topic uv` lists them. Marmor's UVs have their origin at the bottom left with V up, as in Blender: `.glb` writes every `TEXCOORD_n` as `(u, 1 - v)` (glTF's origin is the top left), so the maps import into Blender unchanged; `.obj` `vt` and the `.uv.svg` / `.uv.png` layouts keep the bottom-left origin. A part that went through a UV op (every face carries UVs) also writes `vt` to `.obj` (`f v/vt`); parts without one keep the plain `v` + `f` output.
