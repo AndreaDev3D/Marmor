@@ -280,6 +280,12 @@ fn normalize_f32_unit(n: [f32; 3], fallback: [f32; 3], yup: bool) -> [f32; 3] {
     if yup { [0.0, 1.0, 0.0] } else { [0.0, 0.0, 1.0] }
 }
 
+mod correspondence;
+pub use correspondence::{
+    indexed_triangles, match_triangles, relative_winding, write_glb_bytes_with_map, GlbPrimitiveMap,
+    IndexedTriangle, TriangleMatch,
+};
+
 struct PackedGlbPrim {
     gid: usize,
     positions: Vec<[f32; 3]>,
@@ -302,10 +308,14 @@ struct PackedGlbPrim {
     bmax: [f32; 3],
 }
 
-/// Build per-material-group compacted, unconditionally welded triangle primitives with
-/// strictly unit-length normals for compact, engine-clean glTF 2.0 export.
+/// Pack one primitive per material. A requested map keeps distinct source points separate.
 /// Positions are scaled by `scale` (`unit.meters_per_unit()`) to glTF metres.
-fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<PackedGlbPrim>, String> {
+fn pack_glb_primitives(
+    mesh: &PolyMesh,
+    yup: bool,
+    scale: f64,
+    mut maps: Option<&mut [GlbPrimitiveMap]>,
+) -> Result<Vec<PackedGlbPrim>, String> {
     use std::collections::HashMap;
     let face_tris = mesh.export_triangles()?;
     let pos_quant = 1e6 / scale.clamp(1e-12, 1.0);
@@ -397,6 +407,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
         let gid = if has_mats { (f.mat_id as usize).min(num_groups - 1) } else { 0 };
         let emit_group_uvs = group_has_uvs[gid];
         let grp = &mut groups[gid];
+        let mut map = maps.as_deref_mut().map(|m| &mut m[gid]);
         let face_uvs: &[[f32; 2]] = match &first_layer {
             Some(l) => l.get(fi).map(|v| v.as_slice()).unwrap_or(&[]),
             None => &f.uvs,
@@ -483,12 +494,19 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
                         extra_key = (extra_key ^ (x as f64 * 1e3).round() as i64 as u64).wrapping_mul(0x0100_0000_01b3);
                     }
                 }
-                let key = (
+                // In mapped exports the point ID replaces the rounded position.
+                // Keep all the normal, UV and other attribute splits for that point.
+                let point_key = if map.is_some() {
+                    [vi as i64, 0, 0]
+                } else {
                     [
                         (p[0] as f64 * pos_quant).round() as i64,
                         (p[1] as f64 * pos_quant).round() as i64,
                         (p[2] as f64 * pos_quant).round() as i64,
-                    ],
+                    ]
+                };
+                let key = (
+                    point_key,
                     [
                         (n[0] as f64 * 1e4).round() as i64,
                         (n[1] as f64 * 1e4).round() as i64,
@@ -504,6 +522,9 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
                         grp.bmax[k] = grp.bmax[k].fmax(coord);
                     }
                     grp.positions.push(p);
+                    if let Some(m) = &mut map {
+                        m.points.push(vi);
+                    }
                     grp.normals.push(n);
                     // glTF puts the UV origin at the top left with V pointing down; Marmor's UVs
                     // (like Blender's and OBJ's) start at the bottom left: write v' = 1 - v.
@@ -530,6 +551,11 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
             }
             if tri_idx[0] != tri_idx[1] && tri_idx[1] != tri_idx[2] && tri_idx[2] != tri_idx[0] {
                 grp.indices.extend_from_slice(&tri_idx);
+                if let Some(m) = &mut map {
+                    m.corners.extend([(fi, ca), (fi, cb), (fi, cc)]);
+                }
+            } else if map.is_some() {
+                return Err(format!("GLB packing collapsed a triangle in face {fi}"));
             }
         }
     }
@@ -657,8 +683,12 @@ pub fn write_glb_bytes(mesh: &PolyMesh, yup: bool) -> Result<Vec<u8>, String> {
 /// Serialize a PolyMesh to binary glTF 2.0 (.glb) bytes. glTF positions are defined in metres,
 /// so vertex positions are scaled from `unit` to metres (normals are unaffected).
 pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Result<Vec<u8>, String> {
+    let prims = pack_glb_primitives(mesh, yup, unit.meters_per_unit(), None)?;
+    encode_glb(mesh, yup, unit, &prims)
+}
+
+fn encode_glb(mesh: &PolyMesh, yup: bool, unit: Unit, prims: &[PackedGlbPrim]) -> Result<Vec<u8>, String> {
     let has_mats = !mesh.materials.is_empty();
-    let prims = pack_glb_primitives(mesh, yup, unit.meters_per_unit())?;
     if prims.is_empty() {
         return Err("cannot export empty mesh to GLB".into());
     }
@@ -1083,7 +1113,7 @@ pub fn write_scene_glb_bytes_with_rig(
     for (pi, arc_mesh) in prototypes.iter().enumerate() {
         let mesh = arc_mesh.as_ref();
         let has_mats = !mesh.materials.is_empty();
-        let packed = pack_glb_primitives(mesh, opts.yup, k)?;
+        let packed = pack_glb_primitives(mesh, opts.yup, k, None)?;
         if packed.is_empty() {
             continue;
         }
