@@ -622,43 +622,17 @@ pub fn read_glb_bytes_with_opts(bytes: &[u8], yup_override: Option<bool>) -> Res
 /// vertices keep the file's order (each primitive's POSITION accessor in turn).
 pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: Option<f64>) -> Result<PolyMesh, String> {
     let weld_scale = weld_scale(weld_dist)?;
-    if bytes.len() < 20 {
-        return Err("GLB too short".into());
-    }
-    if bytes.len() > MAX_IMPORT_BYTES {
-        return Err(format!("GLB exceeds max size ({MAX_IMPORT_BYTES} bytes)"));
-    }
-    let magic = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-    if magic != 0x4654_6C67 {
-        return Err("GLB invalid magic header (expected 'glTF')".into());
-    }
-    let version = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
-    if version != 2 {
-        return Err(format!("unsupported GLB version {version} (expected 2)"));
-    }
-    let mut off = 12usize;
-    let mut json_slice: Option<&[u8]> = None;
-    let mut bin_slice: Option<&[u8]> = None;
-    while bytes.len().saturating_sub(off) >= 8 {
-        let clen = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]) as usize;
-        let ctype = u32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
-        off += 8;
-        let end = off.checked_add(clen).ok_or("GLB chunk length overflow")?;
-        if end > bytes.len() {
-            return Err("GLB chunk length out of bounds".into());
-        }
-        let chunk = &bytes[off..end];
-        if ctype == 0x4E4F_534A {
-            json_slice = Some(chunk);
-        } else if ctype == 0x004E_4942 {
-            bin_slice = Some(chunk);
-        }
-        off = end;
-    }
-    let json_bytes = json_slice.ok_or("GLB missing JSON chunk")?;
-    let bin = bin_slice.ok_or("GLB missing BIN chunk")?;
-    let gltf: Value = serde_json::from_slice(json_bytes).map_err(|e| format!("GLB JSON parse: {e}"))?;
+    let (gltf, bin) = glb_document(bytes, false)?;
+    decode_glb(gltf, bin, yup_override, weld_scale, None)
+}
 
+fn decode_glb(
+    gltf: Value,
+    bin: &[u8],
+    yup_override: Option<bool>,
+    weld_scale: Option<f64>,
+    mut losses: Option<&mut preflight::Losses>,
+) -> Result<PolyMesh, String> {
     // Determine whether to convert glTF Y-up -> Marmor Z-up: (x, y, z) -> (x, -z, y).
     // Standard glTF 2.0 is strictly Y-up; legacy marmor-core 0.2/0.4 GLBs without `asset.extras.marmor_yup`
     // were emitted Z-up and are preserved transparently for backwards compatibility.
@@ -777,7 +751,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
         let Some(mobj) = meshes_arr.get(mesh_idx) else { continue };
         let Some(prims) = mobj.get("primitives").and_then(|v| v.as_array()) else { continue };
         let flip_winding = mat4_det3(&world_m) < 0.0;
-        for prim in prims {
+        for (prim_idx, prim) in prims.iter().enumerate() {
             // Mode defaults to 4 (TRIANGLES)
             let mode = prim.get("mode").and_then(|v| v.as_u64()).unwrap_or(4);
             if mode != 4 {
@@ -919,12 +893,14 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                 });
 
             // The UV set the texture reads; without a texture the first, for one that comes later.
-            let uvs: Option<Vec<[f32; 2]>> = Some(mat_slot.and_then(|s| uv_sets.get(&s)).copied().unwrap_or(0))
+            let primary = mat_slot.and_then(|s| uv_sets.get(&s)).copied().unwrap_or(0);
+            let uvs: Option<Vec<[f32; 2]>> = Some(primary)
                 .and_then(|set| prim.get("attributes")?.get(format!("TEXCOORD_{set}"))?.as_u64())
                 .and_then(|a| read_glb_uvs(&gltf, bin, a as usize))
                 .filter(|v| v.len() == pos_count);
-            let uvs2: Option<Vec<[f32; 2]>> = mat_slot
-                .filter(|s| out.materials.get(*s as usize).is_some_and(|m| m.maps.as_ref().is_some_and(|x| x.occlusion_uv2)))
+            let separate_ao = mat_slot
+                .filter(|s| out.materials.get(*s as usize).is_some_and(|m| m.maps.as_ref().is_some_and(|x| x.occlusion_uv2)));
+            let uvs2: Option<Vec<[f32; 2]>> = separate_ao
                 .and_then(|_| prim.get("attributes")?.get("TEXCOORD_1")?.as_u64())
                 .and_then(|a| read_glb_uvs(&gltf, bin, a as usize))
                 .filter(|v| v.len() == pos_count);
@@ -974,6 +950,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                 (0..pos_count).collect()
             };
 
+            let first_face = out.faces.len();
             for corners in indices.chunks_exact(3) {
                 let tri = [local_v[corners[0]], local_v[corners[1]], local_v[corners[2]]];
                 if out.faces.len() >= MAX_IMPORT_FACES {
@@ -1000,6 +977,9 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                     }
                 }
             }
+            if let Some(report) = losses.as_deref_mut().filter(|_| out.faces.len() > first_face) {
+                report.record(mesh_idx, prim_idx, prim, accessors, (primary, uvs.is_some()), separate_ao.map(|_| uvs2.is_some()));
+            }
         }
     }
 
@@ -1016,6 +996,74 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
         crate::marks::set_second_uvs(&mut out, crate::bake::ao::UV_MAP, second);
     }
     Ok(out)
+}
+
+mod preflight;
+pub use preflight::{inspect_glb, read_glb_bytes_with_losses, GlbImportReport, GlbLossReason, GlbPrimitiveLoss};
+
+fn glb_document(bytes: &[u8], strict: bool) -> Result<(Value, &[u8]), String> {
+    if bytes.len() < 20 {
+        return Err("GLB too short".into());
+    }
+    if bytes.len() > MAX_IMPORT_BYTES {
+        return Err(format!("GLB exceeds max size ({MAX_IMPORT_BYTES} bytes)"));
+    }
+    let magic = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    if magic != 0x4654_6C67 {
+        return Err("GLB invalid magic header (expected 'glTF')".into());
+    }
+    let version = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    if version != 2 {
+        return Err(format!("unsupported GLB version {version} (expected 2)"));
+    }
+    if strict && u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize != bytes.len() {
+        return Err("GLB length does not match the header".into());
+    }
+    let mut off = 12usize;
+    let mut json_slice: Option<&[u8]> = None;
+    let mut bin_slice: Option<&[u8]> = None;
+    while bytes.len().saturating_sub(off) >= 8 {
+        let clen = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]) as usize;
+        let ctype = u32::from_le_bytes([bytes[off + 4], bytes[off + 5], bytes[off + 6], bytes[off + 7]]);
+        if strict {
+            if clen % 4 != 0 {
+                return Err("GLB chunk is not four-byte aligned".into());
+            }
+            if json_slice.is_none() && ctype != 0x4E4F_534A {
+                return Err("GLB must start with JSON".into());
+            }
+            if (ctype == 0x4E4F_534A && json_slice.is_some()) || (ctype == 0x004E_4942 && bin_slice.is_some()) {
+                return Err("GLB has duplicate JSON or BIN chunks".into());
+            }
+        }
+        off += 8;
+        let end = off.checked_add(clen).ok_or("GLB chunk length overflow")?;
+        if end > bytes.len() {
+            return Err("GLB chunk length out of bounds".into());
+        }
+        let chunk = &bytes[off..end];
+        if ctype == 0x4E4F_534A {
+            json_slice = Some(chunk);
+        } else if ctype == 0x004E_4942 {
+            bin_slice = Some(chunk);
+        }
+        off = end;
+    }
+    if strict && off != bytes.len() {
+        return Err("GLB has an incomplete chunk header".into());
+    }
+    let json_bytes = json_slice.ok_or("GLB missing JSON chunk")?;
+    let bin = bin_slice.ok_or("GLB missing BIN chunk")?;
+    let gltf: Value = serde_json::from_slice(json_bytes).map_err(|e| format!("GLB JSON parse: {e}"))?;
+    Ok((gltf, bin))
+}
+
+/// Like [`read_glb_bytes_opts`], but refuse any skin, morph or animation
+/// declarations before decoding geometry. The check covers inactive meshes too.
+pub fn read_static_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: Option<f64>) -> Result<PolyMesh, String> {
+    let (gltf, bin) = glb_document(bytes, true)?;
+    GlbImportReport::inspect(&gltf).require_static()?;
+    decode_glb(gltf, bin, yup_override, weld_scale(weld_dist)?, None)
 }
 
 /// Import mesh bytes by format extension (`glb`, `obj`, `stl`) with optional `yup` override for `.glb`.
