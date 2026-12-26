@@ -124,6 +124,27 @@ fn batch_sections_retain_order_duplicates_and_single_query_semantics() {
 }
 
 #[test]
+fn solid_queries_reject_open_imports_even_in_inline_expressions() {
+    // A single face intersects z=0 in an open segment. Import leaves the surface flag unset.
+    let triangle = b"v 0 0 -1\nv 1 0 1\nv 0 1 1\nf 1 2 3\n";
+    for strict in [false, true] {
+        let mut scene = Scene::new();
+        scene.strict_manifold = strict;
+        scene.insert_asset("open.obj", triangle.to_vec());
+        run(&mut scene, "section(load('open.obj'), 0)").expect("legacy scalar section");
+        for call in [
+            "section(load('open.obj'), [0])",
+            "section_loops(load('open.obj'), 0)",
+            "slide_clear(load('open.obj'), box(1), dir=(1,0,0), dist=1)",
+            "swing_clear(box(1), load('open.obj'), origin=(0,0,0), axis=(0,0,1), deg=90)",
+        ] {
+            let err = run(&mut scene, call).expect_err(call);
+            assert!(err.contains("closed solid"), "{call}: {err}");
+        }
+    }
+}
+
+#[test]
 fn slide_reports_interior_contact_and_checks_both_travel_extremes() {
     let mut scene = Scene::new();
     run(&mut scene, "a = box(1); b = box(1, at=(3,0,0))").expect("parts");

@@ -4,8 +4,14 @@ use super::{check_finite, whole_count, Parser, Tok, Val, MAX_BATCH_POINTS, MAX_T
 use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::spatial::{self, ContactKind};
-use marmor_core::{LintOptions, PolyMesh};
+use marmor_core::{LintOptions, MeshInvariants, PolyMesh};
 use std::collections::HashMap;
+
+// Inline imports can have open edges without being marked as surfaces. Check
+// the actual mesh once per input, before iterating over heights or rigid poses.
+fn valid_solid(mesh: &PolyMesh) -> bool {
+    !mesh.surface && !mesh.faces.is_empty() && MeshInvariants::compute(mesh).is_valid_solid()
+}
 
 impl Parser<'_> {
     /// Return the same invariant error as a failed solid check. eval_script
@@ -85,7 +91,7 @@ impl Parser<'_> {
     ) -> Result<Val, String> {
         // An open cut can produce chains. Keep the legacy scalar section
         // query, but do not pass chains off as closed loops or area batches.
-        if (loops || matches!(heights, Some(Val::List(_)))) && (part.surface || part.faces.is_empty()) {
+        if (loops || matches!(heights, Some(Val::List(_)))) && !valid_solid(part) {
             return Err(format!("{ctx}: expected a non-empty closed solid"));
         }
         let measure = |z| {
@@ -122,9 +128,6 @@ impl Parser<'_> {
         let [Val::Mesh(moving), Val::Mesh(obstacle)] = pos else {
             return Err(format!("{ctx}: give a moving solid and an obstacle"));
         };
-        if [moving, obstacle].iter().any(|m| m.surface || m.faces.is_empty()) {
-            return Err(format!("{ctx}: expected two non-empty closed solids"));
-        }
         let required = |key| kw.get(key).ok_or_else(|| format!("{ctx}: missing {key}="));
         let vector = |key| {
             let v = required(key)?.as_vec3(ctx)?;
@@ -157,6 +160,9 @@ impl Parser<'_> {
         let overtravel = (tol > 0.0).then_some([-extra, check_finite(end + extra, ctx)?]);
         let count = steps + 1 + if overtravel.is_some() { 2 } else { 0 };
         self.reserve_samples(count, ctx)?;
+        if !valid_solid(moving) || !valid_solid(obstacle) {
+            return Err(format!("{ctx}: expected two non-empty closed solids"));
+        }
 
         // Generate each pose from the original mesh, including both endpoints
         // and any tolerance extremes. At zero gap, prefer a sampled overlap
