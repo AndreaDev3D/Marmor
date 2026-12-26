@@ -57,7 +57,7 @@ pub fn library(parts: &[&PolyMesh]) -> (Vec<(String, Material)>, Vec<Vec<String>
 
 /// The `.mtl` text of a library from [`library`].
 pub fn write_mtl(lib: &[(String, Material)]) -> Vec<u8> {
-    let mut s = String::from("# Exported by marmor-core 0.4\n");
+    let mut s = format!("# Exported by {}\n", crate::export::GENERATOR);
     let f = |x: f32| fixed(f64::from(x), 6);
     for (name, m) in lib {
         let lin = |c: f32| srgb_to_linear(c.clamp(0.0, 1.0));

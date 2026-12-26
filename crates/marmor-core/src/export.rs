@@ -11,6 +11,8 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
+pub(crate) const GENERATOR: &str = concat!("marmor-core ", env!("CARGO_PKG_VERSION"));
+
 /// Convert a single sRGB channel `[0, 1]` to linear light (IEC 61966-2-1) for glTF 2.0 `baseColorFactor`.
 #[inline]
 pub(crate) fn srgb_to_linear(c: f32) -> f32 {
@@ -919,7 +921,7 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
         None => String::new(),
     };
     let mut json_bytes = format!(
-        r#"{{"asset":{{"version":"2.0","generator":"marmor-core 0.4","extras":{{"marmor_yup":{}}}}},"scene":0,"scenes":[{{"nodes":{}}}],"nodes":{},"meshes":[{{"name":"marmor_mesh","primitives":[{}]{}}}]{}{}{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
+        r#"{{"asset":{{"version":"2.0","generator":"{GENERATOR}","extras":{{"marmor_source_unit":"{unit}","marmor_yup":{}}}}},"scene":0,"scenes":[{{"nodes":{}}}],"nodes":{},"meshes":[{{"name":"marmor_mesh","primitives":[{}]{}}}]{}{}{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
         yup_flag,
         scene_nodes,
         nodes_json,
@@ -1608,7 +1610,7 @@ pub fn write_scene_glb_bytes_with_rig(
     });
 
     let mut root = serde_json::json!({
-        "asset": {"version": "2.0", "generator": "marmor-core 0.4", "extras": {"marmor_yup": opts.yup}},
+        "asset": {"version": "2.0", "generator": GENERATOR, "extras": {"marmor_source_unit": unit.symbol(), "marmor_yup": opts.yup}},
         "scene": 0,
         "scenes": [{"nodes": root_node_indices}],
         "nodes": gltf_nodes,
@@ -1674,7 +1676,7 @@ pub fn write_glb_with_unit(mesh: &PolyMesh, path: &Path, yup: bool, unit: Unit) 
 /// `.obj` bytes without a material library (see [`write_obj_with_mtl_bytes`]).
 pub fn write_obj_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(mesh.verts.len() * 32 + mesh.faces.len() * 20);
-    writeln!(out, "# Exported by marmor-core 0.4").map_err(|e| e.to_string())?;
+    writeln!(out, "# Exported by {GENERATOR}").map_err(|e| e.to_string())?;
     write_obj_part(&mut out, mesh, &mut [0, 0, 0], &[]).map_err(|e| e.to_string())?;
     Ok(out)
 }
@@ -1693,7 +1695,7 @@ pub fn write_scene_obj_with_mtl_bytes(parts: &[(&str, &PolyMesh)], mtl_file: &st
     let mut out = Vec::new();
     let scene = parts.len() > 1 || parts.iter().any(|(n, _)| !n.is_empty());
     let e = |x: std::io::Error| x.to_string();
-    writeln!(out, "# Exported by marmor-core 0.4{}", if scene { " (multi-object scene)" } else { "" }).map_err(e)?;
+    writeln!(out, "# Exported by {GENERATOR}{}", if scene { " (multi-object scene)" } else { "" }).map_err(e)?;
     if !lib.is_empty() {
         writeln!(out, "mtllib {}", mtl_file.replace(char::is_whitespace, "_")).map_err(e)?;
     }
@@ -1832,7 +1834,7 @@ pub fn write_scene_obj_bytes(parts: &[(&str, &PolyMesh)]) -> Result<Vec<u8>, Str
         return Err("scene had no non-empty meshes to export".into());
     }
     let mut out = Vec::with_capacity(total_v * 32 + total_f * 20 + parts.len() * 24);
-    writeln!(out, "# Exported by marmor-core 0.4 (multi-object scene)").map_err(|e| e.to_string())?;
+    writeln!(out, "# Exported by {GENERATOR} (multi-object scene)").map_err(|e| e.to_string())?;
     // v / vt / vn counts written so far.
     let mut offsets = [0usize; 3];
     for &(name, mesh) in parts {
@@ -1882,8 +1884,9 @@ pub fn write_stl_binary_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
     }
     let mut out = Vec::with_capacity(84 + tris.len() * 50);
     let mut header = [0u8; 80];
-    let msg = b"marmor-core 0.4 binary STL";
-    header[..msg.len()].copy_from_slice(msg);
+    let msg = format!("{GENERATOR} binary STL");
+    let len = msg.len().min(header.len());
+    header[..len].copy_from_slice(&msg.as_bytes()[..len]);
     out.extend_from_slice(&header);
     out.extend_from_slice(&(tris.len() as u32).to_le_bytes());
     for (n, a, b, c) in tris {
@@ -2430,7 +2433,7 @@ pub fn write_scene_step_bytes_with_unit(parts: &[(&str, &PolyMesh)], unit: Unit)
         "ISO-10303-21;\n\
          HEADER;\n\
          FILE_DESCRIPTION(('Marmor Pure-Rust Faceted Manifold Solid (Planar Faces)'),'2;1');\n\
-         FILE_NAME('{rep_name}.step','2026-12-03T00:00:00',('marmor'),('marmor-core 0.4'),'marmor-core','marmor','');\n\
+         FILE_NAME('{rep_name}.step','2026-12-03T00:00:00',('marmor'),('{GENERATOR}'),'marmor-core','marmor','');\n\
          FILE_SCHEMA(('AUTOMOTIVE_DESIGN {{ 1 0 10303 214 1 1 1 1 }}'));\n\
          ENDSEC;\n\
          DATA;\n\
