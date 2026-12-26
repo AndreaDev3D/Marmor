@@ -217,7 +217,7 @@ fn apply_gltf_maps(
     }
 }
 
-fn gltf_material_dedup_key(mat: &Material) -> String {
+pub(crate) fn gltf_material_dedup_key(mat: &Material) -> String {
     format!(
         "{}:{:?}:{}:{}:{:?}:{}:{}:{}:{}:{}",
         mat.name,
@@ -2139,7 +2139,7 @@ pub fn write_3mf_with_unit(mesh: &PolyMesh, path: &Path, unit: Unit) -> Result<(
     w.flush().map_err(|e| e.to_string())
 }
 
-fn zip_crc32(data: &[u8]) -> u32 {
+pub(crate) fn zip_crc32(data: &[u8]) -> u32 {
     let mut crc = 0xFFFF_FFFFu32;
     for &b in data {
         crc ^= b as u32;
@@ -2533,8 +2533,9 @@ pub fn export_mesh_bytes_with_unit(mesh: &PolyMesh, ext: &str, unit: Unit) -> Re
         "stl" => write_stl_binary_bytes(mesh),
         "3mf" => write_3mf_bytes_with_unit(mesh, unit),
         "step" | "stp" => write_step_bytes_with_unit(mesh, unit),
+        e if crate::usd::is_usd(e) => crate::usd::to_bytes(e, "model", |f| crate::usd::write_mesh(mesh, "model", unit, f)),
         other => Err(format!(
-            "unsupported export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step)"
+            "unsupported export extension '.{other}' (supported: .glb, .usdz, .usda, .obj, .stl, .3mf, .step)"
         )),
     }
 }
@@ -2709,9 +2710,11 @@ pub fn export_mesh_with_unit(mesh: &PolyMesh, path: &Path, unit: Unit) -> Result
         "step" | "stp" => write_step_with_unit(mesh, path, unit),
         #[cfg(not(target_arch = "wasm32"))]
         "blend" => write_blend_with_unit(mesh, path, unit),
+        #[cfg(not(target_arch = "wasm32"))]
+        e if crate::usd::is_usd(e) => crate::usd::save(path, |f| crate::usd::write_mesh(mesh, &crate::usd::stem(path), unit, f)).map(|_| ()),
         _ => {
             #[cfg(not(target_arch = "wasm32"))]
-            let supported = ".glb, .obj, .stl, .3mf, .step, .blend";
+            let supported = ".glb, .usdz, .usda, .obj, .stl, .3mf, .step, .blend";
             #[cfg(target_arch = "wasm32")]
             let supported = ".glb, .obj, .stl, .3mf, .step";
             Err(format!("unsupported export extension '.{ext}' (supported: {supported})"))

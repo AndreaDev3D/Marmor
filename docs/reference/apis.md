@@ -18,7 +18,7 @@ Exact interface contracts verified against `AndreaDev3D/Marmor` `v0.7.0` (`crate
 | `eval` | `{ code: string, strict?: boolean }` | `strict` defaults to `true`. Executes `Marmor-Pipe` transactionally with auto-rollback on error or strict invariant failure. Scalar variables persist across calls (and roll back with `tx`); `_`-prefixed mesh vars stay local. Embeds `SPEC_PIPE` in the tool description. |
 | `inspect` | `{ topic?: "bevel" \| "deform" \| "curves" \| "uv" \| "remesh" \| "scene" \| "surface" \| "fit" \| "edit" \| "modifiers" \| "topo" \| "procedural" \|sculpt" \| "attributes"\| "materials"\| "painting"\| "baking"\| "tiling"|"painting"\| "baking"\| "tiling" }` | With no `topic`, returns compact scene state, invariants, and tags. With `topic`, returns the domain specification for that topic. |
 | `tx` | `{ action: "checkpoint" \| "rollback" \| "undo" \| "reset", tag?: string }` | `tag` defaults to `"default"`. Mutates or restores O(1) `Arc<PolyMesh>` scene snapshots (including scalar variables and `Scene.unit`). |
-| `export` | `{ path: string, part?: string, scene?: boolean, size?: integer }` | Writes `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via local Blender bridge), or `.png` (`size` defaults to `512`). When `scene: true`, exports or renders all named parts together (`.glb`, `.blend`, `.png`, or `.svg`). |
+| `export` | `{ path: string, part?: string, scene?: boolean, size?: integer }` | Writes `.glb`, `.usdz`, `.usda`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via local Blender bridge), or `.png` (`size` defaults to `512`). When `scene: true`, exports or renders all named parts together (`.glb`, `.blend`, `.png`, or `.svg`). |
 
 ## JavaScript / TypeScript / Edge WASM API (`marmor-3d`)
 

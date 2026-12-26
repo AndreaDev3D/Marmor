@@ -30,7 +30,7 @@ function printHelp() {
       `KEY OPTIONS:\n` +
       `  --scene               Export/render/draw ALL named parts together\n` +
       `                        (default without --scene exports ONLY the last-modified part)\n` +
-      `  --out, -o FILE        Export mesh (.glb, .obj, .stl, .3mf, .step, .blend)\n` +
+      `  --out, -o FILE        Export mesh (.glb, .usdz, .usda, .obj, .stl, .3mf, .step, .blend)\n` +
       `  --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n` +
       `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad), plus\n` +
       `                        +wire (mesh over the picture), +tris, +clay, +density, e.g. iso+wire\n` +

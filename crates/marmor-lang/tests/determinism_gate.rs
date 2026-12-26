@@ -1,6 +1,6 @@
 //! Reproducible builds: the same script gives the same scene every run, bit for bit (vertices,
 //! faces, tags, op ids, marks, attributes, materials, UVs and the shading normals the exports write),
-//! and the exported .obj/.glb/.stl/.3mf bytes are equal across two processes.
+//! and the exported .obj/.glb/.stl/.3mf/.usdz bytes are equal across two processes.
 //!
 //! Every example of the language reference and the spec topics, plus one chain per op family, is
 //! evaluated twice in this process, each time on a new thread. Two evaluations use different
@@ -228,7 +228,7 @@ fn determinism_child_writes_exports() {
         }
         for part in s.part_names() {
             let m = s.get_part(&part).unwrap();
-            for ext in ["obj", "glb", "stl", "3mf"] {
+            for ext in ["obj", "glb", "stl", "3mf", "usdz"] {
                 if let Ok(bytes) = marmor_core::export::export_mesh_bytes(m, ext) {
                     std::fs::write(dir.join(format!("{name}_{part}.{ext}")), bytes).unwrap();
                 }

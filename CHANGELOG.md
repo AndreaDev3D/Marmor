@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **USD export:** `.usdz` and `.usda` work wherever `.glb` does: parts with their pivots and joints, the real
+  polygons, all UV maps, materials with their images, levels of detail as a variant set, the
+  collision shape and bones with weights. See [USD](docs/reference/language-and-formats.md#usd).
 - **Three times as fast:** four textured game assets that took 86 to 132 s to build now take 27 to 42 s on a
   six-core PC, with the same geometry. Rays go through a wider tree, noise is remembered from one texel to the
   next, edge wear and dirt look up only the edges near them, booleans and checks skip what a step

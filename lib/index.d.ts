@@ -20,7 +20,7 @@ export type WasmSource =
 
 export type MarmorDialect = "pipe" | "marmor-pipe" | "a" | "default" | "compact" | "dsl" | "marmor-dsl" | "b";
 export type MarmorUnit = "m" | "cm" | "mm" | "um" | "in" | "ft";
-export type MarmorExportFormat = "glb" | "step" | "stp" | "3mf" | "stl" | "obj" | "svg" | "png";
+export type MarmorExportFormat = "glb" | "usdz" | "usda" | "step" | "stp" | "3mf" | "stl" | "obj" | "svg" | "png";
 export type MarmorView = "quad" | "front" | "back" | "right" | "left" | "top" | "iso";
 export type MarmorRenderView = MarmorView;
 
@@ -298,9 +298,9 @@ export class MarmorSession {
   lint(opts?: { includeRawBox?: boolean }): MarmorLintReport;
   /** Copy-on-write snapshot control: `checkpoint`, `rollback`, `undo`, or `reset`. */
   tx(action: "checkpoint" | "rollback" | "undo" | "reset", tag?: string): string;
-  /** Export a part to `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, or `.png` bytes. */
+  /** Export a part to `.glb`, `.usdz`, `.usda`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, or `.png` bytes. */
   exportBytes(format: MarmorExportFormat, opts?: { part?: string; size?: number; view?: MarmorRenderView | string }): Uint8Array;
-  /** Export all named scene parts as bytes (`.glb` default; also `.obj`, `.3mf`, `.stl`, `.step`, `.svg`, `.png`). */
+  /** Export all named scene parts as bytes (`.glb` default; also `.usdz`, `.usda`, `.obj`, `.3mf`, `.stl`, `.step`, `.svg`, `.png`). */
   exportSceneBytes(format?: MarmorExportFormat): Uint8Array;
   /** Render a studio PNG preview (`quad|front|back|right|left|top|iso`, plus overlays such as `iso+wire`) of all named scene parts combined. */
   exportScenePngBytes(size?: number, view?: MarmorView | string): Uint8Array;

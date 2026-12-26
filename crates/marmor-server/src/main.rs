@@ -209,6 +209,8 @@ impl HttpResponse {
 fn content_type_for(fmt: &str) -> &'static str {
     match fmt {
         "glb" => "model/gltf-binary",
+        "usdz" => "model/vnd.usdz+zip",
+        "usda" => "model/vnd.usda",
         "obj" => "text/plain; charset=utf-8",
         "stl" => "model/stl",
         "3mf" => "model/3mf",

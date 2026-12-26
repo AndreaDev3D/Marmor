@@ -99,6 +99,7 @@ pub mod laplacian_blender;
 pub mod spatial;
 pub mod surface;
 pub mod units;
+pub mod usd;
 pub mod uv;
 pub mod uv_lay;
 pub mod sheet;

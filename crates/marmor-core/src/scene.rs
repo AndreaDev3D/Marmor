@@ -624,6 +624,12 @@ impl Scene {
     /// Export ALL named scene parts and lightweight instances with explicit `GlbSceneOptions`
     /// (including opt-in `EXT_mesh_gpu_instancing` via the quantized `int4` packaging policy).
     pub fn export_scene_glb_bytes_with_options(&self, opts: GlbSceneOptions) -> Result<Vec<u8>, SceneError> {
+        self.with_export_nodes(|nodes, rig| crate::export::write_scene_glb_bytes_with_rig(nodes, self.unit, opts, rig))
+            .map_err(SceneError::OpFailed)
+    }
+
+    /// Hand every part and instance to a scene exporter, each with its place, parent and joint.
+    pub(crate) fn with_export_nodes<T>(&self, write: impl FnOnce(&[SceneExportNode<'_>], &BTreeMap<&str, crate::export::NodeRig<'_>>) -> T) -> T {
         let mut nodes: Vec<SceneExportNode<'_>> = Vec::with_capacity(
             self.parts.len() + self.instances.values().map(Vec::len).sum::<usize>(),
         );
@@ -675,8 +681,7 @@ impl Scene {
                 )
             })
             .collect();
-        crate::export::write_scene_glb_bytes_with_rig(&nodes, self.unit, opts, &rig)
-            .map_err(SceneError::OpFailed)
+        write(&nodes, &rig)
     }
 
     /// Collect every named scene part and transformed lightweight instance for multi-object export.
@@ -702,6 +707,7 @@ impl Scene {
     pub fn export_scene_bytes(&self, ext: &str) -> Result<Vec<u8>, SceneError> {
         match ext.trim_start_matches('.').to_lowercase().as_str() {
             "glb" => self.export_scene_glb_bytes(true),
+            e if crate::usd::is_usd(e) => self.export_usd_bytes(e),
             "obj" => {
                 let meshes = self.collect_scene_meshes()?;
                 let refs: Vec<(&str, &PolyMesh)> = meshes
@@ -737,7 +743,7 @@ impl Scene {
                 .export_blueprint_svg_scene_string()
                 .map(String::into_bytes),
             other => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{other}' (supported: .glb, .obj, .stl, .3mf, .step, .blend, .png, .svg)"
+                "unsupported scene export extension '.{other}' (supported: .glb, .usdz, .usda, .obj, .stl, .3mf, .step, .blend, .png, .svg)"
             ))),
         }
     }
@@ -765,6 +771,7 @@ impl Scene {
                 let len = std::fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
                 Ok(len)
             }
+            e if crate::usd::is_usd(e) => crate::usd::save(path, |f| self.usd_files(f)).map_err(SceneError::OpFailed),
             "obj" => {
                 // With a material library next to it (`.mtl`, same name) when parts have materials.
                 let meshes = self.collect_scene_meshes()?;
@@ -784,7 +791,7 @@ impl Scene {
                 Ok(bytes.len())
             }
             _ => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{ext}' (supported: .glb, .blend, .obj, .3mf, .stl, .step, .png, .svg)"
+                "unsupported scene export extension '.{ext}' (supported: .glb, .usdz, .usda, .blend, .obj, .3mf, .stl, .step, .png, .svg)"
             ))),
         }
     }
