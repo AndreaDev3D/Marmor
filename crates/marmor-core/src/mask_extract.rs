@@ -56,7 +56,7 @@ fn normalize(a: &mut F3) -> f32 {
 
 /// Keep the faces `keep` says; drop the vertices no kept face uses. Faces keep their lineage.
 /// Returns the mesh and the old index of every kept vertex.
-fn keep_faces(mesh: &PolyMesh, keep: &[bool]) -> (PolyMesh, Vec<usize>) {
+pub(crate) fn keep_faces(mesh: &PolyMesh, keep: &[bool]) -> (PolyMesh, Vec<usize>) {
     let mut out = mesh.clone();
     let mut k = 0usize;
     out.faces.retain(|_| {

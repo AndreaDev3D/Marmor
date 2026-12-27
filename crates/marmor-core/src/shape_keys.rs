@@ -455,6 +455,21 @@ pub fn carry(low: &mut PolyMesh, high: &PolyMesh) -> Result<(), String> {
     Ok(())
 }
 
+/// Give `out`, made of the points `old` of `from`, the keys of `from`.
+pub(crate) fn pick(out: &mut PolyMesh, from: &PolyMesh, old: &[usize]) -> Result<(), String> {
+    let keys = shape_keys(from);
+    for (name, offs) in &keys {
+        let m = meta(from, name);
+        if m.mute {
+            continue;
+        }
+        let d = effect(from, &keys, &m, offs);
+        set_shape_key(out, name, &old.iter().map(|&v| d[v]).collect::<Vec<_>>())?;
+        keep_range(out, name, &m)?;
+    }
+    Ok(())
+}
+
 fn keep_range(mesh: &mut PolyMesh, name: &str, m: &at::ShapeMeta) -> Result<(), String> {
     if range(m) == (0.0, 1.0) {
         return Ok(());

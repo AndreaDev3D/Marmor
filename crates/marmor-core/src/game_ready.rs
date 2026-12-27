@@ -3,6 +3,7 @@
 //! detail and a collision shape. The originals are only read.
 
 use crate::bake::{self, ao, BakeOptions, MaskCache, UvMode};
+use crate::cards;
 use crate::decimate_collapse::{CollapseOpts, OtherShape};
 use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
@@ -161,7 +162,7 @@ fn home(groups: &[Group], part: &str) -> usize {
     groups.iter().position(|g| g.takes(part)).map_or(0, |i| i + 1)
 }
 
-fn check_groups(o: &GameOptions, names: &[String], opaque: &[&str]) -> Result<(), String> {
+fn check_groups(o: &GameOptions, names: &[String], opaque: &[&str], cards: &[cards::Set]) -> Result<(), String> {
     let mut shares = 0.0;
     for (i, g) in o.groups.iter().enumerate() {
         let level = g.name.strip_prefix("LOD").is_some_and(|k| k.bytes().all(|b| b.is_ascii_digit()));
@@ -174,10 +175,11 @@ fn check_groups(o: &GameOptions, names: &[String], opaque: &[&str]) -> Result<()
         if let Some(p) = g.parts.iter().find(|p| !names.iter().any(|n| fits(p, n))) {
             return Err(format!("groups: no part fits '{p}' of group '{}' (parts: {})", g.name, names.join(", ")));
         }
-        if !opaque.iter().any(|n| home(&o.groups, n) == i + 1) {
-            return Err(format!("groups: no part is left for '{}': a part goes to the first group it fits, and see-through parts keep a mesh of their own", g.name));
+        if opaque.iter().any(|n| home(&o.groups, n) == i + 1) {
+            shares += g.share.unwrap_or(0.0);
+        } else if !cards.iter().any(|s| home(&o.groups, &s.parts[0]) == i + 1) {
+            return Err(format!("groups: no part is left for '{}': a part goes to the first group it fits, and a see-through part that is no set of cards keeps a mesh of its own", g.name));
         }
-        shares += g.share.unwrap_or(0.0);
     }
     let rest = opaque.iter().any(|n| home(&o.groups, n).checked_sub(1).is_none_or(|i| o.groups[i].share.is_none()));
     if shares > 1.0 + 1e-9 || (rest && shares > 1.0 - 1e-9) {
@@ -437,7 +439,19 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         return Err("there is no opaque part to build an asset from".into());
     }
     o.bake.check_alone(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
-    check_groups(o, &names, &fixed.iter().chain(&moving).map(|p| p.0.as_str()).collect::<Vec<_>>())?;
+    // Hair and leaves of one piece: a mesh for each level instead of one for each part.
+    let mut sets: Vec<cards::Set> = Vec::new();
+    let glass: Vec<(String, Arc<PolyMesh>)> = clear.iter().filter(|n| scene.part_rig(n).is_none()).filter_map(|n| Some((n.clone(), Arc::clone(scene.get_part(n).ok()?)))).collect();
+    let mut taken: Vec<String> = std::iter::once(o.name.clone()).chain(o.groups.iter().map(|g| format!("{}_{}", o.name, g.name))).chain(names.iter().cloned()).collect();
+    for (g, group) in std::iter::once(None).chain(o.groups.iter().map(Some)).enumerate().take(if o.groups.is_empty() { 0 } else { usize::MAX }) {
+        let own: Vec<(&str, &PolyMesh)> = glass.iter().filter(|p| home(&o.groups, &p.0) == g).map(|(n, m)| (n.as_str(), &**m)).collect();
+        let alone = group.is_some() && !fixed.iter().chain(&moving).any(|p| home(&o.groups, &p.0) == g);
+        let (piece, word) = group.map_or_else(|| (o.name.clone(), ""), |g| (format!("{}_{}", o.name, g.name), g.name.as_str()));
+        sets.extend(cards::sets(&own, &piece, word, alone, &mut taken));
+    }
+    let of_sets: Vec<Vec<(&str, &PolyMesh)>> = sets.iter().map(|s| s.parts.iter().filter_map(|n| glass.iter().find(|p| p.0 == *n)).map(|(n, m)| (n.as_str(), &**m)).collect()).collect();
+    clear.retain(|n| !sets.iter().any(|s| s.parts.contains(n)));
+    check_groups(o, &names, &fixed.iter().chain(&moving).map(|p| p.0.as_str()).collect::<Vec<_>>(), &sets)?;
     let diag = whole.aabb().size().len();
     let timed = timing::stage("game_ready: find hidden parts");
     // A group can be taken off: only the main mesh and the group itself cover its parts.
@@ -501,7 +515,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let mut skins: Vec<Option<crate::mesh::Material>> = vec![None; pieces.len()];
     let posed: Vec<Option<Arc<PolyMesh>>> = names_of_parts.iter().map(|n| stands(n)).collect();
     // One skeleton for all pieces: each gets every bone, in the same order.
-    let still: Vec<(&str, &PolyMesh)> = fixed.iter().map(|(n, m)| (n.as_str(), &**m)).collect();
+    let still: Vec<(&str, &PolyMesh)> = fixed.iter().map(|(n, m)| (n.as_str(), &**m)).chain(of_sets.iter().flatten().copied()).collect();
     let (bones, loose) = crate::armature::shared_bones(&still)?;
     let shapes = shapes_taken(scene, &names_of_parts, &source);
     let sizes: Vec<(usize, f64)> = source.iter().map(|m| (tri_count(m), (0..m.faces.len()).map(|f| m.face_area(f)).sum::<f64>())).collect();
@@ -522,6 +536,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         format!("; skeleton of {} bones, shared by all levels{follow}", bones.len())
     });
     let mut lod0_tris = 0;
+    let mut cards_line: Vec<String> = sets.iter().map(|s| format!("{} ({} part(s))", s.name, s.parts.len())).collect();
     let mut texture_bytes = 0.0;
     let mut draws = 0;
     for (li, share) in o.lods.iter().enumerate() {
@@ -702,6 +717,11 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         if li == 0 {
             lod0_tris = tris_here;
         }
+        for ((set, parts), line) in sets.iter().zip(&of_sets).zip(&mut cards_line) {
+            let m = cards::level(set, &parts.iter().map(|p| p.1).collect::<Vec<_>>(), share / o.lods[0], &bones)?;
+            line.push_str(&format!("{}{}", if li == 0 { " " } else { "/" }, tri_count(&m)));
+            made.push((format!("{}_LOD{li}", set.name), m));
+        }
         let mut line = format!("LOD{li} {tris_here} tris{}{}", if o.groups.is_empty() { "" } else { ": " }, about.join(" | "));
         let crossed: Vec<&str> = names_of_parts.iter().zip(&crossing).filter(|(_, c)| **c).map(|(n, _)| *n).collect();
         if !crossed.is_empty() {
@@ -766,7 +786,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         }
     }
     if !o.keep_source {
-        for (n, _) in &fixed {
+        for n in fixed.iter().map(|p| &p.0).chain(sets.iter().flat_map(|s| &s.parts)) {
             scene.remove_part(n).map_err(|e| e.to_string())?;
         }
     }
@@ -787,19 +807,19 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         let own = pieces.iter().find(|p| p.still > 0 && p.group == g.checked_sub(1).map(|i| &o.groups[i]));
         own.or_else(|| pieces.iter().find(|p| p.still > 0)).map(|p| format!("{}_LOD0", p.name))
     };
-    let mut renamed: Vec<(String, String)> = fixed.iter().filter_map(|(n, _)| Some((n.clone(), level(n)?))).collect();
-    if o.keep_source {
-        renamed.extend(moving.iter().map(|(n, _)| (n.clone(), format!("{}_{n}", o.name))));
-    }
+    let of_cards: Vec<(&str, Option<String>)> = sets.iter().flat_map(|s| s.parts.iter().map(|n| (n.as_str(), Some(format!("{}_LOD0", s.name))))).collect();
+    let copies: Vec<(String, String)> = moving.iter().filter(|_| o.keep_source).map(|(n, _)| (n.clone(), format!("{}_{n}", o.name))).collect();
+    let mut renamed: Vec<(String, String)> = fixed.iter().map(|p| (p.0.as_str(), level(&p.0))).chain(of_cards.iter().cloned()).filter_map(|(n, l)| Some((n.to_string(), l?))).collect();
+    renamed.extend(copies.iter().cloned());
     scene.carry_clips(&renamed, o.keep_source);
     // Sockets go where the asset goes: engines hide levels of detail, so not on one of those,
     // except for Unreal, which reads the sockets of a mesh from the nodes below it.
-    let merged: Vec<(&str, Option<String>)> = fixed.iter().map(|p| p.0.as_str()).chain(hidden.iter().map(String::as_str)).map(|n| (n, level(n))).collect();
-    scene.carry_sockets(&merged, &renamed[fixed.len()..], (&o.name, level("")), o.keep_source || o.engine == Engine::Unreal, if o.engine == Engine::Unreal { "SOCKET_" } else { "" });
+    let merged: Vec<(&str, Option<String>)> = fixed.iter().map(|p| p.0.as_str()).chain(hidden.iter().map(String::as_str)).map(|n| (n, level(n))).chain(of_cards).collect();
+    scene.carry_sockets(&merged, &copies, (&o.name, level("")), o.keep_source || o.engine == Engine::Unreal, if o.engine == Engine::Unreal { "SOCKET_" } else { "" });
     // One node holds the levels, the collision shape, the glass and every moving part, so the
     // asset moves as a whole and a level can be switched off without taking the wheels with it.
     if !o.keep_source {
-        let merged: Vec<&str> = fixed.iter().map(|p| p.0.as_str()).collect();
+        let merged: Vec<&str> = fixed.iter().map(|p| &p.0).chain(sets.iter().flat_map(|s| &s.parts)).map(String::as_str).collect();
         scene.gather_under(&o.name, out_names.iter().chain(&clear), &merged)?;
     }
     let collision = hull_name.map_or(String::new(), |n| {
@@ -809,7 +829,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let mut report = format!(
         "game_ready '{}': {before} -> {lod0_tris} tris, {} draw call(s){collision}, textures {:.1} MB uncompressed, silhouette match {:.1} % (worst of front/right/top/iso)",
         o.name,
-        draws + clear.len(),
+        draws + sets.len() + clear.len(),
         texture_bytes / 1_048_576.0,
         agree * 100.0
     );
@@ -831,6 +851,12 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     }
     if lod0_tris > o.target_tris + o.target_tris / 20 {
         report.push_str(&format!("; over the budget of {}: some parts cannot be simplified further without breaking", o.target_tris));
+    }
+    if !o.groups.is_empty() && sets.len() + clear.len() > 0 {
+        report.push_str(&format!("; {} see-through draw call(s) among them", sets.len() + clear.len()));
+    }
+    if !sets.is_empty() {
+        report.push_str(&format!("; cards that share a material became one mesh per level: {} tris", cards_line.join(", ")));
     }
     if !clear.is_empty() {
         report.push_str(&format!("; see-through part(s) kept as they are: {}", clear.join(", ")));
