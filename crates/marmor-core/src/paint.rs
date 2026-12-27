@@ -155,7 +155,7 @@ impl Mapping {
             "cylindrical" | "cylinder" => Ok(Self::Cylindrical),
             "world" => Ok(Self::World),
             "uv" => Ok(Self::Uv),
-            o => Err(format!("unknown mapping '{o}' (use \"triplanar\", \"box\", \"cylindrical\", \"world\" or \"uv\")")),
+            o => Err(format!("unknown mapping '{o}' (use \"triplanar\", \"box\", \"cylindrical\", \"world\" or \"uv\"; for a pattern on a tube also \"along\")")),
         }
     }
 }
@@ -264,10 +264,11 @@ pub enum Mask {
     /// are that many times longer (wood fibres along a branch).
     Noise { kind: NoiseKind, scale: f64, stretch: [f64; 3], grain: Option<(Vec3, f64)>, octaves: u8, lo: f64, hi: f64, world: bool, seed: u64 },
     /// A repeating 2D pattern of period `scale`, turned by `angle` degrees; `width` is its filled share.
-    Pattern { kind: PatternKind, scale: f64, angle: f64, width: f64, mapping: Mapping },
+    /// `tall`: how much larger a repeat is along v than along u, on UVs that are stretched.
+    Pattern { kind: PatternKind, scale: f64, tall: f64, angle: f64, width: f64, mapping: Mapping },
     /// Whole pieces of a pattern (bricks, planks, plates): each has a random value of its own, and
     /// `smoothstep(lo, hi, value)` says how much of it shows.
-    Pick { kind: PatternKind, scale: f64, angle: f64, mapping: Mapping, lo: f64, hi: f64, seed: u64 },
+    Pick { kind: PatternKind, scale: f64, tall: f64, angle: f64, mapping: Mapping, lo: f64, hi: f64, seed: u64 },
     /// Chips along outward (convex) edges, at most `width` wide.
     EdgeWear { width: f64, amount: f64, irregularity: f64, seed: u64 },
     /// Inward (concave) edges and occluded areas within `radius`, plus the lowest part of the item.
@@ -519,6 +520,48 @@ fn pattern_repeat(kind: PatternKind) -> [f64; 2] {
         PatternKind::Herringbone => [2.0 * BLOCK as f64; 2],
         _ => [1.0, 1.0],
     }
+}
+
+/// For a pattern on the part's own UVs with repeats of `size` in model units along both, also where
+/// the UVs are stretched: round and along a tube, whose map is a square however long it is. The
+/// answer is the size in UV units and how much larger it is along v. A whole number of repeats goes
+/// from border to border, so that the pattern closes round a tube. `None` without UVs.
+pub fn along(mesh: &PolyMesh, faces: Option<&[usize]>, kind: PatternKind, size: f64, angle: f64) -> Option<(f64, f64)> {
+    let all: Vec<usize> = faces.map_or_else(|| (0..mesh.faces.len()).collect(), <[usize]>::to_vec);
+    let mut span = [[f64::INFINITY, f64::NEG_INFINITY]; 2];
+    let (mut long, mut sum) = ([0.0f64; 2], 0.0f64);
+    for fi in all {
+        let f = &mesh.faces[fi];
+        if f.uvs.len() != f.verts.len() {
+            continue;
+        }
+        for (k, b) in span.iter_mut().enumerate() {
+            f.uvs.iter().for_each(|q| *b = [b[0].fmin(f64::from(q[k])), b[1].fmax(f64::from(q[k]))]);
+        }
+        for t in mesh.triangulate_face_corners(fi) {
+            let [p, a, b] = t.map(|c| mesh.verts[f.verts[c]]);
+            let [q, qa, qb] = t.map(|c| [f64::from(f.uvs[c][0]), f64::from(f.uvs[c][1])]);
+            let (a, b, qa, qb) = (a - p, b - p, [qa[0] - q[0], qa[1] - q[1]], [qb[0] - q[0], qb[1] - q[1]]);
+            let det = qa[0] * qb[1] - qa[1] * qb[0];
+            if det.abs() < 1e-14 {
+                continue;
+            }
+            let area = a.cross(b).len();
+            sum += area;
+            long[0] += (a * qb[1] - b * qa[1]).len() * area / det.abs();
+            long[1] += (b * qa[0] - a * qb[0]).len() * area / det.abs();
+        }
+    }
+    if sum <= 0.0 || long.contains(&0.0) {
+        return None;
+    }
+    let (sin, cos) = angle.to_radians().fsin_cos();
+    let turned = sin.abs() > cos.abs() + 1e-9;
+    let unit = pattern_repeat(kind);
+    let share = sin.abs().fmax(cos.abs());
+    let one = |k: usize| fitted(size * sum / long[k], (span[k][1] - span[k][0]) * share, unit[if turned { 1 - k } else { k }]).0;
+    let (u, v) = (one(0), one(1));
+    Some((u, v / u))
 }
 
 /// Length of a herringbone block in widths.
@@ -946,13 +989,14 @@ impl Mask {
                     _ => v,
                 })
             }
-            Mask::Pattern { kind, scale, angle, width, mapping } => {
+            Mask::Pattern { kind, scale, tall, angle, width, mapping } => {
                 let (sin, cos) = if *angle == 0.0 { (0.0, 1.0) } else { angle.to_radians().fsin_cos() };
                 let foot = if *mapping == Mapping::Uv { 0.0 } else { s.foot / scale };
                 // Turned by a quarter, x and y change places; other angles cannot repeat.
                 let quarter = (angle / 90.0).round();
                 let square = (angle - quarter * 90.0).abs() < 1e-6;
                 let [v] = s.mapped(*mapping, |[x, y], tile| {
+                    let y = y / tall;
                     let tile = if !square { [0.0; 2] } else if quarter.rem_euclid(2.0) == 1.0 { [tile[1], tile[0]] } else { tile };
                     let unit = pattern_repeat(*kind);
                     let ((sx, nx), (sy, ny)) = (fitted(*scale, tile[0], unit[0]), fitted(*scale, tile[1], unit[1]));
@@ -960,11 +1004,12 @@ impl Mask {
                 });
                 plain(faded(v, pattern_mean(*kind, *width), foot))
             }
-            Mask::Pick { kind, scale, angle, mapping, lo, hi, seed } => {
+            Mask::Pick { kind, scale, tall, angle, mapping, lo, hi, seed } => {
                 let (sin, cos) = if *angle == 0.0 { (0.0, 1.0) } else { angle.to_radians().fsin_cos() };
                 let quarter = (angle / 90.0).round();
                 let square = (angle - quarter * 90.0).abs() < 1e-6;
                 let [v] = s.mapped(*mapping, |[x, y], tile| {
+                    let y = y / tall;
                     let tile = if !square { [0.0; 2] } else if quarter.rem_euclid(2.0) == 1.0 { [tile[1], tile[0]] } else { tile };
                     let unit = pattern_repeat(*kind);
                     let ((sx, nx), (sy, ny)) = (fitted(*scale, tile[0], unit[0]), fitted(*scale, tile[1], unit[1]));

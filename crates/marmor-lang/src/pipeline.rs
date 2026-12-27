@@ -1200,7 +1200,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             "offset", "calc_uvs",
         ],
         "gear" => &["teeth", "z", "n", "module", "m", "h", "height", "pressure_angle", "pa", "bore", "bore_r", "rot", "rotate", "at", "center", "z0"],
-        "load" | "import" => &["path", "file", "yup", "weld", "rot", "rotate", "at", "center", "z0"],
+        "load" | "import" => &["path", "file", "yup", "weld", "parts", "rot", "rotate", "at", "center", "z0"],
         "plane" => &["sx", "x", "w", "width", "size", "sy", "y", "d", "depth", "rot", "rotate", "at", "center", "z0", "calc_uvs"],
         "circle" => &["r", "radius", "segs", "segments", "sides", "fill", "rot", "rotate", "at", "center", "z0", "calc_uvs"],
         "grid" => &["sx", "x", "w", "width", "size", "sy", "y", "d", "depth", "nx", "ny", "rot", "rotate", "at", "center", "z0", "calc_uvs"],
@@ -2999,9 +2999,20 @@ impl<'a> Parser<'a> {
                     Some(Val::Num(d)) => Some(*d),
                     Some(v) => v.as_bool(&ctx)?.then_some(marmor_core::import::WELD_DISTANCE),
                 };
-                self.scene
-                    .load_asset_mesh_opts(path_or_key, &marmor_core::import::ImportOptions { yup, weld })
-                    .map_err(|e| format!("{ctx}: {e}"))?
+                let parts = match kw.get("parts") {
+                    None => Vec::new(),
+                    Some(Val::List(l)) => l.iter().map(|v| v.as_str(&ctx).map(str::to_string)).collect::<Result<_, _>>()?,
+                    Some(v) => vec![v.as_str(&ctx)?.to_string()],
+                };
+                let m = self
+                    .scene
+                    .load_asset_mesh_opts(path_or_key, &marmor_core::import::ImportOptions { yup, weld, parts })
+                    .map_err(|e| format!("{ctx}: {e}"))?;
+                let n = marmor_core::import::left_out();
+                if n > 0 {
+                    self.scene.push_note(format!("load: left out {n} lower level(s) and collision shape(s); parts=[\"name_LOD1\"] reads them"));
+                }
+                m
             }
             "plane" | "circle" | "grid" => surface_ops::primitive(name, &pos, &kw, &ctx, op_id)?,
             "screw" | "skin" | "polyhedron" => mods_ops::primitive(self, name, &pos, &kw, &ctx, op_id)?,

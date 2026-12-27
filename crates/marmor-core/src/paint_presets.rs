@@ -561,7 +561,7 @@ pub fn preset(name: &str, o: &Settings, t: Tag) -> Result<(Material, Vec<Layer>)
         }
         "brick" => {
             let c = color.unwrap_or(hex(0x9A4B36));
-            let mortar = Mask::Pattern { kind: PatternKind::Bricks, scale: l * 0.12, angle: 0.0, width: 0.18, mapping: Mapping::Box };
+            let mortar = Mask::Pattern { kind: PatternKind::Bricks, scale: l * 0.12, tall: 1.0, angle: 0.0, width: 0.18, mapping: Mapping::Box };
             let ls = vec![
                 paint(vec![fbm(l * 0.09, 4, 0.35, 0.75, s ^ 1)], shade(c, 0.62), 0.8),
                 paint(vec![fbm(l * 0.012, 4, 0.5, 0.85, s ^ 2)], shade(c, 1.45), 0.4),
@@ -605,7 +605,7 @@ pub fn preset(name: &str, o: &Settings, t: Tag) -> Result<(Material, Vec<Layer>)
         }
         "fabric" => {
             let c = color.unwrap_or(hex(0x5B6B57));
-            let weave = || Mask::Pattern { kind: PatternKind::Weave, scale: l * 0.006, angle: 0.0, width: 0.5, mapping: Mapping::Triplanar };
+            let weave = || Mask::Pattern { kind: PatternKind::Weave, scale: l * 0.006, tall: 1.0, angle: 0.0, width: 0.5, mapping: Mapping::Triplanar };
             let ls = vec![paint(vec![Mask::Not(Box::new(weave()))], shade(c, 0.45), 0.8), paint(vec![fbm(l * 0.1, 4, 0.4, 0.85, s ^ 1)], shade(c, 1.35), 0.4), bump(vec![weave()], l * 0.0007)];
             (base(c, 0.0, 0.95), ls, [0.12, 0.0, 0.22, 0.0, 0.12], (c.map(|v| v * 1.4 + 0.08), 0.0, 0.95), false)
         }
@@ -616,7 +616,7 @@ pub fn preset(name: &str, o: &Settings, t: Tag) -> Result<(Material, Vec<Layer>)
         }
         "carbon_fiber" => {
             let c = color.unwrap_or([0.022, 0.023, 0.026]);
-            let weave = || Mask::Pattern { kind: PatternKind::Weave, scale: l * 0.012, angle: 45.0, width: 0.5, mapping: Mapping::Triplanar };
+            let weave = || Mask::Pattern { kind: PatternKind::Weave, scale: l * 0.012, tall: 1.0, angle: 45.0, width: 0.5, mapping: Mapping::Triplanar };
             let ls = vec![Layer { roughness: Some(0.3), ..paint(vec![weave()], shade(c, 4.0), 0.8) }, bump(vec![weave()], l * 0.00025)];
             (base(c, 0.3, 0.42), ls, [0.0, 0.0, 0.05, 0.10, 0.05], reveal("plastic")?, false)
         }

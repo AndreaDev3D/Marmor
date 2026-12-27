@@ -57,6 +57,7 @@ A bake that takes more than a moment is kept on disk. When the script runs again
 
 - Native: `marmor render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
 - WASM: `marmor-3d render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
+- The native command also takes a finished model instead of a script, `marmor render crate.glb --view quad --out look.png`, and so do `eval`, `draw` and `lint` (`.glb`, `.obj` and `.stl`).
 
 ### `draw`
 

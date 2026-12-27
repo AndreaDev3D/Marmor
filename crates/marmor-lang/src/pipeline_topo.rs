@@ -194,8 +194,13 @@ pub(super) fn call(
     if !OPS.contains(&name) {
         return None;
     }
-    Some(match pos.first() {
-        Some(Val::Mesh(base)) => p.apply_pipe_op(base.clone(), name, pos[1..].to_vec(), kw.clone(), line).map(Val::Mesh),
+    Some(match pos {
+        [Val::Mesh(base), rest @ ..] => p.apply_pipe_op(base.clone(), name, rest.to_vec(), kw.clone(), line).map(Val::Mesh),
+        // join([a, b, c]): the first part takes the others.
+        [Val::List(items), rest @ ..] if name == "join" && matches!(items.first(), Some(Val::Mesh(_))) => {
+            let all: Vec<Val> = items.iter().chain(rest).cloned().collect();
+            return call(p, name, &all, kw, line, ctx);
+        }
         _ => Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)")),
     })
 }

@@ -131,8 +131,8 @@ pub(super) fn recipe(name: &str, k: &Kit<'_>) -> Option<Recipe> {
         "plaid" => {
             let c = k.main(0x8E1E22);
             let other = k.second(hex(0x16241C));
-            let band = |angle: f64, w: f64| Mask::Pattern { kind: P::Stripes, scale: k.mm(120.0), angle, width: w, mapping: crate::paint::Mapping::Box };
-            let thin = |angle: f64| Mask::Pattern { kind: P::Stripes, scale: k.mm(60.0), angle, width: 0.045, mapping: crate::paint::Mapping::Box };
+            let band = |angle: f64, w: f64| Mask::Pattern { kind: P::Stripes, scale: k.mm(120.0), tall: 1.0, angle, width: w, mapping: crate::paint::Mapping::Box };
+            let thin = |angle: f64| Mask::Pattern { kind: P::Stripes, scale: k.mm(60.0), tall: 1.0, angle, width: 0.045, mapping: crate::paint::Mapping::Box };
             let mut ls = vec![
                 // Where the bands cross both threads are dark; elsewhere every second one.
                 k.paint(vec![band(0.0, 0.42)], other, 0.58),

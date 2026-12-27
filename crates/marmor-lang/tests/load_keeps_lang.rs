@@ -123,3 +123,23 @@ fn a_large_file_and_shells_in_each_other_come_back_in() {
     let (_, glb) = file_of("a = box(1, 1, 1)");
     assert!(!loaded(glb, "p = load(\"x.glb\")").expect("a part").0.attrs.touching);
 }
+
+#[test]
+fn a_game_asset_loads_as_what_one_sees_close_up() {
+    let (s, glb) = file_of("crate = box(1, 1, 1) | bevel(all, 0.06, 3) | mat(color=\"#885522\")\nlid = box(1, 1, 0.1, at=(0,0,0.6)) | joint(type=\"revolute\", pivot=(0,0.5,0.55), axis=\"x\") | mat(color=\"#335577\")\n\
+        game_ready(target_tris=400, texture_size=64, lods=[1.0, 0.4], name=\"kit\", ao_rays=4)");
+    let names = s.part_names();
+    assert!(names.iter().any(|n| n.ends_with("_LOD1")) && names.len() > 3, "{names:?}");
+    let tris = |m: &PolyMesh| m.faces.iter().map(|f| f.verts.len() - 2).sum::<usize>();
+    let of = |f: &dyn Fn(&str) -> bool| names.iter().filter(|n| f(n)).map(|n| tris(s.get_part(n).expect("a part"))).sum::<usize>();
+    let far = |n: &str| n.contains("_LOD1") || n.starts_with("UCX") || n.contains("-convcol") || n.contains("_collision");
+    let (all, text) = loaded(glb.clone(), "p = load(\"x.glb\")").expect("the near level");
+    assert_eq!(tris(&all), of(&|n| !far(n)), "{names:?}");
+    assert!(text.contains("lower level(s) and collision shape(s)"), "{text}");
+    // By name, a lower level alone, and a name that does not exist.
+    let (low, text) = loaded(glb.clone(), "p = load(\"x.glb\", parts=[\"*_LOD1\"])").expect("the far level");
+    assert_eq!(tris(&low), of(&|n| n.ends_with("_LOD1")));
+    assert!(!text.contains("left out"), "{text}");
+    let e = loaded(glb, "p = load(\"x.glb\", parts=\"wheel\")").err().expect("no such part");
+    assert!(e.contains("no part of the file fits 'wheel'") && e.contains("LOD1"), "{e}");
+}

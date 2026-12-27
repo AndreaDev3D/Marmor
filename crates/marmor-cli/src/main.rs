@@ -692,6 +692,9 @@ fn main() {
         process::exit(2);
     }
 
+    // A model instead of a script: to look at it, draw it or check it, also when parts of it touch.
+    let model = in_file.as_deref().filter(|p| [".glb", ".obj", ".stl"].iter().any(|e| p.to_ascii_lowercase().ends_with(e)) && !p.contains('"'));
+    let strict = strict && model.is_none();
     let src = match in_file.as_deref() {
         None | Some("-") => {
             let mut buf = String::new();
@@ -701,6 +704,7 @@ fn main() {
             }
             buf
         }
+        Some(path) if model.is_some() => format!("model = load(\"{}\")", path.replace('\\', "/")),
         Some(path) => match std::fs::read_to_string(path) {
             Ok(s) => s,
             Err(e) => {

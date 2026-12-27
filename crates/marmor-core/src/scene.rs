@@ -423,7 +423,7 @@ impl Scene {
         let k = self.unit.meters_per_unit();
         // A `.glb` is read in metres: a weld distance given in scene units is converted (the
         // default weld stays the file-unit grid it always was).
-        let mut opts = *opts;
+        let mut opts = opts.clone();
         if is_glb && k != 1.0 {
             if let Some(d) = opts.weld.filter(|&d| d != crate::import::WELD_DISTANCE) {
                 opts.weld = Some(d * k);

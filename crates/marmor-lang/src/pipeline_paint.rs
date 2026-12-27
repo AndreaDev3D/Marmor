@@ -445,7 +445,17 @@ fn paint_layer(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, tag: Tag, 
         return Err(format!("{ctx}: clearcoat_roughness= needs clearcoat="));
     }
     let amount = num(kw, "amount", 0.5, 0.0, 1.0, ctx)?;
-    let scale = length(kw, "scale", diag * 0.1, ctx)?;
+    // Two sizes for a pattern on stretched UVs: along u and along v.
+    let (scale, tall) = match kw.get("scale") {
+        Some(Val::List(l)) => {
+            let sizes = l.iter().map(|x| x.as_num(ctx)).collect::<Result<Vec<_>, _>>()?;
+            match sizes[..] {
+                [u, v] if u > 0.0 && v > 0.0 && (v / u).is_finite() && text(kw, "mapping", ctx)? == Some("uv") && kw.contains_key("pattern") && !kw.contains_key("image") => (u, v / u),
+                _ => return Err(format!("{ctx}: scale=(u, v) is for pattern= with mapping=\"uv\": two positive sizes in UV units. One size in model units, round and along a tube: mapping=\"along\"")),
+            }
+        }
+        _ => (length(kw, "scale", diag * 0.1, ctx)?, 1.0),
+    };
     let s = tag.seed ^ 0x9a17;
     // Features drawn out along a direction, as many times as the vector is long.
     let grain = match kw.get("stretch") {
@@ -507,15 +517,21 @@ fn paint_layer(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, tag: Tag, 
     if let Some(v) = text(kw, "pattern", ctx)? {
         let kind = PatternKind::parse(v).map_err(|e| format!("{ctx}: {e}"))?;
         let angle = kw.get("angle").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0);
-        let mapping = mapping(kw, Mapping::Box, ctx)?;
+        let (mapping, scale, tall) = if text(kw, "mapping", ctx)? == Some("along") {
+            let on = material_faces(mesh, kw, ctx)?;
+            let (scale, tall) = paint::along(mesh, on.as_deref(), kind, scale, angle).ok_or_else(|| format!("{ctx}: mapping=\"along\" follows the part's UVs and these faces have none; tube(), cyl() and sheet() bring some, or add unwrap()"))?;
+            (Mapping::Uv, scale, tall)
+        } else {
+            (mapping(kw, Mapping::Box, ctx)?, scale, tall)
+        };
         l.masks.push(match kw.get("pick") {
-            None => Mask::Pattern { kind, scale, angle, width: num(kw, "width", 0.5, 0.0, 1.0, ctx)?, mapping },
+            None => Mask::Pattern { kind, scale, tall, angle, width: num(kw, "width", 0.5, 0.0, 1.0, ctx)?, mapping },
             // Whole pieces: each by a different amount, or a share of them altogether.
-            Some(Val::Str(v)) if v == "vary" => Mask::Pick { kind, scale, angle, mapping, lo: 0.0, hi: 1.0, seed: s },
+            Some(Val::Str(v)) if v == "vary" => Mask::Pick { kind, scale, tall, angle, mapping, lo: 0.0, hi: 1.0, seed: s },
             Some(Val::Str(v)) => return Err(format!("{ctx}: pick= is a share from 0 to 1 or \"vary\" (got \"{v}\")")),
             Some(_) => {
                 let share = num(kw, "pick", 0.5, 0.0, 1.0, ctx)?;
-                Mask::Pick { kind, scale, angle, mapping, lo: 1.0 - share, hi: 1.0 - share + 1e-9, seed: s }
+                Mask::Pick { kind, scale, tall, angle, mapping, lo: 1.0 - share, hi: 1.0 - share + 1e-9, seed: s }
             }
         });
     } else if kw.contains_key("pick") {

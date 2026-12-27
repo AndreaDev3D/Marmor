@@ -153,3 +153,20 @@ bolt = box(100, 100, 1) | add(cyl(0.05, 0.05, 16, at=(3, 4, 0.525001)))");
     let sharp = marmor_core::marks::edge_marks(m, marmor_core::marks::EdgeMark::Sharp);
     assert!(sharp.iter().filter(|(i, j)| m.verts[*i].z > 0.45 && m.verts[*j].z > 0.45).count() >= 4, "{}", sharp.len());
 }
+
+#[test]
+fn join_takes_a_list_first() {
+    let s = ok(&format!(
+        "{KIT}
+pipe = _a | join([_b, _c])
+list = join([_a, _b, _c])
+two = join([_a, _b], _c)
+many = join([_a | move(x, 0, 0) for x in range(4)])
+"
+    ));
+    assert_eq!(facts(&s, "pipe"), facts(&s, "list"));
+    assert_eq!(facts(&s, "pipe"), facts(&s, "two"));
+    assert_eq!(facts(&s, "many").1, 4);
+    let e = eval("a = join([1, 2])").err().expect("no parts");
+    assert!(e.contains("requires target mesh as first argument"), "{e}");
+}

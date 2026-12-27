@@ -81,3 +81,18 @@ fn eval_writes_every_out_and_single_output_commands_refuse_a_second() {
     assert!(stderr.contains("writes one file"), "stderr={stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_model_file_is_looked_at_like_a_script() {
+    let dir = std::env::temp_dir().join(format!("marmor_model_file_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let (glb, png) = (dir.join("two.glb"), dir.join("two.png"));
+    let (g, p) = (glb.to_str().expect("a path"), png.to_str().expect("a path"));
+    // Two boxes that meet at an edge: fine as two parts, not as one watertight solid.
+    let (code, _, e) = run_marmor(&["eval", "--scene", "--out", g, "-"], "a = box(1, 1, 1)\nb = box(1, 1, 1, at=(1, 1, 0))\n");
+    assert_eq!(code, 0, "{e}");
+    let (code, _, e) = run_marmor(&["render", g, "--out", p, "--size", "64"], "");
+    assert_eq!(code, 0, "{e}");
+    assert!(std::fs::metadata(&png).is_ok_and(|m| m.len() > 100));
+    std::fs::remove_dir_all(&dir).expect("the folder goes");
+}

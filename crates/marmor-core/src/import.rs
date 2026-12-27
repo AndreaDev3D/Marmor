@@ -34,15 +34,27 @@ pub const WELD_DISTANCE: f64 = 1e-5;
 
 /// How an import joins points: `weld` is the grid spacing points are joined on (`None`: every
 /// point of the file stays its own vertex); `yup` overrides a `.glb`'s up axis.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ImportOptions {
     pub yup: Option<bool>,
     pub weld: Option<f64>,
+    /// The parts of a `.glb` to read, by name (`*` for any letters). None: all, but of a game asset
+    /// only what one sees close up, not its lower levels and its collision shapes.
+    pub parts: Vec<String>,
+}
+
+thread_local! {
+    static LEFT_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many lower levels and collision shapes the last `.glb` had that were left out.
+pub fn left_out() -> usize {
+    LEFT_OUT.with(|l| l.replace(0))
 }
 
 impl Default for ImportOptions {
     fn default() -> Self {
-        Self { yup: None, weld: Some(WELD_DISTANCE) }
+        Self { yup: None, weld: Some(WELD_DISTANCE), parts: Vec::new() }
     }
 }
 
@@ -696,13 +708,33 @@ pub fn read_glb_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
 
 /// Import a glTF 2.0 binary `.glb` mesh from bytes with an optional explicit `yup` axis override.
 pub fn read_glb_bytes_with_opts(bytes: &[u8], yup_override: Option<bool>) -> Result<PolyMesh, String> {
-    read_glb_bytes_opts(bytes, yup_override, Some(WELD_DISTANCE))
+    read_glb_bytes_opts(bytes, &ImportOptions { yup: yup_override, ..Default::default() })
 }
 
-/// [`read_glb_bytes_with_opts`] with a weld distance in the file's units (`None`: no weld). The
-/// vertices keep the file's order (each primitive's POSITION accessor in turn).
-pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: Option<f64>) -> Result<PolyMesh, String> {
-    let weld_scale = weld_scale(weld_dist)?;
+/// Of the meshes in a file, each with its name, the ones to read.
+fn wanted<T>(all: Vec<(String, T)>, parts: &[String]) -> Result<Vec<T>, String> {
+    let names: Vec<String> = all.iter().map(|a| a.0.clone()).collect();
+    if let Some(p) = parts.iter().find(|p| !names.iter().any(|n| crate::game_ready::fits(p, n))) {
+        let more = if names.len() > 40 { format!(" and {} more", names.len() - 40) } else { String::new() };
+        return Err(format!("parts=: no part of the file fits '{p}' (parts: {}{more})", names[..names.len().min(40)].join(", ")));
+    }
+    let has = |n: &str| names.iter().any(|x| x == n);
+    let far = |n: &str| {
+        crate::rig::lower_level(n).is_some_and(|s| has(s) || has(&format!("{s}_LOD0"))) || crate::rig::collision_of(n).is_some_and(|s| crate::rig::has_full_level(s, names.iter().map(String::as_str)))
+    };
+    let count = all.len();
+    let out: Vec<T> = all.into_iter().filter(|(n, _)| if parts.is_empty() { !far(n) } else { parts.iter().any(|p| crate::game_ready::fits(p, n)) }).map(|a| a.1).collect();
+    if parts.is_empty() {
+        LEFT_OUT.with(|l| l.set(count - out.len()));
+    }
+    Ok(out)
+}
+
+/// [`read_glb_bytes_with_opts`] with a weld distance in the file's units (`None`: no weld) and a
+/// choice of parts. The vertices keep the file's order (each primitive's POSITION accessor in turn).
+pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMesh, String> {
+    let yup_override = opts.yup;
+    let weld_scale = weld_scale(opts.weld)?;
     if bytes.len() < 20 {
         return Err("GLB too short".into());
     }
@@ -770,7 +802,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
     let mats_arr = gltf.get("materials").and_then(|v| v.as_array());
 
     // Build node world transforms -> (mesh_idx, world_matrix) starting from active scene roots
-    let mut mesh_instances: Vec<(usize, [[f64; 4]; 4])> = Vec::new();
+    let mut mesh_instances: Vec<(String, (usize, [[f64; 4]; 4]))> = Vec::new();
     if let Some(nodes) = gltf.get("nodes").and_then(|v| v.as_array()) {
         let mut stack: Vec<(usize, [[f64; 4]; 4], usize)> = Vec::new();
         let active_scene_idx = gltf.get("scene").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
@@ -829,7 +861,8 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                         "GLB exceeds max mesh instance budget ({MAX_GLB_MESH_INSTANCES})"
                     ));
                 }
-                mesh_instances.push((mi as usize, world));
+                let name = nodes[ni].get("name").and_then(|v| v.as_str()).unwrap_or_default();
+                mesh_instances.push((name.to_string(), (mi as usize, world)));
             }
             if let Some(ch) = nodes[ni].get("children").and_then(|v| v.as_array()) {
                 for c in ch {
@@ -844,9 +877,10 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
     }
     if mesh_instances.is_empty() {
         for i in 0..meshes_arr.len() {
-            mesh_instances.push((i, mat4_identity()));
+            mesh_instances.push((String::new(), (i, mat4_identity())));
         }
     }
+    let mesh_instances = wanted(mesh_instances, &opts.parts)?;
 
     let mut out = PolyMesh::new();
     let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::default();
@@ -1179,8 +1213,10 @@ pub fn import_mesh_bytes_with_opts(bytes: &[u8], ext: &str, yup: Option<bool>) -
 /// Import mesh bytes by format extension with [`ImportOptions`]; `load_mtl` finds an OBJ's
 /// `.mtl` libraries. STL is always welded (`weld: None` is refused).
 pub fn import_mesh_bytes_opts(bytes: &[u8], ext: &str, opts: &ImportOptions, load_mtl: &dyn Fn(&str) -> Option<String>) -> Result<PolyMesh, String> {
+    left_out();
     match ext.trim_start_matches('.').to_lowercase().as_str() {
-        "glb" => read_glb_bytes_opts(bytes, opts.yup, opts.weld),
+        "glb" => read_glb_bytes_opts(bytes, opts),
+        "obj" | "stl" if !opts.parts.is_empty() => Err("parts= chooses parts of a .glb".into()),
         "obj" => read_obj_bytes_opts(bytes, load_mtl, opts.weld),
         "stl" => match opts.weld {
             Some(d) => read_stl_bytes_opts(bytes, d),

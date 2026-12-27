@@ -40,7 +40,11 @@
 - **A loaded `.glb` looks as it does in its file:** `load()` ignored the normals in it and shaded with 30 degrees, so a
   soft part came back with hard dark triangles. It keeps them now, as Blender does. It also takes files of up to 256 MB
   (32 MB before), and files whose shells lie in each other when Marmor wrote them.
-- **Small things:** the "bevel clamped" warning names the part and the line. A script may call its macros 16,384 times
+- **Look at a finished model:** `marmor render crate.glb --out look.png` works without a script. `load()` reads only the
+  full level of a game asset, where all levels used to lie in each other, and `parts=["head_*"]` chooses by name.
+- **Patterns along a tube:** `paint(pattern="weave", mapping="along", scale=0.002)` has one real size round and along,
+  and closes round the tube. `scale=(u, v)` sets both by hand with `mapping="uv"`.
+- **Small things:** `join([a, b, c])` takes a list. The "bevel clamped" warning names the part and the line. A script may call its macros 16,384 times
   (2,048 before). Glowing parts show their colour in previews instead of white. "The result passes through itself" says
   where, also for `set_position`, `pose` and `shape_mix`. Formulas have `round(x)` (half away from zero) and `sign(x)`,
   and an unknown function in a formula lists the functions that work there instead of 200 modelling ops.

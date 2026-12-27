@@ -959,3 +959,31 @@ fn a_picture_on_a_sheet_follows_its_own_uvs() {
     }
     assert!(fails("a = sphere(1, calc_uvs=false) | paint(\"#FFFFFF\", pattern=\"grid\", mapping=\"uv\")").contains("UV"));
 }
+
+#[test]
+fn a_pattern_along_a_tube_has_one_size_round_and_along() {
+    use marmor_core::paint::{along, PatternKind};
+    // 0.628 round and 4 along: the map of the side is as wide as it is high.
+    let s = run("a = cyl(0.1, 4, 48)");
+    let m = s.get_part("a").expect("a");
+    let side: Vec<usize> = (0..m.faces.len()).filter(|&f| m.face_normal(f).z.abs() < 0.5).collect();
+    let (u, tall) = along(&m, Some(&side), PatternKind::Checker, 0.05, 0.0).expect("UVs");
+    let high = side.iter().flat_map(|&f| m.faces[f].uvs.iter().map(|q| f64::from(q[1]))).fold([9.0f64, -9.0], |b, v| [b[0].fmin(v), b[1].fmax(v)]);
+    let (round, long) = (u * 2.0 * std::f64::consts::PI * 0.1, u * tall * 4.0 / (high[1] - high[0]));
+    assert!((round - 0.05).abs() < 0.005 && (long - 0.05).abs() < 0.001, "{round} {long}");
+    assert!((1.0 / u).fract().fmin(1.0 - (1.0 / u).fract()) < 1e-6, "{} repeats do not close", 1.0 / u);
+    // The same by hand, and in one word.
+    let part = |how: &str| run(&format!("a = cyl(0.1, 4, 48) | mat(color=\"#FFFFFF\") | paint(\"#000000\", pattern=\"checker\", {how}, faces=\"side\")\nbake(resolution=256)"));
+    let img = |s: &Scene| maps(&s.get_part("a").expect("a")).base_color.as_ref().expect("a picture").image().expect("decoded").rgba.clone();
+    let (a, b) = (img(&part("mapping=\"along\", scale=0.05")), img(&part(&format!("mapping=\"uv\", scale=({u}, {})", u * tall))));
+    assert!(a == b && a.chunks(4).any(|p| p[0] < 40) && a.chunks(4).any(|p| p[0] > 200));
+    assert_eq!(img(&part("mapping=\"uv\", scale=0.05")), img(&part("mapping=\"uv\", scale=(0.05, 0.05)")));
+    for (code, say) in [
+        ("a = box(1,1,1) | paint(\"#000000\", pattern=\"dots\", scale=(0.1, 0.2))", "mapping=\"uv\""),
+        ("a = box(1,1,1,calc_uvs=false) | paint(\"#000000\", pattern=\"dots\", scale=0.1, mapping=\"along\")", "follows the part's UVs"),
+        ("a = box(1,1,1) | paint(\"#000000\", pattern=\"dots\", scale=0.1, mapping=\"round\")", "\"along\""),
+    ] {
+        let e = fails(code);
+        assert!(e.contains(say), "{e}");
+    }
+}
