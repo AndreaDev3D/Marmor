@@ -93,14 +93,14 @@ shin = box(20, 18, 34, z0=0) | bevel(all, 1.6, 2) | smart_mat("painted_steel", c
 bake(resolution=1024)
 ```
 
-- **Metal looks like clay until its edges shine.** Grey paint and dirt alone stay flat. Patches rubbed bare, bright edges and dark corners on top of any grey or painted metal were the largest single step towards real on a whole suit of armour:
+- **Metal looks like clay until its edges shine.** Grey paint and dirt alone stay flat. Bright edges, dark corners and a breath of brushing on top of clean `steel` were the largest single step towards real on a whole suit of armour:
 
 ```marmor
 units("cm")
-def rub(p, n=1, k=1) = p | paint("#C6C8C8", metallic=0.95, roughness=0.32, opacity=0.22*k, mask="noise", amount=0.5, softness=0.25, scale=1.2, stretch=(1,1,3), seed=n)
-  | paint("#DADCDB", metallic=1, roughness=0.26, opacity=0.75*k, mask="edges", width=0.16)
-  | paint("#3B3733", metallic=0.3, roughness=0.8, opacity=0.5, mask="cavities", amount=0.4)
-bracket = box(8, 4, 8) | bevel(all, 0.5, 3) | smart_mat("cast_iron", color="#9B9C9C", wear=0.45, rust=0.02, dirt=0.3, scratches=0.5, detail=0.3, scale=12) | rub(2)
+def rub(p, n=1, k=1) = p | paint("#8E8F8D", metallic=0.8, roughness=0.5, opacity=0.18*k, mask="noise", amount=0.42, softness=0.5, scale=1.4, stretch=(1,1,5), seed=n)
+  | paint("#E2E3E1", metallic=1, roughness=0.28, opacity=0.8*k, mask="edges", width=0.12)
+  | paint("#4A4540", metallic=0.3, roughness=0.75, opacity=0.55, mask="cavities", amount=0.4)
+bracket = box(8, 4, 8) | bevel(all, 0.5, 3) | smart_mat("steel", color="#B4B5B3", wear=0.2, rust=0, dirt=0.15, scratches=0.4, detail=0.3, scale=12) | rub(2)
 warning = box(8, 1, 3) | bevel(all, 0.2, 2) | move(12, 0, 0) | mat("orange", color="#DE7A3C", roughness=0.6)
   | paint("#2B2825", stroke=[[(12+x-0.9,-0.5,-1.5), (12+x+0.9,-0.5,1.5)] for x in range(-4, 5, 2)], radius=0.5, falloff=0.08)
 strap = box(8, 1, 8) | bevel(all, 0.3, 2) | move(24, 0, 0) | smart_mat("canvas", color="#79735C", scale=30)
@@ -108,7 +108,7 @@ strap = box(8, 1, 8) | bevel(all, 0.3, 2) | move(24, 0, 0) | smart_mat("canvas",
 bake(resolution=1024)
 ```
 
-- **Grey clouds on metal look like concrete.** They come from a coarse pattern: `variation` above 0.3 with `scale=12` or more, or a noise layer with `scale=4, softness=0.7`. For a clean plate of 10 to 40 cm keep the base calm and let thin, sharp marks tell the story:
+- **Grey clouds on metal look like concrete.** The first suspect is the base: `cast_iron` is the rough skin of a casting, and in a light grey it turns to clouds. Frames, rings, discs and buckles are machined, so start from `steel`. The second is a coarse pattern: `variation` above 0.3 with `scale=12` or more, or a noise layer with `scale=4, softness=0.7`. For a clean plate of 10 to 40 cm keep the base calm and let thin, sharp marks tell the story:
 
 ```marmor
 units("cm")
@@ -125,6 +125,7 @@ bake(resolution=1024)
 ```
 
   Scratches are dark on light metal and light (`#8F9191`) on dark. Rust under a bolt is three thin lines of unequal length, never one block.
+- **A chip is a bundle of cuts, not a blot.** Noise inside one thick stroke makes shapes that look like handwriting. Paint a brown patch, a smaller one of bare metal inside it, and five to seven thin straight strokes beside them, all in one direction, 2 to 5 cm long on a helmet, `radius=0.075, falloff=0.4`. Put them where something would hit: on edges, beside screws. Rust that ran down gets `stretch=(1,1,4)` in its noise, so it draws lines instead of clouds.
 - **Settle texels before paint.** Decide which parts share a picture and how many texels a centimetre gets, then try the paint on one plate at that size. A painted line needs two texels of width or it breaks up.
 - **Shadows painted into cloth need a fold under them.** A soft brown stroke in the valley of a real fold makes it deeper; the same stroke on flat cloth is a stain.
 - **Judge colour in the photo look.** The plain preview darkens every colour by about a quarter (`#DCCDB0` shows as `#A29883`). Compare the middle value of the same patch in the drawing and in `iso+photo=24`.
@@ -195,6 +196,7 @@ In the `bake:` line, `covering` should be over 45 %; `uv="unwrap"` makes new UVs
 ## 7. Glass, Light and Liquid
 
 - **Glass** keeps its own material and is not baked: `mat("glass", color=(0.8, 0.9, 0.95), alpha=0.25, roughness=0.05)`, or `transmission=0.9, ior=1.5` for renderers that bend light. It casts no shade on what is behind it.
+- **Used glass needs a picture.** A visor or windscreen in one even tint looks like a black hole. Draw a colour picture with the opacity in its A channel and lay it on from the front: `uv_project("view", view="front") | mat("visor", color_map="visor_c.png", normal_map="visor_n.png", roughness=0.07, alpha_mode="blend")`. What to draw: lighter sky colour at the top, dark middle, warm ground light at the bottom, a rim of dust 1 to 2 cm wide along the frame, about 40 hair-thin scratches. Opacity 0.7 in the middle, 0.9 in the dust. Choose the colours a step lighter and greyer than the drawing shows them, because the dark room behind the glass pulls them down. Measure the width of the dust on the curved glass, not in the picture, or it grows into a wide patch at the sides. Leave `transmission` out when the model goes to Unity: plain opacity draws the same everywhere.
 - **Liquid** is a part of its own, slightly smaller than the inside of the vessel.
 - **Lamps:** `mat("lamp", color=, emissive=, emissive_strength=3)`. They glow and light nothing; the engine needs a real light there.
 - Model what is behind the glass. An empty dark box behind a windscreen is what makes a model look fake.
