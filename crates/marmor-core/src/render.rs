@@ -744,13 +744,13 @@ fn render_views_rgb(
                 if let Some(texels) = &t.checker {
                     overlay::draw_checker(&mut fb, [p0, p1, p2], *vp, texels, style.square, |b| {
                         let n = t.corner_n[0] * b[0] as f64 + t.corner_n[1] * b[1] as f64 + t.corner_n[2] * b[2] as f64;
-                        lights.shade(n.normalized() * flip, OPAQUE_LIGHT, t.base, t.emissive)
+                        lights.shade(n.normalized() * flip, OPAQUE_LIGHT, t.base, [0.0; 3], t.emissive)
                     });
                 } else if let Some(tex) = &t.tex {
                     let s = TexShade { lights: &lights, weights: OPAQUE_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, gloss: t.gloss };
                     tex.draw(&mut fb, [p0, p1, p2], *vp, true, &s);
                 } else if t.is_smooth {
-                    let shade = |nv: Vec3| lights.shade(nv * flip, OPAQUE_LIGHT, t.base, t.emissive);
+                    let shade = |nv: Vec3| lights.shade(nv * flip, OPAQUE_LIGHT, t.base, [0.0; 3], t.emissive);
                     fb.raster_tri_gouraud(
                         p0,
                         p1,
@@ -763,7 +763,7 @@ fn render_views_rgb(
                 } else {
                     // Same lighting as the smooth path, so a flat face and a smooth face with the
                     // same normal get the same colour (no false step beside hardened bevels).
-                    let c = lights.shade(t.face_n * flip, OPAQUE_LIGHT, t.base, t.emissive);
+                    let c = lights.shade(t.face_n * flip, OPAQUE_LIGHT, t.base, [0.0; 3], t.emissive);
                     let col = [c[0] as u8, c[1] as u8, c[2] as u8];
                     fb.raster_tri(p0, p1, p2, col, *vp);
                 }
@@ -799,7 +799,7 @@ fn render_views_rgb(
                             tex.draw(&mut fb, [p0, p1, p2], *vp, false, &s);
                             continue;
                         }
-                        let shade = |nv: Vec3| lights.shade(nv * flip, TRANSLUCENT_LIGHT, t.base, t.emissive);
+                        let shade = |nv: Vec3| lights.shade(nv * flip, TRANSLUCENT_LIGHT, t.base, [0.0; 3], t.emissive);
                         let (c0, c1, c2) = if t.is_smooth {
                             (shade(t.corner_n[0]), shade(t.corner_n[1]), shade(t.corner_n[2]))
                         } else {
@@ -1225,7 +1225,8 @@ impl TriTex {
                 n * s.flip,
                 s.weights,
                 std::array::from_fn(|k| base[k] * occ * (1.0 - 0.85 * metal)),
-                std::array::from_fn(|k| s.emissive[k] * em[k] + occ * shine * (metal * base[k] + (1.0 - metal) * 0.05)),
+                std::array::from_fn(|k| occ * shine * (metal * base[k] + (1.0 - metal) * 0.05)),
+                std::array::from_fn(|k| s.emissive[k] * em[k]),
             );
             Some([rgb[0], rgb[1], rgb[2], alpha])
         }
@@ -1291,16 +1292,19 @@ impl StudioLights {
     /// function for flat, smooth and translucent faces: equal normals give equal colours. Key and
     /// fill are Lambert terms (a face turned away from a light gets none of it), so a face turned
     /// away from the key falls to ambient + sky/ground hemisphere + fill and stays readable.
-    fn shade(&self, n: Vec3, w: LightWeights, base: [f32; 3], emissive: [f32; 3]) -> [f32; 3] {
+    /// `shine` is what the surface reflects; `glow` is its own light, and where that is too bright for
+    /// the picture it keeps its colour (a red lamp is red, not white).
+    fn shade(&self, n: Vec3, w: LightWeights, base: [f32; 3], shine: [f32; 3], glow: [f32; 3]) -> [f32; 3] {
         let ndotk = n.dot(self.key_dir).fmax(0.0);
         let ndotf = n.dot(self.fill_dir).fmax(0.0);
         let hemi = 0.5 + 0.5 * n.z;
         let lum = (w.ambient + 0.16 * hemi + w.key * ndotk + 0.18 * ndotf) as f32;
-        [
-            ((base[0] * lum + emissive[0]) * 255.0).clamp(0.0, 255.0),
-            ((base[1] * lum + emissive[1]) * 255.0).clamp(0.0, 255.0),
-            ((base[2] * lum + emissive[2]) * 255.0).clamp(0.0, 255.0),
-        ]
+        let mut rgb: [f32; 3] = std::array::from_fn(|k| base[k] * lum + shine[k] + glow[k]);
+        if glow.iter().any(|g| *g > 0.0) {
+            let most = rgb[0].fmax(rgb[1]).fmax(rgb[2]).fmax(1.0);
+            rgb = rgb.map(|v| v / most);
+        }
+        rgb.map(|v| (v * 255.0).clamp(0.0, 255.0))
     }
 }
 

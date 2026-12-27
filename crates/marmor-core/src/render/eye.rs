@@ -217,7 +217,7 @@ fn draw(fb: &mut Framebuffer, piece: &Piece, t: &RenderTri, v: &View<'_>, vp: (i
             };
             let pos = std::array::from_fn(|k| texels[0][k] * b[0] + texels[1][k] * b[1] + texels[2][k] * b[2]);
             let k = overlay::checker_tone(pos, v.style.square, overlay::checker_contrast(v.style.square, per_px.unwrap_or(1.0)));
-            let c = v.lights.shade(normal(b) * flip, weights, base, [0.0; 3]);
+            let c = v.lights.shade(normal(b) * flip, weights, base, [0.0; 3], [0.0; 3]);
             Some([c[0] * k, c[1] * k, c[2] * k, t.alpha])
         });
         return;
@@ -243,7 +243,7 @@ fn draw(fb: &mut Framebuffer, piece: &Piece, t: &RenderTri, v: &View<'_>, vp: (i
     }
     fb.raster_tri_shaded(piece.p, vp, opaque, |b1, b2| {
         let n = if t.is_smooth { normal(at(b1, b2).0) } else { t.face_n };
-        let c = v.lights.shade(n * flip, weights, t.base, t.emissive);
+        let c = v.lights.shade(n * flip, weights, t.base, [0.0; 3], t.emissive);
         Some([c[0], c[1], c[2], t.alpha])
     });
 }

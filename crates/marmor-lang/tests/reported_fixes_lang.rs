@@ -126,3 +126,36 @@ fn an_axis_is_a_letter_or_an_error() {
     assert!((part(&s, "a").aabb().max.x - 2.0).abs() < 1e-5);
     assert!((part(&s, "b").aabb().max.y - 2.0).abs() < 1e-5);
 }
+
+/// Among many bevels the warning says which part it is about.
+#[test]
+fn the_bevel_warning_names_its_part() {
+    let mut s = Scene::new();
+    let obs = eval_script(&mut s, Dialect::Pipe, "def pad(w) = box(1, 1, 0.2) | bevel(all, w)\nok = pad(0.02)\nboot_sole = pad(0.8)").expect("a scene");
+    let clamped: Vec<&String> = obs.warnings.iter().filter(|w| w.contains("clamped to")).collect();
+    assert_eq!(clamped.len(), 1, "{:?}", obs.warnings);
+    assert!(clamped[0].contains("part 'boot_sole'"), "{clamped:?}");
+}
+
+/// A generated character calls its macros some thousands of times; a script that runs away stops.
+#[test]
+fn a_long_script_may_call_thousands_of_macros() {
+    let lines: String = (0..3000).map(|i| format!("x{} = twice({i})\n", i % 7)).collect();
+    let s = scene(&format!("def twice(a) = a * 2\n{lines}b = box(x3, 1, 1)"));
+    let wide = part(&s, "b").aabb().size().x;
+    assert!((wide - 2.0 * f64::from((0..3000).filter(|i| i % 7 == 3).max().expect("one"))).abs() < 1e-9, "{wide}");
+    let macros: String = (1..7).map(|i| format!("def m{i}(a) = m{0}(a) + m{0}(a) + m{0}(a) + m{0}(a) + m{0}(a)\n", i - 1)).collect();
+    let text = error(&format!("def m0(a) = a\n{macros}b = box(m6(1), 1, 1)"));
+    assert!(text.contains("total macro calls exceed limit"), "{text}");
+}
+
+/// A bright lamp has its colour in a preview, not white.
+#[test]
+fn a_glowing_part_keeps_its_colour_in_a_preview() {
+    let s = scene("lamp = box(1, 1, 1) | mat(\"lamp\", color=(1, 0.3, 0.1), emissive=(1, 0.3, 0.1), emissive_strength=6)");
+    let png = marmor_core::render::render_view_png_bytes(part(&s, "lamp"), 128, "front").expect("a picture");
+    let pic = marmor_core::image::decode_image(&png).expect("a picture");
+    let at = (pic.width as usize * (pic.height as usize / 2) + pic.width as usize / 2) * 4;
+    let [r, g, b] = [pic.rgba[at], pic.rgba[at + 1], pic.rgba[at + 2]];
+    assert!(r > 240 && g < 200 && b < 160 && g > b, "{:?}", [r, g, b]);
+}

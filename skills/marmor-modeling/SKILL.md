@@ -113,7 +113,7 @@ _n = path_length(_path)
 - **Unite small pieces with each other first**, about seven at a time, then add the result to the big body once. Six bolts added one by one to a 20,000-triangle ball took four times as long as one joined group, and the difference grows with every bolt. A machine of 300 pieces: 50 seconds one by one, 7 in groups of 14.
 - **Holes:** all in one `cut(..., at=[...])`. 100 small holes in a plate take under 2 seconds, 300 about 17. For a large grille paint the holes, or use a cut-out strip (`marmor-environments` skill).
 - **Segments by size:** 12 for bolts, 16 to 24 for knobs, 32 to 48 for what the eye rests on.
-- A script may make 2,048 macro calls. Generate long scripts with a small program of your own, and keep one macro per finish.
+- A script may make 16,384 macro calls. Generate long scripts with a small program of your own, and keep one macro per finish.
 - **Work on one part:** keep the others out while you change it. Check the whole scene at the end.
 
 ## 9. Details That Make It Look Real

@@ -408,7 +408,9 @@ const MAX_BATCH_POINTS: usize = 512;
 const MAX_COMP_ITERS: usize = 512;
 const MAX_TOTAL_COMP_STEPS: usize = 8192;
 const MAX_MACRO_DEPTH: usize = 16;
-const MAX_MACRO_CALLS: usize = 2048;
+/// Stops a script that runs away (macros of macros multiply at every level); a generated character
+/// uses some thousands.
+const MAX_MACRO_CALLS: usize = 16_384;
 
 /// Count-like arguments (segs, levels, n, degree) must be whole non-negative integers.
 fn whole_count(v: f64, ctx: &str) -> Result<usize, String> {
@@ -1393,6 +1395,8 @@ struct Parser<'a> {
     multires_recent: Vec<std::sync::Arc<marmor_core::multires::Multires>>,
     /// Ops of the current statement whose new faces got (0, 0) UVs: (line, op, faces).
     uv_unset_stmt: Vec<(usize, String, usize)>,
+    /// The name the current statement assigns to.
+    stmt_name: Option<String>,
     /// The same per part, noted once per part at the end of the script: (part, faces, ops).
     uv_unset_parts: Vec<(String, usize, Vec<String>)>,
     /// How many `inst` sets without `name=` each part has had in this script.
@@ -1482,6 +1486,7 @@ impl<'a> Parser<'a> {
         self.pending_pivot = None;
         self.pending_joint = None;
         self.uv_unset_stmt.clear();
+        self.stmt_name = None;
         // Check `def name(p1, p2=default) = expr`
         if matches!(self.peek(), Tok::Ident(s) if s == "def")
             && !matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Eq))
@@ -1498,6 +1503,7 @@ impl<'a> Parser<'a> {
                 }
                 self.bump(); // ident
                 self.bump(); // '='
+                self.stmt_name = Some(name.clone());
                 let rhs_start = self.pos;
                 let val = self.parse_pipe()?;
                 let rhs_end = self.pos;
@@ -1996,7 +2002,7 @@ impl<'a> Parser<'a> {
         }
         self.macro_calls += 1;
         if self.macro_calls > MAX_MACRO_CALLS {
-            return Err(format!("{ctx}: total macro calls exceed limit ({MAX_MACRO_CALLS})"));
+            return Err(format!("{ctx}: total macro calls exceed limit ({MAX_MACRO_CALLS}); macros that call macros multiply, so keep a repeated result in a variable"));
         }
         if pos.len() > mdef.params.len() {
             return Err(format!(
@@ -3476,7 +3482,8 @@ impl<'a> Parser<'a> {
                 }
                 let (mut out, warn) = marmor_core::ops::bevel_edges_opts(&mesh, &sel, &opts, op_id).map_err(|e| format!("{ctx}: {e}"))?;
                 if let Some(msg) = warn {
-                    self.scene.push_warning(msg);
+                    let part = self.stmt_name.as_ref().map_or(String::new(), |n| format!("part '{n}', "));
+                    self.scene.push_warning(format!("{msg} ({part}line {line})"));
                 }
                 if let Some(t) = kw.get("tag") {
                     tag_bevel_call(&mut out, op_id, t.as_str(&ctx)?);
@@ -4323,6 +4330,7 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
         pending_drop_normals: false,
         multires_recent: Vec::new(),
         uv_unset_stmt: Vec::new(),
+        stmt_name: None,
         uv_unset_parts: Vec::new(),
         inst_unnamed: HashMap::default(),
     };

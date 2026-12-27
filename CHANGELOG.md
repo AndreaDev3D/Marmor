@@ -24,6 +24,8 @@
   samples only where the first two differ, so most bakes take about as long as before (up to 15 % more); a model of
   thousands of thin pieces, whose image was only a fifth full, takes a third longer. `padding=` is now the gap between
   two islands, as the manual says; it was twice that.
+- **Small things:** the "bevel clamped" warning names the part and the line. A script may call its macros 16,384 times
+  (2,048 before). Glowing parts show their colour in previews instead of white.
 
 ## 0.8.0 (December 2026)
 
