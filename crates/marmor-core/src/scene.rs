@@ -1937,10 +1937,13 @@ impl Scene {
 
     fn export_part(&self, name: &str, mesh: &PolyMesh, path: &Path) -> Result<(), SceneError> {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        match animated(&ext).then(|| self.animated_part(name, mesh)).flatten() {
-            Some(s) => s.export_scene_path(path).map(|_| ()),
-            None => export_mesh_with_unit(mesh, path, self.unit).map(|_| ()).map_err(SceneError::OpFailed),
+        if let Some(s) = animated(&ext).then(|| self.animated_part(name, mesh)).flatten() {
+            #[cfg(not(target_arch = "wasm32"))]
+            return s.export_scene_path(path).map(|_| ());
+            #[cfg(target_arch = "wasm32")]
+            return std::fs::write(path, s.export_scene_bytes(&ext)?).map_err(|e| SceneError::OpFailed(e.to_string()));
         }
+        export_mesh_with_unit(mesh, path, self.unit).map(|_| ()).map_err(SceneError::OpFailed)
     }
 
     pub fn export(&self, path: &Path, part_opt: Option<&str>) -> Result<MeshInvariants, SceneError> {

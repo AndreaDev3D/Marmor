@@ -348,7 +348,9 @@ section(flange, 0.0)
       for (let next = queue.shift(); next; next = queue.shift()) {
         const [file, code] = next;
         const out = await runWithInput([cli, "eval", "--strict"], code);
-        if (!out.includes("WT=ok") || !out.includes("NM=0")) failed.push(`${file}: ${out.slice(0, 600)}\n${code.slice(0, 300)}`);
+        // A kit of placed copies has no named part to list; strict checks each copied model once.
+        const copies = /^OK .* parts=0 insts=[1-9]/.test(out);
+        if (!copies && (!out.includes("WT=ok") || !out.includes("NM=0"))) failed.push(`${file}: ${out.slice(0, 600)}\n${code.slice(0, 300)}`);
       }
     })
   );

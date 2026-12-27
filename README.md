@@ -2,7 +2,7 @@
 
 > Marmor is a modified version of [Forma](https://github.com/wrong-nebula/sculta) by wrong-nebula (upstream is now called Sculta), under the same GPL-3.0-or-later licence. See [NOTICE](NOTICE) for what changed.
 
-**A 11–17 MB native / ~6.2 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
+**A 11–17 MB native / ~6.8 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
 
 <p align="center">
   <picture>
@@ -18,7 +18,7 @@ Marmor replaces headless Blender's 3D mesh modeling, boolean, and studio-preview
 | Metric | Headless Blender 5.1 (`bpy`) | **Marmor** | Difference |
 |---|---:|---:|---:|
 | **Start, build a part, export `.glb`** (median of 12 parts) | 1,886 ms | **26 ms** | **72× faster** (33× to 96× by part) |
-| **Install size** | 1,020 MB | **11–17 MB** native (**~6.2 MB** WASM) | **60× smaller** on Windows |
+| **Install size** | 1,020 MB | **11–17 MB** native (**~6.8 MB** WASM) | **60× smaller** on Windows |
 | **Peak memory, one part** | 189 MiB | **8 MiB** | **24× less** |
 | **MCP tool listing** | — | **~1,700 `o200k` tokens** (4 tools, Native = WASM) | |
 
@@ -50,7 +50,7 @@ New in 0.6: painted, textured game assets. Each model below comes from one `.glb
 - **Fast, Watertight Pure-Rust Kernel:** Double-precision polyhedral mesh kernel (watertight manifold polygons/triangles), BVH-localized booleans with automatic batch chunking & fallback for multi-hole patterns, Link-Condition coplanar mesh simplification, ring-preserving bevels, shell/solidify, crease-aware Catmull-Clark subsurf, `pipe`, `loft` (`segs` 8..128), helical `thread`, `sweep`, `text3d`, and `pattern_linear`/`pattern_radial`.
 - **Spatial Constraints, Feature Queries & Deterministic Craftsmanship Lint:** Relational placement (`| on(base)`, `| align(axis, min|center|max, val)`), BVH-accelerated 3D `clearance(a, b)`, 2D `section(part, z)` loop/area queries, deterministic `features(part)` geometric fact extraction (planes, bores/bosses, symmetry, `min`/`p01`/`med` wall thickness — cached lazily per part and available via `marmor inspect <mesh>` or MCP `inspect(part=...)`), Euler genus (`g`) diagnostics, and `marmor lint` / `--critique` / MCP `inspect({ lint: true })` (zero-ML-weight craftsmanship checks + pairwise assembly contact graph: `INTERSECTING`, `CONTACT`, `NEAR_GAP`, `DISJOINT`; emits 0 extra tokens on clean builds).
 - **Zero-GPU Rendering & Blueprints:** Built-in 4-view (`quad`) or single-view (`front|back|right|left|top|iso`) studio PNG renderer with branchless SSAO-lite + depth silhouettes + L1-streaming pure-Rust Deflate compression (`16–170 KB` PNG in about 12 ms at 512 px), plus dimensioned 1200×900 vector SVG technical blueprints (`marmor draw`).
-- **Procedural Materials, Texture Baking & Game Assets:** `smart_mat("oak", age=0.6, scale="real")`: about 150 materials ([pictures](docs/reference/materials.md)), weathering, decals and stencil lettering, painted in 3D without UVs. `--view iso+photo` takes photographs with soft light, reflections and refraction on the CPU. `bake()` turns them into one PBR texture set on the CPU, `bake(from=high)` carries detail onto a simple model, and `game_ready()` makes LODs with a collision shape. Texture files come packed for Unity, Unreal, Godot or three.js. The npm package has the same, with textures up to 2048 px and without the texture folders. See [Painting](docs/reference/language-and-formats.md#painting).
+- **Procedural Materials, Texture Baking & Game Assets:** `smart_mat("oak", age=0.6, scale="real")`: 146 materials ([pictures](docs/reference/materials.md)), weathering, decals and stencil lettering, painted in 3D without UVs. `--view iso+photo` takes photographs with soft light, reflections and refraction on the CPU. `bake()` turns them into one PBR texture set on the CPU, `bake(from=high)` carries detail onto a simple model, and `game_ready()` makes LODs with a collision shape. Texture files come packed for Unity, Unreal, Godot or three.js. The npm package has the same, with textures up to 2048 px and without the texture folders. See [Painting](docs/reference/language-and-formats.md#painting).
 - **Rigs, Animation & Talking Faces:** joints, bones with automatic weights, shape keys, sockets, and clips that move all of them: `animate("walk", "LeftLeg", turn=[...])`, `animate("talk", "jawOpen", shape=[...])`. `game_ready()` keeps the skeleton, the keys and the clips on every level of detail and keeps triangles where the model bends. `.gif` films show a clip from any camera, `iso+rig` shows bones and joint axes. See [Animation clips](docs/reference/language-and-formats.md#animation-clips).
 - **Universal Import, Decimation & Export:** Pure-Rust `.glb` (glTF 2.0 Y-up), `.obj`, and `.stl` importers (`load("item.glb")`), topology-preserving QEM mesh decimation (`| decimate(0.5)`), native `.glb` (PBR, plus LSCM/triplanar UVs after a UV op), `.usdz` / `.usda` (OpenUSD), faceted ISO 10303-21 `.step` (watertight planar-face solid; no analytic cylinders/NURBS), `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, `.gif` films of clips and turntables, and `.blend` (via optional Blender bridge). Declare your model unit with `units("mm")` (or `marmor eval --unit mm`; default metres) and `.3mf`/`.step` carry it, `.glb` is scaled to metres.
 - **Optional Headless Server (`marmor-server`):** Separate opt-in HTTP/1.1 worker crate (`cargo build --release -p marmor-server`, compact static binary, ~17 MB `FROM scratch` `Dockerfile` image holding `marmor-server` and `marmor`) with zero impact on the core `marmor` CLI, `marmor-mcp`, or `marmor-3d` npm/WASM bundle.
@@ -101,7 +101,7 @@ Marmor is designed for drop-in agent use via **MCP**, **CLI**, **Agent Skills**,
   Run `curl -fsSL https://raw.githubusercontent.com/AndreaDev3D/Marmor/main/docs/agent-setup.md`, read all of it, and set up Marmor for me.
   ```
 - **Agent setup runbook:** [`docs/agent-setup.md`](docs/agent-setup.md)
-- **Agent Skills:** a core skill ([`SKILL.md`](SKILL.md)) and 20 topics ([`skills/`](skills)), with real sizes, budgets and the tricks of people who model for games and film: modeling, hard surface, vehicles, weapons and props, characters, organic shapes, reference pictures, topology, UVs, materials, texturing, rendering, animation, environments, modular kits, game assets, engines, performance, film assets. Install them with `npx -y marmor-3d skills --install`, or in Claude Code together with the MCP server: `/plugin install marmor --marketplace AndreaDev3D/Marmor`
+- **Agent Skills:** a core skill ([`SKILL.md`](SKILL.md)) and 20 topics ([`skills/`](skills)), with real sizes, budgets and the tricks of people who model for games and film: modeling, hard surface, vehicles, weapons and props, characters, faces, organic shapes, reference pictures, topology, UVs, materials, texturing, rendering, animation, environments, modular kits, game assets, engines, performance, film assets. Install them with `npx -y marmor-3d skills --install`, or in Claude Code together with the MCP server: `/plugin install marmor --marketplace AndreaDev3D/Marmor`
 - **Machine-readable index:** [`llms.txt`](llms.txt)
 - **Full agent integration guide:** [`AGENTS.md`](AGENTS.md)
 - **Constrained-decoding grammar:** [`grammar/marmor_pipe.gbnf`](grammar/marmor_pipe.gbnf) (`marmor spec --gbnf`)
@@ -157,7 +157,7 @@ const png = await renderPng(`flange = box(4, 2, 0.4) | cut(cyl(0.5, 1))`, 512);
 
 ## Where Marmor Runs (Edge, Cloud, Agent VMs & Air-Gapped Sandboxes)
 
-Because `wasm/marmor.wasm` is a **~6.2 MB zero-import WebAssembly module** (zero WASI, zero top-level `node:*` imports) and the static builds are single LTO binaries (**11–17 MB** depending on the platform; no GPU, about 8 MB RAM for a small part), Marmor runs almost anywhere:
+Because `wasm/marmor.wasm` is a **~6.8 MB zero-import WebAssembly module** (zero WASI, zero top-level `node:*` imports) and the static builds are single LTO binaries (**11–17 MB** depending on the platform; no GPU, about 8 MB RAM for a small part), Marmor runs almost anywhere:
 
 | Environment | Providers / Runtimes | How to Run |
 |---|---|---|

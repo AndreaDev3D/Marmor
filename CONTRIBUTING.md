@@ -9,8 +9,11 @@ Contributions are very welcome! Check [`ROADMAP.md`](ROADMAP.md) or the blueprin
 ```bash
 cargo test                # core unit, integration & fuzz-invariant tests
 cargo build --release     # native CLI + MCP binaries
-npm run build:wasm && npm test   # WASM bundle + npm smoke tests
+npm run build:wasm && npm test   # WASM bundle + npm smoke tests (runs every recipe of every skill)
+cargo check --target wasm32-unknown-unknown -p marmor-wasm   # quick: does it still compile for the browser?
 ```
+
+Run the last line after every change to `marmor-core` or `marmor-lang`. The browser build has no files, processes or threads, so functions marked `#[cfg(not(target_arch = "wasm32"))]` are missing there, and `cargo test` cannot notice a call to one.
 
 Optional crates (excluded from `default-members`): `cargo build --release -p marmor-server`.
 
@@ -24,10 +27,10 @@ Optional crates (excluded from `default-members`): `cargo build --release -p mar
 
 ## Four Rules to Keep in Mind
 
-1. **Keep core tiny:** Core `marmor` stays ~1.7–1.8 MB native / ~0.8 MB WASM (pure Rust, minimal deps).
-2. **Keep MCP compact:** Core `marmor-mcp` stays under **800 `o200k` tokens** (currently 723).
+1. **Pure Rust, few dependencies:** no GPU, no Python and no system libraries at run time. The same script must give the same bytes on every platform, native and WASM: use `fmath` instead of the `std` float functions (clippy enforces it).
+2. **Keep MCP compact:** four tools with short descriptions. Detail goes in a topic (`marmor spec --topic ...`) or a skill, which agents load only when they need it.
 3. **Strict watertightness by default:** `--strict` must reject non-manifold, open-boundary, inverted-winding, `NaN`, or zero-volume results and roll back cleanly.
-4. **Domain pipelines live in opt-in crates:** Big domain workflows (3D printing, UE5, etc.) go in their own workspace crate excluded from `default-members` (`0` bytes / `0` tokens added to core). Rigging, animation, map baking, and full PBR/EEVEE-class rendering are separate companion apps, not part of core Marmor.
+4. **Large extras live in opt-in crates:** 3D-print checks, the HTTP worker and similar go in their own workspace crate, excluded from `default-members`. Materials, baking, rigging, clips and photographs are part of the core.
 
 ## Sending Changes
 
