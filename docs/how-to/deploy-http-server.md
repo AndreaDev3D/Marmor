@@ -33,7 +33,7 @@ Expected response:
 
 ## Option B: Deploy the `FROM scratch` Docker image (AWS, Cloudflare, Cloud Run, Fly.io)
 
-The repository [`Dockerfile`](../../Dockerfile) builds static `musl` binaries (`marmor-server` and `marmor` using `--profile static-release`) and copies them into `FROM scratch` (final image about the two binaries' size, ~17 MB from Windows `static-release` measurements; the `musl` image itself was not re-measured) with `MARMOR_BIND=0.0.0.0:8080` and port `8080` exposed:
+The repository [`Dockerfile`](../../Dockerfile) builds static `musl` binaries (`marmor-server` and `marmor` using `--profile static-release`) and copies them into `FROM scratch` (about 31 MB: the two programs and nothing else) with `MARMOR_BIND=0.0.0.0:8080` and port `8080` exposed:
 
 ```bash
 docker build -t marmor-server:0.8.0 .

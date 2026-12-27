@@ -1,4 +1,4 @@
-# Multi-stage minimal headless Marmor HTTP microservice (< 5 MB final scratch image)
+# Multi-stage minimal headless Marmor HTTP microservice (two static programs in an empty image, about 31 MB)
 FROM rust:1.83-alpine AS builder
 RUN apk add --no-cache musl-dev
 WORKDIR /src

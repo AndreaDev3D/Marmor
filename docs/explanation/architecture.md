@@ -11,7 +11,7 @@ flowchart LR
   subgraph OptIn["Opt-In Workspace Crates (excluded from default-members)"]
     W["marmor-wasm (wasm32 + wasm-opt)"]
     SRV["marmor-server (HTTP/1.1)"]
-    IMG["FROM scratch (~17 MB musl)"]
+    IMG["FROM scratch (~31 MB musl)"]
     PR["marmor-print (3D-printing checks)"]
     SRV --> IMG
   end
