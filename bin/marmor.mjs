@@ -290,8 +290,10 @@ async function main() {
         process.stdout.write(lintRep.text + "\n");
       }
     }
+    // The exit code is set and the program ends by itself: on Windows, Node can crash (code 127)
+    // when process.exit() comes right after the engine was loaded.
     if (strict && !obs.ok) {
-      process.exit(3);
+      process.exitCode = 3;
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -300,10 +302,7 @@ async function main() {
     } else {
       process.stderr.write(`ERR: ${msg}\n`);
     }
-    if (strict && msg.includes("invariant violation on '")) {
-      process.exit(3);
-    }
-    process.exit(1);
+    process.exitCode = strict && msg.includes("invariant violation on '") ? 3 : 1;
   } finally {
     session.free();
   }
@@ -311,5 +310,5 @@ async function main() {
 
 main().catch((err) => {
   process.stderr.write(`ERR: ${err instanceof Error ? err.message : String(err)}\n`);
-  process.exit(1);
+  process.exitCode = 1;
 });
