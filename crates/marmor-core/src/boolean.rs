@@ -28,6 +28,7 @@ use crate::mesh::{Face, LineageId, PolyMesh};
 use crate::timing;
 use smallvec::SmallVec;
 use crate::hash::HashSet;
+use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 #[path = "boolean_exact.rs"]
@@ -3257,6 +3258,150 @@ pub fn diagnose_bad_edges(mesh: &PolyMesh) -> Option<String> {
     }
 }
 
+/// The vertices where a closed, consistently wound mesh touches itself in a point: their faces
+/// form more than one fan. `focus` (one flag per face, or empty for all) limits the search to the
+/// vertices of the marked faces.
+fn pinched_vertices(mesh: &PolyMesh, focus: &[bool]) -> Vec<usize> {
+    let nv = mesh.verts.len();
+    let mut wanted = vec![focus.is_empty(); nv];
+    for (f, _) in mesh.faces.iter().zip(focus).filter(|(_, &on)| on) {
+        for &v in &f.verts {
+            wanted[v] = true;
+        }
+    }
+    // Every corner of a wanted vertex as (next, previous): round a closed fan, each face's
+    // previous corner is the next face's next one.
+    let mut start = vec![0u32; nv + 1];
+    for f in &mesh.faces {
+        for &v in &f.verts {
+            start[v + 1] += u32::from(wanted[v]);
+        }
+    }
+    for v in 0..nv {
+        start[v + 1] += start[v];
+    }
+    let mut fill = start.clone();
+    let mut corners = vec![(0u32, 0u32); start[nv] as usize];
+    for f in &mesh.faces {
+        let n = f.verts.len();
+        for k in 0..n {
+            let v = f.verts[k];
+            if wanted[v] {
+                corners[fill[v] as usize] = (f.verts[(k + 1) % n] as u32, f.verts[(k + n - 1) % n] as u32);
+                fill[v] += 1;
+            }
+        }
+    }
+    let pinched = |&v: &usize| {
+        let c = &corners[start[v] as usize..start[v + 1] as usize];
+        if c.len() < 2 {
+            return false;
+        }
+        let (mut at, mut seen) = (c[0].1, 1);
+        while at != c[0].0 && seen < c.len() {
+            match c.iter().find(|x| x.0 == at) {
+                Some(x) => at = x.1,
+                None => return false, // an open edge: not this test's business
+            }
+            seen += 1;
+        }
+        seen < c.len()
+    };
+    (0..nv).filter(pinched).collect()
+}
+
+/// Largest distance (normalized) of a pinched point from the line between its two neighbours for
+/// [`drop_pinched_slivers`] to take the point off that line.
+const PINCH_LINE_TOL: f64 = 1e-5;
+
+/// Stitching can leave a doubled-over sliver that hangs on the surface by one point: an operand's
+/// corner lies a hair off a straight run of its own rim, and only one of the two faces beside the
+/// run was given the corner. Every edge then has two faces, yet the solid touches itself there.
+/// Round such a point the sliver is a fan of its own: two faces that share both edges of the run,
+/// or three triangles, one of them the sliver between the point and the run. The point leaves the
+/// fan (three triangles become the one they fill), so the run is one straight edge again. Returns
+/// the vertices that are still pinched; when the clean-up would open the mesh it stays as it was.
+fn drop_pinched_slivers(m: &mut PolyMesh, pinched: Vec<usize>) -> Vec<usize> {
+    let mut faces = m.faces.clone();
+    let mut around: BTreeMap<usize, Vec<usize>> = pinched.iter().map(|&v| (v, Vec::new())).collect();
+    for (fi, f) in faces.iter().enumerate() {
+        for v in &f.verts {
+            if let Some(l) = around.get_mut(v) {
+                l.push(fi);
+            }
+        }
+    }
+    let mut dropped = 0;
+    for (&v, list) in &around {
+        // The corners of `v` as (face, corner, next, previous), one fan after the other.
+        let mut left: Vec<[usize; 4]> = list
+            .iter()
+            .filter_map(|&fi| {
+                let f = &faces[fi].verts;
+                let (n, k) = (f.len(), f.iter().position(|&x| x == v)?);
+                (n > 2).then(|| [fi, k, f[(k + 1) % n], f[(k + n - 1) % n]])
+            })
+            .collect();
+        while let Some(first) = left.pop() {
+            let mut fan = vec![first];
+            while fan[fan.len() - 1][3] != first[2] {
+                let Some(i) = left.iter().position(|c| c[2] == fan[fan.len() - 1][3]) else { break };
+                fan.push(left.swap_remove(i));
+            }
+            let closed = fan[fan.len() - 1][3] == first[2];
+            let triangles = fan.iter().all(|c| faces[c[0]].verts.len() == 3);
+            if !closed || !(fan.len() == 2 || (fan.len() == 3 && triangles)) {
+                continue;
+            }
+            // Only a point on the line between two of its neighbours is a stray corner.
+            let on_line = fan.iter().any(|c| {
+                let line = m.verts[c[3]] - m.verts[c[2]];
+                (m.verts[v] - m.verts[c[2]]).cross(line).len() <= PINCH_LINE_TOL * line.len()
+            });
+            if !on_line {
+                continue;
+            }
+            dropped += 1;
+            if fan.len() == 3 {
+                // The widest of the three keeps its face data and becomes the whole triangle.
+                let wide = |c: &[usize; 4]| (m.verts[c[2]] - m.verts[v]).cross(m.verts[c[3]] - m.verts[v]).len();
+                let keep = (1..3).fold(0, |b, i| if wide(&fan[i]) > wide(&fan[b]) { i } else { b });
+                let far = fan[(keep + 1) % 3][3];
+                for (i, c) in fan.iter().enumerate() {
+                    let f = &mut faces[c[0]];
+                    if i == keep {
+                        f.verts[c[1]] = far;
+                        f.uvs.clear();
+                    } else {
+                        f.verts.clear();
+                    }
+                }
+            } else {
+                for c in &fan {
+                    let f = &mut faces[c[0]];
+                    if f.uvs.len() == f.verts.len() {
+                        f.uvs.remove(c[1]);
+                    }
+                    f.verts.remove(c[1]);
+                }
+            }
+        }
+    }
+    if dropped == 0 {
+        return pinched;
+    }
+    faces.retain(|f| f.verts.len() > 2);
+    let before = std::mem::replace(&mut m.faces, faces);
+    if count_bad_or_unoriented_edges(m) > 0 {
+        m.faces = before;
+        return pinched;
+    }
+    if std::env::var_os("MARMOR_BOOL_TRACE").is_some() {
+        eprintln!("boolean: {dropped} doubled-over slivers taken off a pinched point");
+    }
+    pinched_vertices(m, &[])
+}
+
 /// Names where a closed, consistently wound result touches itself: its non-manifold vertices
 /// (a vertex whose faces form more than one fan, as where two cubes meet at a corner or a
 /// cylinder lies on a face). Only called on error paths.
@@ -3488,7 +3633,7 @@ fn boolean_op_unchecked(
     let mut at = timing::stage("boolean: read the part");
     let mut prep_a = PreparedCsgA::new(a_ref, b_ref);
     at.next("boolean: split");
-    let (res, bad0) = prep_a.run(b_ref, op, tag_str.as_deref(), op_id);
+    let (mut res, bad0) = prep_a.run(b_ref, op, tag_str.as_deref(), op_id);
     at.next("boolean: check for folds");
     if bad0 == 0 && !res.faces.is_empty() {
         // Closed and oriented is not enough: stitching fragments by distance can fold a face over
@@ -3500,11 +3645,33 @@ fn boolean_op_unchecked(
             f.set(n.saturating_sub(1));
             n > 0
         });
-        if forced
-            || (check_self_intersections_near(&res, &prep_a.touched(&res), SELF_INTERSECTION_BUDGET).0 == OverlapCheck::Overlap
+        let touched = prep_a.touched(&res);
+        let folded = forced
+            || (check_self_intersections_near(&res, &touched, SELF_INTERSECTION_BUDGET).0 == OverlapCheck::Overlap
                 && check_self_intersections(a_ref, SELF_INTERSECTION_BUDGET) != OverlapCheck::Overlap
-                && check_self_intersections(b_ref, SELF_INTERSECTION_BUDGET) != OverlapCheck::Overlap)
-        {
+                && check_self_intersections(b_ref, SELF_INTERSECTION_BUDGET) != OverlapCheck::Overlap);
+        // A sliver that hangs on the surface by one point comes off (`drop_pinched_slivers`). A
+        // point that stays pinched is given to the exact kernel, unless an operand brought it
+        // along; where the solids really touch in one point that gives the same answer, and the
+        // fast result stands.
+        if !folded {
+            let mut pinched = pinched_vertices(&res, &touched);
+            if !pinched.is_empty() {
+                pinched = drop_pinched_slivers(&mut res, pinched);
+            }
+            if !pinched.is_empty() && pinched_vertices(a_ref, &[]).is_empty() && pinched_vertices(b_ref, &[]).is_empty() {
+                if let Some(mut m) = exact::exact_boolean(a_ref, b_ref, op, tag_str.as_deref(), op_id, &prep_a.merged_mats, &prep_a.b_mat_remap) {
+                    let mut left = pinched_vertices(&m, &[]);
+                    if !left.is_empty() {
+                        left = drop_pinched_slivers(&mut m, left);
+                    }
+                    if left.is_empty() && check_self_intersections(&m, SELF_INTERSECTION_BUDGET) != OverlapCheck::Overlap {
+                        return Ok(unnormalize(m));
+                    }
+                }
+            }
+        }
+        if folded {
             let exact = if forced {
                 None
             } else {

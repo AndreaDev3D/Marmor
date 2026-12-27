@@ -113,6 +113,12 @@ reg = extrude2d([(0, 0), (2, 0), (2, 2), (0, 2)], 0, 1)
 
 #[test]
 fn test_parametric_def_macros() {
+    // Macros nested to their limit need up to 0.5 MB in a release build, but over the 2 MB of a
+    // test thread in an unoptimised one.
+    std::thread::Builder::new().stack_size(8 << 20).spawn(parametric_def_macros).unwrap().join().unwrap();
+}
+
+fn parametric_def_macros() {
     let (s, _) = eval_strict(
         r#"
 outer_x = 42

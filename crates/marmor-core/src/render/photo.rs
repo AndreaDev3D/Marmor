@@ -885,14 +885,42 @@ struct Seen {
     open: bool,
     /// For a floor in shadow: one over the distance in pixels to what casts it, 0 in the open.
     close: f32,
+    /// The surface is see-through: the share of light it lets by, and the ray that goes on.
+    past: Option<(f32, Ray)>,
 }
 
+impl Seen {
+    /// Take in another surface of the same pixel, which makes up `w` of what was seen so far.
+    fn mix(&mut self, other: &Seen, w: f32) {
+        let l = |a: f32, b: f32| a + (b - a) * w;
+        self.albedo = lerp(self.albedo, other.albedo, w);
+        self.normal = lerp(self.normal, other.normal, w);
+        (self.depth, self.close) = (l(self.depth, other.depth), l(self.close, other.close));
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Ray {
     o: Vec3,
     d: Vec3,
     width: f64,
     spread: f64,
 }
+
+/// What a path has met before the ray that [`Scene::follow`] takes up.
+#[derive(Clone, Copy)]
+enum Before {
+    /// Straight from the camera. `true`: stop to tell the caller about a see-through surface
+    /// ([`Seen::past`]) and give the light of that surface alone.
+    Camera(bool),
+    /// A bounce on something dull with this chance, whose light from lamps was counted.
+    Dull(f64),
+    /// So many mirrors or sides of glass, the last one inside a body that absorbs this.
+    Clear(usize, Option<Rgb>),
+}
+
+/// So many see-through surfaces, one behind the other, are told apart in a photo without chance.
+const VEILS: usize = 6;
 
 /// Light of a path that bounced off something dull is cut here: rare bright paths are noise.
 const BOUNCE_LIMIT: f32 = 6.0;
@@ -1256,7 +1284,7 @@ impl<'a> Scene<'a> {
         if hit.is_some() {
             let open = times(self.sky.at(d), share(d.z / PI, self.sky.pdf(d)));
             // The sky seen past the model on this path is weighed by `share` as well.
-            let got = self.follow(Ray { o: from, d, width: 0.0, spread: 0.1 }, draw, Some((d.z / PI, 1.0)), [0.0; 3], None);
+            let got = self.follow(Ray { o: from, d, width: 0.0, spread: 0.1 }, draw, Before::Dull(d.z / PI), [0.0; 3], None);
             add(&mut lost, std::array::from_fn(|k| open[k] - got[k]));
         }
         if q > 0.0 {
@@ -1286,20 +1314,19 @@ impl<'a> Scene<'a> {
         capped(mul(times(lamp.glow, w as f32), self.clear(from, l, dist * (1.0 - 1e-6) - self.eps)), BOUNCE_LIMIT)
     }
 
-    /// Light that comes back along `ray`. `came`: the chance of the bounce it starts with, and how
-    /// much of the glow of lamps to leave out (they were counted). `behind`: light of the backdrop.
-    fn follow(&self, ray: Ray, draw: &mut Draw, came: Option<(f64, f32)>, behind: Rgb, mut seen: Option<&mut Seen>) -> Rgb {
+    /// Light that comes back along `ray`. `behind`: light of the backdrop.
+    fn follow(&self, ray: Ray, draw: &mut Draw, before: Before, behind: Rgb, mut seen: Option<&mut Seen>) -> Rgb {
         let Ray { mut o, mut d, mut width, mut spread } = ray;
         let first = d;
-        let skip_lamps = came.is_some_and(|c| c.1 > 0.0);
         // `None`: straight from the camera, a mirror or glass, which no light sample can stand for.
-        let mut pdf = came.map(|c| c.0);
-        let mut dull = came.is_some();
-        let mut direct_view = came.is_none();
+        let mut pdf = if let Before::Dull(p) = before { Some(p) } else { None };
+        let mut dull = pdf.is_some();
+        let skip_lamps = dull;
+        let mut direct_view = matches!(before, Before::Camera(_));
+        let mut past = None;
         let mut left: Rgb = [1.0; 3];
         let mut out: Rgb = [0.0; 3];
-        let mut inside: Option<Rgb> = None;
-        let mut bounces = 0;
+        let (mut bounces, mut inside) = if let Before::Clear(n, a) = before { (n, a) } else { (0, None) };
         for step in 0..40 {
             let hit = self.cast(o, d, f64::INFINITY);
             let floor = if d.z < 0.0 && o.z > self.floor_z { (self.floor_z - o.z) / d.z } else { f64::INFINITY };
@@ -1311,7 +1338,7 @@ impl<'a> Scene<'a> {
                         let (shade, close) = self.floor_shade(p, draw);
                         add(&mut out, mul(left, mul(behind, shade)));
                         if let Some(s) = seen.as_deref_mut().filter(|s| s.depth == 0.0) {
-                            *s = Seen { albedo: [1.0; 3], normal: [0.0, 0.0, 1.0], depth: floor as f32, line: 0.0, cover: (1.0 - lum(shade)).clamp(0.0, 1.0), open: true, close: (close * (width + spread * floor)).fmin(4.0) as f32 };
+                            *s = Seen { albedo: [1.0; 3], normal: [0.0, 0.0, 1.0], depth: floor as f32, line: 0.0, cover: (1.0 - lum(shade)).clamp(0.0, 1.0), open: true, close: (close * (width + spread * floor)).fmin(4.0) as f32, past: None };
                         }
                         return out;
                     }
@@ -1352,7 +1379,10 @@ impl<'a> Scene<'a> {
             let mut clear_part = 0.0;
             if !m.solid {
                 let (alpha, trans, base) = self.openness(t, Self::bary(&h));
-                if alpha < 1.0 && draw.one() as f32 >= alpha {
+                let unseen = seen.as_deref().is_some_and(|s| s.depth == 0.0);
+                if unseen && alpha > 0.0 && alpha < 1.0 && matches!(before, Before::Camera(true)) {
+                    past = Some((1.0 - alpha, Ray { o: o + d * h.t, d, width, spread }));
+                } else if alpha < 1.0 && draw.one() as f32 >= alpha {
                     o += d * h.t;
                     continue;
                 }
@@ -1385,7 +1415,7 @@ impl<'a> Scene<'a> {
             if let Some(q) = seen.as_deref_mut().filter(|q| q.depth == 0.0) {
                 let shine = lerp(s.f0, s.base, s.metal);
                 let albedo = if clear_part > 0.5 { [1.0; 3] } else { std::array::from_fn(|k| (s.base[k] * (1.0 - s.metal) + shine[k]).clamp(0.02, 1.0)) };
-                *q = Seen { albedo, normal: s.n.to_f32_array(), depth: h.t as f32, line: self.line(t, &h, width), cover: 1.0, open: false, close: 0.0 };
+                *q = Seen { albedo, normal: s.n.to_f32_array(), depth: h.t as f32, line: self.line(t, &h, width), cover: 1.0, open: false, close: 0.0, past };
             }
 
             if clear_part > 0.0 && (draw.one() as f32) < clear_part {
@@ -1398,7 +1428,19 @@ impl<'a> Scene<'a> {
                 let f = fresnel(c, eta);
                 let world = |l: Vec3| (s.t * l.x + s.b * l.y + s.n * l.z).normalized();
                 pdf = None;
-                if draw.one() < f {
+                // Both sides of the first pane are followed. To pick one would leave a bright
+                // window in the glass as a scatter of white dots.
+                let both = bounces < 2 && f < 1.0;
+                if both {
+                    let l = bump * (2.0 * c) - v;
+                    let share = times(left, f as f32);
+                    if l.z > 0.0 && lum(share) > 1e-3 {
+                        let ray = Ray { o: s.p + s.face_n * (self.eps * 4.0), d: world(l), width, spread: spread.fmax(a) };
+                        add(&mut out, capped(mul(share, self.follow(ray, draw, Before::Clear(bounces + 1, inside), behind, None)), limit));
+                    }
+                    left = times(left, (1.0 - f) as f32);
+                }
+                if !both && draw.one() < f {
                     let l = bump * (2.0 * c) - v;
                     if l.z <= 0.0 {
                         return out;
@@ -1556,28 +1598,32 @@ struct Half {
     mean: f64,
     sq: f64,
     var: f32,
-    /// How many of the pixel's samples landed here, then their share.
+    /// How much of the pixel's samples landed here, then their share.
     share: f32,
+    /// How many samples landed here at all.
+    hits: f64,
     seen: Seen,
 }
 
 impl Half {
-    fn add(&mut self, c: Rgb, seen: &Seen) {
-        add(&mut self.rgb, c);
+    /// Count one sample, of which `w` landed here with light `c`.
+    fn add(&mut self, c: Rgb, seen: &Seen, w: f32) {
+        add(&mut self.rgb, times(c, w));
         let l = (lum(c) / lum(seen.albedo).fmax(0.02)) as f64;
-        self.mean += l;
-        self.sq += l * l;
-        self.share += 1.0;
+        self.mean += l * w as f64;
+        self.sq += l * l * w as f64;
+        self.share += w;
+        self.hits += 1.0;
         let s = &mut self.seen;
-        add(&mut s.albedo, seen.albedo);
-        add(&mut s.normal, seen.normal);
-        s.depth += seen.depth.fmin(1e30);
-        s.close += seen.close;
+        add(&mut s.albedo, times(seen.albedo, w));
+        add(&mut s.normal, times(seen.normal, w));
+        s.depth += seen.depth.fmin(1e30) * w;
+        s.close += seen.close * w;
     }
 
     /// From sums to means over the samples that landed here.
     fn settle(&mut self, samples: usize) {
-        let n = self.share as f64;
+        let (n, hits) = (self.share as f64, self.hits);
         if n == 0.0 {
             return;
         }
@@ -1585,7 +1631,7 @@ impl Half {
         self.rgb = times(self.rgb, k);
         self.seen = Seen { albedo: times(self.seen.albedo, k), normal: times(self.seen.normal, k), depth: self.seen.depth * k, close: self.seen.close * k, ..self.seen };
         let mean = self.mean / n;
-        self.var = if n > 1.0 { ((self.sq / n - mean * mean).fmax(0.0) / (n - 1.0)) as f32 } else { 1.0 };
+        self.var = if hits > 1.0 { ((self.sq / n - mean * mean).fmax(0.0) / (hits - 1.0)) as f32 } else { 1.0 };
         self.share /= samples as f32;
     }
 
@@ -1641,14 +1687,36 @@ fn take(mesh: &PolyMesh, shot: &Shot, [w, h]: [usize; 2], photo: &Photo, style: 
                     let j = draw.two().map(|u| if u < 0.5 { (2.0 * u).sqrt() - 1.0 } else { 1.0 - (2.0 - 2.0 * u).sqrt() });
                     let lens = draw.two();
                     let (o, d, width, spread) = shot.ray([w, h], x as f64 + 0.5 + j[0] * 0.75, y as f64 + 0.5 + j[1] * 0.75, lens, far);
-                    let mut seen = Seen::default();
-                    let c = capped(scene.follow(Ray { o, d, width, spread }, &mut draw, None, behind, Some(&mut seen)), 24.0);
-                    if seen.depth == 0.0 {
-                        seen = Seen { albedo: [1.0; 3], depth: 1e30, open: true, ..seen };
+                    let (mut ray, mut left) = (Ray { o, d, width, spread }, 1.0);
+                    // Light, guide and share of the model in this sample, see-through layers and all.
+                    let (mut light, mut guide, mut part) = ([0.0; 3], Seen::default(), 0.0);
+                    for layer in 0..=VEILS {
+                        let mut seen = Seen::default();
+                        let c = capped(scene.follow(ray, &mut draw, Before::Camera(layer < VEILS), behind, Some(&mut seen)), 24.0);
+                        if seen.depth == 0.0 {
+                            seen = Seen { albedo: [1.0; 3], depth: 1e30, open: true, ..seen };
+                        }
+                        let past = seen.past.take();
+                        let w = past.map_or(left, |(p, _)| left * (1.0 - p));
+                        px.line += seen.line * w / samples as f32;
+                        px.cover += seen.cover * w / samples as f32;
+                        if seen.open {
+                            px.back.add(c, &seen, w);
+                        } else if part == 0.0 {
+                            (light, guide, part) = (c, seen, w);
+                        } else {
+                            part += w;
+                            seen.depth += (ray.o - o).len() as f32;
+                            light = lerp(light, c, w / part);
+                            guide.mix(&seen, w / part);
+                        }
+                        let Some((p, on)) = past else { break };
+                        left *= p;
+                        ray = on;
                     }
-                    if seen.open { &mut px.back } else { &mut px.model }.add(c, &seen);
-                    px.line += seen.line / samples as f32;
-                    px.cover += seen.cover / samples as f32;
+                    if part > 0.0 {
+                        px.model.add(light, &guide, part);
+                    }
                 }
                 px.model.settle(samples);
                 px.back.settle(samples);
@@ -1843,5 +1911,25 @@ mod tests {
         assert!(dark > 30, "{dark} pixels in shadow");
         // The same picture again, to the last bit.
         assert!(take(&m, &shot, [w, h], &photo, &ViewStyle::default(), false, false).unwrap() == pic);
+    }
+
+    #[test]
+    fn a_see_through_pane_has_no_grain() {
+        let mut m = crate::primitives::make_box(1.0, 0.02, 1.0, 1);
+        m.materials = vec![crate::mesh::Material { color: [0.16, 0.24, 0.27, 0.34], roughness: 0.04, ..Default::default() }];
+        let (w, h) = (96, 96);
+        let shot = Shot::around(cam(), &m.verts, w, h, 0.0);
+        let photo = Photo { samples: 8, ..Default::default() };
+        let pic = take(&m, &shot, [w, h], &photo, &ViewStyle::default(), false, true).unwrap();
+        let at = |x: usize, y: usize, k: usize| f64::from(pic[(y * w + x) * 4 + k]);
+        // Two sides of glass, each lets 66 % by, so the pane covers 56 % of what is behind it. How
+        // much must not hang on chance, or every pixel of the pane has another brightness.
+        for k in [1, 3] {
+            let all: Vec<f64> = (40..56).flat_map(|y| (40..56).map(move |x| (x, y))).map(|(x, y)| at(x, y, k)).collect();
+            let mean = all.iter().sum::<f64>() / all.len() as f64;
+            let off = (all.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / all.len() as f64).sqrt();
+            assert!(off < 3.0, "channel {k}: {off:.1} levels of grain around {mean:.0}");
+            assert!(k == 1 || (mean / 255.0 - 0.564).abs() < 0.03, "cover {:.3}", mean / 255.0);
+        }
     }
 }

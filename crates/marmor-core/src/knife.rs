@@ -250,8 +250,11 @@ fn cut_with_tool(
     // few grid steps apart, too close for float triangulation; the last attempts move the tool
     // itself by 1e-6 / 1e-5 of the model. The part's surface never moves, only the seam does.
     let scale = scale_of(mesh).fmax(scale_of(tool));
+    // An imprint uses fragments with doubled edges (see `assemble`) when no attempt gives a result
+    // without them. An inset has a better way out of that, so it gets the error.
     let nudges = [(1u32, 0.0), (2, 0.0), (3, 0.0), (1, 1e-6), (1, 1e-5)];
-    for (attempt, nudge) in nudges {
+    let rounds = [false, true].into_iter().take(if what == "imprint" { 2 } else { 1 });
+    for (doubled, (attempt, nudge)) in rounds.flat_map(|d| nudges.map(|n| (d, n))) {
         let moved;
         let tool = if nudge > 0.0 {
             let mut t = tool.clone();
@@ -264,7 +267,7 @@ fn cut_with_tool(
         match crate::boolean::exact_imprint(mesh, tool, attempt) {
             Ok(mut arr) => {
                 arr.frag_class = classify(&arr);
-                match assemble(mesh, &arr, tags, op_id, if what == "imprint" { IMPRINT_SNAP } else { 0.0 }) {
+                match assemble(mesh, &arr, tags, op_id, if what == "imprint" { IMPRINT_SNAP } else { 0.0 }, doubled) {
                     Ok(m) => return Ok(m),
                     Err(e) => last = e,
                 }
@@ -626,7 +629,9 @@ pub fn knife_plane(
     let n = normal / l;
     let offset = offset / l;
     let arr = plane_arrangement(mesh, n, offset);
-    let out = assemble(mesh, &arr, &[below, above], op_id, 0.0).map_err(|e| format!("knife: {e}"))?;
+    let out = assemble(mesh, &arr, &[below, above], op_id, 0.0, false)
+        .or_else(|_| assemble(mesh, &arr, &[below, above], op_id, 0.0, true))
+        .map_err(|e| format!("knife: {e}"))?;
     // A plane with part of the part on each side must leave edges in it: never return the part
     // uncut without a word.
     let tol = 1e-9 * scale_of(mesh);
@@ -751,9 +756,12 @@ fn plane_arrangement(mesh: &PolyMesh, n: Vec3, offset: f64) -> Arrangement {
 /// `snap` (relative to the part's size): new points closer than that to a corner of the part go
 /// onto it (an imprint corner next to a facet corner); if that ever breaks the result, the
 /// fragments are assembled without it. 0 keeps every point where the cut put it.
-pub(crate) fn assemble(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], op_id: u32, snap: f64) -> Result<PolyMesh, String> {
+///
+/// Fragments that share an edge more than once each way are refused unless `doubled`: they are
+/// sound, but stray points at such an edge cannot be cleaned up, so callers ask for them last.
+pub(crate) fn assemble(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], op_id: u32, snap: f64, doubled: bool) -> Result<PolyMesh, String> {
     if snap > 0.0 {
-        match assemble_with(a, arr, tags, op_id, snap * scale_of(a)) {
+        match assemble_with(a, arr, tags, op_id, snap * scale_of(a), doubled) {
             Ok(m) => return Ok(m),
             Err(e) => {
                 if std::env::var_os("MARMOR_BOOL_TRACE").is_some() {
@@ -762,14 +770,14 @@ pub(crate) fn assemble(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], o
             }
         }
     }
-    assemble_with(a, arr, tags, op_id, 0.0)
+    assemble_with(a, arr, tags, op_id, 0.0, doubled)
 }
 
 /// How close (relative to the part's size) an imprint's new point must be to a corner of the part
 /// to be put on it.
 const IMPRINT_SNAP: f64 = 1e-4;
 
-fn assemble_with(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], op_id: u32, snap: f64) -> Result<PolyMesh, String> {
+fn assemble_with(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], op_id: u32, snap: f64, doubled: bool) -> Result<PolyMesh, String> {
     let nv = arr.verts.len();
     let scale = scale_of(a);
     // 1. Weld points the kernel made twice (a crossing right at a vertex, two crossings at one
@@ -839,7 +847,12 @@ fn assemble_with(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], op_id: 
                 *directed.entry((f[k], f[(k + 1) % 3])).or_insert(0) += 1;
             }
         }
-        let bad = directed.iter().filter(|(&(u, v), &c)| c != 1 || directed.get(&(v, u)) != Some(&1)).count();
+        // Every edge must be used as often one way as the other. More than once each way is sound
+        // (`doubled`): two faces of the part that share a straight run of three points may both
+        // carry the run's long side as a diagonal of their triangles, and the faces merged from
+        // them do not have it. What comes out is checked again below.
+        let unpaired = |(&(u, v), &c): &(&(u32, u32), &u32)| directed.get(&(v, u)) != Some(&c) || (c > 1 && !doubled);
+        let bad = directed.iter().filter(unpaired).count();
         if bad > 0 {
             if std::env::var_os("MARMOR_BOOL_TRACE").is_some() {
                 let mut raw: HashMap<(u32, u32), u32> = HashMap::default();
@@ -848,7 +861,7 @@ fn assemble_with(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], op_id: 
                         *raw.entry((f[k], f[(k + 1) % 3])).or_insert(0) += 1;
                     }
                 }
-                let raw_bad = raw.iter().filter(|(&(u, v), &c)| c != 1 || raw.get(&(v, u)) != Some(&1)).count();
+                let raw_bad = raw.iter().filter(|(&(u, v), &c)| raw.get(&(v, u)) != Some(&c)).count();
                 eprintln!("knife: {bad} bad edges after welding, {raw_bad} before");
             }
             return Err("the cut left open or doubled edges".into());
@@ -860,7 +873,7 @@ fn assemble_with(a: &PolyMesh, arr: &Arrangement, tags: &[Option<&str>], op_id: 
         let f = arr.tri_face[t as usize] as usize;
         if planar[f] { f as u64 } else { (1u64 << 40) | u64::from(t) }
     };
-    collapse_stray_points(&mut frags, &verts, &arr.kind, &region);
+    collapse_stray_points(&mut frags, &verts, &arr.kind, &region, doubled);
     let mut vert_frags = vec![0u32; nv];
     for (f, _, _) in &frags {
         for &v in f {
@@ -1145,14 +1158,19 @@ fn unspike(faces: &mut [Face], verts: &mut [Vec3], kind: &[u8], scale: f64) {
 /// Each collapse moves the point onto a neighbour along a seam edge (or anywhere inside its flat
 /// region), so the regions keep their exact shape; it is refused when it would fold a triangle
 /// or break the link condition.
-fn collapse_stray_points(frags: &mut Vec<([u32; 3], u32, u8)>, verts: &[Vec3], kind: &[u8], region: &dyn Fn(u32) -> u64) {
+fn collapse_stray_points(frags: &mut Vec<([u32; 3], u32, u8)>, verts: &[Vec3], kind: &[u8], region: &dyn Fn(u32) -> u64, doubled: bool) {
     let key = |f: &([u32; 3], u32, u8)| (region(f.1), f.2);
     for _pass in 0..16 {
         let mut edge: HashMap<(u32, u32), usize> = crate::hash::map_for(frags.len() * 3);
         let mut vfr: HashMap<u32, SmallVec<[usize; 8]>> = HashMap::default();
+        // Ends of `doubled` edges: no telling which triangles are neighbours there.
+        let mut shared: HashSet<u32> = HashSet::default();
         for (i, f) in frags.iter().enumerate() {
             for k in 0..3 {
-                edge.insert((f.0[k], f.0[(k + 1) % 3]), i);
+                let (u, v) = (f.0[k], f.0[(k + 1) % 3]);
+                if edge.insert((u, v), i).is_some() && doubled {
+                    shared.extend([u, v]);
+                }
                 vfr.entry(f.0[k]).or_default().push(i);
             }
         }
@@ -1163,7 +1181,7 @@ fn collapse_stray_points(frags: &mut Vec<([u32; 3], u32, u8)>, verts: &[Vec3], k
         let mut any = false;
         for x in cand {
             let inc = &vfr[&x];
-            if inc.iter().any(|&i| touched[i]) {
+            if shared.contains(&x) || inc.iter().any(|&i| touched[i]) {
                 continue;
             }
             // Neighbours of x and which edges x-p are seams (the faces on both sides differ).
@@ -1212,7 +1230,7 @@ fn collapse_stray_points(frags: &mut Vec<([u32; 3], u32, u8)>, verts: &[Vec3], k
                 let (a1, a2) = (apex(f1), apex(f2));
                 // Link condition: x and p share exactly the two apexes.
                 let Some(p_inc) = vfr.get(&p) else { continue };
-                if p_inc.iter().any(|&i| touched[i]) {
+                if shared.contains(&p) || p_inc.iter().any(|&i| touched[i]) {
                     continue;
                 }
                 let p_nbrs: HashSet<u32> = p_inc.iter().flat_map(|&i| frags[i].0).filter(|&v| v != p).collect();

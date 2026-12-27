@@ -3103,6 +3103,8 @@ impl<'a> Parser<'a> {
         let origin_note = origin_use_note(op_name, &pos, &kw, origin_in);
         let mapped = op_name == "remesh" && mesh.materials.iter().any(|m| m.maps.is_some()) && marmor_core::marks_layers::has_active_uvs(&mesh);
         let shape_in = matches!(op_name, "remesh" | "decimate" | "lod").then(|| (mesh.aabb().size(), mesh.signed_volume().abs()));
+        // Each side of a boolean keeps its own shading, flat beside smooth.
+        let tool_creases = attr_ops::settle_shading(&mut mesh, &mut pos, &mut kw, op_name);
         // Seams, sharp marks, UV maps and custom normals follow the part (marmor_core::marks).
         let carry = marmor_core::marks::MarksCarry::take(&mesh);
         // ... and through topology changes as hidden layers of the attribute carry.
@@ -3155,6 +3157,9 @@ impl<'a> Parser<'a> {
         };
         if drop_normals {
             out.marks.custom_normals.clear();
+        }
+        if !tool_creases.is_empty() {
+            marmor_core::marks::mark_sharp_segments(&mut out, &tool_creases);
         }
         for note in [marks_note, attr_note].into_iter().flatten() {
             self.scene.push_note(note);

@@ -129,7 +129,7 @@ fn cut_scored(
             ribbon
         };
         match crate::boolean::exact_score(mesh, tool, attempt, keep) {
-            Ok(sa) => match crate::knife::assemble(mesh, &sa.arr, &tags, op_id, 0.0) {
+            Ok(sa) => match crate::knife::assemble(mesh, &sa.arr, &tags, op_id, 0.0, false) {
                 Ok(m) => return Ok((m, sa.connectors.len())),
                 Err(e) => last = e,
             },

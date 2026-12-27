@@ -596,6 +596,14 @@ impl MarksCarry {
     }
 }
 
+/// Mark every edge of `mesh` that lies on one of `segs` sharp (beside the marks it has).
+pub fn mark_sharp_segments(mesh: &mut PolyMesh, segs: &[(Vec3, Vec3)]) {
+    let on = remap_segments(mesh, &mesh_edges(mesh), segs);
+    if !on.is_empty() {
+        set_edge_marks(mesh, EdgeMark::Sharp, Some(&on), true);
+    }
+}
+
 /// New mesh edges lying on one of the old marked segments (both ends within tolerance).
 fn remap_segments(mesh: &PolyMesh, edges: &HashSet<(usize, usize)>, segs: &[(Vec3, Vec3)]) -> Vec<(usize, usize)> {
     if segs.is_empty() || mesh.verts.is_empty() {

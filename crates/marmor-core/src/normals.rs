@@ -22,6 +22,57 @@ pub(crate) fn sharp_cos(angle_deg: f64) -> f64 {
     (angle_deg.clamp(0.0, 180.0) + ANGLE_TIE_DEG).fmin(180.0).to_radians().fcos()
 }
 
+/// A mesh has one smoothing angle, but the two sides of a boolean may each have their own (flat
+/// beside smooth). As in Blender every face keeps the shading of the piece it came from: all
+/// pieces take the widest angle, and the creases only the crisper piece shows become sharp edges.
+/// `a` gets them as marks, which follow it through the op; the creases of the tools come back as
+/// segments (at each placement), with the sharp edges a tool was given by hand, for
+/// [`marks::mark_sharp_segments`] on the result. Empty when the pieces already agree.
+pub fn settle_shading(a: &mut PolyMesh, tools: &mut [(&mut PolyMesh, Vec<Vec3>)]) -> Vec<(Vec3, Vec3)> {
+    // Flat is an angle below every crease.
+    let own = |m: &PolyMesh| m.smooth_angle_deg.unwrap_or(-1.0);
+    let widest = tools.iter().fold(own(a), |w, (t, _)| w.fmax(own(t)));
+    let creases = |m: &PolyMesh| -> Vec<(usize, usize)> {
+        let lo = own(m);
+        if lo >= widest || marks::custom_normals_world(m).is_some() {
+            return Vec::new();
+        }
+        // Faces of one plane need no mark: they shade the same either way.
+        let (lo, hi) = (sharp_cos(lo.fmax(0.02)), sharp_cos(widest));
+        let normal: Vec<Vec3> = (0..m.faces.len()).map(|f| m.face_normal(f)).collect();
+        marks::edge_face_pairs(m)
+            .into_iter()
+            .filter(|&(_, f, g, _)| {
+                let c = normal[f].dot(normal[g]);
+                c < lo && (c >= hi || widest >= 180.0)
+            })
+            .map(|(e, ..)| e)
+            .collect()
+    };
+    let mut out = Vec::new();
+    for (t, places) in tools.iter_mut() {
+        let mut edges: HashSet<(usize, usize)> = marks::edge_marks(t, EdgeMark::Sharp);
+        edges.extend(creases(t));
+        let mut edges: Vec<(usize, usize)> = edges.into_iter().collect();
+        edges.sort_unstable();
+        let here = [Vec3::ZERO];
+        for &p in if places.is_empty() { &here[..] } else { &places[..] } {
+            out.extend(edges.iter().map(|&(i, j)| (t.verts[i] + p, t.verts[j] + p)));
+        }
+    }
+    let mine = creases(a);
+    if !mine.is_empty() {
+        marks::set_edge_marks(a, EdgeMark::Sharp, Some(&mine), true);
+    }
+    if widest >= 0.0 {
+        a.smooth_angle_deg = Some(widest);
+        for (t, _) in tools.iter_mut() {
+            t.smooth_angle_deg = Some(widest);
+        }
+    }
+    out
+}
+
 /// Corner normals when the part has custom normals or sharp edge marks; `None` otherwise (the
 /// plain auto-smooth path in `compute_corner_normals` applies).
 pub fn marked_corner_normals(mesh: &PolyMesh) -> Option<Vec<Vec<Vec3>>> {

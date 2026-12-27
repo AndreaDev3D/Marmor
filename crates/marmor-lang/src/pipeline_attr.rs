@@ -239,6 +239,20 @@ pub(super) fn dispatch(
 // The carry around every pipe op
 // ---------------------------------------------------------------------------------------------
 
+/// Let both sides of a boolean keep their shading ([`marmor_core::normals::settle_shading`]): the
+/// tool's creases to mark on the result. Empty for every other op.
+pub(super) fn settle_shading(mesh: &mut PolyMesh, pos: &mut [Val], kw: &mut HashMap<String, Val>, op: &str) -> Vec<(Vec3, Vec3)> {
+    if !matches!(op, "add" | "union" | "cut" | "sub" | "diff" | "intersect") {
+        return Vec::new();
+    }
+    let places = kw.get("at").and_then(|v| v.as_vec3_list("").ok()).unwrap_or_default();
+    let tool = match (pos.first_mut(), kw.get_mut("other")) {
+        (Some(Val::Mesh(m)), _) | (None, Some(Val::Mesh(m))) => m,
+        _ => return Vec::new(),
+    };
+    marmor_core::normals::settle_shading(mesh, &mut [(tool, places)])
+}
+
 /// Stamp the input and the mesh operands before `op` runs (see `marmor_core::attributes`).
 /// `None` when no mesh involved has attributes (nothing is touched).
 pub(super) fn prepare_carry(mesh: &mut PolyMesh, pos: &mut [Val], kw: &mut HashMap<String, Val>, op: &str) -> Option<AttrCarry> {
