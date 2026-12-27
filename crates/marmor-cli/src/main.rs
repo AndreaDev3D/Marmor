@@ -53,7 +53,8 @@ fn print_help() {
                                  +density or +density=512 (texture pixels per metre)\n\
                                  iso+photo = path-traced photograph (seconds); +photo=256 finer,\n\
                                  +light=studio|soft|dark|sun|sunset|overcast, +exposure=0.5 (stops)\n\
-                                 @ shows a clip: iso@open:0.8 (at 0.8 s), iso@open (four moments)\n\
+                                 @ shows a clip: iso@open:0.8 (at 0.8 s), iso@open (four moments);\n\
+                                 a .gif shows it moving, or without @ the model turning round\n\
            --size PX             Preview PNG size in pixels (default: 512)\n\
            --scale PX_PER_UNIT   Measured, pixel-registered ortho camera (render / eval --render): needs --view\n\
                                  front|back|right|left|top|bottom (or --right/--up axes) and --size WxH;\n\

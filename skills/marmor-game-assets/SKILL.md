@@ -78,8 +78,8 @@ Rules:
 6. **Leave room.** 0.3 mm or more round pins and drums on small objects, 5 to 10 mm round car panels. A slide needs a hollow as long as its travel.
 7. **Parts that press in** need a pocket behind them; doors need the inside of the frame modelled, because it will be seen.
 8. **Movements that meet are tested together:** steering at full lock and full bump, a crane at the corners of its travel. A crane is three nested `prismatic` joints: bridge, trolley, hook.
-9. **Clips, if the game wants them:** `animate("open", "door", [(0, 0), (1.2, -100)])` puts the movement in the file, one line per moving part, and `--view iso@open` shows four moments of it. Rules and bones: `marmor spec --topic scene`.
-9. **Sliding doors:** leave room for handles, bolts and trim, not only for the panel, and check what the open leaf covers.
+9. **Clips, if the game wants them:** `animate("open", "door", [(0, 0), (1.2, -100)])` puts the movement in the file, one line per moving part, and `--view iso@open` shows four moments of it, `--out open.gif` plays it. Timing, walk cycles, loops in each engine: the `marmor-animation` skill.
+10. **Sliding doors:** leave room for handles, bolts and trim, not only for the panel, and check what the open leaf covers.
 
 Copies: `mirror(x)` joins the copy to the original when it touches the centre plane. For a separate right-hand part use `scale(-1, 1, 1)`. `game_ready` refuses `inst` copies; use `array(..., union=false)` or real parts.
 

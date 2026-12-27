@@ -14,6 +14,7 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 
 mod eye;
+pub mod gif;
 mod overlay;
 mod photo;
 mod polish;
@@ -1039,15 +1040,39 @@ pub fn render_view_png_bytes(mesh: &PolyMesh, size: usize, view: &str) -> Result
 
 /// [`render_view_png_bytes`] of a model in `unit`, which a density view counts pixels per metre in.
 pub fn render_view_png_bytes_in(mesh: &PolyMesh, size: usize, view: &str, unit: crate::units::Unit) -> Result<Vec<u8>, String> {
+    let (size, rgb) = render_view_rgb_in(mesh, size, view, unit)?;
+    Ok(encode_png_rgb(size as u32, size as u32, &rgb))
+}
+
+/// The view that makes a film of `view` when the file `ext` holds one: `iso@open` becomes
+/// `iso+gif@open` for a `.gif`. Any other extension leaves it as it is.
+pub fn view_for(ext: &str, view: &str) -> String {
+    let (name, clip) = view.split_at(view.find('@').unwrap_or(view.len()));
+    if !ext.trim_start_matches('.').eq_ignore_ascii_case("gif") || takes_film(name).is_some() {
+        return view.to_string();
+    }
+    format!("{name}+gif{clip}")
+}
+
+/// The view without `+gif`, when it asks for a film.
+pub(crate) fn takes_film(view: &str) -> Option<String> {
+    let words: Vec<&str> = view.split('+').collect();
+    let rest: Vec<&str> = words.iter().copied().filter(|w| !w.trim().eq_ignore_ascii_case("gif")).collect();
+    (rest.len() < words.len()).then(|| rest.join("+"))
+}
+
+/// The pixels of [`render_view_png_bytes_in`] and the side of the square, which is kept between 128
+/// and 2048.
+pub(crate) fn render_view_rgb_in(mesh: &PolyMesh, size: usize, view: &str, unit: crate::units::Unit) -> Result<(usize, Vec<u8>), String> {
     let size = size.clamp(128, 2048);
     let (name, mut style) = ViewStyle::split(view)?;
     if style.is_plain() {
         let rgb = render_views_rgb(mesh, size, size, &named_views(&name, size)?, matches!(name.to_ascii_lowercase().as_str(), "quad" | "all"), None, &style)?;
-        return Ok(encode_png_rgb(size as u32, size as u32, &rgb));
+        return Ok((size, rgb));
     }
     if let Some(p) = &style.photo {
         let rgb = photo::named(mesh, size, &named_views(&name, size)?, p, &style)?;
-        return Ok(encode_png_rgb(size as u32, size as u32, &rgb));
+        return Ok((size, rgb));
     }
     style.prepare(mesh, unit);
     let big = size * style.over;
@@ -1056,7 +1081,7 @@ pub fn render_view_png_bytes_in(mesh: &PolyMesh, size: usize, view: &str, unit: 
     let rgb = render_views_rgb(mesh, big, big, &views, views.len() > 1, None, &style)?;
     let mut rgb = overlay::shrink(&rgb, big, big, style.over);
     overlay::draw_legend(&mut rgb, size, size, &style, None);
-    Ok(encode_png_rgb(size as u32, size as u32, &rgb))
+    Ok((size, rgb))
 }
 
 /// Render a named view (`quad`, `front`, `back`, `right`, `left`, `top`, `iso`) to a PNG file.

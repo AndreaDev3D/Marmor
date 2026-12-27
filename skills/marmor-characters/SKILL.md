@@ -267,7 +267,9 @@ game_ready(target_tris=8000, texture_size=512, lods=[1.0, 0.4], cage=0.25, ao_di
 | Arms hang wrong after retargeting | Rest pose differs from the target's | Bring both to a T-pose |
 | `pose` refuses a full fist or a deep squat | Skin touches skin there | Normal for flesh; test up to that angle |
 
-**What Marmor does not do:** animation, IK, constraints, shapes driven by a joint, `.fbx`. Bones, weights and shape keys go out in `.glb`, or in `.blend`, from which Blender writes the `.fbx` for Mixamo and Unity Humanoid.
+**Clips:** idle, walk, breath and tails are written in the script with `animate`: the `marmor-animation` skill has tested ones to copy.
+
+**What Marmor does not do:** solve IK, constraints, shapes driven by a joint, motion capture, `.fbx`. Bones, weights, clips and shape keys go out in `.glb`, or in `.blend`, from which Blender writes the `.fbx` for Mixamo and Unity Humanoid.
 
 ## Sources
 

@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { extname } from "node:path";
-import { loadMarmor } from "../lib/index.mjs";
+import { filmView, loadMarmor } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
 import { runSkills } from "./skills.mjs";
 
@@ -35,7 +35,8 @@ function printHelp() {
       `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad), plus\n` +
       `                        +photo (photograph; slow here, start with +photo=16), +wire (mesh over the\n` +
       `                        picture), +tris, +clay, +density, e.g. iso+wire;\n` +
-      `                        iso@open:0.8 shows clip "open" at 0.8 s, iso@open four moments\n` +
+      `                        iso@open:0.8 shows clip "open" at 0.8 s, iso@open four moments;\n` +
+      `                        a .gif shows the clip moving, or the model turning round\n` +
       `  --size PX             Preview PNG size in pixels (default: 512)\n` +
       `  --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n` +
       `  --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n` +
@@ -262,8 +263,8 @@ async function main() {
     }
     if (renderPath) {
       const pngBytes = exportScene
-        ? session.exportScenePngBytes(renderSize, renderView)
-        : session.exportBytes("png", { size: renderSize, view: renderView });
+        ? session.exportScenePngBytes(renderSize, filmView(extname(renderPath), renderView))
+        : session.exportBytes("png", { size: renderSize, view: filmView(extname(renderPath), renderView) });
       await writeFile(renderPath, pngBytes);
     }
     if (drawPath) {

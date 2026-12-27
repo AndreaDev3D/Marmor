@@ -131,7 +131,9 @@ marmor render flask_studio.marmor --scene --out flask.png --mode photo+light=dar
 - **Same camera for the pair.** Finished and clay from the same spot, so the eye can compare.
 - **One light for the whole set.** Changes of light between pictures look like different models.
 - Show the back. If you do not, the client asks.
-- **Turntable:** 36 pictures, the eye moving round a circle (10 degrees each), then any video program. Let the model stand still: reflections then slide as they do for a person walking round it.
+- **Turntable, quick:** `--view iso+photo=16 --out turn.gif` turns the model once in 5 seconds; without `+photo` it takes a second. The model turns and the light stays.
+- **Turntable, best quality:** 36 pictures, the eye moving round a circle (10 degrees each), then any video program. Let the model stand still: reflections then slide as they do for a person walking round it.
+- **A model that moves** shows it: a clip into a `.gif`, `--view iso@open`. Timing and more: the `marmor-animation` skill.
 
 ```bash
 for i in $(seq 0 35); do

@@ -216,6 +216,7 @@ fn content_type_for(fmt: &str) -> &'static str {
         "3mf" => "model/3mf",
         "step" | "stp" => "application/step",
         "png" => "image/png",
+        "gif" => "image/gif",
         "svg" => "image/svg+xml",
         _ => "application/octet-stream",
     }
@@ -305,6 +306,12 @@ fn handle_eval(body: &[u8]) -> HttpResponse {
     let inv = MeshInvariants::compute(&mesh);
     let out_bytes = match format.as_str() {
         "png" => marmor_core::render::render_quad_png_bytes(&mesh, size),
+        // A turn of the model, or the clip of `view: "iso@open"`. Photographs take too long for a request.
+        "gif" => match marmor_core::render::view_for("gif", req.get("view").and_then(|v| v.as_str()).unwrap_or("iso")) {
+            v if v.contains("+photo") => Err("a film of photographs takes too long here: render it with the marmor command".into()),
+            v if part.is_some() => scene.render_preview_view_bytes(part, size, &v).map_err(|e| e.to_string()),
+            v => scene.render_preview_scene_view_bytes(size, &v).map_err(|e| e.to_string()),
+        },
         "svg" => marmor_core::render::render_blueprint_svg_string_with_unit(&mesh, part.unwrap_or("MARMOR PART"), scene.unit)
             .map(|s| s.into_bytes()),
         other => scene.export_mesh_bytes(&mesh, other),

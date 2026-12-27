@@ -522,7 +522,8 @@ impl Scene {
         size: usize,
         view: &str,
     ) -> Result<(), SceneError> {
-        if view.contains('@') {
+        let view = &crate::render::view_for(path.extension().and_then(|e| e.to_str()).unwrap_or(""), view);
+        if view.contains('@') || crate::render::takes_film(view).is_some() {
             return write_picture(path, &self.render_preview_view_bytes(part_opt, size, view)?);
         }
         let mesh = self.merged_mesh(part_opt)?;
@@ -537,7 +538,8 @@ impl Scene {
 
     /// Render a named view (`quad|front|back|right|left|top|iso`) of ALL named parts in the scene combined.
     pub fn render_preview_scene_view(&self, path: &Path, size: usize, view: &str) -> Result<(), SceneError> {
-        if view.contains('@') {
+        let view = &crate::render::view_for(path.extension().and_then(|e| e.to_str()).unwrap_or(""), view);
+        if view.contains('@') || crate::render::takes_film(view).is_some() {
             return write_picture(path, &self.render_preview_scene_view_bytes(size, view)?);
         }
         let mesh = self.merged_scene_mesh()?;
@@ -774,11 +776,12 @@ impl Scene {
                     .map_err(SceneError::OpFailed)
             }
             "png" => self.render_preview_scene_bytes(512),
+            "gif" => self.render_preview_scene_view_bytes(512, "iso+gif"),
             "svg" => self
                 .export_blueprint_svg_scene_string()
                 .map(String::into_bytes),
             other => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{other}' (supported: .glb, .usdz, .usda, .obj, .stl, .3mf, .step, .blend, .png, .svg)"
+                "unsupported scene export extension '.{other}' (supported: .glb, .usdz, .usda, .obj, .stl, .3mf, .step, .blend, .png, .gif, .svg)"
             ))),
         }
     }
@@ -820,13 +823,13 @@ impl Scene {
                 std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
                 Ok(bytes.len())
             }
-            "glb" | "3mf" | "stl" | "step" | "stp" | "png" | "svg" => {
+            "glb" | "3mf" | "stl" | "step" | "stp" | "png" | "gif" | "svg" => {
                 let bytes = self.export_scene_bytes(&ext)?;
                 std::fs::write(path, &bytes).map_err(|e| SceneError::OpFailed(e.to_string()))?;
                 Ok(bytes.len())
             }
             _ => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{ext}' (supported: .glb, .usdz, .usda, .blend, .obj, .3mf, .stl, .step, .png, .svg)"
+                "unsupported scene export extension '.{ext}' (supported: .glb, .usdz, .usda, .blend, .obj, .3mf, .stl, .step, .png, .gif, .svg)"
             ))),
         }
     }

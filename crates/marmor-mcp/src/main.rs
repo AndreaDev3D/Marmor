@@ -4,7 +4,7 @@
 //!   1. `eval`    — Execute transactional Marmor-Pipe code; returns compact state & spatial diff
 //!   2. `inspect` — Return scene invariants/tags or a domain topic spec without mutating state
 //!   3. `tx`      — Copy-on-write snapshot control (`checkpoint`, `rollback`, `undo`, `reset`)
-//!   4. `export`  — Export `.glb`, `.usdz`, `.usda`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via Blender bridge), or 4-view `.png`
+//!   4. `export`  — Export `.glb`, `.usdz`, `.usda`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via Blender bridge), `.gif`, or 4-view `.png`
 
 use marmor_core::fit::{FitOptions, RefCalibration};
 use marmor_core::render::MeasuredSpec;
@@ -87,7 +87,7 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
-                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso, plus +photo[=samples][+light=studio|soft|dark|sun|sunset|overcast][+exposure=stops] (path traced) |+wire|+tris|+clay|+density, @clip[:seconds]" },
+                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso, plus +photo[=samples][+light=studio|soft|dark|sun|sunset|overcast][+exposure=stops] (path traced) |+wire|+tris|+clay|+density, @clip[:seconds]; .gif plays the clip or a turn" },
                     "camera": { "type": "object", "description": "Measured ortho PNG: {view|right+up, center:[x,y,z]|origin_px, scale:px/unit, size:[w,h], mode:shaded|mask, background:transparent}; first person: {eye,look,fov,size,mode} (topic tiling)" }
                 },
                 "required": ["code"]
@@ -126,7 +126,7 @@ fn tools_schema() -> Value {
         },
         {
             "name": "export",
-            "description": "Export .glb/.usdz/.usda/.step/.3mf/.stl/.obj/.svg/.blend/.png (PNGs return inline).",
+            "description": "Export .glb/.usdz/.usda/.step/.3mf/.stl/.obj/.svg/.blend/.gif/.png (PNGs return inline).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -257,10 +257,10 @@ fn export_single_path(
     }
 
     if is_scene {
-        if ext == "png" {
+        if ext == "png" || ext == "gif" {
             let t0 = Instant::now();
             let bytes = scene
-                .render_preview_scene_view_bytes(size, view)
+                .render_preview_scene_view_bytes(size, &marmor_core::render::view_for(&ext, view))
                 .and_then(|bytes| {
                     std::fs::write(&path, &bytes)
                         .map(|()| bytes)
@@ -273,7 +273,7 @@ fn export_single_path(
                 scene.part_names().len(),
                 t0.elapsed().as_secs_f64() * 1000.0
             );
-            Ok((msg, Some(bytes)))
+            Ok((msg, (ext == "png").then_some(bytes)))
         } else if ext == "svg" {
             let t0 = Instant::now();
             scene
@@ -297,10 +297,10 @@ fn export_single_path(
             );
             Ok((msg, None))
         }
-    } else if ext == "png" {
+    } else if ext == "png" || ext == "gif" {
         let t0 = Instant::now();
         let bytes = scene
-            .render_preview_view_bytes(part, size, view)
+            .render_preview_view_bytes(part, size, &marmor_core::render::view_for(&ext, view))
             .and_then(|bytes| {
                 std::fs::write(&path, &bytes)
                     .map(|()| bytes)
@@ -312,7 +312,7 @@ fn export_single_path(
             "OK rendered {size}x{size} {view} preview '{p}' [{:.2}ms]",
             t0.elapsed().as_secs_f64() * 1000.0
         );
-        Ok((msg, Some(bytes)))
+        Ok((msg, (ext == "png").then_some(bytes)))
     } else if ext == "svg" {
         let t0 = Instant::now();
         scene

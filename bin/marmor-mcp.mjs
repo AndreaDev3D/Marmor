@@ -11,7 +11,7 @@ import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { createInterface } from "node:readline";
-import { loadMarmor } from "../lib/index.mjs";
+import { filmView, loadMarmor } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
 
 const VERSION = JSON.parse(
@@ -39,7 +39,7 @@ function buildToolsSchema(specPipe) {
           size: { type: "integer" },
           view: {
             type: "string",
-            description: "quad|front|back|right|left|top|iso, plus +photo[=samples][+light=studio|soft|dark|sun|sunset|overcast] (path traced, slow) |+wire|+tris|+clay|+density, @clip[:seconds]",
+            description: "quad|front|back|right|left|top|iso, plus +photo[=samples][+light=studio|soft|dark|sun|sunset|overcast] (path traced, slow) |+wire|+tris|+clay|+density, @clip[:seconds]; .gif plays the clip or a turn",
           },
           camera: {
             type: "object",
@@ -83,7 +83,7 @@ function buildToolsSchema(specPipe) {
     },
     {
       name: "export",
-      description: "Export .glb/.usdz/.usda/.step/.3mf/.stl/.obj/.svg/.blend/.png (PNGs return inline).",
+      description: "Export .glb/.usdz/.usda/.step/.3mf/.stl/.obj/.svg/.blend/.gif/.png (PNGs return inline).",
       inputSchema: {
         type: "object",
         properties: {
@@ -176,14 +176,14 @@ async function exportSinglePath(session, p, { part, isScene, size, view, camera 
   }
   if (isScene) {
     const partsCount = Object.keys(session.inspect().parts ?? {}).length;
-    if (ext === "png") {
+    if (ext === "png" || ext === "gif") {
       const t0 = performance.now();
-      const bytes = session.exportViewPngBytes({ size, view, scene: true });
+      const bytes = session.exportViewPngBytes({ size, view: filmView(ext, view), scene: true });
       await writeFile(p, bytes);
       const ms = performance.now() - t0;
       return [
         `OK rendered ${size}x${size} scene ${view} preview '${p}' (parts=${partsCount}) [${ms.toFixed(2)}ms]`,
-        bytes,
+        ext === "png" ? bytes : null,
       ];
     }
     if (ext === "svg") {
@@ -207,11 +207,11 @@ async function exportSinglePath(session, p, { part, isScene, size, view, camera 
   }
 
   const t0 = performance.now();
-  if (ext === "png") {
-    const bytes = session.exportViewPngBytes({ part, size, view, scene: false });
+  if (ext === "png" || ext === "gif") {
+    const bytes = session.exportViewPngBytes({ part, size, view: filmView(ext, view), scene: false });
     await writeFile(p, bytes);
     const ms = performance.now() - t0;
-    return [`OK rendered ${size}x${size} ${view} preview '${p}' [${ms.toFixed(2)}ms]`, bytes];
+    return [`OK rendered ${size}x${size} ${view} preview '${p}' [${ms.toFixed(2)}ms]`, ext === "png" ? bytes : null];
   }
   if (ext === "blend") {
     await writeBlendFromGlbBytes(session.exportBytes("glb", { part }), p);

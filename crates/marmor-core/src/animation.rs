@@ -22,6 +22,13 @@ pub const MAX_SECONDS: f64 = 3600.0;
 pub const MAX_ANGLE: f64 = 360_000.0;
 /// Smallest time between two keys.
 pub const MIN_STEP: f64 = 0.001;
+/// The clip every scene has: the model turns once around, in this many seconds and film frames.
+pub const TURNTABLE: &str = "turntable";
+const TURN: f64 = 5.04;
+const TURN_FRAMES: usize = 72;
+/// Frames per second of a film, and its longest length in frames: a longer clip gets fewer a second.
+const FILM_RATE: f64 = 25.0;
+const MAX_FRAMES: usize = 750;
 const EPS: f64 = 1e-9;
 
 /// The movement from one key to the next.
@@ -584,14 +591,18 @@ impl Scene {
     }
 
     /// A picture of a clip when the view asks for one: `iso@open:0.5` is the pose at 0.5 s, and
-    /// `iso@open` four moments of the clip, left to right and top to bottom. The frame stays the
-    /// same for the whole clip. `scene` shows all parts, otherwise one.
+    /// `iso@open` four moments of the clip, left to right and top to bottom. The clip `turntable`
+    /// is always there and turns the model once around. `+gif` makes a film of the clip, or of the
+    /// turntable when no clip is named. The frame stays the same for the whole clip. `scene` shows
+    /// all parts, otherwise one.
     pub fn clip_picture(&self, part: Option<&str>, scene: bool, size: usize, view: &str) -> Option<Result<Vec<u8>, SceneError>> {
-        let (view, what) = view.split_once('@')?;
-        Some(self.draw_clip(part, scene, size, view, what).map_err(SceneError::OpFailed))
+        let (view, what) = view.split_once('@').map_or((view, None), |(v, w)| (v, Some(w)));
+        let film = crate::render::takes_film(view);
+        let what = what.or(film.as_ref().map(|_| TURNTABLE))?;
+        Some(self.draw_clip(part, scene, size, film.as_deref().unwrap_or(view), film.is_some(), what).map_err(SceneError::OpFailed))
     }
 
-    fn draw_clip(&self, part: Option<&str>, all: bool, size: usize, view: &str, what: &str) -> Result<Vec<u8>, String> {
+    fn draw_clip(&self, part: Option<&str>, all: bool, size: usize, view: &str, film: bool, what: &str) -> Result<Vec<u8>, String> {
         let (name, time) = match what.rsplit_once(':') {
             Some((n, t)) => {
                 let secs = t.trim().trim_end_matches('s').parse::<f64>().ok().filter(|x| x.is_finite() && *x >= 0.0);
@@ -599,29 +610,70 @@ impl Scene {
             }
             None => (what, None),
         };
-        let clip = self.clip(name)?;
-        let end = clip.seconds();
-        if let Some(t) = time.filter(|t| *t > end + 1e-6 && !clip.looped) {
+        let merged = |s: &Scene| (if all { s.merged_scene_mesh() } else { s.merged_mesh(part) }).map_err(|e| e.to_string());
+        let clip = match self.clip(name) {
+            Err(_) if name == TURNTABLE => None,
+            c => Some(c?),
+        };
+        let (end, looped) = clip.map_or((TURN, true), |c| (c.seconds(), c.looped));
+        if let Some(t) = time.filter(|t| *t > end + 1e-6 && !looped) {
             return Err(format!("clip '{name}' is {end} s long, so it has no pose at {t} s"));
         }
+        if film && time.is_some() {
+            return Err(format!("a film shows the whole clip: write {view}@{name} without a time"));
+        }
+        // Four sides that turn at once say little: the turntable shows one.
+        let view = match (clip, view.split_once('+').map_or((view, ""), |(a, _)| (a, &view[a.len()..]))) {
+            (None, (name, rest)) if film && matches!(name.trim().to_ascii_lowercase().as_str(), "quad" | "all" | "") => &format!("iso{rest}"),
+            _ => view,
+        };
+        // The model at rest and the axis it turns about on the turntable.
+        let table = if clip.is_none() { Some(merged(self)?) } else { None };
+        let middle = table.as_ref().map_or(Vec3::ZERO, |m| m.aabb().center());
         let posed = |t: f64| -> Result<PolyMesh, String> {
-            let s = self.posed(clip, t);
-            (if all { s.merged_scene_mesh() } else { s.merged_mesh(part) }).map_err(|e| e.to_string())
+            match (clip, &table) {
+                (Some(c), _) => merged(&self.posed(c, t)),
+                (None, Some(m)) => {
+                    let place = Place::about(quat_to_mat3(axis_quat(Vec3::Z, 360.0 * t / TURN)), middle, Vec3::ZERO);
+                    let mut m = m.clone();
+                    m.verts.iter_mut().for_each(|v| *v = place.of(*v));
+                    Ok(m)
+                }
+                (None, None) => Err("nothing to turn".into()),
+            }
         };
         // Every picture of the clip shows the same space.
-        let (mut lo, mut hi) = (Vec3::splat(f64::INFINITY), Vec3::splat(f64::NEG_INFINITY));
-        for i in 0..=8 {
-            let bb = posed(end * i as f64 / 8.0)?.aabb();
-            (lo, hi) = (lo.min(bb.min), hi.max(bb.max));
-        }
-        let corners: Vec<Vec3> = (0..8).map(|i| Vec3::new([lo.x, hi.x][i & 1], [lo.y, hi.y][i >> 1 & 1], [lo.z, hi.z][i >> 2])).collect();
-        let draw = |t: f64, size: usize| -> Result<Vec<u8>, String> {
+        let room: Vec<Vec3> = if let Some(m) = &table {
+            let bb = m.aabb();
+            let r = m.verts.iter().map(|v| (v.x - middle.x).fhypot(v.y - middle.y)).fold(0.0, f64::fmax);
+            (0..48).map(|i| { let (s, c) = (i as f64 * 15f64.to_radians()).fsin_cos(); Vec3::new(middle.x + r * c, middle.y + r * s, if i < 24 { bb.min.z } else { bb.max.z }) }).collect()
+        } else {
+            let (mut lo, mut hi) = (Vec3::splat(f64::INFINITY), Vec3::splat(f64::NEG_INFINITY));
+            for i in 0..=8 {
+                let bb = posed(end * i as f64 / 8.0)?.aabb();
+                (lo, hi) = (lo.min(bb.min), hi.max(bb.max));
+            }
+            (0..8).map(|i| Vec3::new([lo.x, hi.x][i & 1], [lo.y, hi.y][i >> 1 & 1], [lo.z, hi.z][i >> 2])).collect()
+        };
+        let draw = |t: f64, size: usize| -> Result<(usize, Vec<u8>), String> {
             let mut m = posed(t)?;
-            add_loose_points(&mut m, &corners);
-            crate::render::render_view_png_bytes_in(&m, size, view, self.unit)
+            add_loose_points(&mut m, &room);
+            crate::render::render_view_rgb_in(&m, size, view, self.unit)
         };
         if let Some(t) = time {
-            return draw(t, size);
+            let (side, rgb) = draw(t, size)?;
+            return Ok(crate::render::encode_png_rgb_bytes(side as u32, side as u32, &rgb));
+        }
+        if film {
+            // The last pose of a loop is its first; a clip that ends rests there for a second.
+            let steps = if clip.is_none() { TURN_FRAMES } else { ((end * FILM_RATE).round() as usize).clamp(usize::from(end > 0.0), MAX_FRAMES) };
+            let tick = |i: usize| (end * 100.0 * i as f64 / steps.max(1) as f64).round() as u32;
+            let mut delays: Vec<u16> = (0..steps).map(|i| (tick(i + 1) - tick(i)).clamp(2, 60_000) as u16).collect();
+            if !looped || steps == 0 {
+                delays.push(100);
+            }
+            let size = size.clamp(128, 2048);
+            return crate::render::gif::film(size, size, &delays, |i| Ok(draw(end * i as f64 / steps.max(1) as f64, size)?.1));
         }
         if matches!(view.to_ascii_lowercase().split('+').next(), Some("quad" | "all")) {
             return Err(format!("four moments of a clip need one view, as in iso@{name}; for one moment write {view}@{name}:0.5"));
@@ -629,13 +681,10 @@ impl Scene {
         let half = size.clamp(256, 2048) / 2;
         let mut rgb = vec![0u8; half * half * 12];
         for i in 0..4 {
-            let t = end * i as f64 / if clip.looped { 4.0 } else { 3.0 };
-            let one = crate::image::decode_image(&draw(t, half)?)?;
+            let (_, one) = draw(end * i as f64 / if looped { 4.0 } else { 3.0 }, half)?;
             for y in 0..half {
-                for x in 0..half {
-                    let (from, to) = ((y * half + x) * 4, ((y + i / 2 * half) * half * 2 + x + i % 2 * half) * 3);
-                    rgb[to..to + 3].copy_from_slice(&one.rgba[from..from + 3]);
-                }
+                let (from, to) = (y * half * 3, ((y + i / 2 * half) * half * 2 + i % 2 * half) * 3);
+                rgb[to..to + half * 3].copy_from_slice(&one[from..from + half * 3]);
             }
         }
         Ok(crate::render::encode_png_rgb_bytes(2 * half as u32, 2 * half as u32, &rgb))

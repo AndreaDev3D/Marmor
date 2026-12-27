@@ -72,7 +72,7 @@ Agents with terminal access (Claude Code, Codex, `boat.dev`, E2B, Modal, Daytona
 
 ## Install the agent skills
 
-Skills are short guides that an agent loads when a task needs them. They work with or without MCP. Marmor has a core skill and 18 topics:
+Skills are short guides that an agent loads when a task needs them. They work with or without MCP. Marmor has a core skill and 19 topics:
 
 | Skill | Teaches |
 |---|---|
@@ -89,8 +89,9 @@ Skills are short guides that an agent loads when a task needs them. They work wi
 | [`marmor-vehicles`](../../skills/marmor-vehicles/SKILL.md) | Cars, motorbikes, tracks, aircraft: hard points, suspension, skin, what must be separate |
 | [`marmor-weapons-props`](../../skills/marmor-weapons-props/SKILL.md) | Tools, weapons and things in the hand: real sizes, pivots and travel, first person, wear |
 | [`marmor-characters`](../../skills/marmor-characters/SKILL.md) | Proportions, loops at the joints, bones and names, clothes, hands, faces, robots |
-| [`marmor-materials`](../../skills/marmor-materials/SKILL.md) | The 150 materials, measured colours, true sizes, glass, coats, look development |
+| [`marmor-materials`](../../skills/marmor-materials/SKILL.md) | The 146 materials, measured colours, true sizes, glass, coats, look development |
 | [`marmor-rendering`](../../skills/marmor-rendering/SKILL.md) | Photographs: light, lens, studio, focus, the set of pictures a client expects |
+| [`marmor-animation`](../../skills/marmor-animation/SKILL.md) | Doors and machines, walk cycles, idles, timing and weight, loops, GIF films, clips in each engine |
 | [`marmor-modular-kits`](../../skills/marmor-modular-kits/SKILL.md) | Grids, wall and pivot rules, stairs, façades, pipes, repetition |
 | [`marmor-film-assets`](../../skills/marmor-film-assets/SKILL.md) | Subdivision, UDIM tiles, look development, instancing, hand-over to film tools |
 | [`marmor-engines`](../../skills/marmor-engines/SKILL.md) | Axes, units, LODs, collision and materials in Unity, Unreal, Godot, three.js, Roblox |

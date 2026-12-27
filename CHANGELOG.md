@@ -9,6 +9,9 @@
   `turn=`, `move=` and `scale=` move a bone. Several clips fit in one `.glb` or USD file, `loop=true` closes
   a clip cleanly, and `game_ready()` keeps them. The view `iso@open:0.8` shows a pose and `iso@open` four
   moments of the clip. See [Animation clips](docs/reference/language-and-formats.md#animation-clips).
+- **Films:** write a picture to a `.gif` file and it moves: `--view right@walk` plays the clip, plain `iso` turns
+  the model once. It works with `+photo`, `+wire` and `+clay`, over MCP and in JavaScript, and needs no other
+  program. See [Films](docs/reference/language-and-formats.md#films).
 - **Three times as fast:** four textured game assets that took 86 to 132 s to build now take 27 to 42 s on a
   six-core PC, with the same geometry. Rays go through a wider tree, noise is remembered from one texel to the
   next, edge wear and dirt look up only the edges near them, booleans and checks skip what a step
@@ -34,8 +37,8 @@
 - **More to paint with:** layers can `blend=` (multiply, screen, overlay, add), `flatten=` the relief below and
   carry a `clearcoat=`. New masks `stones`, `pebbles`, `rings` and `bands`, fourteen new patterns (herringbone,
   scales, shingles, twill, knit, knurl, rubble, leaves and more), and `pick=` for single tiles.
-- **Ten new skills:** hard surface, vehicles, weapons and props, characters, materials, rendering, modular
-  kits, film assets, engines and performance, with sizes and budgets from published sources and tested
+- **Eleven new skills:** hard surface, vehicles, weapons and props, characters, materials, rendering, animation,
+  modular kits, film assets, engines and performance, with sizes and budgets from published sources and tested
   recipes.
 - **Lists and conditions as in Python:** `for x, y in points`, `enumerate`, `zip`, `reversed`, several `for`
   and `if` in one list, `points[i]`, `a if x > 0 else b`, `%`, `//` and `**`; and `+` joins lists, so

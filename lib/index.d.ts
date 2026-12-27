@@ -20,7 +20,7 @@ export type WasmSource =
 
 export type MarmorDialect = "pipe" | "marmor-pipe" | "a" | "default" | "compact" | "dsl" | "marmor-dsl" | "b";
 export type MarmorUnit = "m" | "cm" | "mm" | "um" | "in" | "ft";
-export type MarmorExportFormat = "glb" | "usdz" | "usda" | "step" | "stp" | "3mf" | "stl" | "obj" | "svg" | "png";
+export type MarmorExportFormat = "glb" | "usdz" | "usda" | "step" | "stp" | "3mf" | "stl" | "obj" | "svg" | "png" | "gif";
 export type MarmorView = "quad" | "front" | "back" | "right" | "left" | "top" | "iso";
 export type MarmorRenderView = MarmorView;
 
@@ -266,7 +266,7 @@ export interface ExportOptions extends EvalOptions {
   scene?: boolean;
   /** Render resolution in pixels for PNG exports (default `512`). */
   size?: number;
-  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`, plus `iso+photo`, `+light=sun`, `+exposure=0.5`, and overlays: `iso+wire`, `+tris`, `+clay`, `+density`; `iso@open:0.8` = a clip at 0.8 s). */
+  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`, plus `iso+photo`, `+light=sun`, `+exposure=0.5`, and overlays: `iso+wire`, `+tris`, `+clay`, `+density`; `iso@open:0.8` = a clip at 0.8 s; `iso+gif@open` = a film of it, `iso+gif` = a turn of the model). */
   view?: MarmorRenderView | string;
 }
 
@@ -338,6 +338,8 @@ export class MarmorEngine {
 }
 
 /** Load and instantiate the Marmor WASM engine (cached by default). */
+/** The view for a `.gif`: `iso@open` becomes `iso+gif@open`; other formats leave it as it is. */
+export function filmView(format: MarmorExportFormat | string, view?: string): string;
 export function loadMarmor(wasmSource?: WasmSource, opts?: LoadMarmorOptions): Promise<MarmorEngine>;
 /** One-shot helper: evaluate a script and return the parsed Observation. */
 export function evalPipe(code: string, opts?: EvalOptions): Promise<MarmorObservation>;

@@ -169,7 +169,9 @@ inst(_tin, name="tin", at=[(-50 + 10*i + rand(-0.3, 0.3, i), rand(-3, 3, i + 90)
 
 The VFX Reference Platform fixes versions of libraries (for 2026: OpenEXR 3.4, OpenColorIO 2.5, ACES 2.0, Python 3.13), not units. Ask the studio for its unit; centimetres with Y up is the most common answer.
 
-Marmor writes no USD, but `.obj` keeps quads and UVs (`.glb` is always triangles), and Blender turns it into USD without a window: `blender --background --python to_usd.py -- tin.obj separate.textures Tin publish 0`. The last number is 1 for a subdivision cage. Tested with Blender 5.1. It puts the parts straight under the root and the materials in `_materials`; a studio with `geo` and `mtl` scopes moves them.
+**Straight from Marmor:** `marmor eval tin.marmor --scene --out Tin.usdz` (one file) or `--out Tin.usda` (text, images in a folder beside it). It holds the real polygons with `subdivisionScheme = "none"`, normals, UVs, `UsdPreviewSurface` materials, parts with their pivots under `/Root` (kind `component`), copies as instances, bones and clips. Up is Z and the unit is the script's, both written into the file. That is right for layout, for finished polygon models and for a look on a phone.
+
+**Through Blender,** when the studio wants more: subdivision cages (`catmullClark`), UDIM tiles, Y up in centimetres, the asset's name as root. `.obj` keeps quads and UVs (`.glb` is always triangles), and Blender turns it into USD without a window: `blender --background --python to_usd.py -- tin.obj separate.textures Tin publish 0`. The last number is 1 for a subdivision cage. Tested with Blender 5.1. The script puts the parts straight under the root and the materials in `_materials`; a studio with `geo` and `mtl` scopes moves them.
 
 ```python
 import bpy, os, shutil, sys
@@ -208,6 +210,7 @@ stage = Usd.Stage.Open(usd); Usd.ModelAPI(stage.GetDefaultPrim()).SetKind(Kind.T
 | Houdini | m by preference, Y | USD; scale at the root where cm meets m |
 | Maya | cm, Y | USD, or `.obj` from `asset \| rot(-90, 0, 0)`, since `.obj` files carry no axis |
 | Unreal | cm, Z | `.glb` or USD: `marmor-engines` |
+| Any of them, moving | | Clips in `.usdz` as variant set `Clip`, 24 time codes per second: `marmor-animation` |
 
 `.obj` stores no unit, no normals, no creases and no textures: send a note with the unit, or the script above.
 

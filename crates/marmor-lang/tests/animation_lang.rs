@@ -266,6 +266,35 @@ fn a_view_shows_a_moment_or_four() {
     assert!(pic("iso+wire@open:0.5").is_ok());
 }
 
+/// Side, pictures, pause after the last one in hundredths of a second.
+fn film(b: &[u8]) -> (usize, usize, u16) {
+    assert!(b.starts_with(b"GIF89a") && b.ends_with(&[0x3B]) && b.windows(11).any(|w| w == b"NETSCAPE2.0"), "a film that repeats");
+    let marks: Vec<usize> = (0..b.len() - 8).filter(|&i| b[i..].starts_with(&[0x21, 0xF9, 4]) && b[i + 7] == 0 && b[i + 8] == 0x2C).collect();
+    let last = marks.last().expect("pictures");
+    (u16::from_le_bytes([b[6], b[7]]).into(), marks.len(), u16::from_le_bytes([b[last + 4], b[last + 5]]))
+}
+
+#[test]
+fn a_gif_plays_the_clip_or_turns_the_model() {
+    use marmor_core::render::view_for;
+    let (s, _) = run(&format!("{DOOR}animate(\"open\", \"door\", [(0, 0), (1, -80)])\nanimate(\"swing\", \"door\", [(0, 0), (0.4, -80), (0.8, 0)], loop=true)"));
+    let pic = |view: &str| s.render_preview_scene_view_bytes(128, view).map_err(|e| e.to_string());
+    assert_eq!((view_for("gif", "iso+wire@open"), view_for("GIF", "iso"), view_for("png", "iso@open")), ("iso+wire+gif@open".into(), "iso+gif".into(), "iso@open".into()));
+    assert_eq!(film(&pic("iso+gif@open").expect("a clip")), (128, 26, 100), "rests on its last pose");
+    assert_eq!(film(&pic("iso+gif@swing").expect("a loop")), (128, 20, 4), "no picture twice");
+    assert_eq!(film(&pic("iso+gif").expect("a turn")).1, 72);
+    assert_eq!(pic("iso+gif@open").expect("once"), pic("iso+gif@open").expect("twice"));
+    let decode = |v: &str| marmor_core::image::decode_image(&pic(v).expect("a picture")).expect("a picture").rgba;
+    assert!(decode("iso@turntable:0") != decode("iso@turntable:1.26"));
+    assert!(pic("iso+gif@open:0.5").expect_err("a moment is no film").contains("write iso@open without a time"));
+    // The extension alone asks for the film.
+    let at = std::env::temp_dir().join(format!("marmor-film-{}.gif", std::process::id()));
+    s.render_preview_scene_view(&at, 128, "iso@open").expect("written");
+    let b = std::fs::read(&at).expect("read");
+    std::fs::remove_file(&at).expect("removed");
+    assert_eq!(film(&b).1, 26);
+}
+
 #[test]
 fn clips_survive_game_ready() {
     let (s, text) = run(&format!(
