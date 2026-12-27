@@ -24,6 +24,7 @@ pub const SKILLS: &[(&str, &str)] = &[
     skill!("marmor-weapons-props"),
     skill!("marmor-characters"),
     skill!("marmor-faces"),
+    skill!("marmor-hair"),
     skill!("marmor-materials"),
     skill!("marmor-rendering"),
     skill!("marmor-animation"),
