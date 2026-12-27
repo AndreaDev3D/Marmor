@@ -1,0 +1,28 @@
+name: Retry a release that got no machine
+
+# GitHub drops a job that waits 15 minutes for a free runner, which happens on Apple silicon.
+# This starts such jobs of a release again, up to three times. A job that ran and failed is left
+# alone: that one needs a person.
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: ${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 4 }}
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.event.workflow_run.id }}
+    steps:
+      - run: |
+          jobs() { gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" -q ".jobs[] | select($1) | .name"; }
+          failed=$(jobs '.conclusion == "failure"')
+          dropped=$(jobs '.conclusion == "cancelled" and (.runner_id // 0) == 0')
+          stopped=$(jobs '.conclusion == "cancelled" and (.runner_id // 0) != 0')
+          echo "failed: $failed"; echo "never got a machine: $dropped"; echo "stopped by hand: $stopped"
+          if [ -z "$failed$stopped" ] && [ -n "$dropped" ]; then gh run rerun "$RUN" --failed -R "$GITHUB_REPOSITORY"; fi

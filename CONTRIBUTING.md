@@ -49,4 +49,4 @@ git push origin dev:main
 git tag v0.9.0 && git push origin v0.9.0
 ```
 
-[`release.yml`](.github/workflows/release.yml) then runs every test on Linux, Windows and macOS and builds all downloads. Only if everything is green does it make the GitHub release, with the notes from the changelog, and publish the npm package. If a runner fails for a reason outside the code, use "Re-run failed jobs" on that run.
+[`release.yml`](.github/workflows/release.yml) then runs every test on Linux, Windows and macOS and builds all downloads. Only if everything is green does it make the GitHub release, with the notes from the changelog, and publish the npm package. A job that GitHub drops because no machine was free starts again by itself ([`retry.yml`](.github/workflows/retry.yml)); for other trouble outside the code, use "Re-run failed jobs" on that run.
