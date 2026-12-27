@@ -5,6 +5,8 @@
 - **USD export:** `.usdz` and `.usda` work wherever `.glb` does: parts with their pivots and joints, the real
   polygons, all UV maps, materials with their images, levels of detail as a variant set, the
   collision shape and bones with weights. See [USD](docs/reference/language-and-formats.md#usd).
+- **Old scripts keep working:** a macro of yours (`def soot(...)`) wins over an operation of the same name that
+  Marmor learned later, with a note in the log.
 - **Animation clips:** `animate("open", "door", [(0, 0), (1.2, 80)])` moves a part on its joint, and
   `turn=`, `move=` and `scale=` move a bone. Several clips fit in one `.glb` or USD file, `loop=true` closes
   a clip cleanly, and `game_ready()` keeps them. The view `iso@open:0.8` shows a pose and `iso@open` four
@@ -16,6 +18,9 @@
   six-core PC, with the same geometry. Rays go through a wider tree, noise is remembered from one texel to the
   next, edge wear and dirt look up only the edges near them, booleans and checks skip what a step
   did not change, and more of the work runs on every core.
+- **No bake twice:** finished bakes are kept on disk, so the same script for another view, another file or with a
+  change elsewhere takes them from there. `marmor cache` shows the size, `--no-cache` or `MARMOR_CACHE=off`
+  goes without. See [Kept bakes](docs/reference/cli.md#kept-bakes).
 - **Where the time goes:** `marmor eval --timings` lists the slowest lines and operations of a script.
 - **146 smart materials instead of 24:** metals from gunmetal to damascus steel, stone, ground, walls and
   floors, wood, cloth, plastics, paper, glass and liquids, skin and scales, science fiction, lamps and
@@ -94,6 +99,8 @@
   surface it is nearest to.
 - **Open shells in game assets:** the lower levels of a model with open surfaces (armour plates, leaves)
   were reported as broken solids. They stay surfaces now.
+- **A bevel on a part a million times longer than its width** could overflow a counter and run for ever; it
+  now takes the general way.
 
 ## 0.7.0 (December 2026)
 

@@ -21,6 +21,7 @@ pub(crate) mod bevel_curve;
 pub(crate) mod bevel_vmesh;
 pub mod boolean;
 pub mod bvh;
+pub mod cache;
 mod bvh_wide;
 pub mod curve_geom;
 pub mod blender_tex;

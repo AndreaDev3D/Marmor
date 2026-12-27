@@ -870,10 +870,12 @@ pub(super) fn bake_options(p: &Parser, kw: &Kw, size_key: &str, size: usize, nam
     // Any count is accepted; the grid takes the next square.
     o.samples = [1, 4, 9, 16].into_iter().find(|s| *s >= o.samples).unwrap_or(16);
     if p.scene.draft {
-        (o.resolution, o.samples, o.rays) = (o.resolution.min(bake::DRAFT_SIDE), 1, o.rays.min(8));
+        // Too many islands for a trial texture: rather a larger one than an error.
+        (o.grow, o.resolution, o.samples, o.rays) = (o.resolution, o.resolution.min(bake::DRAFT_SIDE), 1, o.rays.min(8));
     }
     if kw.contains_key("padding") {
-        o.padding = Some(whole(kw, "padding", 4, 0, 256, ctx)?);
+        let asked = whole(kw, "padding", 4, 0, 256, ctx)?;
+        o.padding = Some(if p.scene.draft { (asked * o.resolution).div_ceil(o.grow) } else { asked });
     }
     if kw.contains_key("ao_distance") {
         o.ao_distance = Some(length(kw, "ao_distance", 1.0, ctx)?);

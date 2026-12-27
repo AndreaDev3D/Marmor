@@ -174,6 +174,14 @@ b = box(x, 1, 1, at=(0, 10, 0))
         assert!(err.contains("cannot redefine built-in"), "builtin={builtin}, err={err}");
     }
 
+    // Younger built-ins give way, so that a script from before them still runs.
+    let mut own = Scene::new();
+    let t = eval_script(&mut own, Dialect::Pipe, "def soot(p, c) = p | mat(\"soot\", color=c)\na = box(1,1,1) | soot(\"#101010\")\nb = soot(box(1,1,1), \"#101010\")").expect("its own soot").text;
+    assert!(t.contains("takes the place of the built-in soot()"), "{t}");
+    for part in ["a", "b"] {
+        assert_eq!(own.get_part(part).expect("a part").materials[0].name, "soot");
+    }
+
     // Reject unknown kwargs, non-default after default, duplicate param
     let err_kw = eval_script(&mut s_err, Dialect::Pipe, "def f(a=1) = box(a,1,1)\np = f(b=2)").unwrap_err();
     assert!(err_kw.contains("unknown keyword argument 'b'"), "err={err_kw}");

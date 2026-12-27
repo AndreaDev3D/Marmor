@@ -176,11 +176,13 @@ fn attempt(
     let segs_list: Vec<(Vec3, Vec3)> = bev_sorted.iter().map(|&(a, b)| (base.verts[a], base.verts[b])).collect();
     let cell = reach.fmax(1e-12);
     let cell_of = |p: Vec3| ((p.x / cell).floor() as i64, (p.y / cell).floor() as i64, (p.z / cell).floor() as i64);
+    // Counted in floats: a part a million times longer than the bevel overflows whole numbers.
+    let cells = |lo: (i64, i64, i64), hi: (i64, i64, i64)| [(lo.0, hi.0), (lo.1, hi.1), (lo.2, hi.2)].iter().map(|(a, b)| *b as f64 - *a as f64 + 1.0).product::<f64>();
     let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::default();
     for (si, &(p, q)) in segs_list.iter().enumerate() {
         let lo = cell_of(Vec3::new(p.x.fmin(q.x) - reach, p.y.fmin(q.y) - reach, p.z.fmin(q.z) - reach));
         let hi = cell_of(Vec3::new(p.x.fmax(q.x) + reach, p.y.fmax(q.y) + reach, p.z.fmax(q.z) + reach));
-        if (hi.0 - lo.0 + 1) * (hi.1 - lo.1 + 1) * (hi.2 - lo.2 + 1) > 1_000_000 {
+        if cells(lo, hi) > 1e6 {
             return Err("the edges are too long for this width".into());
         }
         for x in lo.0..=hi.0 {
@@ -208,7 +210,7 @@ fn attempt(
             lo = (lo.0.min(c.0), lo.1.min(c.1), lo.2.min(c.2));
             hi = (hi.0.max(c.0), hi.1.max(c.1), hi.2.max(c.2));
         }
-        if (hi.0 - lo.0 + 1) * (hi.1 - lo.1 + 1) * (hi.2 - lo.2 + 1) > 4096 {
+        if cells(lo, hi) > 4096.0 {
             cand.extend(0..segs_list.len());
         } else {
             for x in lo.0..=hi.0 {

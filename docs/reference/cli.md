@@ -13,6 +13,7 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 | `lint` | Yes | Yes | Evaluate a script and run deterministic Layer A craftsmanship lint + pairwise assembly contact graph. |
 | `render` | Yes | Yes | Evaluate a script and render a software PNG preview (`--out preview.png` required; pass `--scene` for all parts). |
 | `draw` | Yes | Yes | Evaluate a script and generate a 3-view orthographic SVG blueprint (`--out blueprint.svg` required; pass `--scene` for all parts). |
+| `cache [--clear]` | Yes | No | Show or delete the bakes kept for the next run. See [kept bakes](#kept-bakes). |
 | `spec` | Yes | Yes | Print the compiled `Marmor-Pipe` or `Marmor-DSL` specification, a progressive `--topic` spec, or the `--gbnf` grammar. |
 | `skills [NAME]` | Yes | Yes | List the guides for AI agents, print one (`skills uv`), or copy all with `skills --install [DIR]` (default `.claude/skills` if the folder has a `.claude`, else `.agents/skills`). |
 | `mcp` | Separate binary (`marmor-mcp`) | Yes (`marmor-3d mcp` / `marmor-3d-mcp`) | Start the stdio JSON-RPC 2.0 MCP server. |
@@ -28,7 +29,8 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 | `--strict` | Enabled | Yes | Yes | Enforce watertightness, zero non-manifold edges, finite vertices, and non-degenerate volume. |
 | `--no-strict` | Disabled | Yes | Yes | Disable strict invariant rejection and exit code `3`. |
 | `--critique` | Disabled | Yes | Yes | Append deterministic craftsmanship lint & assembly contact diagnostics. |
-| `--draft` | Disabled | Yes | Yes | Trial build: every baked texture at most 512 px, one sample per pixel, few shadow rays. The script stays as it is; leave the flag out for the files you deliver. |
+| `--no-cache` | Disabled | Yes | No | Bake again, even if the same bake was kept from an earlier run. See [kept bakes](#kept-bakes). |
+| `--draft` | Disabled | Yes | Yes | Trial build: every baked texture at 512 px (larger only where the UV islands do not fit), one sample per pixel, few shadow rays. The script stays as it is; leave the flag out for the files you deliver. |
 | `--timings` | Disabled | Yes | No | Print the slowest lines and operations of the script to stderr. |
 | `--json` | Disabled | Yes | Yes | Print full `Observation` JSON to stdout instead of compact text. |
 | `--scene` | Disabled | Yes | Yes | Export/render/draw ALL named parts together (`.glb`/`.usdz`/`.usda`/`.blend` nodes, multi-object `.obj`/`.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.gif`/`.svg`). Without `--scene`, only the last-modified part exports (a stderr `NOTE:` warns when `parts > 1`). |
@@ -39,6 +41,15 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 | `--eye X,Y,Z`, `--look X,Y,Z`, `--fov <deg>` | None, None, `60` | Yes | No | First-person camera for `render`, with `--size WxH` and `--mode shaded\|photo\|wire\|tris\|clay\|density\|blur`; `--fstop 2.8` gives a photo a shallow focus on the point looked at. See [Wireframe, density and first-person pictures](language-and-formats.md#wireframe-density-and-first-person-pictures). |
 | `--draw <path.svg>` | None | Yes | Yes | Emit 3-view orthographic SVG engineering drawing. |
 | `[file\|-]` | stdin | Yes | Yes | Script file path; reads stdin when omitted or `-`. |
+
+## Kept bakes
+
+A bake that takes more than a moment is kept on disk. When the script runs again for another view, another file or a change in another part, the finished textures are read back instead of made again. This holds for `bake()`, `game_ready()` and `tile_sheet()`, in the native `marmor` and `marmor-mcp`.
+
+- A result is found by a hash of everything it depends on: shapes, paint, images, settings and the program itself. Change any of it and it bakes again; nothing can be out of date.
+- When only the paint changes, the shadow rays are kept and the rest is painted anew.
+- The folder is `%LOCALAPPDATA%\marmor` on Windows, `~/Library/Caches/marmor` on macOS and `~/.cache/marmor` on Linux. It holds at most 2 GB; what was unused for longest goes first.
+- `marmor cache` shows its size, `marmor cache --clear` empties it, `--no-cache` ignores it once. `MARMOR_CACHE=off` switches it off, `MARMOR_CACHE=<folder>` moves it. `--no-fs` neither reads nor writes it.
 
 ## `render`, `draw`, and `spec` options
 

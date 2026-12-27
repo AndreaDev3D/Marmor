@@ -29,7 +29,7 @@ fn print_help() {
         "marmor {VERSION} — pure-Rust headless 3D polyhedral modeling engine for AI agents\n\
          \n\
          USAGE:\n\
-           marmor eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--critique] [--timings] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n\
+           marmor eval [--scene] [--out FILE] [--render PNG] [--view VIEW] [--size 512] [--draw SVG] [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--critique] [--draft] [--timings] [--no-cache] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n\
            marmor lint [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n\
            marmor render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n\
            marmor render ... --view VIEW --scale PX_PER_UNIT --size WxH [--center X,Y,Z | --origin-px PX,PY] [--right AX --up AX] [--mode shaded|mask] [--bg studio|white|transparent] --out view.png\n\
@@ -39,6 +39,7 @@ fn print_help() {
            marmor inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
            marmor spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling|materials_list] [--gbnf]\n\
            marmor skills [NAME] | marmor skills --install [DIR]   guides for AI agents: list, print, install\n\
+           marmor cache [--clear]                   finished bakes kept for the next run: size, delete\n\
            marmor version | --version | -V\n\
            marmor --help\n\
          \n\
@@ -68,7 +69,8 @@ fn print_help() {
            --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n\
            --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n\
            --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n\
-           --draft               Trial build: every texture at most 512 px, quick shadows; for looking, not for delivery\n\
+           --draft               Trial build: textures of 512 px where the UV islands fit, quick shadows; for looking, not for delivery\n\
+           --no-cache            Bake again, even if the same bake was kept from an earlier run\n\
            --timings             Print where the time went: slowest statements, operations and bake stages (stderr)\n\
            --critique            Run deterministic craftsmanship lint & assembly contact checks\n\
            --json                Emit machine-readable JSON observation to stdout\n\
@@ -95,9 +97,32 @@ fn main() {
         return;
     }
 
+    let kept = marmor_core::cache::usual_folder();
     match args[0].as_str() {
         "version" | "--version" | "-V" => {
             println!("marmor {VERSION}");
+            return;
+        }
+        "cache" => {
+            let Some(dir) = kept else {
+                println!("no bakes are kept: MARMOR_CACHE is off, or there is no cache folder");
+                return;
+            };
+            let mb = |bytes: u64| bytes as f64 / 1e6;
+            match args.get(1).map(String::as_str) {
+                None => {
+                    let (n, bytes) = marmor_core::cache::size(&dir);
+                    println!("{n} result(s), {:.1} MB, in {}", mb(bytes), dir.display());
+                }
+                Some("--clear" | "clear") => {
+                    let (n, bytes) = marmor_core::cache::clear(&dir);
+                    println!("deleted {n} result(s), {:.1} MB, in {}", mb(bytes), dir.display());
+                }
+                Some(other) => {
+                    eprintln!("ERR: unknown option '{other}' (usage: marmor cache [--clear])");
+                    process::exit(2);
+                }
+            }
             return;
         }
         "skills" | "skill" => {
@@ -286,6 +311,7 @@ fn main() {
     let mut critique = is_lint_cmd;
     let mut timings = false;
     let mut draft = false;
+    let mut no_cache = false;
     let mut include_raw_box = false;
     let mut as_json = false;
     let mut export_scene = false;
@@ -528,6 +554,10 @@ fn main() {
                 draft = true;
                 i += 1;
             }
+            "--no-cache" => {
+                no_cache = true;
+                i += 1;
+            }
             "--timings" => {
                 timings = true;
                 i += 1;
@@ -674,6 +704,9 @@ fn main() {
     let mut scene = Scene::new();
     scene.strict_manifold = strict;
     scene.draft = draft;
+    if !no_cache && allow_fs_import {
+        marmor_core::cache::open(kept);
+    }
     scene.allow_fs_import = allow_fs_import;
     scene.fs_import_root = fs_import_root;
     if let Some(u) = unit {

@@ -465,7 +465,10 @@ fn chain_audit(s: &Scene) -> Option<String> {
             if marmor_core::boolean::has_self_intersections(m) {
                 return Some(format!("part '{name}' self-intersects"));
             }
-            if inv.components > 1 && marmor_core::boolean::has_overlapping_components(m) {
+            // The quick check also stops at a solid that stands free in a cavity of another (a
+            // closed box made hollow twice, seed 182); the exact one tells that from an overlap.
+            use marmor_core::shell_contact::{classify, Contact};
+            if inv.components > 1 && marmor_core::boolean::has_overlapping_components(m) && classify(m).contact < Contact::Touch {
                 return Some(format!("part '{name}' has overlapping shells"));
             }
         }
@@ -528,7 +531,9 @@ fn test_seeded_extreme_argument_chains_end_valid_or_in_a_clean_error() {
         }
     }
     let hook_guard = PanicHookGuard(Some(std::panic::take_hook()));
-    std::panic::set_hook(Box::new(|_| {}));
+    // A traced run also says where a chain panics.
+    let traced = std::env::var_os("MARMOR_FUZZ_TRACE").is_some();
+    std::panic::set_hook(Box::new(move |info| if traced { eprintln!("  {info}") }));
 
     // Chains run on a worker so a hang is reported with its seed instead of stalling the suite.
     let (tx, rx) = mpsc::channel::<(u64, Option<Result<(), String>>)>();

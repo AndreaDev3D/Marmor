@@ -344,7 +344,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             let refs: Vec<&PolyMesh> = low.iter().collect();
             let out = bake::bake(&refs, Some(&source), &[], &b, &mut MaskCache::default())?;
             let images = out.material.maps.as_ref().map_or(0, |m| m.textures().map(|t| t.key()).collect::<std::collections::BTreeSet<_>>().len());
-            texture_bytes += (b.resolution * b.resolution * 4 * images) as f64 * 4.0 / 3.0;
+            texture_bytes += (out.report.resolution * out.report.resolution * 4 * images) as f64 * 4.0 / 3.0;
             (out.meshes, Some(out.report))
         } else {
             (low, None)
@@ -414,7 +414,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         let mut line = match baked {
             Some(r) => format!(
                 "LOD{li} {tris} tris, {0}x{0} px, {1} islands covering {2:.0} %{3}{4}",
-                b.resolution,
+                r.resolution,
                 r.islands,
                 r.coverage * 100.0,
                 if r.misses > 0 { format!(", {:.1} % of texels found no source", r.misses as f64 * 100.0 / (r.misses + r.texels) as f64) } else { String::new() },

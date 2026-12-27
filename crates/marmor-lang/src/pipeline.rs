@@ -1088,6 +1088,11 @@ fn is_bare_selector_kw(id: &str) -> bool {
     )
 }
 
+/// Built-in names younger than 0.7.0. A script may have had a macro of that name all along, so its
+/// own `def` wins. Every new operation or function belongs here.
+const YIELDING: &[&str] =
+    &["animate", "cracks", "frost", "moss", "mud", "oil", "peel", "polyhedron", "smudges", "snow", "soot", "stains", "sun_fade", "wet"];
+
 fn is_builtin_name(name: &str) -> bool {
     CALL_NAMES.contains(&name)
         || curve_ops::CALLS.contains(&name)
@@ -1599,7 +1604,9 @@ impl<'a> Parser<'a> {
                 ))
             }
         };
-        if is_builtin_name(&macro_name) {
+        if YIELDING.contains(&macro_name.as_str()) {
+            self.scene.push_note(format!("def {macro_name}: in this script it takes the place of the built-in {macro_name}()"));
+        } else if is_builtin_name(&macro_name) {
             return Err(format!("line {def_line}: cannot redefine built-in '{macro_name}'"));
         }
         self.expect(&Tok::LParen)?;
@@ -1729,7 +1736,7 @@ impl<'a> Parser<'a> {
                 let (pos_args, kw_args) = self.parse_call_args()?;
                 // Wire forms: spin / fill / extrude_edges / extrude_verts / bridge on a path (pipeline_topo.rs).
                 // `part | paint_it(2)`: the script's own macro, the piped value as its first argument.
-                if !PIPE_OP_NAMES.contains(&op_name.as_str()) && allowed_pipe_kwargs(&op_name).is_none() {
+                if YIELDING.contains(&op_name.as_str()) || !PIPE_OP_NAMES.contains(&op_name.as_str()) && allowed_pipe_kwargs(&op_name).is_none() {
                     if let Some(mdef) = self.macros.get(&op_name).cloned() {
                         let mut args = pos_args;
                         args.insert(0, cur);

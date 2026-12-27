@@ -678,6 +678,7 @@ fn write_line(out: &io::Stdout, payload: &Value) -> bool {
 
 fn main() {
     marmor_core::power::full_speed();
+    marmor_core::cache::open(marmor_core::cache::usual_folder());
     let log_path = parse_log_path_from(std::env::args().skip(1), std::env::var("MARMOR_MCP_LOG").ok());
     let stdin = io::stdin();
     let stdout = io::stdout();

@@ -6,6 +6,7 @@
 //! goes into the normal map.
 
 use crate::bvh::TriBvh;
+use crate::cache;
 use crate::export::linear_to_srgb;
 use crate::fmath::Fmath;
 use crate::geomask::{self, EdgeField};
@@ -102,6 +103,8 @@ pub enum UvMode {
 pub struct BakeOptions {
     pub name: String,
     pub resolution: usize,
+    /// The texture may grow to this side when the UV islands do not fit `resolution` (0: an error).
+    pub grow: usize,
     /// Free pixels around each island (`None`: resolution / 256, at least 2).
     pub padding: Option<usize>,
     /// Samples per texel: 1, 4, 9 or 16.
@@ -141,7 +144,7 @@ impl BakeOptions {
 
 impl Default for BakeOptions {
     fn default() -> Self {
-        Self { name: "atlas".into(), resolution: 1024, padding: None, samples: 4, rays: 24, ao_distance: None, maps: Vec::new(), uv: UvMode::Auto, cage: None, paired: false, focus: Vec::new(), focus_scale: 3.0, boost: Vec::new(), tile: [0.0; 3], cutout: false }
+        Self { name: "atlas".into(), resolution: 1024, grow: 0, padding: None, samples: 4, rays: 24, ao_distance: None, maps: Vec::new(), uv: UvMode::Auto, cage: None, paired: false, focus: Vec::new(), focus_scale: 3.0, boost: Vec::new(), tile: [0.0; 3], cutout: false }
     }
 }
 
@@ -187,6 +190,30 @@ pub struct MaskMap {
     island: Vec<u32>,
     occlusion: Vec<f32>,
     thickness: Vec<f32>,
+}
+
+impl MaskMap {
+    fn write(&self) -> Vec<u8> {
+        let mut p = cache::Pack::default();
+        p.num(self.side as u64);
+        for i in 0..self.side * self.side {
+            p.singles(&[f32::from_bits(self.island[i]), self.occlusion[i], self.thickness[i]]);
+        }
+        p.0
+    }
+
+    fn unpack(bytes: &[u8]) -> Option<Self> {
+        let mut p = cache::Unpack(bytes);
+        let side = p.count().filter(|s| *s <= MAX_SIDE)?;
+        let mut m = Self { side, island: Vec::new(), occlusion: Vec::new(), thickness: Vec::new() };
+        for _ in 0..side * side {
+            let [i, o, t] = p.singles()?;
+            m.island.push(i.to_bits());
+            m.occlusion.push(o);
+            m.thickness.push(t);
+        }
+        Some(m)
+    }
 }
 
 /// Mask maps by geometry, UV layout and ray settings.
@@ -538,6 +565,7 @@ impl Surface {
 
 /// The UVs of the baked faces of each target, all in one unit square.
 struct Atlas {
+    side: usize,
     /// Per target, per face: `None` for faces left out.
     uvs: Vec<Vec<Option<Vec<[f32; 2]>>>>,
     /// Per target, per face: its island.
@@ -591,7 +619,7 @@ fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, sid
                 let islands = crate::marks::uv_islands(m);
                 let mut island = vec![0; m.faces.len()];
                 islands.iter().enumerate().for_each(|(i, fs)| fs.iter().for_each(|&f| island[f] = i as u32));
-                return Ok(Atlas { uvs: vec![uvs], island: vec![island], islands: islands.len(), unwrapped: false });
+                return Ok(Atlas { side, uvs: vec![uvs], island: vec![island], islands: islands.len(), unwrapped: false });
             }
             Err(e) if o.uv == UvMode::Keep => return Err(format!("uv=\"keep\": {e}")),
             Err(_) => {}
@@ -599,7 +627,7 @@ fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, sid
     } else if o.uv == UvMode::Given {
         let uvs = targets.iter().zip(faces).map(|(m, fs)| { let mut v = vec![None; m.faces.len()]; fs.iter().for_each(|&f| v[f] = Some(m.faces[f].uvs.clone())); v }).collect();
         let island = targets.iter().enumerate().map(|(k, m)| vec![k as u32; m.faces.len()]).collect();
-        return Ok(Atlas { uvs, island, islands: targets.len(), unwrapped: false });
+        return Ok(Atlas { side, uvs, island, islands: targets.len(), unwrapped: false });
     } else if o.uv == UvMode::Keep {
         return Err("uv=\"keep\" works for one part at a time; several parts share a new atlas".into());
     }
@@ -608,8 +636,14 @@ fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, sid
     for r in per_target {
         islands.extend(r?);
     }
-    let pad = if o.padding.is_some() { pad } else { default_padding(islands.len(), side) };
-    place_islands(targets, faces, &islands, side, pad)
+    let mut side = side;
+    loop {
+        let pad = if o.padding.is_some() { pad } else { default_padding(islands.len(), side) };
+        match place_islands(targets, faces, &islands, side, pad) {
+            Err(_) if side * 2 <= o.grow => side *= 2,
+            done => return done,
+        }
+    }
 }
 
 /// Pack `islands` and write down where every face went.
@@ -636,7 +670,7 @@ fn place_islands(targets: &[&PolyMesh], faces: &[Vec<usize>], islands: &[Island]
             }
         }
     }
-    Ok(Atlas { uvs, island, islands: islands.len(), unwrapped: true })
+    Ok(Atlas { side, uvs, island, islands: islands.len(), unwrapped: true })
 }
 
 /// Unwrap the chosen faces and scale every island to `boost` times model units, longest side along x or y.
@@ -1028,17 +1062,18 @@ fn without_glass(m: &PolyMesh) -> Option<PolyMesh> {
     Some(out)
 }
 
-fn mask_key(cells: &[Cell], src: &Surface, occ: &[&PolyMesh], reach: f64, rays: u32, side: usize) -> u64 {
+fn mask_key(cells: &[Cell], src: &Surface, occ: &[&PolyMesh], settings: [f64; 4]) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325;
     let mut p = |v: Vec3| [v.x, v.y, v.z].iter().for_each(|x| fnv(&mut h, x.to_bits()));
     for c in cells {
-        c.p.iter().for_each(|q| p(*q));
+        c.p.iter().chain(&c.n).for_each(|q| p(*q));
         c.px.iter().for_each(|q| p(Vec3::new(q[0], q[1], 0.0)));
     }
     src.tris.iter().flat_map(|t| t.p).for_each(&mut p);
     occ.iter().flat_map(|m| &m.verts).for_each(|v| p(*v));
-    occ.iter().for_each(|m| p(Vec3::new(m.faces.len() as f64, 0.0, 0.0)));
-    p(Vec3::new(reach, rays as f64, side as f64));
+    occ.iter().flat_map(|m| &m.faces).for_each(|f| f.verts.iter().for_each(|&v| p(Vec3::new(v as f64, f.verts.len() as f64, 0.0))));
+    p(Vec3::new(settings[0], settings[1], settings[2]));
+    p(Vec3::new(settings[3], src.tris.len() as f64, 0.0));
     h
 }
 
@@ -1195,9 +1230,183 @@ pub struct Baked {
     pub report: BakeReport,
 }
 
+/// What a bake works out: the UVs of every baked face, the images and the report. The rest comes
+/// from the targets, so this is all that has to be kept.
+struct Kept {
+    /// Per target, per face: `None` for faces left out.
+    uvs: Vec<Vec<Option<Vec<[f32; 2]>>>>,
+    maps: MaterialMaps,
+    /// Strength of the emissive image.
+    glow: Option<f32>,
+    report: BakeReport,
+}
+
+impl Kept {
+    fn write(&self) -> Vec<u8> {
+        let mut p = cache::Pack::default();
+        for m in &self.uvs {
+            for f in m {
+                p.num(f.as_ref().map_or(u64::MAX, |uv| uv.len() as u64));
+                f.iter().flatten().for_each(|uv| p.singles(uv));
+            }
+        }
+        let BakeReport { resolution, islands, coverage, density, unwrapped, misses, texels, skipped_faces, height } = &self.report;
+        [resolution, islands, misses, texels, skipped_faces].into_iter().for_each(|n| p.num(*n as u64));
+        [*coverage, *density, height.unwrap_or(f64::NAN), f64::from(self.glow.unwrap_or(f32::NAN))].into_iter().for_each(|x| p.float(x));
+        p.num(u64::from(*unwrapped));
+        // A bake sets the images, the finish, the coat and the cut-out, and nothing else.
+        let m = &self.maps;
+        let Finish {
+            sheen, sheen_roughness, anisotropy, anisotropy_turn, iridescence, iridescence_ior, iridescence_thickness, thickness, tint, tint_distance, specular, specular_color, dispersion,
+        } = m.finish;
+        [sheen, tint, specular_color].iter().for_each(|c| p.singles(c));
+        p.singles(&[sheen_roughness, anisotropy, anisotropy_turn, iridescence, iridescence_ior, iridescence_thickness, thickness, tint_distance, specular, dispersion]);
+        p.singles(&[m.clearcoat, m.clearcoat_roughness, if let crate::texture::AlphaMode::Mask(at) = m.alpha { at } else { -1.0 }]);
+        let mut files: Vec<&Arc<Texture>> = Vec::new();
+        let slots = Self::slots(&mut m.clone()).map(|s| s.clone());
+        let place: Vec<u64> = slots
+            .iter()
+            .map(Option::as_ref)
+            .chain(m.extra.iter().map(|e| Some(&e.1)))
+            .map(|t| {
+                let Some(t) = t else { return u64::MAX };
+                let old = files.iter().position(|f| Arc::ptr_eq(f, t));
+                old.unwrap_or_else(|| { files.push(t); files.len() - 1 }) as u64
+            })
+            .collect();
+        p.num(m.extra.len() as u64);
+        m.extra.iter().for_each(|e| p.bytes(e.0.as_bytes()));
+        place.into_iter().for_each(|i| p.num(i));
+        p.num(files.len() as u64);
+        for t in files {
+            p.bytes(t.name.as_bytes());
+            p.bytes(&t.bytes);
+        }
+        p.0
+    }
+
+    /// `None` when the bytes are not those of a bake of these targets.
+    fn read(bytes: &[u8], targets: &[&PolyMesh]) -> Option<Self> {
+        let mut p = cache::Unpack(bytes);
+        let mut uvs = Vec::with_capacity(targets.len());
+        for m in targets {
+            let mut of = Vec::with_capacity(m.faces.len());
+            for f in &m.faces {
+                of.push(match p.num()? {
+                    u64::MAX => None,
+                    n if n == f.verts.len() as u64 => Some((0..n).map(|_| p.singles::<2>()).collect::<Option<Vec<_>>>()?),
+                    _ => return None,
+                });
+            }
+            uvs.push(of);
+        }
+        let (resolution, islands, misses, texels, skipped_faces) = (p.count()?, p.count()?, p.count()?, p.count()?, p.count()?);
+        let (coverage, density, height, glow) = (p.float()?, p.float()?, p.float()?, p.float()?);
+        let unwrapped = p.num()? == 1;
+        let report = BakeReport { resolution, islands, coverage, density, unwrapped, misses, texels, skipped_faces, height: (!height.is_nan()).then_some(height) };
+        let (sheen, tint, specular_color) = (p.singles()?, p.singles()?, p.singles()?);
+        let [sheen_roughness, anisotropy, anisotropy_turn, iridescence, iridescence_ior, iridescence_thickness, thickness, tint_distance, specular, dispersion] = p.singles()?;
+        let finish = Finish {
+            sheen, sheen_roughness, anisotropy, anisotropy_turn, iridescence, iridescence_ior, iridescence_thickness, thickness, tint, tint_distance, specular, specular_color, dispersion,
+        };
+        let [clearcoat, clearcoat_roughness, cut] = p.singles()?;
+        let mut maps = MaterialMaps { finish, clearcoat, clearcoat_roughness, ..Default::default() };
+        if cut >= 0.0 {
+            maps.alpha = crate::texture::AlphaMode::Mask(cut);
+        }
+        let extra = (0..p.count()?).map(|_| Some(std::str::from_utf8(p.bytes()?).ok()?.to_string())).collect::<Option<Vec<_>>>()?;
+        let place = (0..Self::SLOTS + extra.len()).map(|_| p.num()).collect::<Option<Vec<_>>>()?;
+        let files = (0..p.count()?).map(|_| Some((std::str::from_utf8(p.bytes()?).ok()?, p.bytes()?))).collect::<Option<Vec<_>>>()?;
+        let files: Vec<Option<Arc<Texture>>> = parallel(files.len(), |i| Texture::decode(files[i].0, files[i].1.to_vec()).ok().map(Arc::new));
+        let file = |i: u64| -> Option<Arc<Texture>> { files.get(i as usize)?.clone() };
+        for (slot, &i) in Self::slots(&mut maps).into_iter().zip(&place) {
+            if i != u64::MAX {
+                *slot = Some(file(i)?);
+            }
+        }
+        for (name, &i) in extra.into_iter().zip(&place[Self::SLOTS..]) {
+            maps.extra.push((name, file(i)?));
+        }
+        Some(Self { uvs, maps, glow: (!glow.is_nan()).then_some(glow as f32), report })
+    }
+
+    const SLOTS: usize = 9;
+
+    fn slots(m: &mut MaterialMaps) -> [&mut Option<Arc<Texture>>; Self::SLOTS] {
+        [
+            &mut m.base_color, &mut m.metallic_roughness, &mut m.occlusion, &mut m.normal, &mut m.emissive, &mut m.clearcoat_map, &mut m.clearcoat_roughness_map, &mut m.sheen_map,
+            &mut m.iridescence_map,
+        ]
+    }
+
+    /// The targets in their new clothes.
+    fn dress(self, targets: &[&PolyMesh], name: &str) -> Baked {
+        let material = Material {
+            name: name.to_string(),
+            color: [1.0; 4],
+            metallic: 1.0,
+            roughness: 1.0,
+            emissive: if self.glow.is_some() { [1.0; 3] } else { [0.0; 3] },
+            emissive_strength: self.glow.unwrap_or(1.0),
+            double_sided: targets.iter().flat_map(|m| &m.materials).any(|m| m.double_sided),
+            maps: Some(Arc::new(self.maps)),
+            ..Material::default()
+        };
+        let meshes = targets.iter().zip(self.uvs).map(|(m, uvs)| {
+            let mut w = (*m).clone();
+            // Keep only the see-through materials that are still used, after the baked one.
+            let mut mats = vec![material.clone()];
+            let old = std::mem::take(&mut w.materials);
+            let mut remap: HashMap<usize, u16> = HashMap::default();
+            for (f, uv) in w.faces.iter_mut().zip(uvs) {
+                f.mat_id = if let Some(uv) = uv {
+                    f.uvs = uv;
+                    0
+                } else {
+                    let i = (f.mat_id as usize).min(old.len().max(1) - 1);
+                    *remap.entry(i).or_insert_with(|| {
+                        mats.push(Material { paint: None, ..old.get(i).cloned().unwrap_or_default() });
+                        (mats.len() - 1) as u16
+                    })
+                };
+            }
+            w.materials = mats;
+            paint::drop_spaces(&mut w);
+            w
+        });
+        Baked { meshes: meshes.collect(), material, report: self.report }
+    }
+}
+
 /// Bake `targets` into one texture set. `source`: the painted model to read (`None`: the targets
-/// themselves). `context`: further parts that cast occlusion.
+/// themselves). `context`: further parts that cast occlusion. A bake that took a while is kept on
+/// disk when [`crate::cache`] is open, and found there the next time.
 pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&PolyMesh], o: &BakeOptions, cache: &mut MaskCache) -> Result<Baked, String> {
+    let key = cache::key("bake", |k| {
+        k.all(o);
+        for set in [targets, source.unwrap_or(&[]), context] {
+            k.word(set.len() as u64);
+            set.iter().for_each(|m| m.write_key(k));
+        }
+        k.word(u64::from(source.is_some()));
+    });
+    if let Some(kept) = key.and_then(|k| cache::load("bake", k)) {
+        let _timed = timing::stage("bake: read a kept one");
+        if let Some(kept) = Kept::read(&kept, targets) {
+            return Ok(kept.dress(targets, &o.name));
+        }
+    }
+    let begun = key.map(|k| (k, std::time::Instant::now()));
+    let made = work_out(targets, source, context, o, cache)?;
+    if let Some((k, t)) = begun {
+        if t.elapsed().as_millis() > 150 {
+            cache::save("bake", k, &made.write());
+        }
+    }
+    Ok(made.dress(targets, &o.name))
+}
+
+fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&PolyMesh], o: &BakeOptions, cache: &mut MaskCache) -> Result<Kept, String> {
     let side = o.resolution;
     if !(MIN_SIDE..=MAX_SIDE).contains(&side) {
         return Err(format!("resolution must be between {MIN_SIDE} and {MAX_SIDE} (got {side})"));
@@ -1219,6 +1428,7 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     }
     let mut at = timing::stage("bake: unwrap and pack");
     let atlas = build_atlas(targets, &faces, o, side, pad)?;
+    let side = atlas.side;
     at.next("bake: read the source");
     let mut src = Surface::build(source.unwrap_or(targets), o.paired && source.is_some())?;
     src.tile = o.tile;
@@ -1234,7 +1444,6 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     let mut cells = Vec::new();
     let mut src_tri = 0u32;
     let (mut area3, mut area2) = (0.0, 0.0);
-    let mut out_meshes: Vec<PolyMesh> = Vec::with_capacity(targets.len());
     for (k, m) in targets.iter().enumerate() {
         let mut w = (*m).clone();
         let kept: Vec<Option<Vec<[f32; 2]>>> = atlas.uvs[k].clone();
@@ -1265,7 +1474,6 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                 cells.push(Cell { p, n: t.map(|c| normals[fi][c]), tangent: t.map(|c| tangents[fi][c]), px, same: source.is_none().then_some(id), target: k as u32, island: atlas.island[k][fi], foot: (a3 / a2).sqrt() });
             }
         }
-        out_meshes.push(w);
     }
 
     at.next("bake: occlusion rays");
@@ -1278,20 +1486,30 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     let solid: Vec<Option<PolyMesh>> = items().map(|m| without_glass(m)).collect();
     let clear = solid.iter().any(Option::is_some);
     let occ_items: Vec<&PolyMesh> = items().zip(&solid).map(|(m, s)| s.as_ref().unwrap_or(m)).collect();
-    let key = mask_key(&cells, &src, &occ_items, reach, o.rays, mask_side) ^ u64::from(want_thickness);
+    let key = mask_key(&cells, &src, &occ_items, [reach, o.rays as f64, mask_side as f64, cage]) ^ u64::from(want_thickness);
     let masks = match cache.entries.iter().find(|e| e.0 == key) {
         Some(e) => Arc::clone(&e.1),
         None => {
-            let own;
-            let occluders = if context.is_empty() && !clear {
-                &src.bvh
-            } else {
-                let mut all = PolyMesh::new();
-                occ_items.iter().for_each(|m| all.append_mesh(m));
-                own = TriBvh::build(&all);
-                &own
-            };
-            let m = Arc::new(ray_masks(&cells, &src, occluders, reach, o.rays, mask_side, side, want_thickness, &over, cage));
+            // Kept for longer too: a change of paint alone needs no new rays.
+            let disk = cache::key("rays", |k| k.word(key));
+            let found = disk.and_then(|k| cache::load("rays", k)).and_then(|b| MaskMap::unpack(&b));
+            let m = Arc::new(found.unwrap_or_else(|| {
+                let begun = disk.map(|k| (k, std::time::Instant::now()));
+                let own;
+                let occluders = if context.is_empty() && !clear {
+                    &src.bvh
+                } else {
+                    let mut all = PolyMesh::new();
+                    occ_items.iter().for_each(|m| all.append_mesh(m));
+                    own = TriBvh::build(&all);
+                    &own
+                };
+                let m = ray_masks(&cells, &src, occluders, reach, o.rays, mask_side, side, want_thickness, &over, cage);
+                if let Some((k, _)) = begun.filter(|b| b.1.elapsed().as_millis() > 150) {
+                    cache::save("rays", k, &m.write());
+                }
+                m
+            }));
             cache.entries.push((key, Arc::clone(&m)));
             if cache.entries.len() > 6 {
                 cache.entries.remove(0);
@@ -1573,36 +1791,6 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         }
     }
 
-    let material = Material {
-        name: o.name.clone(),
-        color: [1.0; 4],
-        metallic: 1.0,
-        roughness: 1.0,
-        emissive: if glow { [1.0; 3] } else { [0.0; 3] },
-        emissive_strength: if glow { strength } else { 1.0 },
-        double_sided: targets.iter().flat_map(|m| &m.materials).any(|m| m.double_sided),
-        maps: Some(Arc::new(maps)),
-        ..Material::default()
-    };
-    for (k, w) in out_meshes.iter_mut().enumerate() {
-        // Keep only the see-through materials that are still used, after the baked one.
-        let mut mats = vec![material.clone()];
-        let old = std::mem::take(&mut w.materials);
-        let mut remap: HashMap<usize, u16> = HashMap::default();
-        for (fi, f) in w.faces.iter_mut().enumerate() {
-            f.mat_id = if atlas.uvs[k][fi].is_some() {
-                0
-            } else {
-                let i = (f.mat_id as usize).min(old.len().max(1) - 1);
-                *remap.entry(i).or_insert_with(|| {
-                    mats.push(Material { paint: None, ..old.get(i).cloned().unwrap_or_default() });
-                    (mats.len() - 1) as u16
-                })
-            };
-        }
-        w.materials = mats;
-        paint::drop_spaces(w);
-    }
     let report = BakeReport {
         resolution: side,
         islands: atlas.islands,
@@ -1614,5 +1802,5 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         skipped_faces: targets.iter().zip(&faces).map(|(m, f)| m.faces.len() - f.len()).sum(),
         height,
     };
-    Ok(Baked { meshes: out_meshes, material, report })
+    Ok(Kept { uvs: atlas.uvs, maps, glow: glow.then_some(strength), report })
 }

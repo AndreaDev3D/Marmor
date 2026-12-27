@@ -220,6 +220,26 @@ impl PolyMesh {
         }
     }
 
+    /// All that decides what comes out of a step that reads this mesh, for [`crate::cache`]. The
+    /// numbers that only tell faces and steps apart are left out: they change with every line
+    /// added above.
+    pub fn write_key(&self, k: &mut crate::cache::Key) {
+        // Named one by one, so that a new field cannot be forgotten here.
+        let Self { verts, faces, materials, smooth_angle_deg, weighted_normals, surface, marks, attrs, multires, origin, next_lineage: _ } = self;
+        k.word(verts.len() as u64);
+        verts.iter().for_each(|v| [v.x, v.y, v.z].iter().for_each(|x| k.word(x.to_bits())));
+        k.word(faces.len() as u64);
+        for Face { verts, lineage: _, tags, op_id: _, mat_id, uvs } in faces {
+            k.word((verts.len() as u64) << 32 | (uvs.len() as u64) << 16 | u64::from(*mat_id));
+            verts.iter().for_each(|&v| k.word(v as u64));
+            uvs.iter().for_each(|uv| k.word(u64::from(uv[0].to_bits()) << 32 | u64::from(uv[1].to_bits())));
+            if !tags.is_empty() {
+                k.all(tags);
+            }
+        }
+        k.all(&(materials, smooth_angle_deg, weighted_normals, surface, marks, attrs, multires, origin));
+    }
+
     /// Compute per-face-corner shading normals respecting `smooth_angle_deg` and `weighted_normals`.
     /// When `smooth_angle_deg` is `None`, returns flat face normals with guaranteed unit-length
     /// fallback from incident non-degenerate faces on collinear/micro-sliver faces.
