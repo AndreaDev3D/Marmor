@@ -129,7 +129,7 @@ impl Group {
 }
 
 /// Does a name fit a pattern in which `*` stands for any letters?
-fn fits(pattern: &str, name: &str) -> bool {
+pub(crate) fn fits(pattern: &str, name: &str) -> bool {
     let Some((first, rest)) = pattern.split_once('*') else { return pattern == name };
     let Some(mut left) = name.strip_prefix(first) else { return false };
     let mut rest = rest.split('*').peekable();
@@ -436,6 +436,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     if whole.faces.is_empty() {
         return Err("there is no opaque part to build an asset from".into());
     }
+    o.bake.check_alone(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
     check_groups(o, &names, &fixed.iter().chain(&moving).map(|p| p.0.as_str()).collect::<Vec<_>>())?;
     let diag = whole.aabb().size().len();
     let timed = timing::stage("game_ready: find hidden parts");
@@ -581,6 +582,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             }
             b.focus.retain(|f| named.contains(&f.as_str()));
             b.focus_on(&named)?;
+            if !b.ao_alone.is_empty() {
+                b.circles = piece.parts.iter().chain(&beside).map(|&i| b.circle(names_of_parts[i])).collect();
+            }
             // What wears a shared sheet keeps it; the rest gets a texture of its own.
             let own = low.iter().any(|m| m.faces.iter().any(|f| !m.materials.get(f.mat_id as usize).is_some_and(bake::is_kept)));
             let sheets = o.ao_map && low.iter().any(|m| m.faces.iter().any(|f| m.materials.get(f.mat_id as usize).is_some_and(bake::wears_sheet)));
@@ -626,7 +630,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                     strength: o.ao_strength,
                 };
                 let _timed = timing::stage("game_ready: occlusion map");
-                if let Some(r) = ao::bake(&mut meshes, still, &a, &mut folded)? {
+                // Each part on a joint moves by itself.
+                let sets: Vec<usize> = named.iter().enumerate().map(|(k, n)| if k < still { b.circle(n) } else { b.ao_alone.len() + 1 + k - still }).collect();
+                if let Some(r) = ao::bake(&mut meshes, &sets, &a, &mut folded)? {
                     if li == 0 {
                         let whose = if o.groups.is_empty() { String::new() } else { format!(" of {}", piece.name) };
                         ao_line.push_str(&format!("; ambient occlusion map{whose} on the second UV set: {0}x{0} px, {1:.0} px per m, {3} pieces covering {4:.0} %, shadows reach {2:.1} m", r.resolution, r.density / metres, r.distance * metres, r.islands, r.coverage * 100.0));

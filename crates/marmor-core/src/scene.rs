@@ -1219,6 +1219,11 @@ impl Scene {
         let context: Vec<&PolyMesh> = context.iter().map(|m| &**m).collect();
         let mut o = o.clone();
         o.focus_on(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
+        if !o.ao_alone.is_empty() {
+            o.check_alone(&self.parts.keys().map(String::as_str).collect::<Vec<_>>())?;
+            let rest = self.parts.keys().filter(|k| !names.contains(k));
+            o.circles = names.iter().map(|n| o.circle(n)).chain(meshes[parts..].iter().map(|_| 0)).chain(rest.map(|n| o.circle(n))).collect();
+        }
         let out = crate::bake::bake(&targets, None, &context, &posed, &o, &mut self.bake_masks)?;
         for (k, m) in out.meshes.into_iter().enumerate() {
             if k < parts {

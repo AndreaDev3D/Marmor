@@ -120,6 +120,12 @@ pub struct BakeOptions {
     /// The pose that occlusion is measured in: a clip at a time (`talk:0.5`) or a shape key
     /// (`jawOpen`). Callers that know the scene hand the posed parts to [`bake`].
     pub ao_pose: Option<String>,
+    /// Parts that move against the others (`*` stands for any letters): the parts that fit one entry
+    /// shade each other and nothing else, and nothing else shades them.
+    pub ao_alone: Vec<String>,
+    /// The set each target and then each context part shades with, 0 for the common one; filled in
+    /// from `ao_alone` by the callers that know the part names (empty: all 0).
+    pub circles: Vec<usize>,
     /// Extra maps to keep next to the glTF ones.
     pub maps: Vec<MapKind>,
     pub uv: UvMode,
@@ -147,11 +153,24 @@ impl BakeOptions {
         self.boost = names.iter().map(|n| if self.focus.iter().any(|f| f == n) { self.focus_scale } else { 1.0 }).collect();
         Ok(())
     }
+
+    /// The set that a part shades with: 0 for the common one, else that of its entry in `ao_alone`.
+    pub(crate) fn circle(&self, part: &str) -> usize {
+        self.ao_alone.iter().position(|w| crate::game_ready::fits(w, part)).map_or(0, |i| i + 1)
+    }
+
+    /// Refuse an entry of `ao_alone` that none of `parts` fits.
+    pub(crate) fn check_alone(&self, parts: &[&str]) -> Result<(), String> {
+        match self.ao_alone.iter().find(|w| !parts.iter().any(|n| crate::game_ready::fits(w, n))) {
+            Some(w) => Err(format!("ao_alone: no part fits '{w}' (parts: {})", parts.join(", "))),
+            None => Ok(()),
+        }
+    }
 }
 
 impl Default for BakeOptions {
     fn default() -> Self {
-        Self { name: "atlas".into(), resolution: 1024, grow: 0, padding: None, samples: 4, rays: 24, ao_distance: None, ao_pose: None, maps: Vec::new(), uv: UvMode::Auto, cage: None, paired: false, focus: Vec::new(), focus_scale: 3.0, boost: Vec::new(), tile: [0.0; 3], cutout: false }
+        Self { name: "atlas".into(), resolution: 1024, grow: 0, padding: None, samples: 4, rays: 24, ao_distance: None, ao_pose: None, ao_alone: Vec::new(), circles: Vec::new(), maps: Vec::new(), uv: UvMode::Auto, cage: None, paired: false, focus: Vec::new(), focus_scale: 3.0, boost: Vec::new(), tile: [0.0; 3], cutout: false }
     }
 }
 
@@ -406,15 +425,18 @@ struct Surface {
 /// The triangles of a [`Surface`] in the pose that occlusion is measured in, corner by corner.
 struct Posed {
     tris: Vec<([Vec3; 3], [Vec3; 3])>,
-    /// Those that cast shadows, with the rest of the scene.
-    occluders: TriBvh,
+    /// Those that cast shadows, with the rest of the scene, per set of parts that shade each other.
+    occluders: Vec<TriBvh>,
 }
 
 impl Posed {
-    /// `items`: what the surface was built from; `posed`: the same and then the context, posed.
-    fn build(items: &[&PolyMesh], posed: &[&PolyMesh]) -> Result<Self, String> {
-        let (mut tris, mut solid) = (Vec::new(), PolyMesh::new());
-        for (m, there) in items.iter().zip(posed) {
+    /// `items`: what the surface was built from; `posed`: the same and then the context, posed;
+    /// `circles`: the set each of those shades with.
+    fn build(items: &[&PolyMesh], posed: &[&PolyMesh], circles: &[usize]) -> Result<Self, String> {
+        let set = |k: usize| circles.get(k).copied().unwrap_or(0);
+        let (mut tris, mut solids) = (Vec::new(), vec![PolyMesh::new(); circles.iter().max().map_or(1, |m| m + 1)]);
+        for (k, (m, there)) in items.iter().zip(posed).enumerate() {
+            let solid = &mut solids[set(k)];
             if m.verts.len() != there.verts.len() || m.faces.len() != there.faces.len() {
                 return Err("ao_pose: a part has other faces in the pose".into());
             }
@@ -434,10 +456,10 @@ impl Posed {
                 }
             }
         }
-        for m in posed.iter().skip(items.len()) {
-            solid.append_mesh(without_glass(m).as_ref().unwrap_or(m));
+        for (k, m) in posed.iter().enumerate().skip(items.len()) {
+            solids[set(k)].append_mesh(without_glass(m).as_ref().unwrap_or(m));
         }
-        Ok(Self { tris, occluders: TriBvh::build(&solid) })
+        Ok(Self { tris, occluders: solids.iter().map(TriBvh::build).collect() })
     }
 }
 
@@ -1177,9 +1199,10 @@ fn mask_key(cells: &[Cell], src: &Surface, occ: &[&PolyMesh], settings: [f64; 4]
     h
 }
 
-/// Occlusion and thickness over the atlas, at a reduced size.
+/// Occlusion and thickness over the atlas, at a reduced size. `occluders`: per set of parts that shade
+/// each other; `circles`: the set of each target.
 #[expect(clippy::too_many_arguments, reason = "one call site; the arguments are the bake's own locals")]
-fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, posed: Option<&Posed>, reach: f64, rays: u32, side: usize, full: usize, want_thickness: bool, over: &[TriBvh], cage: f64) -> MaskMap {
+fn ray_masks(cells: &[Cell], src: &Surface, occluders: &[&TriBvh], circles: &[usize], posed: Option<&Posed>, reach: f64, rays: u32, side: usize, full: usize, want_thickness: bool, over: &[TriBvh], cage: f64) -> MaskMap {
     let k = side as f64 / full as f64;
     let small: Vec<Cell> = cells
         .iter()
@@ -1194,6 +1217,7 @@ fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, posed: Option<&P
         let mut inside = vec![f64::NEG_INFINITY; out.len()];
         for &ci in &bins[bi] {
             let c = &small[ci as usize];
+            let set = circles.get(c.target as usize).copied().unwrap_or(0);
             let Some([a, b, r0, r1]) = c.span(side, y0, y1) else { continue };
             for y in r0..r1 {
                 for x in a..b {
@@ -1213,9 +1237,9 @@ fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, posed: Option<&P
                     let turn = paint::cell_rand(x as i64, y as i64, 1, 0xA0);
                     let there = posed.zip(hit.as_ref()).map(|(s, h)| {
                         let (p, n) = &s.tris[h.tri as usize];
-                        (&s.occluders, lerp3(p, h.b), lerp3(n, h.b).normalized())
+                        (&s.occluders[set], lerp3(p, h.b), lerp3(n, h.b).normalized())
                     });
-                    let (solid, at, out_of) = there.unwrap_or((occluders, q, n));
+                    let (solid, at, out_of) = there.unwrap_or((occluders[set], q, n));
                     let occ = if rays > 0 { geomask::occlusion(solid, at, out_of, reach, rays, turn) } else { 0.0 };
                     let th = if want_thickness { geomask::thickness(&src.bvh, q, n, reach, rays.max(8), turn) } else { 1.0 };
                     out[i] = (occ as f32, th as f32, c.island);
@@ -1646,7 +1670,10 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     let occ_items: Vec<&PolyMesh> = items().zip(&solid).map(|(m, s)| s.as_ref().unwrap_or(m)).collect();
     let shadows: Vec<&PolyMesh> = occ_items.iter().chain(posed).copied().collect();
     let key = mask_key(&cells, &src, &shadows, [reach, o.rays as f64, mask_side as f64, cage]) ^ u64::from(want_thickness);
-    let posed = if posed.is_empty() { None } else { Some(Posed::build(source.unwrap_or(targets), posed)?) };
+    // Parts that shade only themselves: one tree for each set.
+    let sets = o.circles.iter().max().map_or(1, |m| m + 1);
+    let key = o.circles.iter().filter(|_| sets > 1).fold(key, |mut h, k| { fnv(&mut h, *k as u64); h });
+    let posed = if posed.is_empty() { None } else { Some(Posed::build(source.unwrap_or(targets), posed, &o.circles)?) };
     let masks = match cache.entries.iter().find(|e| e.0 == key) {
         Some(e) => Arc::clone(&e.1),
         None => {
@@ -1655,16 +1682,16 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
             let found = disk.and_then(|k| cache::load("rays", k)).and_then(|b| MaskMap::unpack(&b));
             let m = Arc::new(found.unwrap_or_else(|| {
                 let begun = disk.map(|k| (k, std::time::Instant::now()));
-                let own;
-                let occluders = if context.is_empty() && !clear {
-                    &src.bvh
+                let own: Vec<TriBvh>;
+                let occluders: Vec<&TriBvh> = if context.is_empty() && !clear && sets == 1 {
+                    vec![&src.bvh]
                 } else {
-                    let mut all = PolyMesh::new();
-                    occ_items.iter().for_each(|m| all.append_mesh(m));
-                    own = TriBvh::build(&all);
-                    &own
+                    let mut all = vec![PolyMesh::new(); sets];
+                    occ_items.iter().enumerate().for_each(|(k, m)| all[o.circles.get(k).copied().unwrap_or(0)].append_mesh(m));
+                    own = all.iter().map(TriBvh::build).collect();
+                    own.iter().collect()
                 };
-                let m = ray_masks(&cells, &src, occluders, posed.as_ref(), reach, o.rays, mask_side, side, want_thickness, &over, cage);
+                let m = ray_masks(&cells, &src, &occluders, &o.circles, posed.as_ref(), reach, o.rays, mask_side, side, want_thickness, &over, cage);
                 if let Some((k, _)) = begun.filter(|b| b.1.elapsed().as_millis() > 150) {
                     cache::save("rays", k, &m.write());
                 }

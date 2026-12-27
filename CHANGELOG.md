@@ -28,6 +28,8 @@
   scene and in `game_ready()`, where every part used to be unwrapped again. Alone in its group it keeps every texel of
   the texture it already has, and its lower levels wear the same images: the simplifier holds the UV seams. Beside
   other parts the layout is packed as one block. The log says `own UVs kept` or why not; `uv="unwrap"` is the old way.
+- **Loose parts leave no black patch:** `ao_alone=["armour_pad_*", "belt_pouch_*"]` in `bake()` and `game_ready()`
+  names parts that move against the rest, such as shoulder pads on a sleeve. They shade only themselves.
 - **A loaded `.glb` looks as it does in its file:** `load()` ignored the normals in it and shaded with 30 degrees, so a
   soft part came back with hard dark triangles. It keeps them now, as Blender does. It also takes files of up to 256 MB
   (32 MB before), and files whose shells lie in each other when Marmor wrote them.

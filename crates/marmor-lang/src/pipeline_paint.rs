@@ -32,9 +32,9 @@ const EFFECTS: &[&str] = &[
 /// Calls on the scene's parts.
 pub(super) const CALLS: &[&str] = &["bake", "game_ready"];
 
-const BAKE_KEYS: &[&str] = &["resolution", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "maps", "uv", "cage", "name", "from", "parts", "atlas", "focus", "focus_scale"];
+const BAKE_KEYS: &[&str] = &["resolution", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "ao_alone", "maps", "uv", "cage", "name", "from", "parts", "atlas", "focus", "focus_scale"];
 const GAME_KEYS: &[&str] = &[
-    "target_tris", "texture_size", "lods", "collision", "engine", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "maps", "uv", "cage", "focus",
+    "target_tris", "texture_size", "lods", "collision", "engine", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "ao_alone", "maps", "uv", "cage", "focus",
     "focus_scale", "ao_map", "ao_map_size", "ao_strength", "groups",
 ];
 
@@ -112,8 +112,8 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "text_decal" => "text_decal(\"FUEL-09\", face=\"front\", font=\"stencil\"|\"plain\"|\"file.ttf\", size=letter height, position=(0,0), rotation=0, color=, wear=0, weathered=false)",
         "serial" => "serial(\"IND-0842\", face=\"front\", size=, position=) (small stencilled text, lower right by default)",
         "mesh_maps" => "mesh_maps(curvature=true, ao=true, thickness=false, position=false, normal=false, id=false, resolution=1024, show=\"curvature\")",
-        "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, ao_pose=\"clip:0.5\"|\"shape key\", maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true, focus=[\"screen\"], focus_scale=3)",
-        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\", uv=\"unwrap\")",
+        "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, ao_pose=\"clip:0.5\"|\"shape key\", maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true, focus=[\"screen\"], focus_scale=3, ao_alone=[\"pouch_*\"])",
+        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\", ao_alone=[\"pouch_*\"], uv=\"unwrap\")",
         _ => return None,
     })
 }
@@ -881,6 +881,7 @@ pub(super) fn bake_options(p: &Parser, kw: &Kw, size_key: &str, size: usize, nam
         o.ao_distance = Some(length(kw, "ao_distance", 1.0, ctx)?);
     }
     o.ao_pose = text(kw, "ao_pose", ctx)?.map(str::to_string);
+    o.ao_alone = names(kw.get("ao_alone"), "ao_alone", ctx)?;
     if kw.contains_key("cage") {
         o.cage = Some(length(kw, "cage", 1.0, ctx)?);
     }
@@ -977,7 +978,7 @@ fn describe(what: &str, names: &[&str], r: &BakeReport, metres: f64) -> String {
 }
 
 fn bake_part(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, ctx: &str) -> Result<PolyMesh, String> {
-    if let Some(k) = ["parts", "atlas", "focus", "focus_scale"].iter().find(|k| kw.contains_key(**k)) {
+    if let Some(k) = ["parts", "atlas", "focus", "focus_scale", "ao_alone"].iter().find(|k| kw.contains_key(**k)) {
         return Err(format!("{ctx}: {k}= is for bake(...) as a statement on the whole scene"));
     }
     let mut kw = kw.clone();
