@@ -6,6 +6,8 @@
   each group its own mesh, levels, textures and shape keys on one shared skeleton, so that an engine can hide the helmet
   or swap the gear. What comes off leaves no shade on the rest. See
   [Baking and game-ready assets](docs/reference/language-and-formats.md#baking-and-game-ready-assets).
+- **`clearance(a, b)` knows contact from overlap:** parts that lie flush say `CONTACT` with a distance of 0 and the
+  place. `INTERSECTING` now means that they share room, by more than 1/10,000 of their size.
 
 ## 0.8.0 (December 2026)
 

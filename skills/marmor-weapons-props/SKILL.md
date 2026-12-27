@@ -120,7 +120,7 @@ clearance(_pulled, frame)
 ```
 
 - **The hole tells the truth.** When a slide goes back, the player looks at what was under it. Model that floor and those walls, dark and simple, and nothing deeper.
-- **Leave 0.3 mm between sliding parts.** Flush faces flicker as soon as they move, and `clearance` calls touching parts `INTERSECTING`.
+- **Leave 0.3 mm between sliding parts.** Flush faces flicker as soon as they move. `clearance` says `CONTACT` for parts that touch and `INTERSECTING` only for those that share room.
 - **Same axis, same part.** Mirror both sides of a lever into one part if they move together.
 
 ## 4. First Person: Pixels and Triangles

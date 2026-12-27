@@ -13,7 +13,10 @@ use std::f64::consts::PI;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClearanceReport {
     pub min_distance: f64,
+    /// The parts share room. Parts that only touch do not: see `touching`.
     pub intersecting: bool,
+    /// The surfaces meet, with no overlap deeper than 1/10,000 of the size of the pair.
+    pub touching: bool,
     pub closest_a: [f64; 3],
     pub closest_b: [f64; 3],
     pub aabb_gap: [f64; 3],
@@ -26,6 +29,9 @@ impl ClearanceReport {
                 "clearance({a_name}, {b_name}): INTERSECTING (min_dist=0.0000, aabb_gap=[{:.3},{:.3},{:.3}])",
                 self.aabb_gap[0], self.aabb_gap[1], self.aabb_gap[2]
             )
+        } else if self.touching {
+            let [x, y, z] = self.closest_a;
+            format!("clearance({a_name}, {b_name}): CONTACT min_dist=0.0000 at=[{x:.3},{y:.3},{z:.3}] (they touch and do not overlap)")
         } else {
             format!(
                 "clearance({a_name}, {b_name}): CLEAR min_dist={:.4} closest_a=[{:.3},{:.3},{:.3}] closest_b=[{:.3},{:.3},{:.3}]",
@@ -681,11 +687,16 @@ pub fn clearance(a: &PolyMesh, b: &PolyMesh) -> ClearanceReport {
     let scale = bba.size().len().fmax(bbb.size().len()).fmax(1e-12);
     let contact_eps = (1e-5 * scale).fmin(1e-5);
     let contact_eps2 = contact_eps * contact_eps;
-    let intersecting = d2 < contact_eps2 || (d2.is_finite() && bba.overlaps(&bbb, 0.0)
-        && (has_contained_component(a, &tris_b, &bbb) || has_contained_component(b, &tris_a, &bba)));
+    let meet = d2 < contact_eps2;
+    let intersecting = if meet {
+        share_room(&Prepared::new(a), &Prepared::new(b))
+    } else {
+        d2.is_finite() && bba.overlaps(&bbb, 0.0) && (has_contained_component(a, &tris_b, &bbb) || has_contained_component(b, &tris_a, &bba))
+    };
     ClearanceReport {
-        min_distance: if intersecting { 0.0 } else { d2.sqrt() },
+        min_distance: if intersecting || meet { 0.0 } else { d2.sqrt() },
         intersecting,
+        touching: meet && !intersecting,
         closest_a: pa.to_array(),
         closest_b: pb.to_array(),
         aabb_gap: gap,
@@ -848,6 +859,31 @@ fn has_deep_penetration(a: &Prepared, b: &Prepared, scale: f64) -> Penetration {
         Some((p, is_a)) => Penetration::Thin(p, is_a),
         None => Penetration::None,
     }
+}
+
+/// Do two parts whose surfaces meet overlap, or do they only touch? The measure is that of
+/// [`classify_contact`]; a sheet without thickness overlaps what it cuts through or lies in.
+fn share_room(a: &Prepared, b: &Prepared) -> bool {
+    let mut both = a.bb;
+    both.include(b.bb.min);
+    both.include(b.bb.max);
+    let scale = both.size().len().fmax(1e-9);
+    if !(a.mesh.surface || b.mesh.surface) {
+        let deep = |k: fn(Vec3) -> f64| k(a.bb.max).fmin(k(b.bb.max)) - k(a.bb.min).fmax(k(b.bb.min)) > 1e-4 * scale;
+        return deep(|v| v.x) && deep(|v| v.y) && deep(|v| v.z) && has_deep_penetration(a, b, scale) == Penetration::Deep;
+    }
+    let eps = (1e-4 * scale).fmax(1e-9);
+    let mut near: Vec<u32> = Vec::new();
+    let cuts = a.tris.iter().any(|t| {
+        b.bvh.query_overlap(&t.aabb, &mut near);
+        near.iter().map(|&i| &b.tris[i as usize].v).any(|u| strict_piercing_witness(&t.v, u, eps, eps).or_else(|| strict_piercing_witness(u, &t.v, eps, eps)).is_some())
+    });
+    let within = |sheet: &Prepared, solid: &Prepared| {
+        !solid.mesh.surface && sheet.tris.iter().map(|t| (t.v[0] + t.v[1] + t.v[2]) * (1.0 / 3.0)).any(|p| {
+            solid.bb.overlaps(&Aabb { min: p, max: p }, 0.0) && solid.contains(p) && !solid.bvh.point_within_dist_sq(&solid.tris, p, eps * eps)
+        })
+    };
+    cuts || within(a, b) || within(b, a)
 }
 
 /// Classify pairwise contact between `a` and `b` using scale-invariant grazing ratio
