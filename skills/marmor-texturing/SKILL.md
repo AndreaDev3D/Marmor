@@ -97,7 +97,7 @@ bake(resolution=1024)
 
 ```marmor
 units("cm")
-def rub(p, n=1, k=1) = p | paint("#C6C8C8", metallic=0.95, roughness=0.32, opacity=0.4*k, mask="noise", amount=0.5, softness=0.7, scale=4, stretch=(1,1,3), seed=n)
+def rub(p, n=1, k=1) = p | paint("#C6C8C8", metallic=0.95, roughness=0.32, opacity=0.22*k, mask="noise", amount=0.5, softness=0.25, scale=1.2, stretch=(1,1,3), seed=n)
   | paint("#DADCDB", metallic=1, roughness=0.26, opacity=0.75*k, mask="edges", width=0.16)
   | paint("#3B3733", metallic=0.3, roughness=0.8, opacity=0.5, mask="cavities", amount=0.4)
 bracket = box(8, 4, 8) | bevel(all, 0.5, 3) | smart_mat("cast_iron", color="#9B9C9C", wear=0.45, rust=0.02, dirt=0.3, scratches=0.5, detail=0.3, scale=12) | rub(2)
@@ -108,6 +108,26 @@ strap = box(8, 1, 8) | bevel(all, 0.3, 2) | move(24, 0, 0) | smart_mat("canvas",
 bake(resolution=1024)
 ```
 
+- **Grey clouds on metal look like concrete.** They come from a coarse pattern: `variation` above 0.3 with `scale=12` or more, or a noise layer with `scale=4, softness=0.7`. For a clean plate of 10 to 40 cm keep the base calm and let thin, sharp marks tell the story:
+
+```marmor
+units("cm")
+def plate_metal(p, n=1) = p | smart_mat("cast_iron", color="#B2B2AE", wear=0.3, rust=0, dirt=0.18, scratches=0.9, detail=0.35, variation=0.12, seed=n, scale=5)
+  | scratches(20, length=2, width=0.06, reveal="#5E5C58")
+  | paint("#3B3733", metallic=0.3, roughness=0.8, opacity=0.5, mask="cavities", amount=0.4)
+  | paint("#5A554F", metallic=0.6, roughness=0.6, mask=["edges","noise"], width=0.4, amount=0.35, softness=0.06, scale=0.7, seed=n)
+  | paint("#DADCDB", metallic=1, roughness=0.26, opacity=0.75, mask="edges", width=0.12)
+def runs(p, x, z) = p | paint("#70462D", metallic=0.1, roughness=0.9, opacity=0.75, mask="noise", amount=0.7, softness=0.4, scale=0.6, radius=0.1, falloff=0.7, snap=true,
+    stroke=[[(x-0.2,-1,z), (x-0.16,-1,z-0.6), (x-0.12,-1,z-1.1)], [(x+0.03,-1,z), (x+0.03,-1,z-1.2), (x+0.02,-1,z-2.4)], [(x+0.22,-1,z), (x+0.18,-1,z-0.8), (x+0.13,-1,z-1.5)]])
+_bolt = cyl(0.6, 0.6, segs=10) | rot(90, 0, 0)
+knee = box(12, 2, 14) | bevel(all, 0.6, 2) | add(_bolt, at=[(-4, -1.1, 4.5), (4, -1.1, 4.5)]) | plate_metal(3) | runs(-4, 3.9) | runs(4, 3.9)
+bake(resolution=1024)
+```
+
+  Scratches are dark on light metal and light (`#8F9191`) on dark. Rust under a bolt is three thin lines of unequal length, never one block.
+- **Settle texels before paint.** Decide which parts share a picture and how many texels a centimetre gets, then try the paint on one plate at that size. A painted line needs two texels of width or it breaks up.
+- **Shadows painted into cloth need a fold under them.** A soft brown stroke in the valley of a real fold makes it deeper; the same stroke on flat cloth is a stain.
+- **Judge colour in the photo look.** The plain preview darkens every colour by about a quarter (`#DCCDB0` shows as `#A29883`). Compare the middle value of the same patch in the drawing and in `iso+photo=24`.
 - **Small parts need a finer pattern.** The wear of a smart material is sized for things of a metre: on a buckle of 8 cm one blot covers a whole side. Give parts under 20 cm `scale=12` to `22`, and clean hero shells `rust=0`.
 - **Warning stripes on a tilted or round part** are one stroke for each stripe (`warning` above, without `snap`). A decal stretches there.
 - **Stitches** are short strokes on the surface: 4 mm long, 2.5 mm apart, 0.5 mm in radius, `height=0.02`, `snap=true` (`strap` above).

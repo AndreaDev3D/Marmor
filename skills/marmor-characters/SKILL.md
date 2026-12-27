@@ -146,6 +146,11 @@ clearance(sleeve, forearm)
 
 `clearance` says 1.17 cm at rest, and 1.09 cm with the elbow at 90 degrees and the hand twisted by 80.
 
+- **Straps lie on the cloth, so they take the cloth's weights** at each point, a little calmer across their width. A shoulder strap tied to the chest alone hung 2.7 cm in the air when the arm came down. Buckles and rivets get one single set of weights for each piece, or they bend.
+- **A hose beside a limb** follows it by about 9 % in the middle and 0 at its ends (`sin²` along its length). More makes kinks.
+- **Knee in thick trousers:** in front the blend sits 7 cm above the joint and is 14 cm wide, behind on the joint and 12 cm wide. At 90 degrees the front kept 6.2 cm of its radius instead of 4.4.
+- **Shoulder plates** need a bone of their own on the shoulder joint. It undoes a third of the arm's turn when the arm hangs down and nothing when it goes forwards or up. Unity's Humanoid does not move extra bones: that takes a few lines of script. Try the figure without the plates too; it is often the better one.
+- **Shade is baked in the rest pose.** Loose armour leaves a black patch on the cloth when it moves away. Look at arms down and sitting, not only at the T-pose.
 - Copy weights with `data_transfer`, never compute them twice: `heat` gives a wide sleeve other values than the arm inside it.
 - Rows of the sleeve sit at the heights of the arm's rows, or the sleeve cuts through the arm.
 - Gloves, socks and tight shirts: same mesh, another material, no second layer.
@@ -297,6 +302,7 @@ One figure with a head, a suit, gloves, armour and gear is too much for one scri
 3. **One script for each area**, plus one that joins them. Keep a copy of the last version of every script that built, and assemble from those, so one half-finished edit does not stop everyone.
 4. **A picture of drawing and model side by side** at the same scale, for every sheet, made by one command and looked at after every change.
 5. **A quick build and a full one.** Sculpting and baking only in the full one; shape and poses are judged in the quick one, in seconds.
+   For baked poses do not bake again for each picture: put every test pose into one file as a clip (`animate("sit", "LeftUpperLeg", turn=[(0,(0,0,0)), (1,(-90,0,0))])`), bake once, and look with `--view iso@sit:1`. Clips also show what `pose` refuses, such as cloth folding into itself.
 6. **One check over the whole assembly**: triangles against the budget, leaks, parts without a bone, weights that do not add up to 1.
 7. **Try the engine with the block-out**, not at the end: Unity's Humanoid mapping, height, one skeleton (`marmor-engines`, section 6).
 8. **Show bare forms early**: the bare hand, the bald head, the body without gear. A wrong form is cheap to change until it carries details.
