@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Characters in pieces:** `game_ready(groups=[("head", ["head_*"], 2048), ("helmet", ["helmet_*"], 512, 0.1)])` gives
+  each group its own mesh, levels, textures and shape keys on one shared skeleton, so that an engine can hide the helmet
+  or swap the gear. What comes off leaves no shade on the rest. See
+  [Baking and game-ready assets](docs/reference/language-and-formats.md#baking-and-game-ready-assets).
+
 ## 0.8.0 (December 2026)
 
 Models move, talk and are photographed: animation clips, faces, 146 materials, path-traced pictures and

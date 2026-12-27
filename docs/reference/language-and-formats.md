@@ -1112,6 +1112,20 @@ del("high")
 
 Bones are kept: when the parts carry an `armature`, every level gets the bones and the weights of the nearest point of the original, and all levels share one skeleton (`asset_armature`) in the `.glb`. Parts of one character must hold the same bones in the same places; a part without bones follows the first one, and the report names it.
 
+**Groups** keep pieces of an asset apart, so that an engine can hide a helmet, swap gear or give the face its own material:
+
+```text
+game_ready(target_tris=30000, texture_size=2048, name="hero", engine="unity",
+  groups=[("head", ["head_*", "eye_*"], 2048, 0.35), ("helmet", ["helmet_*"], 1024), ("gear", ["strap_*", "pouch_*"], 1024)])
+```
+
+- Each group is a mesh with levels of its own (`hero_head_LOD0`, `hero_head_LOD1`, ...), with its own texture set and only its own shape keys. Every part that fits no group goes into the main mesh `hero_LOD0`, ...; when all parts are in groups there is none.
+- `*` stands for any letters. A part goes to the first group it fits, so write `("helmet", ["head_helmet*"])` before `("head", ["head_*"])`.
+- After the names, a number of 16 or more is the side of the textures (otherwise `texture_size`), and one up to 1 the share of `target_tris`. Groups without a share, and the main mesh, divide the rest by size and detail.
+- In the `.glb` all of them hang on one skeleton, `hero_armature`: one skin, one set of joints, so one animation moves everything. In USD they are meshes under one `SkelRoot`, and the variant set `LOD` switches all of them together.
+- Occlusion: the main mesh shades itself and the groups. A group shades only itself, so no dark stain is left where a helmet or a pouch was taken off. For the same reason `remove_hidden=true` does not drop a face because a helmet covers it.
+- Parts on a joint and see-through parts stay separate as always; a moving part in a group wears that group's textures.
+
 Triangles go where a part moves: every edge is judged in all shapes the part will take, not only at rest. These are its shape keys at full, some moments of its clips and, when it has bones, every joint bent by 45 degrees both ways. No face turns over in a key or a clip.
 
 ```text

@@ -1475,7 +1475,9 @@ pub fn write_scene_glb_bytes_moving(
                     gltf_nodes[mesh_node]["skin"] = serde_json::json!(i);
                 } else if !bones.is_empty() {
                     skeletons.push((inst.group, r, gtrs, bones));
-                    let owner = inst.name.strip_suffix("_LOD0").unwrap_or(inst.name);
+                    // The groups of an asset share a skeleton with the asset's name.
+                    let asset = |s: &str| inst.group?.rsplit('/').next().filter(|g| crate::rig::has_full_level(g, std::iter::once(inst.name)) && s.len() > g.len());
+                    let owner = inst.name.strip_suffix("_LOD0").map_or(inst.name, |s| asset(s).unwrap_or(s));
                     // Skin: an armature node with the part's transform holds the joint hierarchy
                     // (bone heads, parent-relative); the skinned mesh node's own transform is
                     // ignored by glTF, so the joints carry the placement.

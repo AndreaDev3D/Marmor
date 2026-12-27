@@ -105,6 +105,85 @@ pub struct GameOptions {
     /// Its side in pixels at full detail (`None`: from the size of the surface).
     pub ao_map_size: Option<usize>,
     pub ao_strength: f32,
+    /// Pieces with a mesh and textures of their own. Parts in none of them form the asset's main mesh.
+    pub groups: Vec<Group>,
+}
+
+/// A piece of an asset that an engine can hide, swap or give another shader: a helmet, a head with
+/// its shape keys. It hangs on the same skeleton as the rest.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    pub name: String,
+    /// The names of its parts; `*` stands for any letters.
+    pub parts: Vec<String>,
+    /// Side of its textures (`None`: as the asset's).
+    pub texture_size: Option<usize>,
+    /// Its share of the triangles (`None`: by size and detail, as for parts without a group).
+    pub share: Option<f64>,
+}
+
+impl Group {
+    fn takes(&self, part: &str) -> bool {
+        self.parts.iter().any(|p| fits(p, part))
+    }
+}
+
+/// Does a name fit a pattern in which `*` stands for any letters?
+fn fits(pattern: &str, name: &str) -> bool {
+    let Some((first, rest)) = pattern.split_once('*') else { return pattern == name };
+    let Some(mut left) = name.strip_prefix(first) else { return false };
+    let mut rest = rest.split('*').peekable();
+    while let Some(word) = rest.next() {
+        if rest.peek().is_none() {
+            return left.ends_with(word);
+        }
+        let Some(at) = left.find(word) else { return false };
+        left = &left[at + word.len()..];
+    }
+    true
+}
+
+/// One mesh per level of the asset: the main one, or that of a group.
+struct Piece<'a> {
+    /// The name of its meshes and textures, without the level.
+    name: String,
+    group: Option<&'a Group>,
+    /// Its parts by index, those that stand still first.
+    parts: Vec<usize>,
+    still: usize,
+    diag: f64,
+    /// Side of its occlusion map, once made.
+    ao_side: usize,
+}
+
+/// The number of the group a part belongs to: 0 for the main mesh, else one more than its place.
+fn home(groups: &[Group], part: &str) -> usize {
+    groups.iter().position(|g| g.takes(part)).map_or(0, |i| i + 1)
+}
+
+fn check_groups(o: &GameOptions, names: &[String], opaque: &[&str]) -> Result<(), String> {
+    let mut shares = 0.0;
+    for (i, g) in o.groups.iter().enumerate() {
+        let level = g.name.strip_prefix("LOD").is_some_and(|k| k.bytes().all(|b| b.is_ascii_digit()));
+        if g.name.is_empty() || level || g.name == "collision" || !g.name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err(format!("groups: '{}' cannot name a group; use letters, digits and _, such as \"head\" (it becomes {}_head_LOD0)", g.name, o.name));
+        }
+        if o.groups[..i].iter().any(|h| h.name == g.name) {
+            return Err(format!("groups: there are two groups '{}'; give one the parts of both", g.name));
+        }
+        if let Some(p) = g.parts.iter().find(|p| !names.iter().any(|n| fits(p, n))) {
+            return Err(format!("groups: no part fits '{p}' of group '{}' (parts: {})", g.name, names.join(", ")));
+        }
+        if !opaque.iter().any(|n| home(&o.groups, n) == i + 1) {
+            return Err(format!("groups: no part is left for '{}': a part goes to the first group it fits, and see-through parts keep a mesh of their own", g.name));
+        }
+        shares += g.share.unwrap_or(0.0);
+    }
+    let rest = opaque.iter().any(|n| home(&o.groups, n).checked_sub(1).is_none_or(|i| o.groups[i].share.is_none()));
+    if shares > 1.0 + 1e-9 || (rest && shares > 1.0 - 1e-9) {
+        return Err(format!("groups: the shares add up to {shares:.2}, which leaves nothing for the other parts"));
+    }
+    Ok(())
 }
 
 /// Fewest triangles a part is reduced to.
@@ -134,6 +213,28 @@ fn share_budget(parts: &[(usize, f64)], budget: usize) -> Vec<usize> {
         full.iter().for_each(|&i| out[i] = parts[i].0);
         open.retain(|i| !full.contains(i));
     }
+}
+
+/// [`share_budget`] with the groups that ask for a share of their own served first.
+fn budgets(sizes: &[(usize, f64)], pieces: &[Piece<'_>], budget: usize) -> Vec<usize> {
+    let mut out = vec![0; sizes.len()];
+    let mut left = budget;
+    let mut serve = |ids: &[usize], budget: usize| -> usize {
+        let of: Vec<(usize, f64)> = ids.iter().map(|&i| sizes[i]).collect();
+        let got = share_budget(&of, budget);
+        ids.iter().zip(&got).for_each(|(&i, n)| out[i] = *n);
+        got.iter().sum()
+    };
+    let mut open: Vec<usize> = Vec::new();
+    for p in pieces {
+        match p.group.and_then(|g| g.share) {
+            Some(s) => left = left.saturating_sub(serve(&p.parts, (budget as f64 * s).round() as usize)),
+            None => open.extend(&p.parts),
+        }
+    }
+    open.sort_unstable();
+    serve(&open, left);
+    out
 }
 
 /// Is a simplified part still the same thing? A wall of a few triangles has nothing to spare: one
@@ -327,31 +428,68 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     if whole.faces.is_empty() {
         return Err("there is no opaque part to build an asset from".into());
     }
+    check_groups(o, &names, &fixed.iter().chain(&moving).map(|p| p.0.as_str()).collect::<Vec<_>>())?;
     let diag = whole.aabb().size().len();
     let timed = timing::stage("game_ready: find hidden parts");
-    let bvh = crate::bvh::TriBvh::build(&whole);
-    let mut hidden: Vec<String> = fixed.iter().filter(|(_, m)| !visible(m, &bvh, diag)).map(|p| p.0.clone()).collect();
+    // A group can be taken off: only the main mesh and the group itself cover its parts.
+    let around = |meshes: &[(&str, Arc<PolyMesh>)]| -> Vec<crate::bvh::TriBvh> {
+        (0..=o.groups.len())
+            .map(|g| {
+                let mut all = PolyMesh::new();
+                meshes.iter().filter(|(n, _)| [0, g].contains(&home(&o.groups, n))).for_each(|(_, m)| all.append_mesh(m));
+                crate::bvh::TriBvh::build(&all)
+            })
+            .collect()
+    };
+    let solid: Vec<(&str, Arc<PolyMesh>)> = fixed.iter().chain(&moving).map(|(n, m)| (n.as_str(), Arc::clone(m))).collect();
+    let bvhs = around(&solid);
+    let mut hidden: Vec<String> = fixed.iter().filter(|(n, m)| !visible(m, &bvhs[home(&o.groups, n)], diag)).map(|p| p.0.clone()).collect();
     let pose = o.bake.ao_pose.as_deref().map(|w| scene.in_pose(w).map_err(|e| format!("ao_pose: {e}"))).transpose()?;
     let stands = |n: &str| pose.as_ref().and_then(|s| s.get_part(n).ok()).map(Arc::clone);
     if pose.is_some() && !hidden.is_empty() {
         // Teeth behind closed lips are there to be seen when the mouth opens.
-        let mut whole = PolyMesh::new();
-        fixed.iter().chain(&moving).filter_map(|(n, _)| stands(n)).for_each(|m| whole.append_mesh(&m));
-        let bvh = crate::bvh::TriBvh::build(&whole);
-        hidden.retain(|n| !stands(n).is_some_and(|m| visible(&m, &bvh, diag)));
+        let bvhs = around(&solid.iter().filter_map(|(n, _)| Some((*n, stands(n)?))).collect::<Vec<_>>());
+        hidden.retain(|n| !stands(n).is_some_and(|m| visible(&m, &bvhs[home(&o.groups, n)], diag)));
     }
     drop(timed);
     if o.remove_hidden {
         fixed.retain(|p| !hidden.contains(&p.0));
     }
-    if !fixed.is_empty() && !o.keep_source && o.lods.len() > 1 && moving.iter().any(|(n, _)| *n == o.name) {
-        return Err(format!("the moving part '{0}' has the asset's name, so both would have a '{0}_LOD1'; pass another name=", o.name));
-    }
     let parts: Vec<&(String, Arc<PolyMesh>)> = fixed.iter().chain(&moving).collect();
+    // The main mesh first, then the groups. One without parts (all of them hidden) is not made.
+    let mut pieces: Vec<Piece<'_>> = Vec::new();
+    for (g, group) in std::iter::once(None).chain(o.groups.iter().map(Some)).enumerate() {
+        let own: Vec<usize> = (0..parts.len()).filter(|&i| home(&o.groups, &parts[i].0) == g).collect();
+        if own.is_empty() {
+            continue;
+        }
+        let mut size = Aabb::empty();
+        own.iter().flat_map(|&i| &parts[i].1.verts).for_each(|v| size.include(*v));
+        pieces.push(Piece {
+            name: group.map_or_else(|| o.name.clone(), |g| format!("{}_{}", o.name, g.name)),
+            group,
+            still: own.iter().filter(|&&i| i < fixed.len()).count(),
+            parts: own,
+            // Without groups it is the whole model, with what was hidden in it.
+            diag: if o.groups.is_empty() { diag } else { size.size().len() },
+            ao_side: 0,
+        });
+    }
+    for p in pieces.iter().filter(|p| p.still > 0 && !o.keep_source && o.lods.len() > 1) {
+        if moving.iter().any(|(n, _)| *n == p.name) {
+            let (what, cure) = p.group.map_or(("the asset's name", "pass another name="), |_| ("the name of a group's mesh", "name the group differently"));
+            return Err(format!("the moving part '{0}' has {what}, so both would have a '{0}_LOD1'; {cure}", p.name));
+        }
+    }
     let source: Vec<&PolyMesh> = parts.iter().map(|p| &*p.1).collect();
     let names_of_parts: Vec<&str> = parts.iter().map(|p| p.0.as_str()).collect();
-    let posed: Vec<Arc<PolyMesh>> = names_of_parts.iter().filter_map(|n| stands(n)).collect();
-    let posed: Vec<&PolyMesh> = posed.iter().map(|m| &**m).collect();
+    if let Some(f) = o.bake.focus.iter().find(|f| !names_of_parts.contains(&f.as_str())) {
+        return Err(format!("focus: '{f}' is not one of the baked parts ({})", names_of_parts.join(", ")));
+    }
+    let posed: Vec<Option<Arc<PolyMesh>>> = names_of_parts.iter().map(|n| stands(n)).collect();
+    // One skeleton for all pieces: each gets every bone, in the same order.
+    let still: Vec<(&str, &PolyMesh)> = fixed.iter().map(|(n, m)| (n.as_str(), &**m)).collect();
+    let (bones, loose) = crate::armature::shared_bones(&still)?;
     let shapes = shapes_taken(scene, &names_of_parts, &source);
     let sizes: Vec<(usize, f64)> = source.iter().map(|m| (tri_count(m), (0..m.faces.len()).map(|f| m.face_area(f)).sum::<f64>())).collect();
     let before: usize = sizes.iter().map(|s| s.0).sum();
@@ -364,15 +502,19 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let mut shape = PolyMesh::new();
     let metres = scene.unit.meters_per_unit();
     let mut folded = ao::Folded::default();
-    let (mut ao_line, mut ao_side) = (String::new(), 0);
-    let (mut rig_line, mut key_line) = (String::new(), String::new());
+    let mut ao_line = String::new();
+    let (mut key_line, mut groups_line) = (String::new(), Vec::new());
+    let rig_line = bones.first().map_or(String::new(), |b| {
+        let follow = if loose.is_empty() { String::new() } else { format!(" (without bones of their own, so they follow '{}': {})", b.name, loose.join(", ")) };
+        format!("; skeleton of {} bones, shared by all levels{follow}", bones.len())
+    });
     let mut lod0_tris = 0;
     let mut texture_bytes = 0.0;
     let mut draws = 0;
     for (li, share) in o.lods.iter().enumerate() {
         // A model already under the budget still gets lighter levels: shares of what it has.
         let full = if li == 0 { o.target_tris } else { o.target_tris.min(before) };
-        let budget = share_budget(&sizes, (full as f64 * share).round() as usize);
+        let budget = budgets(&sizes, &pieces, (full as f64 * share).round() as usize);
         let timed = timing::stage("game_ready: simplify the parts");
         let (low, crossing): (Vec<PolyMesh>, Vec<bool>) = bake::parallel(parts.len(), |i| {
             let (mut m, crosses) = simplify(source[i], budget[i], &shapes[i], op);
@@ -390,111 +532,140 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         .into_iter()
         .unzip();
         drop(timed);
-        let mut b = o.bake.clone();
-        b.name = if li == 0 { o.name.clone() } else { format!("{}_LOD{li}", o.name) };
-        b.resolution = (o.bake.resolution >> li).max(o.bake.resolution.min(256));
-        b.uv = UvMode::Unwrap;
-        b.paired = true;
-        // A coarser level strays further from the original.
-        b.cage = Some(o.bake.cage.map_or(diag * 0.015, |c| (c * 3f64.powi(li as i32)).fmin(diag * 0.05).fmax(c)));
-        if li > 0 {
-            b.maps.clear();
-        }
-        b.focus_on(&names_of_parts)?;
-        // What wears a shared sheet keeps it; the rest gets a texture of its own.
-        let own = low.iter().any(|m| m.faces.iter().any(|f| !m.materials.get(f.mat_id as usize).is_some_and(bake::is_kept)));
-        let sheets = o.ao_map && low.iter().any(|m| m.faces.iter().any(|f| m.materials.get(f.mat_id as usize).is_some_and(bake::wears_sheet)));
-        if sheets {
-            // Props and walls stand side by side: their shadows reach equally far.
-            b.ao_distance.get_or_insert_with(|| ao::reach(diag, metres));
-        }
-        let (mut meshes, baked) = if own {
-            let refs: Vec<&PolyMesh> = low.iter().collect();
-            let out = bake::bake(&refs, Some(&source), &[], &posed, &b, &mut MaskCache::default())?;
-            let images = out.material.maps.as_ref().map_or(0, |m| m.textures().map(|t| t.key()).collect::<std::collections::BTreeSet<_>>().len());
-            texture_bytes += (out.report.resolution * out.report.resolution * 4 * images) as f64 * 4.0 / 3.0;
-            (out.meshes, Some(out.report))
-        } else {
-            (low, None)
-        };
-        if sheets {
-            let a = ao::AoOptions {
-                name: format!("{}_AO", b.name),
-                resolution: o.ao_map_size.map(|s| (s >> li).max(s.min(256))),
-                wanted: ao::TEXELS_PER_METRE,
-                largest: if li == 0 { 2048 } else { (ao_side >> li).max(256) },
-                growth: if li == 0 { o.ao_map_size.unwrap_or(2048) } else { ao_side },
-                metres,
-                distance: b.ao_distance,
-                // Smoothing pools the rays of neighbouring texels, so each needs fewer than in the atlas.
-                rays: b.rays.div_ceil(3),
-                strength: o.ao_strength,
-            };
-            let _timed = timing::stage("game_ready: occlusion map");
-            if let Some(r) = ao::bake(&mut meshes, fixed.len(), &a, &mut folded)? {
-                if li == 0 {
-                    ao_side = r.resolution;
-                    ao_line = format!("; ambient occlusion map on the second UV set: {0}x{0} px, {1:.0} px per m, {3} pieces covering {4:.0} %, shadows reach {2:.1} m", r.resolution, r.density / metres, r.distance * metres, r.islands, r.coverage * 100.0);
-                }
-                texture_bytes += (r.resolution * r.resolution * 4) as f64 * 4.0 / 3.0;
+        let mut low: Vec<Option<PolyMesh>> = low.into_iter().map(Some).collect();
+        let (mut tris_here, mut about) = (0, Vec::new());
+        for pi in 0..pieces.len() {
+            let piece = &pieces[pi];
+            let still = piece.still;
+            let low: Vec<PolyMesh> = piece.parts.iter().filter_map(|&i| low[i].take()).collect();
+            let of: Vec<&PolyMesh> = piece.parts.iter().map(|&i| source[i]).collect();
+            let named: Vec<&str> = piece.parts.iter().map(|&i| names_of_parts[i]).collect();
+            // The main mesh is always there and shades the groups. They leave no shade on it or on
+            // each other, or a dark stain would stay where a helmet was taken off.
+            let beside: Vec<usize> = if piece.group.is_some() { pieces.iter().filter(|p| p.group.is_none()).flat_map(|p| p.parts.iter().copied()).collect() } else { Vec::new() };
+            let context: Vec<&PolyMesh> = beside.iter().map(|&i| source[i]).collect();
+            let posed: Vec<&PolyMesh> = piece.parts.iter().chain(&beside).filter_map(|&i| posed[i].as_deref()).collect();
+            let mut b = o.bake.clone();
+            if let Some(s) = piece.group.and_then(|g| g.texture_size) {
+                // A trial build may grow to the size that was asked for.
+                (b.resolution, b.grow) = if b.grow > 0 { (s.min(bake::DRAFT_SIDE), s) } else { (s, 0) };
             }
-        }
-        let timed = timing::stage("game_ready: join the parts");
-        // Bones and shape keys survive the simplification: every level bends like the original.
-        for (m, src) in meshes.iter_mut().zip(&source) {
-            crate::armature::carry_rig(m, src)?;
-            crate::shape_keys::carry(m, src)?;
-        }
-        let mut joined = PolyMesh::new();
-        for m in meshes.iter().take(fixed.len()) {
-            joined.smooth_angle_deg = m.smooth_angle_deg;
-            joined.weighted_normals = m.weighted_normals;
-            joined.append_mesh(m);
-        }
-        ao::carry_second_set(&mut joined, &meshes[..fixed.len()].iter().collect::<Vec<_>>());
-        let loose = crate::armature::join_rigs(&mut joined, &names_of_parts.iter().copied().zip(&meshes).take(fixed.len()).collect::<Vec<_>>())?;
-        let keys = crate::shape_keys::join(&mut joined, &meshes[..fixed.len()].iter().collect::<Vec<_>>())?;
-        if li == 0 && keys > 0 {
-            key_line = format!("; {keys} shape key(s) on all levels");
-        }
-        if li == 0 && !crate::attributes::bones(&joined).is_empty() {
-            let bones = crate::attributes::bones(&joined);
-            rig_line = format!("; skeleton of {} bones, shared by all levels", bones.len());
-            if !loose.is_empty() {
-                rig_line.push_str(&format!(" (without bones of their own, so they follow '{}': {})", bones[0].name, loose.join(", ")));
+            b.name = if li == 0 { piece.name.clone() } else { format!("{}_LOD{li}", piece.name) };
+            b.resolution = (b.resolution >> li).max(b.resolution.min(256));
+            b.uv = UvMode::Unwrap;
+            b.paired = true;
+            // A coarser level strays further from the original.
+            b.cage = Some(o.bake.cage.map_or(piece.diag * 0.015, |c| (c * 3f64.powi(li as i32)).fmin(diag * 0.05).fmax(c)));
+            if li > 0 {
+                b.maps.clear();
             }
-        }
-        drop(timed);
-        let tris: usize = meshes.iter().map(tri_count).sum();
-        if li == 0 {
-            lod0_tris = tris;
-            meshes.iter().for_each(|m| shape.append_mesh(m));
-            draws = if fixed.is_empty() { 0 } else { materials_used(&joined) } + meshes[fixed.len()..].iter().map(materials_used).sum::<usize>();
-        }
-        // A moving part keeps its name for the full level; the lower ones hang on it and follow.
-        for ((n, _), m) in moving.iter().zip(&meshes[fixed.len()..]) {
-            let own = if o.keep_source { format!("{}_{n}", o.name) } else { n.clone() };
-            if li == 0 {
-                made.push((own, m.clone()));
+            b.focus.retain(|f| named.contains(&f.as_str()));
+            b.focus_on(&named)?;
+            // What wears a shared sheet keeps it; the rest gets a texture of its own.
+            let own = low.iter().any(|m| m.faces.iter().any(|f| !m.materials.get(f.mat_id as usize).is_some_and(bake::is_kept)));
+            let sheets = o.ao_map && low.iter().any(|m| m.faces.iter().any(|f| m.materials.get(f.mat_id as usize).is_some_and(bake::wears_sheet)));
+            if sheets {
+                // Props and walls stand side by side: their shadows reach equally far.
+                b.ao_distance.get_or_insert_with(|| ao::reach(diag, metres));
+            }
+            if !o.groups.is_empty() {
+                // Shade reaches as far on a small piece as on the whole model.
+                b.ao_distance.get_or_insert(diag * 0.2);
+            }
+            let (mut meshes, baked) = if own {
+                let refs: Vec<&PolyMesh> = low.iter().collect();
+                let out = bake::bake(&refs, Some(&of), &context, &posed, &b, &mut MaskCache::default())?;
+                let images = out.material.maps.as_ref().map_or(0, |m| m.textures().map(|t| t.key()).collect::<std::collections::BTreeSet<_>>().len());
+                texture_bytes += (out.report.resolution * out.report.resolution * 4 * images) as f64 * 4.0 / 3.0;
+                (out.meshes, Some(out.report))
             } else {
-                levels.push((format!("{own}_LOD{li}"), own));
-                made.push((format!("{}_LOD{li}", levels[levels.len() - 1].1), m.clone()));
+                (low, None)
+            };
+            if sheets {
+                let before = piece.ao_side;
+                let a = ao::AoOptions {
+                    name: format!("{}_AO", b.name),
+                    resolution: o.ao_map_size.map(|s| (s >> li).max(s.min(256))),
+                    wanted: ao::TEXELS_PER_METRE,
+                    largest: if li == 0 { 2048 } else { (before >> li).max(256) },
+                    growth: if li == 0 { o.ao_map_size.unwrap_or(2048) } else { before },
+                    metres,
+                    distance: b.ao_distance,
+                    // Smoothing pools the rays of neighbouring texels, so each needs fewer than in the atlas.
+                    rays: b.rays.div_ceil(3),
+                    strength: o.ao_strength,
+                };
+                let _timed = timing::stage("game_ready: occlusion map");
+                if let Some(r) = ao::bake(&mut meshes, still, &a, &mut folded)? {
+                    if li == 0 {
+                        let whose = if o.groups.is_empty() { String::new() } else { format!(" of {}", piece.name) };
+                        ao_line.push_str(&format!("; ambient occlusion map{whose} on the second UV set: {0}x{0} px, {1:.0} px per m, {3} pieces covering {4:.0} %, shadows reach {2:.1} m", r.resolution, r.density / metres, r.distance * metres, r.islands, r.coverage * 100.0));
+                        pieces[pi].ao_side = r.resolution;
+                    }
+                    texture_bytes += (r.resolution * r.resolution * 4) as f64 * 4.0 / 3.0;
+                }
             }
+            let piece = &pieces[pi];
+            let timed = timing::stage("game_ready: join the parts");
+            // Bones and shape keys survive the simplification: every level bends like the original.
+            for (m, src) in meshes.iter_mut().zip(&of) {
+                crate::armature::carry_rig(m, src)?;
+                crate::shape_keys::carry(m, src)?;
+            }
+            let mut joined = PolyMesh::new();
+            for m in meshes.iter().take(still) {
+                joined.smooth_angle_deg = m.smooth_angle_deg;
+                joined.weighted_normals = m.weighted_normals;
+                joined.append_mesh(m);
+            }
+            let refs: Vec<&PolyMesh> = meshes[..still].iter().collect();
+            ao::carry_second_set(&mut joined, &refs);
+            if still > 0 {
+                crate::armature::join_rigs(&mut joined, &refs, &bones)?;
+            }
+            let keys = crate::shape_keys::join(&mut joined, &refs)?;
+            drop(timed);
+            let tris: usize = meshes.iter().map(tri_count).sum();
+            tris_here += tris;
+            if li == 0 {
+                meshes.iter().for_each(|m| shape.append_mesh(m));
+                draws += if still == 0 { 0 } else { materials_used(&joined) } + meshes[still..].iter().map(materials_used).sum::<usize>();
+                if o.groups.is_empty() && keys > 0 {
+                    key_line = format!("; {keys} shape key(s) on all levels");
+                }
+                let keys = if keys > 0 { format!(", {keys} shape key(s)") } else { String::new() };
+                groups_line.push(format!("{} ({} part(s){keys})", piece.name, piece.parts.len()));
+            }
+            // A moving part keeps its name for the full level; the lower ones hang on it and follow.
+            for (n, m) in named[still..].iter().zip(&meshes[still..]) {
+                let own = if o.keep_source { format!("{}_{n}", o.name) } else { n.to_string() };
+                if li == 0 {
+                    made.push((own, m.clone()));
+                } else {
+                    levels.push((format!("{own}_LOD{li}"), own));
+                    made.push((format!("{}_LOD{li}", levels[levels.len() - 1].1), m.clone()));
+                }
+            }
+            if !joined.faces.is_empty() {
+                made.push((format!("{}_LOD{li}", piece.name), joined));
+            }
+            let image = match baked {
+                Some(r) => format!(
+                    ", {0}x{0} px, {1} islands covering {2:.0} %{3}{4}",
+                    r.resolution,
+                    r.islands,
+                    r.coverage * 100.0,
+                    if r.misses > 0 { format!(", {:.1} % of texels found no source", r.misses as f64 * 100.0 / (r.misses + r.texels) as f64) } else { String::new() },
+                    r.height_note(metres)
+                ),
+                None => ", all on shared sheets".into(),
+            };
+            about.push(if o.groups.is_empty() { image } else { format!("{} {tris} tris{image}", piece.name) });
         }
-        if !joined.faces.is_empty() {
-            made.push((format!("{}_LOD{li}", o.name), joined));
+        if li == 0 {
+            lod0_tris = tris_here;
         }
-        let mut line = match baked {
-            Some(r) => format!(
-                "LOD{li} {tris} tris, {0}x{0} px, {1} islands covering {2:.0} %{3}{4}",
-                r.resolution,
-                r.islands,
-                r.coverage * 100.0,
-                if r.misses > 0 { format!(", {:.1} % of texels found no source", r.misses as f64 * 100.0 / (r.misses + r.texels) as f64) } else { String::new() },
-                r.height_note(metres)
-            ),
-            None => format!("LOD{li} {tris} tris, all on shared sheets"),
-        };
+        let mut line = format!("LOD{li} {tris_here} tris{}{}", if o.groups.is_empty() { "" } else { ": " }, about.join(" | "));
         let crossed: Vec<&str> = names_of_parts.iter().zip(&crossing).filter(|(_, c)| **c).map(|(n, _)| *n).collect();
         if !crossed.is_empty() {
             line.push_str(&format!(", passes through itself in places ({}): fine from far away, else give this level a larger share", crossed.join(", ")));
@@ -574,15 +745,20 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     }
     scene.follow(&levels);
     // Bones of the merged parts are on the levels now, and copies move like the originals.
-    let mut renamed: Vec<(String, String)> = fixed.iter().map(|(n, _)| (n.clone(), format!("{}_LOD0", o.name))).collect();
+    let level = |n: &str| -> Option<String> {
+        let g = home(&o.groups, n);
+        let own = pieces.iter().find(|p| p.still > 0 && p.group == g.checked_sub(1).map(|i| &o.groups[i]));
+        own.or_else(|| pieces.iter().find(|p| p.still > 0)).map(|p| format!("{}_LOD0", p.name))
+    };
+    let mut renamed: Vec<(String, String)> = fixed.iter().filter_map(|(n, _)| Some((n.clone(), level(n)?))).collect();
     if o.keep_source {
         renamed.extend(moving.iter().map(|(n, _)| (n.clone(), format!("{}_{n}", o.name))));
     }
     scene.carry_clips(&renamed, o.keep_source);
     // Sockets go where the asset goes: engines hide levels of detail, so not on one of those,
     // except for Unreal, which reads the sockets of a mesh from the nodes below it.
-    let merged: Vec<&str> = fixed.iter().map(|p| p.0.as_str()).chain(hidden.iter().map(String::as_str)).collect();
-    scene.carry_sockets(&merged, &renamed[fixed.len()..], &o.name, o.keep_source || o.engine == Engine::Unreal, if o.engine == Engine::Unreal { "SOCKET_" } else { "" });
+    let merged: Vec<(&str, Option<String>)> = fixed.iter().map(|p| p.0.as_str()).chain(hidden.iter().map(String::as_str)).map(|n| (n, level(n))).collect();
+    scene.carry_sockets(&merged, &renamed[fixed.len()..], (&o.name, level("")), o.keep_source || o.engine == Engine::Unreal, if o.engine == Engine::Unreal { "SOCKET_" } else { "" });
     // One node holds the levels, the collision shape, the glass and every moving part, so the
     // asset moves as a whole and a level can be switched off without taking the wheels with it.
     if !o.keep_source {
@@ -605,6 +781,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     }
     if !sheets.is_empty() {
         report.push_str(&format!("; shared sheets kept: {}", sheets.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    if !o.groups.is_empty() {
+        report.push_str(&format!("; {} meshes with textures of their own: {}", groups_line.len(), groups_line.join(", ")));
     }
     report.push_str(&ao_line);
     report.push_str(&rig_line);
@@ -631,4 +810,22 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         report.push_str(&if o.remove_hidden { format!("; removed {} hidden part(s): {list}", hidden.len()) } else { format!("; {} part(s) cannot be seen from outside (remove_hidden=true drops them): {list}", hidden.len()) });
     }
     Ok((out_names, report))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fits;
+
+    #[test]
+    fn a_star_stands_for_any_letters() {
+        for (pattern, yes, no) in [
+            ("head", &["head"][..], &["head_a", "ahead"][..]),
+            ("head_*", &["head_", "head_eye"], &["head", "a_head_b"]),
+            ("*_L", &["arm_L", "_L"], &["arm_L2"]),
+            ("a*b*a", &["aba", "axbxa", "abba"], &["ab", "aa"]),
+            ("*", &["", "x"], &[]),
+        ] {
+            assert!(yes.iter().all(|n| fits(pattern, n)) && !no.iter().any(|n| fits(pattern, n)), "{pattern}");
+        }
+    }
 }

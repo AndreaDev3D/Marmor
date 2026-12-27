@@ -6,7 +6,7 @@ use super::{check_allowed_kwargs, check_positional_count, material_faces, Parser
 use marmor_core::bake::{self, BakeOptions, BakeReport, MapKind, UvMode};
 use marmor_core::bvh::TriBvh;
 use marmor_core::fmath::Fmath;
-use marmor_core::game_ready::{self, Collision, Engine, GameOptions};
+use marmor_core::game_ready::{self, Collision, Engine, GameOptions, Group};
 use marmor_core::math::{Aabb, Vec3};
 use marmor_core::paint::{self, Blend, Decal, Layer, Mapping, Mask, NoiseKind, Paint, PatternKind};
 use marmor_core::materials;
@@ -35,7 +35,7 @@ pub(super) const CALLS: &[&str] = &["bake", "game_ready"];
 const BAKE_KEYS: &[&str] = &["resolution", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "maps", "uv", "cage", "name", "from", "parts", "atlas", "focus", "focus_scale"];
 const GAME_KEYS: &[&str] = &[
     "target_tris", "texture_size", "lods", "collision", "engine", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "maps", "cage", "focus",
-    "focus_scale", "ao_map", "ao_map_size", "ao_strength",
+    "focus_scale", "ao_map", "ao_map_size", "ao_strength", "groups",
 ];
 
 pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
@@ -113,7 +113,7 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "serial" => "serial(\"IND-0842\", face=\"front\", size=, position=) (small stencilled text, lower right by default)",
         "mesh_maps" => "mesh_maps(curvature=true, ao=true, thickness=false, position=false, normal=false, id=false, resolution=1024, show=\"curvature\")",
         "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, ao_pose=\"clip:0.5\"|\"shape key\", maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true, focus=[\"screen\"], focus_scale=3)",
-        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, parts=[...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\")",
+        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\")",
         _ => return None,
     })
 }
@@ -914,6 +914,40 @@ pub(super) fn bake_options(p: &Parser, kw: &Kw, size_key: &str, size: usize, nam
     Ok(o)
 }
 
+/// `groups=[("head", ["head_*"], 2048, 0.4), ...]`: a name, the parts, and if wanted the side of the
+/// textures (16 or more) and the share of the triangles (up to 1).
+fn groups(p: &Parser, v: Option<&Val>, ctx: &str) -> Result<Vec<Group>, String> {
+    let how = || format!("{ctx}: groups is a list of (\"name\", [\"part\", \"start_*\"]), with a texture size and a share of the triangles if wanted: groups=[(\"head\", [\"head_*\"], 2048, 0.4)]");
+    let max = if p.scene.allow_fs_import { bake::MAX_SIDE } else { 2048 };
+    let list = match v {
+        None => return Ok(Vec::new()),
+        Some(Val::List(l)) if l.len() <= 32 => l,
+        Some(Val::List(l)) => return Err(format!("{ctx}: groups: at most 32 groups (got {})", l.len())),
+        Some(_) => return Err(how()),
+    };
+    list.iter()
+        .map(|g| {
+            let Val::List(g) = g else { return Err(how()) };
+            let [Val::Str(name), parts, numbers @ ..] = g.as_slice() else { return Err(how()) };
+            let mut out = Group { name: name.clone(), parts: names(Some(parts), "groups", ctx).map_err(|_| how())?, texture_size: None, share: None };
+            if out.parts.is_empty() || numbers.len() > 2 {
+                return Err(how());
+            }
+            for n in numbers {
+                let n = n.as_num(ctx).map_err(|_| how())?;
+                if n > 0.0 && n <= 1.0 && out.share.is_none() {
+                    out.share = Some(n);
+                } else if n.fract() == 0.0 && (bake::MIN_SIDE as f64..=max as f64).contains(&n) && out.texture_size.is_none() {
+                    out.texture_size = Some(n as usize);
+                } else {
+                    return Err(format!("{ctx}: groups: '{name}' takes one texture size from {} to {max} and one share of the triangles from 0 to 1 (got {n})", bake::MIN_SIDE));
+                }
+            }
+            Ok(out)
+        })
+        .collect()
+}
+
 fn ao_map_size(p: &Parser, kw: &Kw, key: &str, ctx: &str) -> Result<Option<usize>, String> {
     let max = if p.scene.allow_fs_import { 4096 } else { 2048 };
     let size = kw.contains_key(key).then(|| whole(kw, key, 1024, 64, max, ctx)).transpose()?;
@@ -1073,6 +1107,7 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
                 ao_map: flag(&kw, "ao_map", true, ctx)?,
                 ao_map_size: ao_map_size(p, &kw, "ao_map_size", ctx)?,
                 ao_strength: num(&kw, "ao_strength", 1.0, 0.0, 1.0, ctx)? as f32,
+                groups: groups(p, kw.get("groups"), ctx)?,
             };
             let list = part_list(&kw, None, ctx)?;
             let old = p.scene.part_names();

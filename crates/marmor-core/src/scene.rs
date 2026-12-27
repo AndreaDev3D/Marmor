@@ -1288,8 +1288,8 @@ impl Scene {
     /// Lower levels of detail and the collision shape of a game asset: left out of previews and
     /// single-mesh exports, where they would sit on top of LOD0.
     pub fn is_secondary(&self, name: &str) -> bool {
-        let stem = crate::rig::collision_of(name).or_else(|| crate::rig::lower_level(name));
-        stem.is_some_and(|s| self.parts.contains_key(&format!("{s}_LOD0"))) || self.is_level_of_moving_part(name)
+        let full = |s: &str| self.parts.contains_key(&format!("{s}_LOD0"));
+        crate::rig::collision_of(name).is_some_and(|s| crate::rig::has_full_level(s, self.parts.keys().map(String::as_str))) || crate::rig::lower_level(name).is_some_and(full) || self.is_level_of_moving_part(name)
     }
 
     /// The images of every textured material as files for an engine (see

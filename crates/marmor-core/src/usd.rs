@@ -377,12 +377,11 @@ fn tree<'a>(nodes: &[SceneExportNode<'a>], rig: &BTreeMap<&str, NodeRig<'a>>, so
         let bones = crate::attributes::bones(n.mesh);
         let level = asset_level(n);
         let stem = level.map_or(n.name, |l| l.0);
-        // Parts with the same bones in the same place hang on one skeleton; one of them can have levels.
+        // Parts with the same bones in the same place hang on one skeleton, and so do their levels.
         let known = if !bones.is_empty() {
             skeletons.iter().find(|s| {
                 let p = &t.prims[s.1];
-                let free = level.is_none() || p.levels.iter().all(|l| level_of(l.1.name).is_some_and(|x| x.0 == stem));
-                stands(n.name) && s.0 == n.group && p.world == n.trs && p.bones == Some(bones) && free
+                stands(n.name) && s.0 == n.group && p.world == n.trs && p.bones == Some(bones)
             }).map(|s| s.1)
         } else if level.is_some() {
             assets.get(&(n.group, stem)).copied()
@@ -424,7 +423,7 @@ fn tree<'a>(nodes: &[SceneExportNode<'a>], rig: &BTreeMap<&str, NodeRig<'a>>, so
             }));
             continue;
         }
-        let collider = n.name.strip_suffix("_collision").is_some_and(|s| group_of.contains_key(format!("{s}_LOD0").as_str()));
+        let collider = n.name.strip_suffix("_collision").is_some_and(|s| crate::rig::has_full_level(s, group_of.keys().copied()));
         let place = t.prims[id].world.inverse().and_then(|i| i.compose(&n.trs)).unwrap_or(Trs::IDENTITY);
         let body = Body { name: n.name, mesh: n.mesh, place, collider };
         match level {

@@ -161,6 +161,14 @@ public static class MarmorPrefab
 }
 ```
 
+**A character in groups** (`groups=[("helmet", ["helmet_*"])]`, see `marmor-characters`) arrives as several skinned meshes on one skeleton: `hero_LOD0`, `hero_helmet_LOD0`, ... The script puts all of them in one `LODGroup`, level by level. To take the helmet off, switch off every level of it:
+
+```csharp
+foreach (var r in hero.GetComponentsInChildren<Renderer>(true)) if (r.name.StartsWith("hero_helmet_LOD")) r.enabled = helmetOn;
+```
+
+Unity's manual names `_LODn` for one mesh per level in `.fbx`; it does not say what happens to several per level, so let the script make the group there too.
+
 **Unreal:** one `.fbx` for each moving part, with levels, hull and the pivot at the origin, in centimetres: `blender --background --python to_unreal.py -- SM_AmmoBox.glb out`. It prints where each part belongs. The files were read back and are right; Unreal itself was not at hand.
 
 ```python
