@@ -1,6 +1,6 @@
 # Marmor Documentation
 
-Marmor (`v0.7.0`) is a headless, pure-Rust 3D polyhedral modeling engine built for AI agents, edge runtimes, CI pipelines, and developers. It runs through a native CLI (`marmor`), a zero-dependency universal npm WASM package (`marmor-3d` for Node.js, Cloudflare Workers, Edge, and browsers), an MCP stdio server (`marmor-mcp` / `marmor-3d-mcp`), an opt-in HTTP microservice (`marmor-server`), and an offline Python sandbox kit (`sandbox/marmor.py`).
+Marmor (`v0.8.0`) is a headless, pure-Rust 3D polyhedral modeling engine built for AI agents, edge runtimes, CI pipelines, and developers. It runs through a native CLI (`marmor`), a zero-dependency universal npm WASM package (`marmor-3d` for Node.js, Cloudflare Workers, Edge, and browsers), an MCP stdio server (`marmor-mcp` / `marmor-3d-mcp`), an opt-in HTTP microservice (`marmor-server`), and an offline Python sandbox kit (`sandbox/marmor.py`).
 
 ```mermaid
 flowchart LR
@@ -50,7 +50,7 @@ flowchart LR
 | Look up MCP tool schemas, JS/TS/Edge API, and HTTP endpoints | [Reference: MCP, JS/TS, and HTTP APIs](reference/apis.md) |
 | See which Blender modelling features Marmor covers and what is planned | [Reference: Blender modelling parity matrix](reference/blender-parity.md) |
 | Understand why Marmor uses polyhedral invariants and strict budgets | [Explanation: Why Marmor exists](explanation/why-marmor.md) |
-| Understand the 6-crate workspace and transactional kernel | [Explanation: Architecture](explanation/architecture.md) |
+| Understand the workspace of seven crates and the transactional kernel | [Explanation: Architecture](explanation/architecture.md) |
 
 ## Agent entry points
 

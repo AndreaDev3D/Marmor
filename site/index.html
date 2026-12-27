@@ -4,10 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Marmor: solid modelling for AI agents</title>
-  <meta name="description" content="Marmor is an open-source, headless 3D solid-modelling engine in pure Rust. An AI agent writes a short script; Marmor builds a watertight solid, paints it, bakes textures, renders a preview and exports .glb, .step, .3mf, .stl, .obj and .svg.">
+  <meta name="description" content="Marmor is an open-source, headless 3D modelling engine in pure Rust. An AI agent writes a short script; Marmor builds a watertight model, paints it with 146 materials, animates it, photographs it and exports .glb, .usdz, .step, .3mf, .stl and .obj.">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#F4F1EC" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1E2328" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#1B1C20">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -15,20 +14,21 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Marmor">
   <meta property="og:title" content="Marmor: solid modelling for AI agents">
-  <meta property="og:description" content="An open-source, headless 3D modelling engine in pure Rust. AI agents build watertight models from a script, paint them, bake the textures and export game-ready assets.">
+  <meta property="og:description" content="An open-source 3D modelling engine for AI agents, in pure Rust: watertight models from a script, 146 materials, photographs, animation and game-ready files. No GPU needed.">
   <meta property="og:url" content="https://andreadev3d.github.io/Marmor/">
-  <meta property="og:image" content="https://andreadev3d.github.io/Marmor/assets/img/marmor-social.png">
+  <meta property="og:image" content="https://andreadev3d.github.io/Marmor/assets/img/marmor-social.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="The Marmor logo and a weathered rally car built with Marmor, with the line: Solid modelling for AI agents">
+  <meta property="og:image:alt" content="The Marmor logo over a weathered rally car, a robot and a circuit board built with Marmor, with the line: Solid modelling for AI agents">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Marmor: solid modelling for AI agents">
-  <meta name="twitter:description" content="An open-source, headless 3D modelling engine in pure Rust. AI agents build watertight models from a script, paint them, bake the textures and export game-ready assets.">
-  <meta name="twitter:image" content="https://andreadev3d.github.io/Marmor/assets/img/marmor-social.png">
+  <meta name="twitter:description" content="An open-source 3D modelling engine for AI agents, in pure Rust: watertight models from a script, 146 materials, photographs, animation and game-ready files. No GPU needed.">
+  <meta name="twitter:image" content="https://andreadev3d.github.io/Marmor/assets/img/marmor-social.jpg">
 
   <link rel="preload" href="assets/fonts/inter-600.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
   <script src="copy.js" defer></script>
+  <script src="site.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -36,116 +36,303 @@
   <header class="nav">
     <div class="container nav-inner">
       <a class="logo" href="#top" aria-label="Marmor, back to the top">
-        <picture>
-          <source srcset="assets/img/mark-on-dark.svg" media="(prefers-color-scheme: dark)">
-          <img src="assets/img/mark.svg" alt="" width="32" height="32">
-        </picture>
+        <img src="assets/img/mark-on-dark.svg" alt="" width="32" height="32">
         <span>Marmor</span>
       </a>
       <nav class="nav-links" aria-label="Sections">
-        <a href="#showcase">Showcase</a>
-        <a href="#game-assets">Game assets</a>
+        <a href="#wireframes">Wireframes</a>
+        <a href="#gallery">Gallery</a>
+        <a href="#materials">Materials</a>
         <a href="#how-it-works">How it works</a>
         <a href="#capabilities">Capabilities</a>
       </nav>
-      <a class="button button-outline button-small" href="https://github.com/AndreaDev3D/Marmor">GitHub</a>
+      <a class="button button-outline button-small on-dark" href="https://github.com/AndreaDev3D/Marmor">GitHub</a>
     </div>
   </header>
 
   <main id="main">
     <!-- Hero -->
-    <section class="band hero" id="top" aria-labelledby="hero-title">
-      <div class="container hero-grid">
-        <div class="hero-text">
-          <p class="eyebrow-dot">Open source <span aria-hidden="true">·</span> Pure Rust <span class="hide-small"><span aria-hidden="true">·</span> CLI, MCP server and WebAssembly</span></p>
-          <h1 id="hero-title">Solid modelling for AI&nbsp;agents</h1>
-          <p class="lead">Marmor is a headless 3D modelling engine. Your agent writes a short script; Marmor builds a watertight solid, reports what it made, renders a preview and exports files for Blender, game engines, CAD and 3D printing.</p>
-          <div class="actions">
-            <a class="button button-primary" href="#get-started">Get started</a>
-            <a class="button button-outline" href="https://github.com/AndreaDev3D/Marmor">View on GitHub</a>
-          </div>
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="stage">
+        <video class="on" muted playsinline loop preload="metadata" poster="assets/turn/rally-coupe.webp" width="1200" height="800" aria-label="A weathered rally car turning on a dark studio floor"><source src="assets/turn/rally-coupe.mp4" type="video/mp4"></video>
+        <video muted playsinline loop preload="none" poster="assets/turn/armored-robot.webp" width="1200" height="800" aria-label="An armoured robot turning on a dark studio floor"><source src="assets/turn/armored-robot.mp4" type="video/mp4"></video>
+        <video muted playsinline loop preload="none" poster="assets/turn/board.webp" width="1200" height="800" aria-label="A small computer board turning on a dark studio floor"></video>
+      </div>
+      <div class="container hero-text">
+        <p class="eyebrow-dot">Open source <span aria-hidden="true">·</span> Pure Rust <span class="hide-small"><span aria-hidden="true">·</span> No graphics card needed</span></p>
+        <h1 id="hero-title">Solid modelling for&nbsp;AI&nbsp;agents</h1>
+        <p class="lead">Your agent writes a short script. Marmor builds a watertight 3D model, paints it, moves it, photographs it, and exports it for Blender, game engines, CAD and 3D printing.</p>
+        <div class="actions">
+          <a class="button button-primary" href="#get-started">Get started</a>
+          <a class="button button-outline on-dark" href="#gallery">See the gallery</a>
         </div>
-        <figure class="hero-figure">
-          <div class="hero-built tile tile-render">
-            <img src="assets/img/motocross-built.webp" width="1400" height="910"
-                 alt="The motocross bike built with Marmor: grey frame and bodywork with orange accents, spoked wheels, seen from the side">
-            <span class="tag tag-right">Built with Marmor</span>
-          </div>
-          <div class="hero-ref tile tile-ref">
-            <img src="assets/img/motocross-reference.webp" width="1000" height="1000"
-                 alt="The reference sheet the agent worked from: front, side, top and isometric drawings of the motocross bike">
-            <span class="tag">Reference</span>
-          </div>
-          <figcaption>Motocross bike, 115 parts, built by an AI coding agent from one reference sheet.</figcaption>
-        </figure>
+        <div class="picks" role="group" aria-label="Choose the turning model" hidden>
+          <button class="pick" type="button" aria-pressed="true"><span class="bar"><i></i></span><strong>Rally car</strong><small>Every wheel and door moves</small></button>
+          <button class="pick" type="button" aria-pressed="false"><span class="bar"><i></i></span><strong>Armoured robot</strong><small>Jointed down to the fingers</small></button>
+          <button class="pick" type="button" aria-pressed="false"><span class="bar"><i></i></span><strong>Marmor One</strong><small>Built to the millimetre</small></button>
+          <button class="pause" type="button" aria-label="Stop turning"><svg class="stop" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1h3.5v12H2zM8.500 1H12v12H8.500z"/></svg><svg class="play" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 1l10 6-10 6z"/></svg></button>
+        </div>
       </div>
     </section>
 
-    <!-- Showcase -->
-    <section class="band band-alt" id="showcase" aria-labelledby="showcase-title">
+    <!-- Numbers -->
+    <section class="numbers" aria-label="Marmor in numbers">
+      <dl class="container">
+        <div><dt>materials to paint with</dt><dd>146</dd></div>
+        <div><dt>Blender modelling features covered</dt><dd>204 of 206</dd></div>
+        <div><dt>one program, no graphics card</dt><dd>11 to 17 MB</dd></div>
+        <div><dt>skills that teach an agent the craft</dt><dd>21</dd></div>
+      </dl>
+    </section>
+
+    <!-- Render against wireframe -->
+    <section class="band" id="wireframes" aria-labelledby="wire-title">
       <div class="container">
-        <p class="eyebrow">Showcase</p>
-        <h2 id="showcase-title">Five models, one reference sheet each</h2>
-        <p class="intro">An AI coding agent built each of these with Marmor scripts, working from a single reference drawing. Left: the drawing it was given. Right: the result, exported as .glb and rendered in Blender.</p>
-
-        <figure class="model model-featured">
-          <div class="model-labels" aria-hidden="true"><span>Reference</span><span>Built with Marmor</span></div>
-          <div class="model-pair">
-            <div class="tile tile-ref"><img src="assets/img/motocross-reference.webp" width="1000" height="1000" loading="lazy"
-                 alt="Motocross bike reference sheet: front, side, top and isometric drawings"></div>
-            <div class="tile tile-render"><img src="assets/img/motocross-built.webp" width="1400" height="910" loading="lazy"
-                 alt="Motocross bike built with Marmor, side view"></div>
-          </div>
-          <figcaption><strong>Motocross bike</strong> 115 parts</figcaption>
-        </figure>
-
-        <div class="model-grid">
-          <figure class="model">
-            <div class="model-pair">
-              <div class="tile tile-ref"><img src="assets/img/dispenser-reference.webp" width="760" height="760" loading="lazy"
-                   alt="Dispenser reference sheet: front, side, top and isometric drawings"></div>
-              <div class="tile tile-render"><img src="assets/img/dispenser-built.webp" width="900" height="867" loading="lazy"
-                   alt="Dispenser built with Marmor: an octagonal grey housing with orange trim and a drip tray"></div>
-            </div>
-            <figcaption><strong>Dispenser</strong> 45 parts</figcaption>
-          </figure>
-          <figure class="model">
-            <div class="model-pair">
-              <div class="tile tile-ref"><img src="assets/img/tent-reference.webp" width="760" height="760" loading="lazy"
-                   alt="Tent reference sheet: front, side, top and isometric drawings"></div>
-              <div class="tile tile-render"><img src="assets/img/tent-built.webp" width="900" height="593" loading="lazy"
-                   alt="Tent built with Marmor: a faceted grey dome under a frame of dark grey poles on staked feet, with orange trim around the door and along the walls"></div>
-            </div>
-            <figcaption><strong>Tent</strong> 95 parts</figcaption>
-          </figure>
-          <figure class="model">
-            <div class="model-pair">
-              <div class="tile tile-ref"><img src="assets/img/gpu-reference.webp" width="760" height="760" loading="lazy"
-                   alt="Graphics card reference sheet: front, side, top and isometric drawings"></div>
-              <div class="tile tile-render"><img src="assets/img/gpu-built.webp" width="900" height="650" loading="lazy"
-                   alt="Graphics card built with Marmor: twin fans in a grey shroud with orange corners and a metal bracket"></div>
-            </div>
-            <figcaption><strong>Graphics card</strong> 49 parts</figcaption>
-          </figure>
-          <figure class="model">
-            <div class="model-pair">
-              <div class="tile tile-ref"><img src="assets/img/rifle-reference.webp" width="760" height="424" loading="lazy"
-                   alt="Rifle reference sheet: side, top, bottom and end views"></div>
-              <div class="tile tile-render"><img src="assets/img/rifle-built.webp" width="900" height="409" loading="lazy"
-                   alt="Rifle built with Marmor, side view, grey with an orange band"></div>
-            </div>
-            <figcaption><strong>Rifle</strong> 31 parts</figcaption>
-          </figure>
+        <p class="eyebrow">Under the paint</p>
+        <h2 id="wire-title">Pull the paint aside and look at the mesh</h2>
+        <p class="intro">The same photograph twice, the right half with the model's own edges drawn on top. Real polygons that a person can keep working on, not a scan and not a guess.</p>
+        <div class="chips" role="group" aria-label="Choose a model">
+          <button class="chip" type="button" data-compare="plated-crawler" data-note="Sculpted, then rebuilt from clean four-sided faces that follow the body." aria-pressed="true">Plated crawler</button>
+          <button class="chip" type="button" data-compare="rally-coupe" data-note="Body panels as thin sheets, with every bolt and hinge a part of its own." aria-pressed="false">Rally car</button>
+          <button class="chip" type="button" data-compare="alien-planter" data-note="A grown trunk with even loops around every branch; the planter is hard-edged steel." aria-pressed="false">Alien planter</button>
         </div>
+        <div class="compare">
+          <img class="done" src="assets/gallery/plated-crawler.webp" width="1500" height="1000" loading="lazy" alt="Plated crawler, finished">
+          <img class="wire" src="assets/gallery/plated-crawler-wire.webp" width="1500" height="1000" loading="lazy" alt="The same picture with the edges of the mesh drawn on top">
+          <span class="tag">Finished</span><span class="tag tag-right">Wireframe</span>
+          <input type="range" min="0" max="100" step="0.1" value="50" aria-label="Move between the finished picture and the wireframe" hidden>
+          <span class="edge"></span>
+        </div>
+        <p class="under"><span><strong id="compare-name">Plated crawler</strong></span><span id="compare-note">Sculpted, then rebuilt from clean four-sided faces that follow the body.</span></p>
+      </div>
+    </section>
+
+    <!-- Gallery -->
+    <section class="band band-alt" id="gallery" aria-labelledby="gallery-title">
+      <div class="container">
+        <p class="eyebrow">Gallery</p>
+        <h2 id="gallery-title">Everything here came out of a script</h2>
+        <p class="intro">AI coding agents built these models with Marmor, and Marmor took every picture itself. Open one to see its wireframe and, where there was one, the drawing the agent worked from.</p>
+        <div class="chips" role="group" aria-label="Filter the gallery" hidden>
+          <button class="chip" type="button" data-show="all" aria-pressed="true">All <small>25</small></button>
+          <button class="chip" type="button" data-show="vehicles" aria-pressed="false">Vehicles <small>4</small></button>
+          <button class="chip" type="button" data-show="characters" aria-pressed="false">Characters <small>2</small></button>
+          <button class="chip" type="button" data-show="gear" aria-pressed="false">Gear <small>6</small></button>
+          <button class="chip" type="button" data-show="devices" aria-pressed="false">Devices <small>4</small></button>
+          <button class="chip" type="button" data-show="places" aria-pressed="false">Machines and places <small>7</small></button>
+          <button class="chip" type="button" data-show="nature" aria-pressed="false">Nature <small>2</small></button>
+        </div>
+        <ul class="shots">
+          <li class="shot big" data-kind="vehicles"><a href="assets/gallery/rally-coupe.webp" data-name="Rally car" data-ref><img src="assets/gallery/rally-coupe.webp" width="1500" height="1000" loading="lazy" alt="Weathered cream rally car with an orange stripe, rust and a side exhaust"><span>Rally car<small>197 parts</small></span></a></li>
+          <li class="shot" data-kind="characters"><a href="assets/gallery/armored-robot.webp" data-name="Armoured robot" data-ref><img src="assets/gallery/armored-robot-s.webp" width="768" height="512" loading="lazy" alt="Astronaut-like robot in cream armour with orange tanks on its back"><span>Armoured robot<small>64 parts</small></span></a></li>
+          <li class="shot" data-kind="devices"><a href="assets/gallery/cassette-player.webp" data-name="Cassette player" data-ref><img src="assets/gallery/cassette-player-s.webp" width="768" height="512" loading="lazy" alt="Rugged portable cassette player with visible reels, labelled keys and a speaker"><span>Cassette player</span></a></li>
+          <li class="shot" data-kind="characters"><a href="assets/gallery/plated-crawler.webp" data-name="Plated crawler" data-ref><img src="assets/gallery/plated-crawler-s.webp" width="768" height="512" loading="lazy" alt="Four-legged creature with armour plates along its back, tusks and glowing blue eyes"><span>Plated crawler<small>sculpted</small></span></a></li>
+          <li class="shot" data-kind="nature"><a href="assets/gallery/alien-planter.webp" data-name="Alien planter" data-ref><img src="assets/gallery/alien-planter-s.webp" width="768" height="512" loading="lazy" alt="Small tree with faceted orange fruit growing in an octagonal planter with a screen"><span>Alien planter</span></a></li>
+          <li class="shot" data-kind="devices"><a href="assets/gallery/board.webp" data-name="Marmor One" data-ref><img src="assets/gallery/board-s.webp" width="768" height="512" loading="lazy" alt="Grey single-board computer with an orange-framed processor, pin header and metal sockets"><span>Marmor One<small>circuit board</small></span></a></li>
+          <li class="shot big" data-kind="vehicles"><a href="assets/gallery/desert-buggy.webp" data-name="Desert buggy" data-ref><img src="assets/gallery/desert-buggy.webp" width="1500" height="1000" loading="lazy" alt="Open desert buggy with a roll cage, big muddy tyres and lit headlights"><span>Desert buggy<small>148 parts</small></span></a></li>
+          <li class="shot" data-kind="gear"><a href="assets/gallery/sci-fi-pistol.webp" data-name="Sci-fi pistol" data-ref><img src="assets/gallery/sci-fi-pistol-s.webp" width="768" height="512" loading="lazy" alt="Cream and dark grey pistol with a glowing strip, a small screen and a red-dot sight"><span>Sci-fi pistol</span></a></li>
+          <li class="shot" data-kind="places"><a href="assets/gallery/lab-bench.webp" data-name="Lab bench" data-ref><img src="assets/gallery/lab-bench-s.webp" width="768" height="512" loading="lazy" alt="Laboratory bench with glassware, instruments, gas bottles and cables"><span>Lab bench</span></a></li>
+          <li class="shot" data-kind="gear"><a href="assets/gallery/helmet.webp" data-name="Pilot helmet"><img src="assets/gallery/helmet-s.webp" width="768" height="512" loading="lazy" alt="White helmet with a dark visor, hinge and small orange vents"><span>Pilot helmet</span></a></li>
+          <li class="shot" data-kind="places"><a href="assets/gallery/generator.webp" data-name="Generator"><img src="assets/gallery/generator-s.webp" width="768" height="512" loading="lazy" alt="Eight-sided generator with gas bottles, a pump and a control panel"><span>Generator</span></a></li>
+          <li class="shot" data-kind="nature"><a href="assets/gallery/copper-ore.webp" data-name="Copper ore" data-ref><img src="assets/gallery/copper-ore-s.webp" width="768" height="512" loading="lazy" alt="Cracked grey boulder with veins and a nugget of native copper"><span>Copper ore<small>sculpted</small></span></a></li>
+          <li class="shot big" data-kind="places"><a href="assets/gallery/hangar.webp" data-name="Hangar" data-ref><img src="assets/gallery/hangar.webp" width="1500" height="1000" loading="lazy" alt="Large armoured hangar with double doors, ladders, solar panels and antennas"><span>Hangar<small>349 parts, 33 m long</small></span></a></li>
+          <li class="shot" data-kind="gear"><a href="assets/gallery/cargo-crate.webp" data-name="Cargo crate"><img src="assets/gallery/cargo-crate-s.webp" width="768" height="512" loading="lazy" alt="Armoured cargo crate with latches, handles and an orange seal"><span>Cargo crate</span></a></li>
+          <li class="shot" data-kind="places"><a href="assets/gallery/furnace.webp" data-name="Furnace" data-ref><img src="assets/gallery/furnace-s.webp" width="768" height="512" loading="lazy" alt="Iron furnace with a glowing door, hopper and chimney"><span>Furnace</span></a></li>
+          <li class="shot" data-kind="places"><a href="assets/gallery/freight-container.webp" data-name="Freight container" data-ref><img src="assets/gallery/freight-container-s.webp" width="768" height="512" loading="lazy" alt="Short freight container with corrugated walls, locking bars and a keypad"><span>Freight container</span></a></li>
+          <li class="shot" data-kind="places"><a href="assets/gallery/workbench.webp" data-name="Workbench" data-ref><img src="assets/gallery/workbench-s.webp" width="768" height="512" loading="lazy" alt="Workbench with a vise, a pegboard of tools and a jointed lamp"><span>Workbench</span></a></li>
+          <li class="shot" data-kind="vehicles"><a href="assets/gallery/motocross.webp" data-name="Motocross bike" data-ref><img src="assets/gallery/motocross-s.webp" width="768" height="512" loading="lazy" alt="Weathered cream motocross bike with an orange-striped fender, knobby tyres and an exposed engine"><span>Motocross bike<small>28 parts, working suspension</small></span></a></li>
+          <li class="shot" data-kind="gear"><a href="assets/gallery/sienna-prop.webp" data-name="Carbine"><img src="assets/gallery/sienna-prop-s.webp" width="768" height="512" loading="lazy" alt="Compact cream and brown carbine with a holographic sight"><span>Carbine</span></a></li>
+          <li class="shot" data-kind="vehicles"><a href="assets/gallery/drone.webp" data-name="Drone" data-ref><img src="assets/gallery/drone-s.webp" width="768" height="512" loading="lazy" alt="Grey drone with four rotors and a camera on a gimbal"><span>Drone</span></a></li>
+          <li class="shot" data-kind="gear"><a href="assets/gallery/canister-weathered.webp" data-name="Fuel canister"><img src="assets/gallery/canister-weathered-s.webp" width="768" height="512" loading="lazy" alt="Rusty cream fuel canister with a glowing blue level window"><span>Fuel canister</span></a></li>
+          <li class="shot" data-kind="places"><a href="assets/gallery/tent.webp" data-name="Expedition tent" data-ref><img src="assets/gallery/tent-s.webp" width="768" height="512" loading="lazy" alt="Dome tent under a frame of dark poles with orange trim"><span>Expedition tent</span></a></li>
+          <li class="shot" data-kind="devices"><a href="assets/gallery/gpu.webp" data-name="Graphics card" data-ref><img src="assets/gallery/gpu-s.webp" width="768" height="512" loading="lazy" alt="Weathered cream graphics card with orange corners, two fans and a steel X-shaped brace"><span>Graphics card</span></a></li>
+          <li class="shot" data-kind="gear"><a href="assets/gallery/prop-rifle.webp" data-name="Rifle" data-ref><img src="assets/gallery/prop-rifle-s.webp" width="768" height="512" loading="lazy" alt="Cream and dark grey sci-fi carbine with a small screen, glowing strips and a red-dot sight"><span>Rifle</span></a></li>
+          <li class="shot" data-kind="devices"><a href="assets/gallery/marmor-cube.webp" data-name="Marmor cube"><img src="assets/gallery/marmor-cube-s.webp" width="768" height="512" loading="lazy" alt="The Marmor logo as a model: a cut cube on a round stand"><span>Marmor cube<small>shows the materials</small></span></a></li>
+          <li class="yours"><strong>Yours could be next</strong><p>Give your agent Marmor and a drawing, or just a sentence.</p><a class="button button-primary" href="#get-started">Get started</a></li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Materials -->
+    <section class="band" id="materials" aria-labelledby="materials-title">
+      <div class="container">
+        <p class="eyebrow">Materials</p>
+        <h2 id="materials-title">146 materials, one word each</h2>
+        <p class="intro"><code>smart_mat("oak")</code> is all it takes: no texture files, no unwrapping. Every material takes an age from new to ruined, your own colours, and grows rust, dirt, snow or moss where it would in life.</p>
+        <div class="chips" role="group" aria-label="Filter the materials" hidden>
+          <button class="chip" type="button" data-show="all" aria-pressed="true">All <small>146</small></button>
+          <button class="chip" type="button" data-show="metal" aria-pressed="false">Metal <small>27</small></button>
+          <button class="chip" type="button" data-show="painted-metal" aria-pressed="false">Painted metal <small>5</small></button>
+          <button class="chip" type="button" data-show="stone" aria-pressed="false">Stone <small>15</small></button>
+          <button class="chip" type="button" data-show="ground" aria-pressed="false">Ground <small>9</small></button>
+          <button class="chip" type="button" data-show="building" aria-pressed="false">Building <small>15</small></button>
+          <button class="chip" type="button" data-show="wood" aria-pressed="false">Wood <small>17</small></button>
+          <button class="chip" type="button" data-show="cloth" aria-pressed="false">Cloth <small>17</small></button>
+          <button class="chip" type="button" data-show="plastic-and-rubber" aria-pressed="false">Plastic and rubber <small>13</small></button>
+          <button class="chip" type="button" data-show="paper" aria-pressed="false">Paper <small>3</small></button>
+          <button class="chip" type="button" data-show="glass-and-liquid" aria-pressed="false">Glass and liquid <small>6</small></button>
+          <button class="chip" type="button" data-show="organic" aria-pressed="false">Organic <small>11</small></button>
+          <button class="chip" type="button" data-show="sci-fi" aria-pressed="false">Sci-fi <small>5</small></button>
+          <button class="chip" type="button" data-show="effect" aria-pressed="false">Effect <small>3</small></button>
+        </div>
+        <ul class="mats">
+          <li data-family="metal"><button type="button" data-name="Oxidized copper" data-id="oxidized_copper" title="Green patina of roofs and statues."><img src="assets/materials/oxidized_copper.webp" width="480" height="480" loading="lazy" alt="Oxidized copper on the Marmor cube"><span>Oxidized copper</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Gold" data-id="gold" title="Polished gold."><img src="assets/materials/gold.webp" width="480" height="480" loading="lazy" alt="Gold on the Marmor cube"><span>Gold</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Walnut" data-id="walnut" title="Dark walnut."><img src="assets/materials/walnut.webp" width="480" height="480" loading="lazy" alt="Walnut on the Marmor cube"><span>Walnut</span></button></li>
+          <li data-family="painted-metal"><button type="button" data-name="Car paint" data-id="car_paint" title="Metallic flakes under a clear coat; color= the paint."><img src="assets/materials/car_paint.webp" width="480" height="480" loading="lazy" alt="Car paint on the Marmor cube"><span>Car paint</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Marble" data-id="marble" title="Polished white marble; color2= the veins."><img src="assets/materials/marble.webp" width="480" height="480" loading="lazy" alt="Marble on the Marmor cube"><span>Marble</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Denim" data-id="denim" title="Blue twill with white weft."><img src="assets/materials/denim.webp" width="480" height="480" loading="lazy" alt="Denim on the Marmor cube"><span>Denim</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Lava" data-id="lava" title="Black crust over glowing cracks; color2= the glow."><img src="assets/materials/lava.webp" width="480" height="480" loading="lazy" alt="Lava on the Marmor cube"><span>Lava</span></button></li>
+          <li data-family="glass-and-liquid"><button type="button" data-name="Glass" data-id="glass" title="Clear glass."><img src="assets/materials/glass.webp" width="480" height="480" loading="lazy" alt="Glass on the Marmor cube"><span>Glass</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Rusted iron" data-id="rusted_iron" title="Iron eaten by rust; rust= sets how far."><img src="assets/materials/rusted_iron.webp" width="480" height="480" loading="lazy" alt="Rusted iron on the Marmor cube"><span>Rusted iron</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Damascus steel" data-id="damascus_steel" title="Etched pattern-welded blade steel."><img src="assets/materials/damascus_steel.webp" width="480" height="480" loading="lazy" alt="Damascus steel on the Marmor cube"><span>Damascus steel</span></button></li>
+          <li data-family="building"><button type="button" data-name="Brick wall" data-id="brick_wall" title="Bricks each of their own shade; color= the bricks, color2= the mortar."><img src="assets/materials/brick_wall.webp" width="480" height="480" loading="lazy" alt="Brick wall on the Marmor cube"><span>Brick wall</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Leather" data-id="leather" title="Grained leather, pebbles of 2 mm."><img src="assets/materials/leather.webp" width="480" height="480" loading="lazy" alt="Leather on the Marmor cube"><span>Leather</span></button></li>
+          <li data-family="effect"><button type="button" data-name="Hologram" data-id="hologram" title="See-through projected light."><img src="assets/materials/hologram.webp" width="480" height="480" loading="lazy" alt="Hologram on the Marmor cube"><span>Hologram</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Bark" data-id="bark" title="Deeply furrowed tree bark."><img src="assets/materials/bark.webp" width="480" height="480" loading="lazy" alt="Bark on the Marmor cube"><span>Bark</span></button></li>
+          <li data-family="sci-fi"><button type="button" data-name="Circuit board" data-id="circuit_board" title="Printed board with copper tracks."><img src="assets/materials/circuit_board.webp" width="480" height="480" loading="lazy" alt="Circuit board on the Marmor cube"><span>Circuit board</span></button></li>
+          <li data-family="plastic-and-rubber"><button type="button" data-name="Carbon fiber" data-id="carbon_fiber" title="Twill carbon under resin."><img src="assets/materials/carbon_fiber.webp" width="480" height="480" loading="lazy" alt="Carbon fiber on the Marmor cube"><span>Carbon fiber</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Terrazzo" data-id="terrazzo" title="Polished chips in cement; color= the cement, color2= the chips."><img src="assets/materials/terrazzo.webp" width="480" height="480" loading="lazy" alt="Terrazzo on the Marmor cube"><span>Terrazzo</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Velvet" data-id="velvet" title="Dark pile, light at the rim."><img src="assets/materials/velvet.webp" width="480" height="480" loading="lazy" alt="Velvet on the Marmor cube"><span>Velvet</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Parquet" data-id="parquet" title="Herringbone floor, varnished."><img src="assets/materials/parquet.webp" width="480" height="480" loading="lazy" alt="Parquet on the Marmor cube"><span>Parquet</span></button></li>
+          <li data-family="effect"><button type="button" data-name="Neon" data-id="neon" title="Lit tube; color= the light."><img src="assets/materials/neon.webp" width="480" height="480" loading="lazy" alt="Neon on the Marmor cube"><span>Neon</span></button></li>
+          <li data-family="ground"><button type="button" data-name="Snow" data-id="snow" title="Settled snow with sparkle."><img src="assets/materials/snow.webp" width="480" height="480" loading="lazy" alt="Snow on the Marmor cube"><span>Snow</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Heat tinted steel" data-id="heat_tinted_steel" title="Straw, purple and blue temper colours of exhausts and welds."><img src="assets/materials/heat_tinted_steel.webp" width="480" height="480" loading="lazy" alt="Heat tinted steel on the Marmor cube"><span>Heat tinted steel</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Black marble" data-id="black_marble" title="Polished black marble with white and gold veins."><img src="assets/materials/black_marble.webp" width="480" height="480" loading="lazy" alt="Black marble on the Marmor cube"><span>Black marble</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Camouflage" data-id="camouflage" title="Four-colour woodland print; color= the ground."><img src="assets/materials/camouflage.webp" width="480" height="480" loading="lazy" alt="Camouflage on the Marmor cube"><span>Camouflage</span></button></li>
+          <li data-family="painted-metal"><button type="button" data-name="Chipped paint" data-id="chipped_paint" title="Old paint flaking off rusty steel; color2= the older coat."><img src="assets/materials/chipped_paint.webp" width="480" height="480" loading="lazy" alt="Chipped paint on the Marmor cube"><span>Chipped paint</span></button></li>
+          <li data-family="organic"><button type="button" data-name="Reptile scales" data-id="reptile_scales" title="Overlapping scales; color2= the belly shade between them."><img src="assets/materials/reptile_scales.webp" width="480" height="480" loading="lazy" alt="Reptile scales on the Marmor cube"><span>Reptile scales</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Copper" data-id="copper" title="Clean copper, slightly dulled."><img src="assets/materials/copper.webp" width="480" height="480" loading="lazy" alt="Copper on the Marmor cube"><span>Copper</span></button></li>
+          <li data-family="glass-and-liquid"><button type="button" data-name="Gem" data-id="gem" title="Cut stone; color= ruby, emerald, sapphire."><img src="assets/materials/gem.webp" width="480" height="480" loading="lazy" alt="Gem on the Marmor cube"><span>Gem</span></button></li>
+          <li data-family="building"><button type="button" data-name="Cobblestone" data-id="cobblestone" title="Rounded paving stones."><img src="assets/materials/cobblestone.webp" width="480" height="480" loading="lazy" alt="Cobblestone on the Marmor cube"><span>Cobblestone</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Knit" data-id="knit" title="Knitted jersey stitches."><img src="assets/materials/knit.webp" width="480" height="480" loading="lazy" alt="Knit on the Marmor cube"><span>Knit</span></button></li>
+          <li data-family="sci-fi"><button type="button" data-name="Energy core" data-id="energy_core" title="Glowing cells in a dark cage; color= the glow."><img src="assets/materials/energy_core.webp" width="480" height="480" loading="lazy" alt="Energy core on the Marmor cube"><span>Energy core</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Planks" data-id="planks" title="Boards side by side with nails."><img src="assets/materials/planks.webp" width="480" height="480" loading="lazy" alt="Planks on the Marmor cube"><span>Planks</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Mossy rock" data-id="mossy_rock" title="Rock with moss on top."><img src="assets/materials/mossy_rock.webp" width="480" height="480" loading="lazy" alt="Mossy rock on the Marmor cube"><span>Mossy rock</span></button></li>
+          <li data-family="glass-and-liquid"><button type="button" data-name="Water" data-id="water" title="Clear water with small waves."><img src="assets/materials/water.webp" width="480" height="480" loading="lazy" alt="Water on the Marmor cube"><span>Water</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Painted wood" data-id="painted_wood" title="Paint peeling off boards; color= the paint, color2= the wood."><img src="assets/materials/painted_wood.webp" width="480" height="480" loading="lazy" alt="Painted wood on the Marmor cube"><span>Painted wood</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Aged bronze" data-id="aged_bronze" title="Statue bronze: brown skin, green runs, bright worn edges."><img src="assets/materials/aged_bronze.webp" width="480" height="480" loading="lazy" alt="Aged bronze on the Marmor cube"><span>Aged bronze</span></button></li>
+          <li data-family="sci-fi"><button type="button" data-name="Sci-fi panels" data-id="sci_fi_panels" title="Armour plates with seams and small hatches; color2= accents."><img src="assets/materials/sci_fi_panels.webp" width="480" height="480" loading="lazy" alt="Sci-fi panels on the Marmor cube"><span>Sci-fi panels</span></button></li>
+          <li data-family="organic"><button type="button" data-name="Slime" data-id="slime" title="Translucent wet slime."><img src="assets/materials/slime.webp" width="480" height="480" loading="lazy" alt="Slime on the Marmor cube"><span>Slime</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Silk" data-id="silk" title="Smooth, shiny along the threads."><img src="assets/materials/silk.webp" width="480" height="480" loading="lazy" alt="Silk on the Marmor cube"><span>Silk</span></button></li>
+          <li data-family="building"><button type="button" data-name="Roof tiles" data-id="roof_tiles" title="Overlapping clay tiles."><img src="assets/materials/roof_tiles.webp" width="480" height="480" loading="lazy" alt="Roof tiles on the Marmor cube"><span>Roof tiles</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Steel" data-id="steel" title="Clean machined steel."><img src="assets/materials/steel.webp" width="480" height="480" loading="lazy" alt="Steel on the Marmor cube"><span>Steel</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Stainless steel" data-id="stainless_steel" title="Fine brushed kitchen and medical steel; grain= sets the direction."><img src="assets/materials/stainless_steel.webp" width="480" height="480" loading="lazy" alt="Stainless steel on the Marmor cube"><span>Stainless steel</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Brushed aluminium" data-id="brushed_aluminium" title="Brushed sheet, grain along x."><img src="assets/materials/brushed_aluminium.webp" width="480" height="480" loading="lazy" alt="Brushed aluminium on the Marmor cube"><span>Brushed aluminium</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Galvanized steel" data-id="galvanized_steel" title="Zinc spangle of ducts and lamp posts."><img src="assets/materials/galvanized_steel.webp" width="480" height="480" loading="lazy" alt="Galvanized steel on the Marmor cube"><span>Galvanized steel</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Blackened steel" data-id="blackened_steel" title="Dark oiled steel of tools and hinges."><img src="assets/materials/blackened_steel.webp" width="480" height="480" loading="lazy" alt="Blackened steel on the Marmor cube"><span>Blackened steel</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Gunmetal" data-id="gunmetal" title="Phosphate finish of firearms, steel at the edges."><img src="assets/materials/gunmetal.webp" width="480" height="480" loading="lazy" alt="Gunmetal on the Marmor cube"><span>Gunmetal</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Cast iron" data-id="cast_iron" title="Dark, rough sand-cast skin."><img src="assets/materials/cast_iron.webp" width="480" height="480" loading="lazy" alt="Cast iron on the Marmor cube"><span>Cast iron</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Knurled steel" data-id="knurled_steel" title="Diamond knurling for grips and knobs."><img src="assets/materials/knurled_steel.webp" width="480" height="480" loading="lazy" alt="Knurled steel on the Marmor cube"><span>Knurled steel</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Hammered metal" data-id="hammered_metal" title="Planished sheet with round hammer marks."><img src="assets/materials/hammered_metal.webp" width="480" height="480" loading="lazy" alt="Hammered metal on the Marmor cube"><span>Hammered metal</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Diamond plate" data-id="diamond_plate" title="Raised tread bars of ramps and truck beds."><img src="assets/materials/diamond_plate.webp" width="480" height="480" loading="lazy" alt="Diamond plate on the Marmor cube"><span>Diamond plate</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Corrugated metal" data-id="corrugated_metal" title="Roofing and container sheet; the ribs run up."><img src="assets/materials/corrugated_metal.webp" width="480" height="480" loading="lazy" alt="Corrugated metal on the Marmor cube"><span>Corrugated metal</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Chrome" data-id="chrome" title="Polished chrome plating."><img src="assets/materials/chrome.webp" width="480" height="480" loading="lazy" alt="Chrome on the Marmor cube"><span>Chrome</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Mirror" data-id="mirror" title="Silvered mirror."><img src="assets/materials/mirror.webp" width="480" height="480" loading="lazy" alt="Mirror on the Marmor cube"><span>Mirror</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Worn brass" data-id="worn_brass" title="Handled brass, dark in the corners."><img src="assets/materials/worn_brass.webp" width="480" height="480" loading="lazy" alt="Worn brass on the Marmor cube"><span>Worn brass</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Bronze" data-id="bronze" title="Warm brown bronze."><img src="assets/materials/bronze.webp" width="480" height="480" loading="lazy" alt="Bronze on the Marmor cube"><span>Bronze</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Silver" data-id="silver" title="Silver with a breath of tarnish."><img src="assets/materials/silver.webp" width="480" height="480" loading="lazy" alt="Silver on the Marmor cube"><span>Silver</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Titanium" data-id="titanium" title="Bead-blasted titanium."><img src="assets/materials/titanium.webp" width="480" height="480" loading="lazy" alt="Titanium on the Marmor cube"><span>Titanium</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Lead" data-id="lead" title="Soft dull lead."><img src="assets/materials/lead.webp" width="480" height="480" loading="lazy" alt="Lead on the Marmor cube"><span>Lead</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Anodized aluminium" data-id="anodized_aluminium" title="Dyed aluminium of bikes and flashlights; color= is the dye."><img src="assets/materials/anodized_aluminium.webp" width="480" height="480" loading="lazy" alt="Anodized aluminium on the Marmor cube"><span>Anodized aluminium</span></button></li>
+          <li data-family="metal"><button type="button" data-name="Foil" data-id="foil" title="Crumpled metal foil, gold as on spacecraft."><img src="assets/materials/foil.webp" width="480" height="480" loading="lazy" alt="Foil on the Marmor cube"><span>Foil</span></button></li>
+          <li data-family="painted-metal"><button type="button" data-name="Painted steel" data-id="painted_steel" title="Industrial enamel over primer, chipped at the edges."><img src="assets/materials/painted_steel.webp" width="480" height="480" loading="lazy" alt="Painted steel on the Marmor cube"><span>Painted steel</span></button></li>
+          <li data-family="painted-metal"><button type="button" data-name="Powder coat" data-id="powder_coat" title="Even matt coating with orange peel."><img src="assets/materials/powder_coat.webp" width="480" height="480" loading="lazy" alt="Powder coat on the Marmor cube"><span>Powder coat</span></button></li>
+          <li data-family="painted-metal"><button type="button" data-name="Enamel" data-id="enamel" title="Glassy white enamel with black chips."><img src="assets/materials/enamel.webp" width="480" height="480" loading="lazy" alt="Enamel on the Marmor cube"><span>Enamel</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Granite" data-id="granite" title="Speckled granite, rough."><img src="assets/materials/granite.webp" width="480" height="480" loading="lazy" alt="Granite on the Marmor cube"><span>Granite</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Limestone" data-id="limestone" title="Pale limestone with fossils and pores."><img src="assets/materials/limestone.webp" width="480" height="480" loading="lazy" alt="Limestone on the Marmor cube"><span>Limestone</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Sandstone" data-id="sandstone" title="Warm sandstone in beds."><img src="assets/materials/sandstone.webp" width="480" height="480" loading="lazy" alt="Sandstone on the Marmor cube"><span>Sandstone</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Slate" data-id="slate" title="Split slate in thin flat layers."><img src="assets/materials/slate.webp" width="480" height="480" loading="lazy" alt="Slate on the Marmor cube"><span>Slate</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Basalt" data-id="basalt" title="Dark volcanic rock with gas holes."><img src="assets/materials/basalt.webp" width="480" height="480" loading="lazy" alt="Basalt on the Marmor cube"><span>Basalt</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Travertine" data-id="travertine" title="Cream stone in bands, with long pits."><img src="assets/materials/travertine.webp" width="480" height="480" loading="lazy" alt="Travertine on the Marmor cube"><span>Travertine</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Onyx" data-id="onyx" title="Polished banded onyx; jade with a green color=."><img src="assets/materials/onyx.webp" width="480" height="480" loading="lazy" alt="Onyx on the Marmor cube"><span>Onyx</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Obsidian" data-id="obsidian" title="Black volcanic glass."><img src="assets/materials/obsidian.webp" width="480" height="480" loading="lazy" alt="Obsidian on the Marmor cube"><span>Obsidian</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Cracked stone" data-id="cracked_stone" title="Weathered stone with deep cracks."><img src="assets/materials/cracked_stone.webp" width="480" height="480" loading="lazy" alt="Cracked stone on the Marmor cube"><span>Cracked stone</span></button></li>
+          <li data-family="stone"><button type="button" data-name="Copper ore" data-id="copper_ore" title="Ore with native copper veins."><img src="assets/materials/copper_ore.webp" width="480" height="480" loading="lazy" alt="Copper ore on the Marmor cube"><span>Copper ore</span></button></li>
+          <li data-family="ground"><button type="button" data-name="Asphalt" data-id="asphalt" title="Road surface with stones in tar."><img src="assets/materials/asphalt.webp" width="480" height="480" loading="lazy" alt="Asphalt on the Marmor cube"><span>Asphalt</span></button></li>
+          <li data-family="ground"><button type="button" data-name="Gravel" data-id="gravel" title="Loose rounded stones."><img src="assets/materials/gravel.webp" width="480" height="480" loading="lazy" alt="Gravel on the Marmor cube"><span>Gravel</span></button></li>
+          <li data-family="ground"><button type="button" data-name="Sand" data-id="sand" title="Wind ripples in fine sand."><img src="assets/materials/sand.webp" width="480" height="480" loading="lazy" alt="Sand on the Marmor cube"><span>Sand</span></button></li>
+          <li data-family="ground"><button type="button" data-name="Soil" data-id="soil" title="Loose dark earth with crumbs."><img src="assets/materials/soil.webp" width="480" height="480" loading="lazy" alt="Soil on the Marmor cube"><span>Soil</span></button></li>
+          <li data-family="ground"><button type="button" data-name="Mud" data-id="mud" title="Wet mud with puddles."><img src="assets/materials/mud.webp" width="480" height="480" loading="lazy" alt="Mud on the Marmor cube"><span>Mud</span></button></li>
+          <li data-family="ground"><button type="button" data-name="Dry earth" data-id="dry_earth" title="Dried mud broken into plates."><img src="assets/materials/dry_earth.webp" width="480" height="480" loading="lazy" alt="Dry earth on the Marmor cube"><span>Dry earth</span></button></li>
+          <li data-family="ground"><button type="button" data-name="Forest floor" data-id="forest_floor" title="Leaf litter over soil."><img src="assets/materials/forest_floor.webp" width="480" height="480" loading="lazy" alt="Forest floor on the Marmor cube"><span>Forest floor</span></button></li>
+          <li data-family="ground"><button type="button" data-name="Ice" data-id="ice" title="Frozen lake: white cracks in blue ice."><img src="assets/materials/ice.webp" width="480" height="480" loading="lazy" alt="Ice on the Marmor cube"><span>Ice</span></button></li>
+          <li data-family="building"><button type="button" data-name="Concrete" data-id="concrete" title="Cast concrete with bubbles."><img src="assets/materials/concrete.webp" width="480" height="480" loading="lazy" alt="Concrete on the Marmor cube"><span>Concrete</span></button></li>
+          <li data-family="building"><button type="button" data-name="Cast concrete" data-id="cast_concrete" title="Fair-faced panels with joints and tie holes."><img src="assets/materials/cast_concrete.webp" width="480" height="480" loading="lazy" alt="Cast concrete on the Marmor cube"><span>Cast concrete</span></button></li>
+          <li data-family="building"><button type="button" data-name="Brick" data-id="brick" title="Brick in mortar."><img src="assets/materials/brick.webp" width="480" height="480" loading="lazy" alt="Brick on the Marmor cube"><span>Brick</span></button></li>
+          <li data-family="building"><button type="button" data-name="Stone wall" data-id="stone_wall" title="Rubble wall in mortar."><img src="assets/materials/stone_wall.webp" width="480" height="480" loading="lazy" alt="Stone wall on the Marmor cube"><span>Stone wall</span></button></li>
+          <li data-family="building"><button type="button" data-name="Flagstone" data-id="flagstone" title="Large irregular slabs."><img src="assets/materials/flagstone.webp" width="480" height="480" loading="lazy" alt="Flagstone on the Marmor cube"><span>Flagstone</span></button></li>
+          <li data-family="building"><button type="button" data-name="Plaster" data-id="plaster" title="Smooth trowelled plaster."><img src="assets/materials/plaster.webp" width="480" height="480" loading="lazy" alt="Plaster on the Marmor cube"><span>Plaster</span></button></li>
+          <li data-family="building"><button type="button" data-name="Stucco" data-id="stucco" title="Rough thrown render."><img src="assets/materials/stucco.webp" width="480" height="480" loading="lazy" alt="Stucco on the Marmor cube"><span>Stucco</span></button></li>
+          <li data-family="building"><button type="button" data-name="Old plaster" data-id="old_plaster" title="Plaster fallen off a brick wall; color2= the bricks."><img src="assets/materials/old_plaster.webp" width="480" height="480" loading="lazy" alt="Old plaster on the Marmor cube"><span>Old plaster</span></button></li>
+          <li data-family="building"><button type="button" data-name="Adobe" data-id="adobe" title="Mud and straw wall."><img src="assets/materials/adobe.webp" width="480" height="480" loading="lazy" alt="Adobe on the Marmor cube"><span>Adobe</span></button></li>
+          <li data-family="building"><button type="button" data-name="Ceramic tiles" data-id="ceramic_tiles" title="Glazed wall tiles; color2= the grout."><img src="assets/materials/ceramic_tiles.webp" width="480" height="480" loading="lazy" alt="Ceramic tiles on the Marmor cube"><span>Ceramic tiles</span></button></li>
+          <li data-family="building"><button type="button" data-name="Checker tiles" data-id="checker_tiles" title="Polished floor in two colours."><img src="assets/materials/checker_tiles.webp" width="480" height="480" loading="lazy" alt="Checker tiles on the Marmor cube"><span>Checker tiles</span></button></li>
+          <li data-family="building"><button type="button" data-name="Roof shingles" data-id="roof_shingles" title="Overlapping slate or wood shingles."><img src="assets/materials/roof_shingles.webp" width="480" height="480" loading="lazy" alt="Roof shingles on the Marmor cube"><span>Roof shingles</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Oak" data-id="oak" title="Oiled oak."><img src="assets/materials/oak.webp" width="480" height="480" loading="lazy" alt="Oak on the Marmor cube"><span>Oak</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Pine" data-id="pine" title="Pale pine with knots."><img src="assets/materials/pine.webp" width="480" height="480" loading="lazy" alt="Pine on the Marmor cube"><span>Pine</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Birch" data-id="birch" title="Light even birch."><img src="assets/materials/birch.webp" width="480" height="480" loading="lazy" alt="Birch on the Marmor cube"><span>Birch</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Mahogany" data-id="mahogany" title="Red mahogany."><img src="assets/materials/mahogany.webp" width="480" height="480" loading="lazy" alt="Mahogany on the Marmor cube"><span>Mahogany</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Ebony" data-id="ebony" title="Near-black ebony."><img src="assets/materials/ebony.webp" width="480" height="480" loading="lazy" alt="Ebony on the Marmor cube"><span>Ebony</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Varnished wood" data-id="varnished_wood" title="Glossy lacquered wood of instruments and boats."><img src="assets/materials/varnished_wood.webp" width="480" height="480" loading="lazy" alt="Varnished wood on the Marmor cube"><span>Varnished wood</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Weathered wood" data-id="weathered_wood" title="Grey cracked barn wood, grain along z."><img src="assets/materials/weathered_wood.webp" width="480" height="480" loading="lazy" alt="Weathered wood on the Marmor cube"><span>Weathered wood</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Charred wood" data-id="charred_wood" title="Burnt timber in black blocks."><img src="assets/materials/charred_wood.webp" width="480" height="480" loading="lazy" alt="Charred wood on the Marmor cube"><span>Charred wood</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Plywood" data-id="plywood" title="Sheet with glued layers at the edge."><img src="assets/materials/plywood.webp" width="480" height="480" loading="lazy" alt="Plywood on the Marmor cube"><span>Plywood</span></button></li>
+          <li data-family="wood"><button type="button" data-name="OSB" data-id="osb" title="Pressed wood chips."><img src="assets/materials/osb.webp" width="480" height="480" loading="lazy" alt="OSB on the Marmor cube"><span>OSB</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Bamboo" data-id="bamboo" title="Split bamboo with nodes."><img src="assets/materials/bamboo.webp" width="480" height="480" loading="lazy" alt="Bamboo on the Marmor cube"><span>Bamboo</span></button></li>
+          <li data-family="wood"><button type="button" data-name="Cork" data-id="cork" title="Pressed cork."><img src="assets/materials/cork.webp" width="480" height="480" loading="lazy" alt="Cork on the Marmor cube"><span>Cork</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Fabric" data-id="fabric" title="Plain woven cloth."><img src="assets/materials/fabric.webp" width="480" height="480" loading="lazy" alt="Fabric on the Marmor cube"><span>Fabric</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Cotton" data-id="cotton" title="Fine plain weave."><img src="assets/materials/cotton.webp" width="480" height="480" loading="lazy" alt="Cotton on the Marmor cube"><span>Cotton</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Linen" data-id="linen" title="Uneven natural threads."><img src="assets/materials/linen.webp" width="480" height="480" loading="lazy" alt="Linen on the Marmor cube"><span>Linen</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Canvas" data-id="canvas" title="Heavy tent and bag cloth."><img src="assets/materials/canvas.webp" width="480" height="480" loading="lazy" alt="Canvas on the Marmor cube"><span>Canvas</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Burlap" data-id="burlap" title="Coarse jute sacking."><img src="assets/materials/burlap.webp" width="480" height="480" loading="lazy" alt="Burlap on the Marmor cube"><span>Burlap</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Wool" data-id="wool" title="Thick soft twill."><img src="assets/materials/wool.webp" width="480" height="480" loading="lazy" alt="Wool on the Marmor cube"><span>Wool</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Felt" data-id="felt" title="Matted fibres."><img src="assets/materials/felt.webp" width="480" height="480" loading="lazy" alt="Felt on the Marmor cube"><span>Felt</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Nylon" data-id="nylon" title="Ripstop of jackets and tents."><img src="assets/materials/nylon.webp" width="480" height="480" loading="lazy" alt="Nylon on the Marmor cube"><span>Nylon</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Carpet" data-id="carpet" title="Looped pile."><img src="assets/materials/carpet.webp" width="480" height="480" loading="lazy" alt="Carpet on the Marmor cube"><span>Carpet</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Plaid" data-id="plaid" title="Tartan of two colours; color2= the stripes."><img src="assets/materials/plaid.webp" width="480" height="480" loading="lazy" alt="Plaid on the Marmor cube"><span>Plaid</span></button></li>
+          <li data-family="cloth"><button type="button" data-name="Suede" data-id="suede" title="Soft brushed leather."><img src="assets/materials/suede.webp" width="480" height="480" loading="lazy" alt="Suede on the Marmor cube"><span>Suede</span></button></li>
+          <li data-family="plastic-and-rubber"><button type="button" data-name="Hard plastic" data-id="hard_plastic" title="Semi-gloss moulded plastic."><img src="assets/materials/hard_plastic.webp" width="480" height="480" loading="lazy" alt="Hard plastic on the Marmor cube"><span>Hard plastic</span></button></li>
+          <li data-family="plastic-and-rubber"><button type="button" data-name="Soft plastic" data-id="soft_plastic" title="Matt soft-touch plastic."><img src="assets/materials/soft_plastic.webp" width="480" height="480" loading="lazy" alt="Soft plastic on the Marmor cube"><span>Soft plastic</span></button></li>
+          <li data-family="plastic-and-rubber"><button type="button" data-name="Glossy plastic" data-id="glossy_plastic" title="Polished toy and appliance plastic."><img src="assets/materials/glossy_plastic.webp" width="480" height="480" loading="lazy" alt="Glossy plastic on the Marmor cube"><span>Glossy plastic</span></button></li>
+          <li data-family="plastic-and-rubber"><button type="button" data-name="Polymer grip" data-id="polymer_grip" title="Stippled grip of tools and pistols."><img src="assets/materials/polymer_grip.webp" width="480" height="480" loading="lazy" alt="Polymer grip on the Marmor cube"><span>Polymer grip</span></button></li>
+          <li data-family="plastic-and-rubber"><button type="button" data-name="Rubber" data-id="rubber" title="Matt rubber."><img src="assets/materials/rubber.webp" width="480" height="480" loading="lazy" alt="Rubber on the Marmor cube"><span>Rubber</span></button></li>
+          <li data-family="plastic-and-rubber"><button type="button" data-name="Tire rubber" data-id="tire_rubber" title="Tyre rubber, greyed and dusty."><img src="assets/materials/tire_rubber.webp" width="480" height="480" loading="lazy" alt="Tire rubber on the Marmor cube"><span>Tire rubber</span></button></li>
+          <li data-family="plastic-and-rubber"><button type="button" data-name="Silicone" data-id="silicone" title="Soft satin silicone."><img src="assets/materials/silicone.webp" width="480" height="480" loading="lazy" alt="Silicone on the Marmor cube"><span>Silicone</span></button></li>
+          <li data-family="plastic-and-rubber"><button type="button" data-name="Foam" data-id="foam" title="Open-cell foam."><img src="assets/materials/foam.webp" width="480" height="480" loading="lazy" alt="Foam on the Marmor cube"><span>Foam</span></button></li>
+          <li data-family="plastic-and-rubber"><button type="button" data-name="Vinyl" data-id="vinyl" title="Embossed seat covers."><img src="assets/materials/vinyl.webp" width="480" height="480" loading="lazy" alt="Vinyl on the Marmor cube"><span>Vinyl</span></button></li>
+          <li data-family="plastic-and-rubber"><button type="button" data-name="Epoxy" data-id="epoxy" title="Poured glossy floor."><img src="assets/materials/epoxy.webp" width="480" height="480" loading="lazy" alt="Epoxy on the Marmor cube"><span>Epoxy</span></button></li>
+          <li data-family="plastic-and-rubber"><button type="button" data-name="Wax" data-id="wax" title="Candle wax."><img src="assets/materials/wax.webp" width="480" height="480" loading="lazy" alt="Wax on the Marmor cube"><span>Wax</span></button></li>
+          <li data-family="plastic-and-rubber"><button type="button" data-name="Ceramic" data-id="ceramic" title="Glazed ceramic, bare clay at chips."><img src="assets/materials/ceramic.webp" width="480" height="480" loading="lazy" alt="Ceramic on the Marmor cube"><span>Ceramic</span></button></li>
+          <li data-family="paper"><button type="button" data-name="Paper" data-id="paper" title="Office paper."><img src="assets/materials/paper.webp" width="480" height="480" loading="lazy" alt="Paper on the Marmor cube"><span>Paper</span></button></li>
+          <li data-family="paper"><button type="button" data-name="Cardboard" data-id="cardboard" title="Brown box board with faint flutes."><img src="assets/materials/cardboard.webp" width="480" height="480" loading="lazy" alt="Cardboard on the Marmor cube"><span>Cardboard</span></button></li>
+          <li data-family="paper"><button type="button" data-name="Parchment" data-id="parchment" title="Old stained parchment."><img src="assets/materials/parchment.webp" width="480" height="480" loading="lazy" alt="Parchment on the Marmor cube"><span>Parchment</span></button></li>
+          <li data-family="glass-and-liquid"><button type="button" data-name="Frosted glass" data-id="frosted_glass" title="Etched glass."><img src="assets/materials/frosted_glass.webp" width="480" height="480" loading="lazy" alt="Frosted glass on the Marmor cube"><span>Frosted glass</span></button></li>
+          <li data-family="glass-and-liquid"><button type="button" data-name="Tinted glass" data-id="tinted_glass" title="Coloured glass; color= the tint."><img src="assets/materials/tinted_glass.webp" width="480" height="480" loading="lazy" alt="Tinted glass on the Marmor cube"><span>Tinted glass</span></button></li>
+          <li data-family="glass-and-liquid"><button type="button" data-name="Amber" data-id="amber" title="Fossil resin with bubbles; honey, too."><img src="assets/materials/amber.webp" width="480" height="480" loading="lazy" alt="Amber on the Marmor cube"><span>Amber</span></button></li>
+          <li data-family="organic"><button type="button" data-name="Skin" data-id="skin" title="Human skin with pores and red areas."><img src="assets/materials/skin.webp" width="480" height="480" loading="lazy" alt="Skin on the Marmor cube"><span>Skin</span></button></li>
+          <li data-family="organic"><button type="button" data-name="Alien skin" data-id="alien_skin" title="Wet hide with veins; color2= the veins."><img src="assets/materials/alien_skin.webp" width="480" height="480" loading="lazy" alt="Alien skin on the Marmor cube"><span>Alien skin</span></button></li>
+          <li data-family="organic"><button type="button" data-name="Chitin" data-id="chitin" title="Glossy insect armour with a colour shift."><img src="assets/materials/chitin.webp" width="480" height="480" loading="lazy" alt="Chitin on the Marmor cube"><span>Chitin</span></button></li>
+          <li data-family="organic"><button type="button" data-name="Bone" data-id="bone" title="Old bone with fine cracks."><img src="assets/materials/bone.webp" width="480" height="480" loading="lazy" alt="Bone on the Marmor cube"><span>Bone</span></button></li>
+          <li data-family="organic"><button type="button" data-name="Horn" data-id="horn" title="Horn and claw in lengthwise layers."><img src="assets/materials/horn.webp" width="480" height="480" loading="lazy" alt="Horn on the Marmor cube"><span>Horn</span></button></li>
+          <li data-family="organic"><button type="button" data-name="Flesh" data-id="flesh" title="Raw wet meat with fat."><img src="assets/materials/flesh.webp" width="480" height="480" loading="lazy" alt="Flesh on the Marmor cube"><span>Flesh</span></button></li>
+          <li data-family="organic"><button type="button" data-name="Leaf" data-id="leaf" title="Leaf with veins; both sides show."><img src="assets/materials/leaf.webp" width="480" height="480" loading="lazy" alt="Leaf on the Marmor cube"><span>Leaf</span></button></li>
+          <li data-family="organic"><button type="button" data-name="Moss" data-id="moss" title="Dense moss cushions."><img src="assets/materials/moss.webp" width="480" height="480" loading="lazy" alt="Moss on the Marmor cube"><span>Moss</span></button></li>
+          <li data-family="organic"><button type="button" data-name="Pearl" data-id="pearl" title="Mother of pearl."><img src="assets/materials/pearl.webp" width="480" height="480" loading="lazy" alt="Pearl on the Marmor cube"><span>Pearl</span></button></li>
+          <li data-family="sci-fi"><button type="button" data-name="Heat tiles" data-id="heat_tiles" title="Black shuttle heat-shield tiles."><img src="assets/materials/heat_tiles.webp" width="480" height="480" loading="lazy" alt="Heat tiles on the Marmor cube"><span>Heat tiles</span></button></li>
+          <li data-family="sci-fi"><button type="button" data-name="Solar cells" data-id="solar_cells" title="Dark blue cells with silver lines."><img src="assets/materials/solar_cells.webp" width="480" height="480" loading="lazy" alt="Solar cells on the Marmor cube"><span>Solar cells</span></button></li>
+          <li data-family="effect"><button type="button" data-name="Screen" data-id="screen" title="Display with scan lines; color= the light."><img src="assets/materials/screen.webp" width="480" height="480" loading="lazy" alt="Screen on the Marmor cube"><span>Screen</span></button></li>
+        </ul>
+        <p class="more" hidden><button class="button button-outline" type="button">Show all 146 materials</button></p>
       </div>
     </section>
 
     <!-- Game assets -->
-    <section class="band" id="game-assets" aria-labelledby="assets-title">
+    <section class="band band-alt" id="game-assets" aria-labelledby="assets-title">
       <div class="container">
-        <p class="eyebrow">New in 0.6</p>
-        <h2 id="assets-title">Painted, textured and ready for a game</h2>
-        <p class="intro">Agents can now paint a model with ready-made materials, wear, rust, signs and lettering. Marmor bakes it all into one texture set and makes lighter versions for the distance (LODs), without Blender or a GPU.</p>
+        <p class="eyebrow">Ready for a game</p>
+        <h2 id="assets-title">One line turns a model into a game asset</h2>
+        <p class="intro">Marmor bakes paint, wear and lettering into one set of textures, makes lighter versions for the distance, adds a collision shape, and keeps every wheel, door and bone movable. No Blender in between.</p>
 
         <div class="lods">
           <figure class="model">
@@ -166,30 +353,18 @@
         </div>
 
         <div class="assets-grid">
-          <div class="assets-pair">
-            <figure class="model">
-              <div class="tile tile-dark"><img src="assets/img/cassette-built.webp" width="1100" height="724" loading="lazy"
-                   alt="Cassette player built with Marmor: cream case, visible tape reels, speaker, labelled keys"></div>
-              <figcaption><strong>Cassette player</strong> 22 moving parts</figcaption>
-            </figure>
-            <figure class="model">
-              <div class="tile tile-dark"><img src="assets/img/pistol-built.webp" width="1100" height="724" loading="lazy"
-                   alt="Sci-fi pistol built with Marmor: cream and dark grey with glowing strips and a red-dot sight"></div>
-              <figcaption><strong>Sci-fi pistol</strong> 7 moving parts</figcaption>
-            </figure>
-          </div>
+          <ul class="points">
+            <li><strong>Moving parts stay movable.</strong> Wheels, doors and keys keep their own pivot and joint, characters keep their skeleton, and clips play in the engine.</li>
+            <li><strong>One texture set per level,</strong> with colour, normal, roughness, metal and occlusion inside the .glb.</li>
+            <li><strong>A collision shape</strong> with the names your engine looks for, and a report on triangles, draw calls and texture memory.</li>
+            <li><strong>Texture files packed for</strong> Unity, Unreal, Godot or three.js when you want them outside the model.</li>
+          </ul>
           <div class="assets-text">
-            <ul class="points">
-              <li><strong>Moving parts stay movable.</strong> Wheels, doors and keys keep their own pivot and joint, and each has its own LODs.</li>
-              <li><strong>One texture set per level,</strong> with colour, normal, roughness, metal and occlusion inside the .glb.</li>
-              <li><strong>A collision shape</strong> and a report on triangles, draw calls and texture memory.</li>
-              <li><strong>Texture files packed for</strong> Unity, Unreal, Godot or three.js, with the downloaded programs.</li>
-            </ul>
             <div class="code">
               <div class="code-head"><span>crate.marmor</span><button class="copy" type="button" hidden>Copy</button></div>
 <pre tabindex="0"><code>crate = box(1, 1, 1)
   | bevel(all, 0.04, 2)
-  | smart_mat("painted_steel", color="#3F6B52", wear=0.35)
+  | smart_mat("painted_steel", color="#3F6B52", age=0.5)
   | text_decal("A-7", size=0.15)
 game_ready(target_tris=2000, texture_size=1024, name="crate")</code></pre>
             </div>
@@ -200,7 +375,7 @@ game_ready(target_tris=2000, texture_size=1024, name="crate")</code></pre>
     </section>
 
     <!-- How it works -->
-    <section class="band band-alt" id="how-it-works" aria-labelledby="how-title">
+    <section class="band" id="how-it-works" aria-labelledby="how-title">
       <div class="container">
         <p class="eyebrow">How it works</p>
         <h2 id="how-title">Three steps to your first model</h2>
@@ -309,25 +484,36 @@ boss = cyl(0.7, 1.2, segs=64, z0=0.15)
       <div class="container">
         <p class="eyebrow">Capabilities</p>
         <h2 id="caps-title">What it can do</h2>
-        <p class="intro">Marmor covers 204 of the 206 Blender modelling features in the project's comparison matrix.</p>
+        <p class="intro">Marmor covers 204 of the 206 Blender modelling features in the project's comparison matrix, and goes on where modelling ends: paint, motion, pictures and game files.</p>
         <p><a class="text-link" href="https://github.com/AndreaDev3D/Marmor/blob/main/docs/reference/blender-parity.md">Read the comparison matrix <span aria-hidden="true">→</span></a></p>
         <ul class="caps">
           <li><code>add  cut  intersect</code><h3>Booleans</h3><p>Join, cut and intersect solids. Strict mode rejects any result that is not watertight.</p></li>
           <li><code>bevel  fillet</code><h3>Bevels and fillets</h3><p>Round or chamfer edges picked by name: vertical, top_rim, sharp.</p></li>
-          <li><code>array  mirror  screw</code><h3>Modifiers</h3><p>Blender's modifier stack: array, mirror, solidify, screw, wireframe and more.</p></li>
+          <li><code>sculpt  multires</code><h3>Sculpting</h3><p>Blender's sculpt brushes and multiresolution levels, driven by stroke points.</p></li>
           <li><code>bezier  sweep  text3d</code><h3>Curves and text</h3><p>Bezier and NURBS paths, sweeps, lofts and extruded 3D text.</p></li>
-          <li><code>unwrap  seam</code><h3>UV</h3><p>Unwrap with seams or projections; the UVs travel into the .glb.</p></li>
-          <li><code>smart_mat  decal</code><h3>Painting</h3><p>24 ready materials, edge wear, dirt, rust, signs and lettering, painted in 3D without UVs.</p></li>
-          <li><code>bake  game_ready</code><h3>Game assets</h3><p>Baked textures, LODs, a collision shape and moving parts on their pivots.</p></li>
-          <li><code>remesh  decimate</code><h3>Remesh</h3><p>Remesh, decimate, bisect, knife and convex hull.</p></li>
-          <li><code>sculpt  multires</code><h3>Sculpt</h3><p>Blender's sculpt brushes and multiresolution levels, driven by stroke points.</p></li>
-          <li><code>.glb .step .3mf</code><h3>Exports</h3><p>.glb, .step, .3mf, .stl, .obj and dimensioned .svg blueprints.</p></li>
-          <li><code>marmor fit</code><h3>Reference fitting</h3><p>Overlay the model on an orthographic drawing; get a pass or fail per view.</p></li>
-          <li><code>marmor lint</code><h3>Lint</h3><p>Flags floating parts, paper-thin walls, near gaps and parts that intersect.</p></li>
+          <li><code>smart_mat  decal</code><h3>Painting</h3><p>146 materials, wear, rust, snow, signs and lettering, painted in 3D without UVs.</p></li>
+          <li><code>iso+photo</code><h3>Photographs</h3><p>Path-traced pictures in six kinds of light, with glass, reflections and soft shadows, on the processor alone.</p></li>
+          <li><code>joint  animate</code><h3>Motion</h3><p>Joints, bones, blend shapes and clips. Films as .gif, from any camera.</p></li>
+          <li><code>bake  game_ready</code><h3>Game assets</h3><p>Baked textures, LODs and collision shapes, named for Unity, Unreal, Godot, three.js or Roblox.</p></li>
+          <li><code>unwrap  trim_sheet</code><h3>UV</h3><p>Seams, projections and trim sheets that keep a 30 m building sharp up close.</p></li>
+          <li><code>.glb .usdz .step</code><h3>Exports</h3><p>.glb, .usdz, .step, .3mf, .stl, .obj and dimensioned .svg blueprints.</p></li>
+          <li><code>marmor fit</code><h3>Reference fitting</h3><p>Lays the model over your drawing and gives a pass or fail per view.</p></li>
+          <li><code>marmor lint</code><h3>Lint</h3><p>Finds floating parts, paper-thin walls, near gaps and parts that intersect.</p></li>
         </ul>
       </div>
     </section>
+
   </main>
+
+  <dialog class="viewer" aria-label="Large picture">
+    <div class="viewer-top"><h3></h3><button class="round close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="viewer-pic">
+      <button class="round prev" type="button" aria-label="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <img src="data:," alt="">
+      <button class="round next" type="button" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+    </div>
+    <div class="viewer-foot"></div>
+  </dialog>
 
   <footer class="footer">
     <div class="container footer-inner">
@@ -345,3 +531,4 @@ boss = cyl(0.7, 1.2, segs=64, z0=0.15)
   </footer>
 </body>
 </html>
+

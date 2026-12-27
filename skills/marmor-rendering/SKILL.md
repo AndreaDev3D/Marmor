@@ -113,6 +113,7 @@ marmor render flask_studio.marmor --scene --out flask.png --mode photo+light=dar
 - Half the grain takes four times the paths: `+photo=192` is twice as clean as 48, 768 four times.
 - Raise it for glass in glass, many small lamps, shallow focus, and smeared detail in dark corners: the filter guesses where there are too few paths.
 - **Compose small.** Find light and camera at `--size 400` and `+photo=16`. The large picture runs once.
+- **Keep the small ones to yourself.** A client who sees a test at 300 pixels thinks that is the quality. Show the large picture, or say what the small one is for.
 
 ## 6. The Set a Client Expects
 
@@ -130,6 +131,7 @@ marmor render flask_studio.marmor --scene --out flask.png --mode photo+light=dar
 | Size | A picture with something everybody knows next to it: a hand, a coin, a person of 1.8 m |
 
 - **Same camera for the pair.** Finished and clay from the same spot, so the eye can compare.
+- **Wires from the model, not from the game file.** `game_ready()` cuts everything into triangles and long slivers. For a wire picture that shows how clean the shape is, photograph a copy of the script that ends in `bake()`.
 - **One light for the whole set.** Changes of light between pictures look like different models.
 - Show the back. If you do not, the client asks.
 - **Turntable, quick:** `--view iso+photo=16 --out turn.gif` turns the model once in 5 seconds; without `+photo` it takes a second. The model turns and the light stays.

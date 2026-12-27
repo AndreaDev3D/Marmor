@@ -175,7 +175,46 @@ _up = wheel_F | move(0, 130 * sin(rad(rake)), 130 * cos(rad(rake)))  # full trav
 clearance(_up, fork)
 ```
 
-The rear wheel hangs on a swinging arm: `revolute`, axis x, pivot at its front bolt. Check full travel against the seat.
+**The rear wheel** hangs on a swinging arm: `revolute`, axis x, pivot at its front bolt. Shock, rod and spring follow the arm at angles of their own. Compute those angles from the arm's angle with the law of the triangle, as here, instead of guessing keys; with guessed keys the rod leaves its eye halfway up.
+
+```marmor
+units("mm")
+# Rear end: swingarm, shock with rod and spring, and a clip in which all four belong together. Wheel 640 high
+def ay(d) = 240 * cos(rad(d)) - 70 * sin(rad(d))         # where the arm carries the shock's lower eye, arm raised by d degrees
+def az(d) = 330 + 240 * sin(rad(d)) + 70 * cos(rad(d))
+def long(d) = sqrt((ay(d) - 150) * (ay(d) - 150) + (720 - az(d)) * (720 - az(d)))      # upper eye to lower eye
+def lean(d) = atan2(ay(d) - 150, 720 - az(d)) * 180 / pi
+def hang(p) = p | rot(lean(0), 0, 0) | move(0, 150, 720)  # built hanging down from the upper eye, then leaned
+def eye(r, w, y, z) = cyl(r, w, segs=24, axis=x, at=(0, y, z))
+def steel(p) = p | mat("steel", color="#9AA0A5", metallic=0.8, roughness=0.35)
+def black(p) = p | mat("black", color="#2A2C2F", roughness=0.6)
+frame = tube([(0, -70, 200), (0, -70, 790), (0, 150, 800)], r=22, segs=16) | add(box(60, 90, 50, at=(0, -25, 330))) | add(eye(25, 60, 0, 330)) | add(box(8, 44, 90, at=(21, 150, 750))) | add(box(8, 44, 90, at=(-21, 150, 750)))
+  | cut(eye(12.3, 200, 0, 330)) | add(eye(7.7, 50, 150, 720)) | black()
+_side = tube([(60, 0, 330), (88, 240, 335), (95, 600, 320)], r=[26, 21, 16], segs=16)
+swingarm = _side | add(_side | scale(-1, 1, 1)) | add(eye(12, 120, 0, 330)) | add(eye(18, 170, 225, 335)) | add(box(8, 44, 70, at=(24, 235, 375))) | add(box(8, 44, 70, at=(-24, 235, 375))) | add(eye(8, 56, 240, 400)) | add(eye(11, 220, 600, 320)) | steel()
+  | joint("frame", "revolute", axis="x", limits=(0, 14), pivot=(0, 0, 330))
+wheel_R = revolve([(12, -60), (60, -60), (60, -20), (230, -20), (240, -50), (280, -62), (320, -30), (320, 30), (280, 62), (240, 50), (230, 20), (60, 20), (60, 60), (12, 60), (12, -60)], segs=40) | rot(0, 90, 0) | move(0, 600, 320) | black()
+  | joint("swingarm", "revolute", axis="x", pivot=(0, 600, 320))
+shock = hang(cyl(22, 124, segs=24, z0=-174) | add(cyl(12, 60, segs=24, z0=-60)) | add(cyl(38, 6, segs=32, z0=-53)) | add(eye(16, 30, 0, 0)) | cut(cyl(10, 140, segs=20, z0=-190)) | cut(eye(8.2, 40, 0, 0))) | black()
+  | joint("frame", "revolute", axis="x", pivot=(0, 150, 720))
+shock_rod = hang(cyl(9, long(0) - 125, segs=20, z0=-long(0)) | add(cyl(38, 6, segs=32, z0=-long(0) + 32)) | add(eye(16, 30, 0, -long(0))) | cut(eye(8.2, 40, 0, -long(0)))) | steel()
+  | joint("shock", "prismatic", axis=(0, -sin(rad(lean(0))), cos(rad(lean(0)))), limits=(0, 80), pivot=(0, 240, 400))
+h = long(0) - 102                                        # the spring at rest; key "squeeze" at 1 = 80 mm shorter, its upper end stays
+spring = tube(spiral_path(29, 29, turns=7, h=h, segs=20) | move(0, 0, -58.5 - h), r=4.5, segs=8) | shape_key("squeeze", offset="(0, 0, 80 / h * (-58.5 - z))") | hang() | mat("spring", color="#B8432F") | joint("shock", "fixed")
+# one bump in 1 s: the arm leads, everything else is computed from its angle
+def up(i) = 14 * sin(pi * i / 16) * sin(pi * i / 16)
+animate("bump", "swingarm", [(i / 16, up(i)) for i in range(17)], ease="linear", loop=true)
+animate("bump", "shock", [(i / 16, lean(up(i)) - lean(0)) for i in range(17)], ease="linear", loop=true)
+animate("bump", "shock_rod", [(i / 16, long(0) - long(up(i))) for i in range(17)], ease="linear", loop=true)
+animate("bump", "squeeze", shape=[(i / 16, (long(0) - long(up(i))) / 80) for i in range(17)], ease="linear", loop=true)
+```
+
+- **The spring is a shape key, not a scaled part:** scaling makes the wire flat. Its upper end stays, every other point moves up by its share.
+- **With a rocker and pull rods** between arm and shock there is no short formula. Solve it in the script that writes the model (two circles meet in the pin), and write the solved keys into the clip.
+- **Look at the ends of the travel, not only at rest.** Bake the pose into a copy (`rot` and `move` about the pivots) and lint that. On a motocross bike rest was clean, and full travel showed a rod hitting its own bracket, a shock at the end of its bore and a tyre in the splash flap. The outer fork tubes must be bored through the clamps, or the sliders have nowhere to go.
+- **The chain is one rigid part on the swinging arm.** At full travel it cuts a few millimetres into the front sprocket; say so. Link plates stay a little wider than the sprocket's teeth. Four turns of the front sprocket per turn of the wheel is close to real, and only whole turns loop.
+- **Steering is one part:** bars, clamps, fork tubes, fender, number plate, lamp. Weld it from finished pieces with `add(piece, material_mode="transfer")`, so each keeps its paint; levers and throttle stay separate.
+- **Knobby tyre:** 36 blocks per ring, three rings, with a gap between the rings. Off-road, 86,000 triangles with spokes and chain links; the two wheels and the chain are 40 % of them.
 
 ## 6. Tracks
 

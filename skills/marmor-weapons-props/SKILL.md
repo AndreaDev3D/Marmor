@@ -140,6 +140,8 @@ clearance(_pulled, frame)
 - **Squint test:** fill the outline with black (`render --mode mask`). Can you still tell what it is, and which end is dangerous? If not, no detail will help. Exaggerate one feature (long muzzle, big cell, bent grip) instead of adding ten.
 - **Rest for the eye:** detail gathers at joints, controls and the places of the hands; the long faces stay calm.
 - **Three materials** read at a glance: body, metal, one accent colour. The accent marks what the player handles (cell, safety, button).
+- **Seams between shells:** a dark line 1 to 1.5 mm wide, cut in, not painted. Narrower ones vanish at arm's length.
+- **A slotted muzzle or a vent** needs a dark core behind the slots, or you look through the whole prop.
 - **Edges:** blades are not infinitely thin. End them in a narrow face, 1 mm on the hatchet below; it catches the light, bakes cleanly and survives the first level switch.
 
 ## 6. Wear Where Hands and Metal Touch
@@ -154,6 +156,8 @@ Even wear everywhere looks like a filter. Ask what touches the thing, and how of
 | Cutting edge, striking face | Clean metal, fine scratches across | A piece of its own with `scratches` |
 | Slots, under the guard, round screws | Dust and grease, never clean | `dirt(0.2 to 0.4)` |
 | Muzzle, lamp cap | Soot, fading backwards | `paint(dark, mask="top" or a stroke, falloff=1)` |
+| Rust in one place | A patch with a ragged border, where water stays | `paint("#8A4B2E", stroke=[...], radius=, mask="noise", amount=0.4)` |
+| Small dark parts: screws, levers | Hardly anything, or they turn into confetti | `wear=0`, then `edge_wear(0.15, primer=false)` |
 
 ```marmor
 units("mm")

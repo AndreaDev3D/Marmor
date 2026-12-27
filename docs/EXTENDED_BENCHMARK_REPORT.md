@@ -72,3 +72,23 @@ Evaluated across 4 diverse late-2026 models (`claude-haiku-5.5`, `gpt-6.2-sol`, 
 1. **100% Pass@3 at `low` and `medium` reasoning on `Marmor-Pipe`:** Across `low` (24/24) and `medium` (24/24) reasoning (`48/48` paired trials), `Marmor-Pipe` achieved **100% Pass@3** (`0.975–0.976` Mean IoU) and **71/72 (98.6%)** across all three reasoned tiers (`low`/`medium`/`high`), whereas stock Blender `bpy` stayed flat at **20/24 (83.3%) Pass@3** across every single level from `low` to `high`.
 2. **Super-linear reasoning-token amplification:** Raising reasoning effort from `low → high` caused `bpy` hidden reasoning tokens to surge **4.02×** (`49.3k → 198.4k`) and USD spend **3.20×** (`$0.402 → $1.285`) with zero Pass@3 gain (`20/24 → 20/24`). Meanwhile `Marmor-Pipe`'s efficiency multiplier grew monotonically with reasoning effort: **2.16× API / 3.05× USD at `low`** → **3.16× API / 3.44× USD at `medium`** → **3.36× API / 4.06× reasoning / 3.95× USD at `high`**.
 3. **Optimal operating point (reasoning Pareto frontier):** **`Marmor-Pipe` at `low` or `medium` reasoning** delivers **100% Pass@3 (`0.975–0.976` IoU)** for **\$0.132–\$0.202**—**6.4×–9.7× cheaper AND +16.7 pp higher Pass@3** than stock Blender `bpy` at `high` reasoning (\$1.285, 83.3% Pass@3, `0.864` IoU). Even on `Marmor-Pipe`, `high` reasoning is strictly dominated by `medium` (`20/24` vs `19/24` Pass@1, `24/24` vs `23/24` Pass@3, `$0.202` vs `$0.326`).
+
+---
+
+## 5. Agent Workflow & 100-Scene Diverse Stress Matrix (Native + WASM + `trimesh`)
+
+Verified across **100 diverse 3D models & assemblies** spanning `um`/`mm`/`cm`/`in`/`m`/`ft` scales, 1–30 parts, 7 export formats, and 7 render views ([`bench/stress_matrix_100.py`](../bench/stress_matrix_100.py)):
+
+| Metric | Baseline (`main`) | **Optimized** | Gain |
+|---|---:|---:|---:|
+| **Pass & Cross-ISA Parity (Native = WASM = `trimesh`)** | — | **100 / 100 PASS** | `0` failures, `WT=ok NM=0` |
+| **Median MCP Tool Turns (100 scenes)** | 6.0 | **1.0** | **5.0× fewer** (fused `eval(out=[])`) |
+| **Total MCP Response Tokens (100 scenes)** | 172,711 | **82,510** | **-52.2%** |
+| **Large Scenes (`>=10` parts, median tokens)** | 5,531 | **1,922** | **-64.9%** |
+| **Incremental Edit (delta-first `observe()`, median)** | 609 tok | **166 tok** | **-77.8%** |
+| **Single-Part `inspect(part=...)` (median)** | 637 tok | **110 tok** | **-82.4%** |
+| **8-Model CSG Kernel Suite (`perf_bench`, 5-run median)** | 24.11 ms | **15.25 ms** | **1.58× faster** (`subdiv_mug` **2.45×**) |
+| **512×512 4-View Studio Render (`render_512px`)** | 4.67 ms | **2.81 ms** | **1.66× faster** (`-39.8%`) |
+| **Layer A `marmor lint` (28-model Track D suite)** | — | **0% FPR · 100% Recall** | **0 extra tokens** on clean `--critique` |
+
+Raw results: [`bench/results/stress_matrix_100.json`](../bench/results/stress_matrix_100.json).

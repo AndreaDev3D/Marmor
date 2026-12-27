@@ -26,11 +26,14 @@ Set up one table before the first line of code:
 
 - **Front faces -Y, up is +Z.** A side view with the nose pointing left is seen from the car's left, `view: "left"`; pointing right is `view: "right"`.
 - Put the conversions into macros or into your generator script, and write coordinates as pixels where that helps: `SX(412)` can be checked against the picture later, `0.8317` cannot.
+- **From about 20 parts on, let a small script write the model,** with every number in it a pixel of the sheet and one function per view that converts. A correction is then one pixel, and the scale one line. Keep the script beside the model.
+- **Edges that two parts share use the same line** in that script, or gaps of half a pixel appear all over.
 
 **When views disagree** (they often do on painted or generated sheets):
 1. Compare the same length in two views, such as the wheelbase from the side and from the top.
 2. Trust the view that agrees with a second one, then the larger and more detailed one. Usually that is the side.
 3. Mark the other as `"informational": true` in the fit file, and tell the user which one you followed.
+4. Before you give one up, look for the shape that satisfies both. A panel 98 px wide from above and 119 px from the front may simply lean.
 
 ## 3. List the Details, Then Build in Passes
 
@@ -76,6 +79,7 @@ MCP: inspect({fit: "ref.json", tol: 4, out: "fit.png"})
 The overlay picture shows the model outside the drawing in red and inside it in blue. Thin things (antennas, ladders, cables) can fail the strict band while everything is right; look before you "fix" them.
 
 - **Mask of a drawing:** flood-fill the background from the corners with a tolerance; what is left is the object. Remove dimension lines and shadows. `"fill_holes": true` treats see-through frames as solid.
+- **An ink line has a width.** The object ends in the middle of it. A mask that includes the whole line makes the model 1 to 2 px too fat all round.
 - **Fit early and often.** On the blockout a wrong proportion is one number; after the details it is fifty.
 - **Do not chase the last pixel** of a hand-drawn sheet. Say what is left and why.
 
@@ -109,4 +113,6 @@ Say clearly that depth and the hidden sides are estimated.
 | Mixing measurements from views that disagree | One leading view, the other informational |
 | Details before the outline fits | Blockout, fit, then details |
 | Much more rust and dirt than in the picture | Compare the paint area by area |
+| Stripes and colour fields as decals that miss the edges | `imprint` the outline and paint `faces="tag:..."`. Let stripes run past the band and paint `"tag:band and tag:stripe"` |
+| Checked at rest only | Every joint at both ends of its travel, before the paint |
 | Not saying what was invented | List it when you hand the model over |

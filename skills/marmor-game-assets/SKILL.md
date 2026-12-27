@@ -34,7 +34,7 @@ game_ready(target_tris=20000, texture_size=2048, lods=[1.0, 0.45, 0.18], collisi
 
 | Argument | Choose |
 |---|---|
-| `target_tris` | Everything together, moving parts included. A model below it keeps its own mesh, so set it a little above your count if the first level must stay exactly as built |
+| `target_tris` | Everything together, moving parts included. A model below it keeps its own mesh, so set it a little above your count if the first level must stay exactly as built. Do that for hero assets: taking 17 % off a finished motorbike pushed nine pairs of parts into each other |
 | `lods` | Shares of that. Parts that would lose their shape keep more, so the last level can end above its share. If it still falls apart, raise it to 0.25 or 0.3 |
 | `collision` | `"convex"` one hull: props, vehicles. `"convex_parts"` a hull per part: anything with an opening. `"box"`: walls and crates. `"none"`: you make your own |
 | `cage` | How far to look for paint. 0.004 (metres) when panels, lettering or a cabin lie close behind each other, or colours bleed through |
@@ -214,5 +214,7 @@ crawler
 | A part cannot be moved in the engine | It had no joint and was merged | Add one and rebuild |
 | Two wheels at once after changing level | The old level is still visible | One `_LODn` everywhere |
 | `game_ready` says islands do not fit | Thousands of tiny parts | `texture_size=2048`, also for drafts |
+| Lint reports overlaps only after `game_ready` | The first level was reduced | `target_tris` above the model's own count |
+| Fins behind a grille cost most of the texture | Every hidden strip gets its share | `focus` on what is seen, or fewer, deeper fins |
 | Lowest level in shreds | Too few triangles for many small parts | `lods=[1.0, 0.5, 0.3]`, or no joint on tiny parts |
 | The door is shut for the player | A hull closes the opening | `collision="convex_parts"`, frame as separate boxes |

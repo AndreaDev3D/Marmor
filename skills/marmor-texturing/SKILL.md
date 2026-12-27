@@ -93,6 +93,7 @@ shin = box(20, 18, 34, z0=0) | bevel(all, 1.6, 2) | smart_mat("painted_steel", c
 bake(resolution=1024)
 ```
 
+- **Printed things are strokes.** Circuit tracks, vias, seams, scales on a dial: `paint(stroke=[path, path], radius=0.115, height=0.02)` with corner points measured on the drawing. A bundle of tracks is one path and copies beside it, so the gaps stay even. A via is three round dots, large to small: ring, metal, hole.
 - **Fine mechanics stay clean.** Hinges, pins and finger links get grey paint and a little dirt, no rust: at that size every spot reads as noise.
 - **`bottom` is measured on the whole part.** To tint only a nozzle or a foot, paint it before you `add(..., material_mode="transfer")` it.
 - **Stains and bands:** `paint(..., mask="bottom")`, `mask="cavities"`, or a list such as `mask=["noise", "not up"]`, which needs all of them.
@@ -171,6 +172,7 @@ In the `bake:` line, `covering` should be over 45 %; `uv="unwrap"` makes new UVs
 | Plain colours, no wear | No bake | `bake()` as last statement |
 | Everything looks like scrap | Strengths over 0.5, or defaults | Numbers from section 2 |
 | Wear only on some edges | Those edges are not bevelled | `bevel` before painting |
+| One bare patch or smear covers half of a tiny part | Wear has a natural size, and a part of a few millimetres is smaller than one spot of it | `age=0` on parts under about 5 mm, colour from `paint` |
 | Same spots on neighbours | Same `seed` | One seed per part |
 | Colour of the part behind shines through | Search distance too long | `cage=0.004` |
 | Black interior | Occlusion reaches too far | `ao_distance=0.25` |

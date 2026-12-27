@@ -27,6 +27,8 @@ No real edge is sharp, and a sharp edge gives light nothing to reflect from. But
 
 **Three widths per model:** body, medium parts, fittings. One width on everything looks like soap, a random one careless.
 
+**`boundary(top)` takes every face that looks up,** the floor of a pocket and the step of a socket too. Say how high the rim is: `bevel("boundary(top) and z>3", 0.08, 1)`.
+
 What an edge costs, measured on a box (vertices as the graphics card counts them):
 
 | Edge | Triangles | Vertices | Use |
@@ -54,6 +56,8 @@ Dark smudges on flat faces come from corner normals that lean over the bevel. Th
 - **Let the engine import the normals.** "Recalculate" in the importer throws all of this away.
 
 **Cuts into curved surfaces shade badly:** the new corners lie on straight facets. A hole in the side of a cylinder put the normals off by up to 7 degrees at 24 segments, 3.4 at 48, 1.8 at 96. So take 48 or more on a shiny round body with holes. Better, put the hole in a **flat pad**, as real castings do, or cover its edge with a flange or bezel (section 6). Bevel after the cut: a cut through a bevel ends its band in slivers.
+
+**Smooth and faceted pieces in one part:** each keeps its look when you join or cut them. Give every piece its shading first (`flat()`, `smooth()`, a bevel), then `add` it. A cut leaves crisp rims.
 
 ## 4. Edges Tell How It Was Made
 
@@ -266,6 +270,8 @@ fittings = flange() | rot(0, 90, 0) | move(-0.21, 0.3, 0.17) | join(flange() | m
 | You see | Cause | Fix |
 |---|---|---|
 | `left sharp` or `clamped` | The band does not fit beside another | Smaller width, or bevel the pieces before joining |
+| A bevel opens a gap to the part next to it | `sharp` also took the inner corner where the neighbour sits | `bevel("convex", ...)`, or bevel first and cut the seat afterwards |
+| `imprint` leaves slivers | The drawn line runs along a crease of the mesh | Move the line 1 mm off the crease, or end it on a corner |
 | A cylinder made by a macro points the wrong way | A parameter named `x` also replaces the `x` in `axis=x` | Call it `cx` |
 
 ## Sources

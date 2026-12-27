@@ -2,9 +2,9 @@
 
 Marmor is organized as a single pure-Rust geometry and language core surrounded by four thin runtime surfaces: a native CLI, a stdio MCP server, a universal WebAssembly npm package (`marmor-3d` for Node, Cloudflare Workers, Edge, and browsers), and an opt-in HTTP microservice (`marmor-server`). Every surface delegates parsing, execution, invariant verification, rendering, and export to the same underlying crates so a modeling script produces identical geometry regardless of where it runs.
 
-## Six crates, two membership tiers
+## Seven crates, two membership tiers
 
-The Cargo workspace splits six crates into two explicit tiers to protect compile times, binary size, and zero-dependency portability:
+The Cargo workspace splits seven crates into two explicit tiers to protect compile times, binary size, and zero-dependency portability:
 
 ```mermaid
 flowchart LR
@@ -12,6 +12,7 @@ flowchart LR
     W["marmor-wasm (wasm32 + wasm-opt)"]
     SRV["marmor-server (HTTP/1.1)"]
     IMG["FROM scratch (~17 MB musl)"]
+    PR["marmor-print (3D-printing checks)"]
     SRV --> IMG
   end
   subgraph Core["default-members (Core)"]
@@ -25,6 +26,7 @@ flowchart LR
   end
   W -. "wasm-release" .-> LANG
   SRV -. "static-release" .-> LANG
+  PR -.-> LANG
 ```
 
 ### Default core (`default-members`)
