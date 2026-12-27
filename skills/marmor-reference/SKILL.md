@@ -24,7 +24,7 @@ Set up one table before the first line of code:
 | Conversion | Front view: `x = (px - ox) / s`, `z = (oy - py) / s`. Right side: `y = (px - ox) / s`. Left side: `y = (ox - px) / s`. Top: `x = (px - ox) / s`, `y = (oy - py) / s` |
 | Features | Edges, holes, axles, steps, one row each: name, pixel, model coordinate |
 
-- **Front faces -Y, up is +Z.** A side view with the nose pointing left is seen from the car's left, `view: "left"`; pointing right is `view: "right"`.
+- **Front faces -Y, up is +Z.** The views are named after the axis the camera stands on, as in Blender, not after the driver's hands: a side view with the nose pointing **left** is `view: "right"` (camera on +X, the car's own left), pointing **right** is `view: "left"`.
 - Put the conversions into macros or into your generator script, and write coordinates as pixels where that helps: `SX(412)` can be checked against the picture later, `0.8317` cannot.
 - **From about 20 parts on, let a small script write the model,** with every number in it a pixel of the sheet and one function per view that converts. A correction is then one pixel, and the scale one line. Keep the script beside the model.
 - **Edges that two parts share use the same line** in that script, or gaps of half a pixel appear all over.
@@ -34,6 +34,8 @@ Set up one table before the first line of code:
 2. Trust the view that agrees with a second one, then the larger and more detailed one. Usually that is the side.
 3. Mark the other as `"informational": true` in the fit file, and tell the user which one you followed.
 4. Before you give one up, look for the shape that satisfies both. A panel 98 px wide from above and 119 px from the front may simply lean.
+
+**A set of sheets (whole figure plus close-ups of its parts) rarely shares one scale.** The scale bars of the close-ups of one astronaut made his belt 96 cm wide on a body with 54 cm of room, and his jetpack 60 cm instead of 38. Measure every part on the sheet of the whole first, work out one scale per close-up from that (`part's width on the figure / its pixels on the close-up`), and ignore the printed bar. **Sizes and places from the whole, shapes and details from the close-up.** Say so to the user, and which sheet won.
 
 ## 3. List the Details, Then Build in Passes
 
