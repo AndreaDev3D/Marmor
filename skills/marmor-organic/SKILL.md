@@ -259,6 +259,7 @@ game_ready(target_tris=6000, texture_size=1024, name="limb")
 | Regular ribs all the way up | Cracks at equal angles and full length | Break them up, vary angle and length |
 | Saw teeth along a crack | Brush finer than the mesh | `subsurf` once more, or a larger radius |
 | `passes through itself` | Noise after the cracks | Noise first |
+| `displace` passes through itself after the part was moved | Noise belongs to the place in space, so the folds changed | Another `seed`, or 5 to 10 % less strength; build in full after every move, the quick build does not show it |
 | Camouflage spots | `cavities` on a sculpt, or noise with a hard edge | `crevices`, `ridges`; `softness=0.5` |
 | Grain runs across a branch | One `stretch` for all limbs | A layer per limb |
 | Triangles in no order on the bark | The sculpt itself was simplified | Quads and a bake (section 4) |

@@ -150,6 +150,7 @@ clearance(sleeve, forearm)
 - **A hose beside a limb** follows it by about 9 % in the middle and 0 at its ends (`sin²` along its length). More makes kinks.
 - **Knee in thick trousers:** in front the blend sits 7 cm above the joint and is 14 cm wide, behind on the joint and 12 cm wide. At 90 degrees the front kept 6.2 cm of its radius instead of 4.4.
 - **Shoulder plates** need a bone of their own on the shoulder joint. It undoes a third of the arm's turn when the arm hangs down and nothing when it goes forwards or up. Unity's Humanoid does not move extra bones: that takes a few lines of script. Try the figure without the plates too; it is often the better one.
+- **Pouches and holsters stay stiff:** a hinge bone at the loop, one weight for the whole pouch, and it turns forwards as far as the thigh does, never backwards. Weights shared with the thigh squash it like rubber: 13.6 cm became 7.4 at 60 degrees.
 - **Shade is baked in the rest pose.** Loose armour leaves a black patch on the cloth when it moves away. Look at arms down and sitting, not only at the T-pose.
 - Copy weights with `data_transfer`, never compute them twice: `heat` gives a wide sleeve other values than the arm inside it.
 - Rows of the sleeve sit at the heights of the arm's rows, or the sleeve cuts through the arm.
@@ -217,6 +218,10 @@ hand = _cage | set_position(expr="place(f, r, q, x, y, z)") | subsurf(1) | smoot
 - **Rings either side of a joint need room:** 0.85 cm from the middle for a finger 1.8 cm thick. At 0.55 cm the inside of the joint passed through itself at 60 degrees.
 - **Move the whole cage in one `set_position`.** Fingers first and thumb after fails with *passes through itself*, because half the hand is still in the old place.
 - Fingers that touch share weights and move together.
+- **Aim the smoothed surface at the drawing, not the cage.** Subdivision pulls a finger 5 to 10 % inwards: measure after it and widen the rings.
+- **Give the ball of the thumb rings of its own.** A crease of 67 degrees between two rings cracked in a fist, 47 did not.
+- **Both gloves can share one picture:** lay the UVs, bake one, mirror it with `scale(-1,1,1)`, and only then give it the other side's weights.
+- **Shade a glove with half bent fingers:** a clip `shade` with every knuckle at 45 degrees, `game_ready(..., ao_pose="shade:0")`, then `del("shade")`. Baked flat, the leather under a knuckle guard is black in every fist.
 - **White slivers at the webs** of a mesh that reports `B=0` are no holes: strongly twisted quads are split along different diagonals. Finish the hand with `triangulate()`.
 
 ## 8. Eyes, Mouth, Expressions
