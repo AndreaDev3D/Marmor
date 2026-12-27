@@ -9,7 +9,7 @@
 
 use marmor_core::fmath::Fmath;
 use marmor_core::boolean::{
-    check_overlapping_components, check_self_intersections, OverlapCheck, SELF_INTERSECTION_BUDGET,
+    check_overlapping_components, check_self_intersections, overlap_check_work, OverlapCheck, SELF_INTERSECTION_BUDGET,
 };
 use marmor_core::curves::{eval_nurbs_3d, make_sweep_advanced};
 use marmor_core::deform::{deform_lattice, deform_simple};
@@ -20,7 +20,6 @@ use marmor_core::ops::shell_solid;
 use marmor_core::primitives::{make_box, make_cylinder, make_sphere, make_sweep};
 use marmor_core::remesh::{bisect_mesh, remesh_voxel};
 use marmor_core::Scene;
-use std::time::Instant;
 
 fn add_tet(m: &mut PolyMesh, a: Vec3, b: Vec3, c: Vec3, d: Vec3) {
     let base = m.verts.len();
@@ -283,24 +282,15 @@ fn balanced_pm45_fin_mesh(n_per_dir: usize) -> PolyMesh {
 fn balanced_pm45_diagonal_fins_clear_and_detect_overlap() {
     // 10,000 fins total (5,000 at +45 deg, 5,000 at -45 deg): isotropic XY covariance.
     let mut fins = balanced_pm45_fin_mesh(5000);
-    let small = balanced_pm45_fin_mesh(1250);
-    let r = check_overlapping_components(&fins);
-    assert_eq!(r, OverlapCheck::Clear, "balanced +/-45 deg disjoint fins must return Clear, not Unverified");
-    assert_eq!(check_overlapping_components(&small), OverlapCheck::Clear);
-    // Complexity, not wall clock: best-of-3 at n and 4n (near-linear ~4-6x, quadratic ~16x), so a
-    // busy machine cannot fail it but a regression to all-pairs testing still does.
-    let best = |m: &PolyMesh| {
-        (0..3)
-            .map(|_| {
-                let t0 = Instant::now();
-                std::hint::black_box(check_overlapping_components(m));
-                t0.elapsed().as_secs_f64()
-            })
-            .fold(f64::INFINITY, f64::fmin)
-    };
-    let (dt_small, dt) = (best(&small), best(&fins));
-    let ratio = dt / dt_small.fmax(2e-4);
-    assert!(ratio < 10.0, "balanced +/-45 deg fins: 4x the fins took {ratio:.1}x the time ({dt_small:.4}s -> {dt:.4}s)");
+    let (small, small_work) = overlap_check_work(&balanced_pm45_fin_mesh(1250));
+    let (big, big_work) = overlap_check_work(&fins);
+    assert_eq!(big, OverlapCheck::Clear, "balanced +/-45 deg disjoint fins must return Clear, not Unverified");
+    assert_eq!(small, OverlapCheck::Clear);
+    // The check's own work units (candidate pairs and tree visits), not a stopwatch: the same on
+    // every machine, however busy. Near-linear work grows 4 to 6 times, an all-pairs check 16 times.
+    let ratio = big_work as f64 / small_work.max(1) as f64;
+    eprintln!("overlap work: 2,500 fins {small_work}, 10,000 fins {big_work}, ratio {ratio:.2}");
+    assert!(ratio < 8.0, "balanced +/-45 deg fins: 4x the fins took {ratio:.1}x the work ({small_work} -> {big_work})");
 
     // Add one fin that pierces the +45 deg layer -> must return Overlap.
     add_tet(

@@ -4833,32 +4833,25 @@ fn overlap_pass(
 
     // Triangle-triangle crossing or coplanar face overlap between different shells: whether a run
     // of triangles meets one, and the candidates looked at up to it.
-    let look = |run: std::ops::Range<usize>| -> (u64, bool) {
-        let mut work = 0u64;
+    let search = crate::par::Search::new(tris.len(), 1000, budget);
+    let look = |run: std::ops::Range<usize>| {
         let mut hits: Vec<u32> = Vec::with_capacity(32);
-        for i in run {
+        search.run(run.start / 1000, run, |i| {
             let ta = &tris[i];
             bvh.query_aabb(&ta.aabb, aabb_eps, &mut hits);
-            work += hits.len() as u64 + 1;
-            for &j in &hits {
-                let j = j as usize;
-                if j > i && tris[j].tag_idx != ta.tag_idx && tris_overlap_3d(ta, &tris[j], 1.0) {
-                    return (work, true);
-                }
-            }
-            if work > budget {
-                break;
-            }
-        }
-        (work, false)
+            let meets = |j: usize| j > i && tris[j].tag_idx != ta.tag_idx && tris_overlap_3d(ta, &tris[j], 1.0);
+            (hits.len() as u64 + 1, hits.iter().any(|&j| meets(j as usize)).then_some(()))
+        })
     };
     for (work, met) in crate::par::runs(tris.len(), 1000, look) {
         *spent += work;
-        if met && *spent - start <= budget {
-            return Some(OverlapCheck::Overlap);
-        }
         if *spent - start > budget {
+            // How far the run came past the budget depends on the other cores.
+            *spent = start + budget;
             return None;
+        }
+        if met.is_some() {
+            return Some(OverlapCheck::Overlap);
         }
     }
 
@@ -5083,17 +5076,14 @@ fn self_intersection_pass(mesh: &PolyMesh, focus: Option<&[bool]>, frame: Option
     }
     let bvh = if focus.is_some() { TriBvh::build(&fidx.iter().map(|&i| tris[i]).collect::<Vec<Tri>>()) } else { TriBvh::build(&tris) };
     // The first pair found in a run of triangles, and the candidates looked at up to it.
+    let search = crate::par::Search::new(nt, 1000, budget);
     let look = |run: std::ops::Range<usize>| -> (u64, Option<Vec3>) {
-        let mut work: u64 = 0;
         let mut hits: Vec<u32> = Vec::with_capacity(32);
-        for i in run {
+        search.run(run.start / 1000, run, |i| {
             let vi = tri_v[i];
             let ti = &tris[i];
             bvh.query_aabb(&ti.aabb, aabb_eps, &mut hits);
-            work = work.saturating_add(hits.len() as u64 + 1);
-            if work > budget {
-                return (work, None);
-            }
+            let work = hits.len() as u64 + 1;
             for &j_u32 in &hits {
                 let j = if focus.is_some() { fidx[j_u32 as usize] } else { j_u32 as usize };
                 // Each pair once: from its lower index when both sides are visited.
@@ -5133,8 +5123,8 @@ fn self_intersection_pass(mesh: &PolyMesh, focus: Option<&[bool]>, frame: Option
                     return (work, Some(witness));
                 }
             }
-        }
-        (work, None)
+            (work, None)
+        })
     };
     for (w, witness) in crate::par::runs(nt, 1000, look) {
         work = work.saturating_add(w);
