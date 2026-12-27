@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub mod ao;
+mod layout;
 mod unfold;
 
 /// Smallest and largest texture side.
@@ -650,7 +651,7 @@ struct Island {
     low: [f64; 2],
 }
 
-fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, side: usize, pad: usize) -> Result<Atlas, String> {
+fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, side: usize) -> Result<Atlas, String> {
     if targets.len() == 1 && !matches!(o.uv, UvMode::Unwrap | UvMode::Given) {
         match uvs_usable(targets[0], &faces[0]) {
             Ok(()) => {
@@ -679,8 +680,7 @@ fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, sid
     }
     let mut side = side;
     loop {
-        let pad = if o.padding.is_some() { pad } else { default_padding(islands.len(), side) };
-        match place_islands(targets, faces, &islands, side, pad) {
+        match place_islands(targets, faces, &islands, side, o.padding) {
             Err(_) if side * 2 <= o.grow => side *= 2,
             done => return done,
         }
@@ -688,8 +688,8 @@ fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, sid
 }
 
 /// Pack `islands` and write down where every face went.
-fn place_islands(targets: &[&PolyMesh], faces: &[Vec<usize>], islands: &[Island], side: usize, pad: usize) -> Result<Atlas, String> {
-    let place = pack(islands, side, pad)?;
+fn place_islands(targets: &[&PolyMesh], faces: &[Vec<usize>], islands: &[Island], side: usize, gap: Option<usize>) -> Result<Atlas, String> {
+    let place = layout::lay_out(islands, targets, side, gap)?;
     let mut uvs: Vec<Vec<Option<Vec<[f32; 2]>>>> = targets
         .iter()
         .zip(faces)
@@ -829,104 +829,6 @@ fn folds(m: &PolyMesh, isl: &[usize]) -> HashMap<usize, Vec<usize>> {
         }
     }
     out
-}
-
-struct Placement {
-    /// Texels per model unit.
-    scale: f64,
-    /// Lower-left pixel of each island and whether it is turned by 90 degrees.
-    at: Vec<(usize, usize, bool)>,
-}
-
-/// 1/256 of the side, and less when many small islands (bolts, treads) would spend more than an
-/// eighth of the texture on the gaps between them.
-fn default_padding(islands: usize, side: usize) -> usize {
-    let mut pad = (side / 256).max(2);
-    while pad > 2 && islands * (2 * pad + 1) * (2 * pad + 1) > side * side / 8 {
-        pad -= 1;
-    }
-    pad
-}
-
-/// Pack the islands' boxes at the largest common scale (skyline, tallest first), at least `pad`
-/// free pixels apart and from the border.
-fn pack(islands: &[Island], side: usize, pad: usize) -> Result<Placement, String> {
-    let area: f64 = islands.iter().map(|i| i.size[0] * i.size[1]).sum();
-    let longest = islands.iter().fold(0.0f64, |a, i| a.fmax(i.size[0]).fmax(i.size[1]));
-    if longest <= 0.0 {
-        return Err("the parts have no surface to unwrap".into());
-    }
-    let mut order: Vec<usize> = (0..islands.len()).collect();
-    order.sort_by(|&a, &b| {
-        let short = |i: usize| islands[i].size[0].fmin(islands[i].size[1]);
-        short(b).total_cmp(&short(a)).then(a.cmp(&b))
-    });
-    // Too fine a search is wasted: a try costs a full packing.
-    let (mut lo, mut hi) = (0.0, (side as f64 / longest).fmin(side as f64 / area.fmax(1e-300).sqrt()));
-    let mut best = None;
-    for _ in 0..14 {
-        let s = (lo + hi) * 0.5;
-        match skyline(islands, &order, side, pad, s) {
-            Some(at) => {
-                best = Some(Placement { scale: s, at });
-                lo = s;
-            }
-            None => hi = s,
-        }
-    }
-    best.ok_or_else(|| format!("{} UV islands with {pad} px padding do not fit in {side} px; use a larger resolution or less padding", islands.len()))
-}
-
-fn skyline(islands: &[Island], order: &[usize], side: usize, pad: usize, scale: f64) -> Option<Vec<(usize, usize, bool)>> {
-    let mut at = vec![(0, 0, false); islands.len()];
-    // Runs of (x, y, width) along the top of what is placed.
-    let mut sky: Vec<(usize, usize, usize)> = vec![(0, 0, side)];
-    for &i in order {
-        let px = |v: f64| (v * scale).ceil() as usize + 2 * pad + 1;
-        let (w, h) = (px(islands[i].size[0]), px(islands[i].size[1]));
-        let mut best: Option<(usize, usize, usize, bool)> = None;
-        for turned in [false, true] {
-            let (w, h) = if turned { (h, w) } else { (w, h) };
-            for s in 0..sky.len() {
-                let x = sky[s].0;
-                if x + w > side {
-                    break;
-                }
-                let mut y = 0;
-                for r in &sky[s..] {
-                    if r.0 >= x + w {
-                        break;
-                    }
-                    y = y.max(r.1);
-                }
-                if y + h <= side && best.is_none_or(|b| (y + h, x) < (b.0, b.1)) {
-                    best = Some((y + h, x, w, turned));
-                }
-            }
-        }
-        let (top, x, w, turned) = best?;
-        let h = if turned { px(islands[i].size[0]) } else { px(islands[i].size[1]) };
-        at[i] = (x + pad, top - h + pad, turned);
-        let mut next: Vec<(usize, usize, usize)> = Vec::with_capacity(sky.len() + 2);
-        let mut added = false;
-        for &(rx, ry, rw) in &sky {
-            let (a, b) = (rx, rx + rw);
-            if a < x {
-                next.push((a, ry, b.min(x) - a));
-            }
-            if !added && b > x {
-                next.push((x, top, w));
-                added = true;
-            }
-            if b > x + w {
-                let s = a.max(x + w);
-                next.push((s, ry, b - s));
-            }
-        }
-        next.dedup_by(|b, a| a.1 == b.1 && a.0 + a.2 == b.0 && { a.2 += b.2; true });
-        sky = next;
-    }
-    Some(at)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1254,6 +1156,31 @@ fn nearest_covered(covered: &[bool], side: usize, reach: usize) -> Vec<u32> {
     from
 }
 
+/// One sample, as far as it tells whether a texel needs more of them.
+struct Shade {
+    color: [f32; 3],
+    emissive: [f32; 3],
+    other: [f32; 3],
+    normal: [f32; 3],
+    /// The paint's relief in texels.
+    height: f32,
+}
+
+impl Shade {
+    fn of(look: &Look, n: Vec3, occlusion: f64, foot: f64) -> Shade {
+        Shade { color: look.color, emissive: look.emissive, other: [look.metallic, look.roughness, occlusion as f32], normal: [n.x as f32, n.y as f32, n.z as f32], height: (look.height / foot) as f32 }
+    }
+
+    /// Close enough that two more samples would move their mean by a step or two of an 8-bit image.
+    /// Colours are compared by their share: the image holds dark ones in finer steps.
+    fn alike(&self, b: &Shade) -> bool {
+        let k = 0.1;
+        let light = |a: &[f32; 3], b: &[f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= k * a.fmax(*b).fmax(0.02));
+        let plain = |a: &[f32; 3], b: &[f32; 3], most: f32| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= most);
+        light(&self.color, &b.color) && light(&self.emissive, &b.emissive) && plain(&self.other, &b.other, 0.5 * k) && plain(&self.normal, &b.normal, 0.5 * k) && (self.height - b.height).abs() <= 2.0 * k
+    }
+}
+
 /// Summed samples of one texel.
 #[derive(Clone, Copy, Default)]
 struct Acc {
@@ -1466,8 +1393,7 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         16 => 4,
         n => return Err(format!("samples must be 1, 4, 9 or 16 per texel (got {n})")),
     };
-    let pad = o.padding.unwrap_or(2);
-    if pad * 8 > side {
+    if let Some(pad) = o.padding.filter(|pad| pad * 8 > side) {
         return Err(format!("padding {pad} is too large for a {side} px texture"));
     }
     let faces: Vec<Vec<usize>> = targets.iter().map(|m| (0..m.faces.len()).filter(|&f| !material_of(m, f).is_some_and(is_kept)).collect()).collect();
@@ -1475,7 +1401,7 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         return Err("nothing to bake: every face is see-through (glass keeps its own material) or wears a shared sheet".into());
     }
     let mut at = timing::stage("bake: unwrap and pack");
-    let atlas = build_atlas(targets, &faces, o, side, pad)?;
+    let atlas = build_atlas(targets, &faces, o, side)?;
     let side = atlas.side;
     at.next("bake: read the source");
     let mut src = Surface::build(source.unwrap_or(targets), o.paired && source.is_some())?;
@@ -1527,7 +1453,10 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     at.next("bake: occlusion rays");
     // Ray masks, from the cache when only the paint changed.
     let reach = o.ao_distance.unwrap_or(src.diag * 0.2);
-    let mask_side = side.min(MASK_SIDE.max(side / 4));
+    // In a well filled image a texel of the mask lies on less of the surface: as many rays as for one
+    // filled to 30 % are enough.
+    let share = area2 / (side * side) as f64;
+    let mask_side = (side.min(MASK_SIDE.max(side / 4)) as f64 * (0.3 / share.fmax(0.3)).sqrt()).round() as usize;
     let want_thickness = o.maps.contains(&MapKind::Thickness);
     // Light passes through glass: what stands in a flask or behind a pane is not in its shade.
     let items = || source.unwrap_or(targets).iter().chain(context);
@@ -1597,7 +1526,11 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
             for y in r0..r1 {
                 for x in xa..xb {
                     let a = &mut out[(y - y0) * side + x];
-                    for s in 0..if slim { 1 } else { grid * grid } {
+                    let mut first: Option<Shade> = None;
+                    for pick in 0..if slim { 1 } else { grid * grid } {
+                        // Of four samples two on a diagonal come first: where they look alike, that is
+                        // the texel.
+                        let s = if grid == 2 { [0, 3, 1, 2][pick] } else { pick };
                         let (mut sx, mut sy) = (x as f64 + ((s % grid) as f64 + 0.5) / grid as f64, y as f64 + ((s / grid) as f64 + 0.5) / grid as f64);
                         let mut b = c.bary(sx, sy);
                         if slim {
@@ -1628,12 +1561,16 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                         let occ = masks.read(&masks.occlusion, c.island, sx, sy, side);
                         let foot = c.foot / grid as f64;
                         let (look, bent) = src.look(t, sb, sn, foot, occ);
+                        let unpainted = bent;
                         // Fine relief does not need every sample.
                         let bent = if s == 0 || a.n == 0 || src.paint(t).is_some_and(|p| p.has_height()) && s % 2 == 0 { src.bend(t, sb, bent, c.foot, occ) } else { bent };
                         let tg = lerp3(&c.tangent.map(|v| Vec3::new(v[0] as f64, v[1] as f64, v[2] as f64)), b);
                         let tg = (tg - n * n.dot(tg)).normalized();
                         let bt = n.cross(tg) * c.tangent[0][3] as f64;
                         let local = [bent.dot(tg), bent.dot(bt), bent.dot(n)];
+                        let shade = Shade::of(&look, unpainted, occ, c.foot);
+                        let enough = grid == 2 && pick == 1 && first.as_ref().is_some_and(|f| f.alike(&shade));
+                        first.get_or_insert(shade);
                         (0..3).for_each(|k| {
                             a.color[k] += look.color[k];
                             a.emissive[k] += look.emissive[k];
@@ -1661,6 +1598,9 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                         if a.cell == u32::MAX {
                             a.cell = ci;
                             a.tri = tri;
+                        }
+                        if enough {
+                            break;
                         }
                     }
                 }

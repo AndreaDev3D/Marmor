@@ -18,6 +18,12 @@
 - **Small files for faces:** a shape key that moves a few points is written to the `.glb` with those points only (sparse
   accessors, as Blender's own exporter does). The keys of a head with 35 of them on 4 levels take 2.3 MB instead of
   37 MB. Nothing is rounded; Blender, three.js and Unity's glTFast read them.
+- **Fuller textures (your baked images change):** the islands of a new atlas are laid out by their outline instead of
+  the box around them, so bent hoses nest and small pieces fill the gaps. Real models use 50 to 65 % of the image
+  instead of 20 to 37 %, which gives them about 1.4 times as many texels per metre. The paint takes a second pair of
+  samples only where the first two differ, so most bakes take about as long as before (up to 15 % more); a model of
+  thousands of thin pieces, whose image was only a fifth full, takes a third longer. `padding=` is now the gap between
+  two islands, as the manual says; it was twice that.
 
 ## 0.8.0 (December 2026)
 
