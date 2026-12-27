@@ -93,6 +93,25 @@ shin = box(20, 18, 34, z0=0) | bevel(all, 1.6, 2) | smart_mat("painted_steel", c
 bake(resolution=1024)
 ```
 
+- **Metal looks like clay until its edges shine.** Grey paint and dirt alone stay flat. Patches rubbed bare, bright edges and dark corners on top of any grey or painted metal were the largest single step towards real on a whole suit of armour:
+
+```marmor
+units("cm")
+def rub(p, n=1, k=1) = p | paint("#C6C8C8", metallic=0.95, roughness=0.32, opacity=0.4*k, mask="noise", amount=0.5, softness=0.7, scale=4, stretch=(1,1,3), seed=n)
+  | paint("#DADCDB", metallic=1, roughness=0.26, opacity=0.75*k, mask="edges", width=0.16)
+  | paint("#3B3733", metallic=0.3, roughness=0.8, opacity=0.5, mask="cavities", amount=0.4)
+bracket = box(8, 4, 8) | bevel(all, 0.5, 3) | smart_mat("cast_iron", color="#9B9C9C", wear=0.45, rust=0.02, dirt=0.3, scratches=0.5, detail=0.3, scale=12) | rub(2)
+warning = box(8, 1, 3) | bevel(all, 0.2, 2) | move(12, 0, 0) | mat("orange", color="#DE7A3C", roughness=0.6)
+  | paint("#2B2825", stroke=[[(12+x-0.9,-0.5,-1.5), (12+x+0.9,-0.5,1.5)] for x in range(-4, 5, 2)], radius=0.5, falloff=0.08)
+strap = box(8, 1, 8) | bevel(all, 0.3, 2) | move(24, 0, 0) | smart_mat("canvas", color="#79735C", scale=30)
+  | paint("#D8CDB0", stroke=[[(20.6+0.66*i,-0.5,3.2), (21.02+0.66*i,-0.5,3.2)] for i in range(11)], radius=0.055, height=0.02, snap=true)
+bake(resolution=1024)
+```
+
+- **Small parts need a finer pattern.** The wear of a smart material is sized for things of a metre: on a buckle of 8 cm one blot covers a whole side. Give parts under 20 cm `scale=12` to `22`, and clean hero shells `rust=0`.
+- **Warning stripes on a tilted or round part** are one stroke for each stripe (`warning` above, without `snap`). A decal stretches there.
+- **Stitches** are short strokes on the surface: 4 mm long, 2.5 mm apart, 0.5 mm in radius, `height=0.02`, `snap=true` (`strap` above).
+- **The edge of a layer** is set by `softness=` on `mask="noise"` and by `falloff=` on a stroke. The other one is refused or does nothing.
 - **Printed things are strokes.** Circuit tracks, vias, seams, scales on a dial: `paint(stroke=[path, path], radius=0.115, height=0.02)` with corner points measured on the drawing. A bundle of tracks is one path and copies beside it, so the gaps stay even. A via is three round dots, large to small: ring, metal, hole.
 - **Fine mechanics stay clean.** Hinges, pins and finger links get grey paint and a little dirt, no rust: at that size every spot reads as noise.
 - **`bottom` is measured on the whole part.** To tint only a nozzle or a foot, paint it before you `add(..., material_mode="transfer")` it.

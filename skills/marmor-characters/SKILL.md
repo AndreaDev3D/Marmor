@@ -152,33 +152,66 @@ clearance(sleeve, forearm)
 
 ## 7. Hands
 
-A hand is a box with rows of extrusions. Fingers grow out of the end of the palm, the thumb out of its side, turned and lower. Two short rows on each side of a knuckle.
+People look at a hand right after the face, and spot a wrong one at once. **Four equal straight tubes on a box read as sticks**, however well they are textured. What makes a hand:
+
+- **Knuckles, webs and fingertips each lie on an arc**, highest at the middle finger. The little finger starts 1 to 1.5 cm lower and reaches the last joint of the ring finger.
+- **Fingers fan out** from one point at the wrist: the little finger leans 5 to 7 degrees out, the index 4 the other way. Webs are narrow Vs: 3 mm open at the root, 6 to 9 at the tips.
+- **A finger is widest at its root**, then thicker at each joint than between them: 1, 0.9, 0.83, 0.8 of the root width at first joint, middle link, tip. Its section is a rounded box with a flat pad, not a circle.
+- **At rest a hand curls:** about 8 degrees at the knuckle, 12 and 8 at the two joints, more for the little finger, less for the index. Also in a T-pose. Straight fingers look dead.
+- **The thumb grows from the wrist line, not from the side of the palm.** Its ball fills a third of the palm, the outer edge is one convex line from the wrist to the first joint, then a slight S to the tip. It is turned by 50 to 60 degrees, so you see its nail from the side. The tip ends level with the first link of the index.
+- **The palm is a trapezoid,** 2.8 cm thick (5 in a work glove), hollow in the middle, with a second pad under the little finger.
+- **Gloves:** the same hand 15 to 20 % wider, folds across the inside of each joint, seams along the sides of the fingers. Fingers stay fingers.
+
+**Show the bare hand first,** from the back, the palm, the thumb side and along the fingers, beside the reference. Stitches, plates and wear come after someone has said yes to that picture; nothing you add later hides a bad hand.
+
+The example keeps the cage and the shape apart: extrude straight rings 1 cm apart, then one `set_position` puts every ring where the tables say. Change a number, not the mesh.
 
 ```marmor
 units("cm")
-def seg(p, d) = p | extrude("cap", d, mode="individual")
-_palm = box(8.4, 2.6, 9.6, z0=0) | loop_cut((1,1.3,9.6), cuts=3) | loop_cut((4.2,1.3,4.5), cuts=3)
-_base = _palm | inset("x>4.1 and z>2.4 and z<4.8", 0.1) | extrude("inner", 1.6, mode="region") | transform("cap", rot=(0,-38,-26), move=(-0.3,-0.3,0.4))
-_thumb = _base | seg(1.4) | seg(0.5) | seg(0.5) | seg(1.5) | seg(0.45) | seg(0.45) | seg(1.3)     # two short rings on each side of a joint
-_web = _thumb | inset("top and z>9.5", 0.14, individual=true) | extrude("inner", 0.5, mode="individual")
-_long = _web | seg(2.6) | seg(0.6) | seg(0.6) | seg(1.5) | seg(0.45) | seg(0.45) | seg(1.6)
-_cage = _long | attr("k", expr="abs(floor((x + 4.2)/2.1) - 2)")               # 0 middle, 1 ring and index, 2 little finger
-  | set_position(sel="z>9.61", offset="(0, 0, (z - 9.6)*(0.08 - 0.05*k*k))")
-  | set_position(offset="(-0.3*x*max(0, 1 - z/7), 0.25*y*max(0, 1 - z/7), 0)")
-def j(x, k, up) = (x, -0.5, 9.6 + up*(1.08 - 0.05*k*k))
-def th(t) = ((5.5 + 0.708*t)*(1 - 0.3*max(0, 1 - (4 + 0.616*t)/7)), -0.5 - 0.345*t, 4 + 0.616*t)
-hand = _cage | subsurf(1) | smooth() | mat("skin", color="#C98F72", roughness=0.6)
-  | armature(bones=[("RightHand",(0,0,0),(0,0,7)),
-     ("RightThumbMetacarpal",(2.2,-0.2,2.2),th(1.9),"RightHand"), ("RightThumbProximal",th(1.9),th(4.35),"RightThumbMetacarpal"), ("RightThumbDistal",th(4.35),th(6.1),"RightThumbProximal"),
-     ("RightIndexProximal",j(3.15,1,-1),j(3.15,1,3.7),"RightHand"), ("RightIndexIntermediate",j(3.15,1,3.7),j(3.15,1,6.25),"RightIndexProximal"), ("RightIndexDistal",j(3.15,1,6.25),j(3.15,1,8.2),"RightIndexIntermediate"),
-     ("RightMiddleProximal",j(1.05,0,-1),j(1.05,0,3.7),"RightHand"), ("RightMiddleIntermediate",j(1.05,0,3.7),j(1.05,0,6.25),"RightMiddleProximal"), ("RightMiddleDistal",j(1.05,0,6.25),j(1.05,0,8.2),"RightMiddleIntermediate"),
-     ("RightRingProximal",j(-1.05,1,-1),j(-1.05,1,3.7),"RightHand"), ("RightRingIntermediate",j(-1.05,1,3.7),j(-1.05,1,6.25),"RightRingProximal"), ("RightRingDistal",j(-1.05,1,6.25),j(-1.05,1,8.2),"RightRingIntermediate"),
-     ("RightLittleProximal",j(-3.15,2,-1),j(-3.15,2,3.7),"RightHand"), ("RightLittleIntermediate",j(-3.15,2,3.7),j(-3.15,2,6.25),"RightLittleProximal"), ("RightLittleDistal",j(-3.15,2,6.25),j(-3.15,2,8.2),"RightLittleIntermediate")], weights="heat")
+# 1. Straight cage. Every ring stands 1 cm from the last, so its place gives its number
+def up(p) = p | extrude("cap", 1, mode="individual")
+def out(p) = p | extrude("cap", 1, mode="region")
+_palm = box(8.4, 2.8, 9.6, z0=0) | loop_cut((1,1.4,9.6), cuts=3) | loop_cut((4.2,1.4,4.5), cuts=3)
+_thumb = _palm | extrude("x>4.1 and z<4.8", 1, mode="region") | out() | out() | out() | out() | out() | out() | out()
+_cage = _thumb | inset("top and z>9.5", 0.12, individual=true) | extrude("inner", 1, mode="individual") | up() | up() | up() | up() | up() | up() | up() | up() | up()
+  | attr("f", expr="clamp(floor((x + 4.2)/2.1), 0, 3)") | attr("r", expr="max(0, floor(z - 9.1))") | attr("q", expr="max(0, floor(x - 3.7))")
+# 2. Fingers: little, ring, middle, index. Rings from the web to the tip, joints at 3.85 and 6.2
+_t = [0, 0.55, 1.9, 3, 3.85, 4.7, 5.5, 6.2, 6.9, 7.8, 8.3]
+_w = [0.95, 0.97, 1, 1.02, 1.08, 1, 0.95, 1, 0.93, 0.85, 0.54]
+_d = [1.2, 1.15, 0.98, 0.92, 0.98, 0.9, 0.86, 0.86, 0.78, 0.62, 0.34]
+_long = [0.76, 0.93, 1, 0.92]; _slim = [0.88, 0.97, 1, 1]; _fan = [-0.12, -0.045, 0.01, 0.07]; _curl = [1.3, 1.15, 1, 0.85]
+def sgn(a) = clamp(a*1000, -1, 1)
+def bow(f, a) = _curl[f]*a*pi/180
+def along(f, t, a, b, c) = _long[f]*(a*min(t, 3.85) + b*clamp(t - 3.85, 0, 2.35) + c*max(0, t - 6.2))
+def fx(f, t) = -3.15 + 2.1*f + _fan[f]*t*_long[f]
+def fy(f, t) = -0.05 - along(f, t, sin(bow(f,8)), sin(bow(f,20)), sin(bow(f,28)))
+def fz(f, t, s=0) = 9.6 - 0.075*(2.1*f - 4.05 + s)**2 + along(f, t, cos(bow(f,8)), cos(bow(f,20)), cos(bow(f,28)))
+def lean(f, t) = bow(f, 8 + 12*clamp((t - 3)/1.7, 0, 1) + 8*clamp((t - 5.5)/1.4, 0, 1))
+# 3. Thumb: middle, half width, half depth and turn of each ring; the first two are the ball
+_tx = [4.2, 4.3, 5.2, 5.9, 6.25, 6.6, 7.05, 7.5, 7.85]; _ty = [-0.3, -0.5, -1, -1.4, -1.6, -1.75, -1.9, -1.95, -1.85]; _tz = [2.4, 3.2, 4.2, 5.4, 6.2, 7.15, 8.2, 9.25, 9.95]
+_tw = [2.4, 2.25, 1.7, 1.33, 1.27, 1.08, 1.14, 1, 0.55]; _td = [1.5, 1.6, 1.45, 1.2, 1.15, 0.97, 0.98, 0.76, 0.36]
+_ta = [90, 105, 78, 48, 34, 26, 24, 27, 30]; _tt = [0, 0, 14, 36, 48, 52, 55, 55, 55]     # lean outwards, turn about its own axis
+def ta(i) = _ta[i]*pi/180
+def v(i, y, z) = (2.4 - z)/2.4*_tw[i]*cos(_tt[i]*pi/180) + sgn(y)*_td[i]*(1.1 - 0.3*abs(2.4 - z)/2.4)*sin(_tt[i]*pi/180)
+def u(i, y, z) = (z - 2.4)/2.4*_tw[i]*sin(_tt[i]*pi/180) + sgn(y)*_td[i]*(1.1 - 0.3*abs(2.4 - z)/2.4)*cos(_tt[i]*pi/180)
+# 4. Palm: narrow wrist, arc of knuckles, hollow in the middle, ball of the thumb and heel of the hand
+def ball(x, z, cx, cz, r) = max(0, 1 - ((x - cx)**2 + (z - cz)**2)/(r*r))
+def palm(x, y, z) = (x*(1 - 0.3*max(0, 1 - z/7)), y*(1 + 0.3*max(0, 1 - z/7)) + clamp(-y*1000, 0, 1)*(0.55*ball(x,z,0,6,3) - 0.7*ball(x,z,2.4,2.8,3) - 0.45*ball(x,z,-3,2.6,3)), z - 0.075*(x - 0.9)**2*max(0, z - 2)/7.6 + 0.9*clamp(1 - 10*abs(x - 4.2) - 10*abs(z - 4.8), 0, 1))
+def finger(f, r, x, y) = (fx(f,_t[r]) + (x + 3.15 - 2.1*f)/0.93*_w[r]*_slim[f], fy(f,_t[r]) + sgn(y)*_d[r]*_slim[f]*cos(lean(f,_t[r])), fz(f, _t[r], (x + 3.15 - 2.1*f)*max(0, 1 - _t[r]/3.3)) + sgn(y)*_d[r]*_slim[f]*sin(lean(f,_t[r])))
+def thumb(q, y, z) = (_tx[q] + v(q,y,z)*cos(ta(q)), _ty[q] + u(q,y,z), _tz[q] - v(q,y,z)*sin(ta(q)))
+def place(f, r, q, x, y, z) = finger(f, r, x, y) if r > 0 else (thumb(q, y, z) if q > 0 else palm(x, y, z))
+def j(f, t) = (fx(f, t), fy(f, t), fz(f, t))
+def fingers(f, n) = [("Right" + n + "Proximal", j(f,-1.2), j(f,3.85), "RightHand"), ("Right" + n + "Intermediate", j(f,3.85), j(f,6.2), "Right" + n + "Proximal"), ("Right" + n + "Distal", j(f,6.2), j(f,8.2), "Right" + n + "Intermediate")]
+hand = _cage | set_position(expr="place(f, r, q, x, y, z)") | subsurf(1) | smooth() | mat("skin", color="#C98F72", roughness=0.6)
+  | armature(bones=[("RightHand",(0,0,0),(0,0,7)), ("RightThumbMetacarpal",(2.4,-0.4,1.4),(6.2,-1.6,6.1),"RightHand"), ("RightThumbProximal",(6.2,-1.6,6.1),(7.05,-1.9,8.2),"RightThumbMetacarpal"), ("RightThumbDistal",(7.05,-1.9,8.2),(7.8,-1.85,9.9),"RightThumbProximal")]
+     + fingers(0, "Little") + fingers(1, "Ring") + fingers(2, "Middle") + fingers(3, "Index"), weights="heat")
 ```
 
-912 quads. First knuckles at 45 degrees, second at 60, last at 35 make a firm grip, and pass the test.
+1,088 quads. Knuckles at 45 degrees, second joints at 60, last at 35 make a firm grip and pass the test: `pose([("RightIndexProximal",(45,0,0)), ("RightIndexIntermediate",(60,0,0)), ...])`.
 
-- Fingers of equal length look like a rake. Fingers that touch share weights and move together.
+- **Rings either side of a joint need room:** 0.85 cm from the middle for a finger 1.8 cm thick. At 0.55 cm the inside of the joint passed through itself at 60 degrees.
+- **Move the whole cage in one `set_position`.** Fingers first and thumb after fails with *passes through itself*, because half the hand is still in the old place.
+- Fingers that touch share weights and move together.
 
 ## 8. Eyes, Mouth, Expressions
 
@@ -254,7 +287,22 @@ Below that count it bends the joints while it simplifies, so elbows and knees ke
 | MetaHuman body, four levels | 30,500 / 7,600 / 3,350 / 1,507 vertices | influences 8 / 8 / 8 / 4 |
 | Unreal on phones | - | 75 per section |
 
-## 11. Before You Hand Over
+## 11. A Hero in Several Files
+
+One figure with a head, a suit, gloves, armour and gear is too much for one script, and often for one pair of hands. What worked on an astronaut of 130 parts:
+
+1. **One file holds every shared number**: the bones, the radius and height where two areas meet (neck ring, wrist, waist), the triangle budget of each area. Nobody types such a number a second time. One short prelude holds the shared materials.
+2. **A block-out of the whole figure in the first minutes**, laid over the front and side drawing. Wrong proportions cost nothing to fix now and everything later.
+3. **One script for each area**, plus one that joins them. Keep a copy of the last version of every script that built, and assemble from those, so one half-finished edit does not stop everyone.
+4. **A picture of drawing and model side by side** at the same scale, for every sheet, made by one command and looked at after every change.
+5. **A quick build and a full one.** Sculpting and baking only in the full one; shape and poses are judged in the quick one, in seconds.
+6. **One check over the whole assembly**: triangles against the budget, leaks, parts without a bone, weights that do not add up to 1.
+7. **Try the engine with the block-out**, not at the end: Unity's Humanoid mapping, height, one skeleton (`marmor-engines`, section 6).
+8. **Show bare forms early**: the bare hand, the bald head, the body without gear. A wrong form is cheap to change until it carries details.
+
+**Build every hidden part that can become visible**: a head inside a helmet that comes off needs its neck, ears and hair, and the helmet its lining.
+
+## 12. Before You Hand Over
 
 1. **`features(body)`**: quads near 100 %, 0 slivers. `WT=ok NM=0` for every part and level.
 2. **Size**: `bbox` starts at z = 0, the height is as ordered, the middle at x = 0.

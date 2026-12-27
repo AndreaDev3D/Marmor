@@ -175,6 +175,17 @@ All three answers are `CLEAR`. The 5 degree test matters most: hinges fail just 
 - **Lines follow the structure:** over frames, right round the body, meeting at right angles. Sheets do not end in the middle.
 - **A vent has depth:** frame, slanted blades, a dark box behind.
 
+**A seam that ends inside a face** is an open path: `groove([[(-9, -3), (9, -3)]], width=0.6, depth=0.3, closed=false)`, points as (right, up) pairs.
+
+**Lines and plates on a domed shell** (helmet, tank, fuselage) go wrong when they are cut into a finished sphere: crossing cuts fail or leave slivers, and a bevel beside a sliver shrinks to nothing. Compute the shell instead, as a `polyhedron` from a grid whose rows already run along the lines:
+
+- Six rows for each panel line: surface, edge, floor, floor, edge, surface. The line is then part of the mesh and bends with it.
+- A plate on the shell is a strip of the same grid, lifted, with its own two rows for the bevel. No boolean.
+- Inside and outside of a hollow shell use the same grid, so an opening is a row of quads between them. `WT=ok` does not tell you that a hole broke through; `g=` does: 0 for a cap, 1 for a tube.
+- `polyhedron` wants its faces turned outwards. If `vol=` is negative, reverse every face.
+- Where a round part meets a shell at a shallow angle, give it a step of 1.5 to 4.5 mm. Without one the seam wanders and the two surfaces flicker through each other.
+- `join()` refuses shells that overlap. Union them with `add`, or leave a gap.
+
 ```marmor
 units("m")
 r = 0.9

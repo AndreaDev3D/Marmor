@@ -73,7 +73,7 @@ marmor render puppet.marmor --scene --out talk.gif --view iso+photo=16@hello --e
 marmor render puppet.marmor --scene --out lids.png --view front+wire@blink:0.05 --size 900
 ```
 
-`animate("hello", "jawOpen", shape=[(seconds, value), ...])` names the **key**, not the part: every part with a key of that name joins in, unless `part=` picks one. Here the brows rise a little with `mouthSmile`. `--critique` warns that eyes and lids pass through the head: right for a ball in a socket.
+`animate("hello", "jawOpen", shape=[(seconds, value), ...])` names the **key**, not the part: every part with a key of that name joins in, unless `part=` picks one. Here the brows rise a little with `mouthSmile`. **A brow made of one tube is for puppets.** On a person it looks like a caterpillar, as one solid cap looks like a helmet of hair: there both are many thin strips with a picture of strands on them. `--critique` warns that eyes and lids pass through the head: right for a ball in a socket.
 
 ## 3. Shapes That Do Not Look Like Stickers
 

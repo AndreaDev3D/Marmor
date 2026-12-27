@@ -247,6 +247,17 @@ lamp = _foot | add(_neck) | add(_shade) | smooth(35) | mat("enamel", color="#2F6
 A test for skeletons: turn `neck_2` by 30 degrees. The neck bends there, the foot stays, nothing grows.
 
 - **Bones carry scale 1** in the `.glb` and in Unity. Blender's `.fbx` export with its default settings writes 100 on mesh and armature, and a sword in the hand grows with it. Either *Apply Scalings: FBX Unit Scale* (Roblox asks for it), or a scene with `scale_length = 0.01`, everything scaled by 100 and the scale applied: both give 1.
+- **Unity Humanoid** needs `.fbx`: load the `.glb` in Blender and export with the options below. Tried in Unity 6000.7 with a dressed astronaut of 63 bones in a T-pose, named as in `marmor-characters`, section 5: Unity mapped all 55 human bones by itself, height and scale were right, 35 shape keys on each of 4 levels arrived. The extra bones (helmet, pack, plates) stay as ordinary children.
+
+```python
+import bpy, sys
+src, dst = sys.argv[-2:]                                  # blender -b --factory-startup -P to_fbx.py -- hero.glb hero.fbx
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.import_scene.gltf(filepath=src)
+bpy.ops.export_scene.fbx(filepath=dst, apply_scale_options="FBX_SCALE_UNITS", add_leaf_bones=False, bake_anim=False, axis_forward="-Z", axis_up="Y", path_mode="COPY")
+```
+
+  Then *Rig > Animation Type: Humanoid* and *Apply*; a tick beside *Configure* means the mapping is complete.
 - **The skinned mesh ignores its own node.** Move or scale the armature, never the mesh.
 - **Unreal 5.8:** an *Import Offset* is applied twice to a skinned `.glb` and once to its bones (reported). Turn the component instead.
 - Four bones for each vertex, names for people: `marmor-characters`.
