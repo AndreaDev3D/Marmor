@@ -746,7 +746,12 @@ fn finish_edit(
     let vol = out.signed_volume();
     if vol <= 0.0 {
         if allow_flip && vol < 0.0 {
-            out.flip_winding();
+            // The faces are those of the input, so its marks and corner data turn with them.
+            if merged == 0 && triangulated == 0 {
+                out.marks = mesh.marks.clone();
+                out.attrs = mesh.attrs.clone();
+            }
+            out.mirror_winding();
             inv = MeshInvariants::compute(&out);
         } else {
             return Err(format!(

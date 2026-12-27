@@ -429,7 +429,7 @@ fn reflect_mesh(mesh: &PolyMesh, pl: &MirrorPlane) -> PolyMesh {
     for v in &mut m.verts {
         *v = pl.reflect(*v);
     }
-    m.flip_winding();
+    m.mirror_winding();
     m
 }
 
@@ -872,7 +872,7 @@ fn transform_mesh(m: &mut PolyMesh, a: &Affine) {
         *v = a.apply(*v);
     }
     if a.det() < 0.0 {
-        m.flip_winding();
+        m.mirror_winding();
     }
 }
 

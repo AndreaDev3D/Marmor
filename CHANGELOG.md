@@ -12,6 +12,9 @@
   fits once its neighbours are there waits for them, and an error names the item of the list.
 - **Plates that lie on a face join, also with a rounding error between them:** a gap of 0.0000001 to 0.00002 of the
   size made `add` refuse one such plate in four, or left it as a loose piece. It is closed now. Real gaps stay.
+- **A mirrored part keeps its shading:** `scale(-1, 1, 1)`, and `transform()` with a negative scale, left the normals
+  that `bevel`, `smooth(weighted=true)` and others store as they were, so half of the triangles were lit from behind
+  and baked black. They are mirrored now, and seams and sharp marks stay too.
 
 ## 0.8.0 (December 2026)
 

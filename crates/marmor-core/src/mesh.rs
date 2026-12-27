@@ -621,7 +621,7 @@ impl PolyMesh {
         }
         // Flip winding if odd number of negative scale axes
         if s.x * s.y * s.z < 0.0 {
-            self.flip_winding();
+            self.mirror_winding();
         }
     }
 
@@ -650,8 +650,21 @@ impl PolyMesh {
         self.origin = Vec3::new(self.origin.x * s.x, self.origin.y * s.y, self.origin.z * s.z);
     }
 
+    /// Turn the surface over: every face the other way round, stored corner data and custom
+    /// normals with it. For points that were mirrored, see [`Self::mirror_winding`].
     pub fn flip_winding(&mut self) {
+        self.reverse_faces(false);
+    }
+
+    /// After the points were mirrored (or scaled by a negative volume factor): every face the
+    /// other way round, so it faces outward again. Custom normals become their mirror images.
+    pub fn mirror_winding(&mut self) {
+        self.reverse_faces(true);
+    }
+
+    fn reverse_faces(&mut self, mirrored: bool) {
         let attrs_valid = crate::attributes::valid(self);
+        let marks = crate::marks::reversed(self, mirrored);
         for f in &mut self.faces {
             f.verts.reverse();
             if f.uvs.len() == f.verts.len() {
@@ -660,6 +673,13 @@ impl PolyMesh {
         }
         if attrs_valid {
             crate::attributes::reverse_corners(self);
+        }
+        if let Some((marks, normals)) = marks {
+            self.marks = marks;
+            self.marks.topo = crate::marks::topo_hash(self);
+            if let Some(world) = normals {
+                crate::marks::set_custom_normals(self, &world);
+            }
         }
     }
 
