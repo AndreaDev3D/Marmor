@@ -673,8 +673,11 @@ fn push_layer_channels(
     }
     for (m, n) in p.morphs.iter().zip(&p.morph_normals) {
         let (flat, turned): (Vec<f32>, Vec<f32>) = (m.iter().flatten().copied().collect(), n.iter().flatten().copied().collect());
-        let at = push(bin, &flat, 3, "VEC3", true, (bv_base, acc_base), bviews, accs);
-        targets.push((at, push(bin, &turned, 3, "VEC3", false, (bv_base, acc_base), bviews, accs)));
+        let mut delta = |data: &[f32], moved: &[[f32; 3]], minmax: bool| match push_sparse(bin, moved, minmax, (bv_base, acc_base), bviews, accs) {
+            Some(ai) => ai,
+            None => push(bin, data, 3, "VEC3", minmax, (bv_base, acc_base), bviews, accs),
+        };
+        targets.push((delta(&flat, m, true), delta(&turned, n, false)));
     }
     if !p.joints.is_empty() && p.joints.len() == p.positions.len() {
         while (bin.len() & 3) != 0 {
@@ -695,6 +698,58 @@ fn push_layer_channels(
         attrs.push(("WEIGHTS_0".to_string(), push(bin, &flat, 4, "VEC4", false, (bv_base, acc_base), bviews, accs)));
     }
     (attrs, targets)
+}
+
+/// A morph target's deltas as a sparse accessor: only the vertices that move, with their numbers.
+/// A key of a face moves a few hundred of its points, and the others would be zeros. `None`
+/// (nothing written) when that is not clearly smaller than all the deltas. Nothing is rounded.
+fn push_sparse(
+    bin: &mut Vec<u8>,
+    deltas: &[[f32; 3]],
+    minmax: bool,
+    (bv_base, acc_base): (usize, usize),
+    bviews: &mut Vec<serde_json::Value>,
+    accs: &mut Vec<serde_json::Value>,
+) -> Option<usize> {
+    // What the two extra buffer views and the `sparse` object take in the JSON.
+    const JSON_BYTES: usize = 256;
+    let mut moved: Vec<usize> = (0..deltas.len()).filter(|&i| deltas[i] != [0.0; 3]).collect();
+    if moved.is_empty() && !deltas.is_empty() {
+        moved.push(0); // a sparse accessor holds one entry at least
+    }
+    let wide = deltas.len() > usize::from(u16::MAX);
+    let index_bytes = if wide { 4 } else { 2 };
+    if moved.is_empty() || (moved.len() * (index_bytes + 12) + JSON_BYTES) * 4 > deltas.len() * 12 * 3 {
+        return None;
+    }
+    let pad = |bin: &mut Vec<u8>| bin.resize(bin.len().next_multiple_of(4), 0);
+    pad(bin);
+    let at = bin.len();
+    for &i in &moved {
+        if wide {
+            bin.extend_from_slice(&(i as u32).to_le_bytes());
+        } else {
+            bin.extend_from_slice(&(i as u16).to_le_bytes());
+        }
+    }
+    pad(bin);
+    let values = bin.len();
+    moved.iter().flat_map(|&i| deltas[i]).for_each(|x| bin.extend_from_slice(&x.to_le_bytes()));
+    let bv = bv_base + bviews.len();
+    bviews.push(serde_json::json!({"buffer":0,"byteOffset":at,"byteLength":moved.len()*index_bytes}));
+    bviews.push(serde_json::json!({"buffer":0,"byteOffset":values,"byteLength":moved.len()*12}));
+    let mut acc = serde_json::json!({"componentType":5126,"count":deltas.len(),"type":"VEC3","sparse":{
+        "count":moved.len(),
+        "indices":{"bufferView":bv,"componentType":if wide { 5125 } else { 5123 }},
+        "values":{"bufferView":bv + 1}
+    }});
+    if minmax {
+        let range = |pick: fn(f32, f32) -> f32| deltas.iter().skip(1).fold(deltas[0], |a, d| [pick(a[0], d[0]), pick(a[1], d[1]), pick(a[2], d[2])]);
+        acc["min"] = serde_json::json!(range(|a, b| a.fmin(b)));
+        acc["max"] = serde_json::json!(range(|a, b| a.fmax(b)));
+    }
+    accs.push(acc);
+    Some(acc_base + accs.len() - 1)
 }
 
 /// Mesh-level morph-target defaults (`weights`, `extras.targetNames`) for a glTF mesh.

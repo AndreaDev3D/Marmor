@@ -15,6 +15,9 @@
 - **A mirrored part keeps its shading:** `scale(-1, 1, 1)`, and `transform()` with a negative scale, left the normals
   that `bevel`, `smooth(weighted=true)` and others store as they were, so half of the triangles were lit from behind
   and baked black. They are mirrored now, and seams and sharp marks stay too.
+- **Small files for faces:** a shape key that moves a few points is written to the `.glb` with those points only (sparse
+  accessors, as Blender's own exporter does). The keys of a head with 35 of them on 4 levels take 2.3 MB instead of
+  37 MB. Nothing is rounded; Blender, three.js and Unity's glTFast read them.
 
 ## 0.8.0 (December 2026)
 
