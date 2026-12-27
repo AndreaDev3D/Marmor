@@ -172,7 +172,7 @@ pub(super) fn render(mesh: &PolyMesh, cam: &EyeCamera, style: &mut ViewStyle, ma
         marks.draw(&mut fb, vp, over as f32 * (cam.height as f32 / 512.0).fmax(1.0), |p| {
             let p = p - cam.eye;
             let (x, y, z) = (p.dot(right), p.dot(up), p.dot(fwd));
-            (z > near).then(|| [(w as f64 * 0.5 + x / z * focal) as f32, (h as f64 * 0.5 - y / z * focal) as f32, (1.0 - near / z) as f32])
+            (z > near).then_some([(w as f64 * 0.5 + x / z * focal) as f32, (h as f64 * 0.5 - y / z * focal) as f32, (1.0 - near / z) as f32])
         });
     }
     let mask = (0..cam.width * cam.height).map(|i| u8::from(fb.zbuf[(i / cam.width * over) * w + i % cam.width * over] < 1.5)).collect();

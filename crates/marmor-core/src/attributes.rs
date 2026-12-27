@@ -1179,12 +1179,8 @@ impl AttrCarry {
 
     fn global_nearest(&self, p: Vec3, groups: &[bool]) -> Option<(usize, usize, f64)> {
         let mut best: Option<(usize, usize, f64)> = None;
-        for si in 0..self.srcs.len() {
-            if !groups.get(self.srcs[si].group).copied().unwrap_or(false) {
-                continue;
-            }
-            let s = &self.srcs[si];
-            if s.mesh.faces.is_empty() {
+        for (si, s) in self.srcs.iter().enumerate() {
+            if !groups.get(s.group).copied().unwrap_or(false) || s.mesh.faces.is_empty() {
                 continue;
             }
             let bvh = s.bvh.get_or_init(|| {
