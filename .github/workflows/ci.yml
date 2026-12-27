@@ -55,20 +55,6 @@ jobs:
       - name: Build WASM and run npm smoke tests
         run: npm run build:wasm && npm test
 
-  container:
-    name: Container
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build the image of docs/how-to/deploy-http-server.md
-        run: docker build -t marmor-server . && docker image ls marmor-server
-      - name: Build a part through it
-        run: |
-          docker run -d --name marmor -p 8080:8080 marmor-server
-          curl -sS --fail --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/health
-          docker run --rm --entrypoint /marmor marmor-server --version
-          docker stop marmor
-
   local-path-guard:
     name: Local path guard
     runs-on: ubuntu-latest

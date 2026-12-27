@@ -57,3 +57,17 @@ jobs:
           ls -l; wc -l *.txt; ok=1; tr -d '\r' < ubuntu-latest.txt > ubuntu-latest.txt.n
           for f in *.txt; do tr -d '\r' < "$f" > "$f.n"; cmp ubuntu-latest.txt.n "$f.n" && echo "$f: same as Linux" || { echo "$f: DIFFERENT"; diff ubuntu-latest.txt.n "$f.n" || true; ok=0; }; done
           test $ok = 1
+
+  container:
+    name: Container
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image of docs/how-to/deploy-http-server.md
+        run: docker build -t marmor-server . && docker image ls marmor-server
+      - name: Build a part through it
+        run: |
+          docker run -d --name marmor -p 8080:8080 marmor-server
+          curl -sS --fail --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/health
+          docker run --rm --entrypoint /marmor marmor-server --version
+          docker stop marmor

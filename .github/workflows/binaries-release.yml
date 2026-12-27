@@ -23,12 +23,13 @@ jobs:
             targets: x86_64-pc-windows-msvc
             smoke: x86_64-pc-windows-msvc
             ext: .exe
-          # Both Mac targets are built in ONE job: Apple-silicon runners are scarce, and two
-          # jobs meant one of them could wait for a runner until GitHub cancelled it.
+          # Both Mac targets are built on an Intel machine: Apple-silicon runners are scarce, and
+          # GitHub gives up on a job that waits 15 minutes for one. The tests (platforms.yml) run
+          # the whole suite on Apple silicon.
           - name: macOS
-            os: macos-latest
+            os: macos-15-intel
             targets: aarch64-apple-darwin x86_64-apple-darwin
-            smoke: aarch64-apple-darwin
+            smoke: x86_64-apple-darwin
             ext: ""
           - name: Linux
             os: ubuntu-latest
@@ -65,6 +66,11 @@ jobs:
               grep -q '"eval"' mcp.txt
               echo "::endgroup::"
             fi
+
+            case "$target" in
+              aarch64-apple-darwin)   # cannot start here; Macs refuse it unless it is built and signed right
+                for p in marmor marmor-mcp; do test "$(lipo -archs "$out/$p")" = arm64; codesign --verify --strict "$out/$p"; done ;;
+            esac
 
             name="marmor-$target"
             mkdir -p "dist/$name"
