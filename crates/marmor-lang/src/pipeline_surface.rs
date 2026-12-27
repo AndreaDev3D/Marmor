@@ -54,8 +54,9 @@ pub(super) fn guard(op: &str, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String,
         return Err(format!("line {line}: | {op}(): {msg}{hint}"));
     }
     if operand_needs_solid(op) {
-        if let Some(Val::Mesh(m)) = pos.first().or_else(|| kw.get("other")) {
-            if m.surface {
+        let open = |v: &Val| matches!(v, Val::Mesh(m) if m.surface);
+        if let Some(v) = pos.first().or_else(|| kw.get("other")) {
+            if open(v) || matches!(v, Val::List(items) if items.iter().any(open)) {
                 return Err(format!(
                     "line {line}: | {op}(): the operand is an open surface and {op}() needs a closed solid; {}",
                     fs::MAKE_SOLID_HINT

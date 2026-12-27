@@ -36,6 +36,9 @@ mod exact;
 pub(crate) use exact::exact_imprint;
 pub use exact::{exact_boolean_for_tests, restore_exact_contact, take_exact_contact};
 pub(crate) use exact::exact_score;
+#[path = "boolean_gap.rs"]
+mod gap;
+pub use gap::{close_hairline_gaps, hairline_shift};
 
 const PLANE_EPS: f64 = 1e-7;
 /// How far a nearly parallel triangle's corners may lie off the other's plane for the pair to be
@@ -3533,6 +3536,36 @@ fn surface_sample_decisive(container: &PolyMesh, probe: &PolyMesh, want_inside: 
     None
 }
 
+/// What the kernel divides a pair of operands by, and whether their sizes are far apart.
+fn norm_scale(bb_a: &Aabb, bb_b: &Aabb) -> (f64, bool) {
+    let ext = bb_a.max.max(bb_b.max) - bb_a.min.min(bb_b.min);
+    let scale = ext.x.fmax(ext.y).fmax(ext.z).fmax(1e-9);
+    // The kernel's weld/coplanarity tolerances are absolute in normalized space, so they must
+    // be small against the smallest operand feature, not against the combined extent: a 2 mm
+    // cutter in a 10 m part normalized to the part would fall below them and be dropped whole.
+    // When the extents are far apart, normalize to the thinnest operand dimension instead.
+    let feature = {
+        let floor = scale * 1e-12;
+        let mut f = scale;
+        for bb in [bb_a, bb_b] {
+            let s = bb.size();
+            for d in [s.x, s.y, s.z] {
+                if d > floor && d < f {
+                    f = d;
+                }
+            }
+        }
+        f
+    };
+    let extreme_ratio = scale > BOOL_FEATURE_RATIO * feature;
+    let scale = if extreme_ratio {
+        (feature * BOOL_FEATURE_RATIO).fmax(scale / BOOL_MAX_NORM_EXTENT)
+    } else {
+        scale
+    };
+    (scale, extreme_ratio)
+}
+
 fn boolean_op_unchecked(
     a: &PolyMesh,
     b: &PolyMesh,
@@ -3575,29 +3608,7 @@ fn boolean_op_unchecked(
         });
     }
 
-    // The kernel's weld/coplanarity tolerances are absolute in normalized space, so they must
-    // be small against the smallest operand feature, not against the combined extent: a 2 mm
-    // cutter in a 10 m part normalized to the part would fall below them and be dropped whole.
-    // When the extents are far apart, normalize to the thinnest operand dimension instead.
-    let feature = {
-        let floor = scale * 1e-12;
-        let mut f = scale;
-        for bb in [&bb_a, &bb_b] {
-            let s = bb.size();
-            for d in [s.x, s.y, s.z] {
-                if d > floor && d < f {
-                    f = d;
-                }
-            }
-        }
-        f
-    };
-    let extreme_ratio = scale > BOOL_FEATURE_RATIO * feature;
-    let scale = if extreme_ratio {
-        (feature * BOOL_FEATURE_RATIO).fmax(scale / BOOL_MAX_NORM_EXTENT)
-    } else {
-        scale
-    };
+    let (scale, extreme_ratio) = norm_scale(&bb_a, &bb_b);
     // Normalize both operands around their combined AABB center whenever the geometry is far
     // from unit scale, far from the origin, or has an extreme part/tool feature ratio.
     let needs_norm = !(0.25..=8.0).contains(&scale) || center.len() > 1e3 || extreme_ratio;

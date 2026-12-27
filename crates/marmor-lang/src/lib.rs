@@ -116,7 +116,7 @@ box(sx=2,sy,sz) cyl(r=1,h=2,segs=32,axis=z) [6:90-k*60deg] cone(r0=1,r1=0,h=2) s
 revolve([(r,z),...],segs=32,angle=360) extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],segs=,t=0,exact=) sheet([[(x,y,z),...],...],t=0.02,closed=false,uv=false) gear(z,m=,h=,bore=)
 arc_tube(center=,rx=,rz=,start=-90,end=90,r=) tube([(x,y,z),...],r=,cap="flat"|"round"|fillet_r|(start,end)) thread(r0,r1,pitch,turns) text3d("T",height=,depth=)
 Ops (| or op(m,...); add/cut take at=):
-add(b,at=,blend=r) cut(b,at=) intersect(b) weld(b,r,segs=4)=smooth SDF union mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
+add(b|[b,c],at=,blend=r) cut(b|[b,c],at=) intersect(b) weld(b,r,segs=4)=smooth SDF union mirror(x|y|z) array(n,step) radial(n,r=,axis=z) shell(t,open_top=true) subsurf(levels=1,crease=false)
 bevel(edges,w,segs=1,profile=.5) [vertical|top_rim|bottom_rim|outer_rim|sharp|all] fillet(r,edges=sharp|convex|concave,segs=6) rounds/weld-beads any edge extrude(faces,d,mode=) inset(faces,amt,depth=0,individual=) [top|bottom|sides|all|"z>0.4"; combine "a and not b"]
 move(x,y,z) rot(rx,ry,rz) scale(sx,sy,sz) transform(sel,move=,rot=,scale=,falloff=)=edit faces/edges/verts (also shear,push_pull,shrink_fatten,to_sphere,merge,hook,snap) align(x|y|z,min|center|max,val) on(base) align_z0(z) conform(part,dir=-z,gap=0)
 shrinkwrap(part,mode=nearest|project|nearest_vertex|target_project|drape,snap=,dir=,offset=0,subdivs=0,falloff=0) Blender's Shrinkwrap onto part; falloff=d fades the wrap over height d so the top stays flat

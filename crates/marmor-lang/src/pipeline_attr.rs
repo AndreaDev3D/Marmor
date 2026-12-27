@@ -239,34 +239,87 @@ pub(super) fn dispatch(
 // The carry around every pipe op
 // ---------------------------------------------------------------------------------------------
 
+/// The ops that take one part or a list of parts as their operand.
+fn is_boolean(op: &str) -> bool {
+    matches!(op, "add" | "union" | "cut" | "sub" | "diff" | "intersect")
+}
+
+/// The meshes a boolean's operand holds: one part, or the parts of a list.
+fn meshes_of(v: &mut Val) -> Vec<&mut PolyMesh> {
+    match v {
+        Val::Mesh(m) => vec![m],
+        Val::List(items) => items.iter_mut().filter_map(|v| if let Val::Mesh(m) = v { Some(m) } else { None }).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A boolean's operand: `other=` becomes the positional one, and for `add` a part that hovers over
+/// the other by a rounding error goes on the face it is meant to lie on
+/// (`marmor_core::boolean::close_hairline_gaps`), or its places `at=` do.
+pub(super) fn take_operand(mesh: &PolyMesh, pos: &mut Vec<Val>, kw: &mut HashMap<String, Val>, op: &str) {
+    if !is_boolean(op) {
+        return;
+    }
+    if pos.is_empty() {
+        pos.extend(kw.remove("other"));
+    }
+    if !matches!(op, "add" | "union") || kw.contains_key("blend") {
+        return;
+    }
+    let places = kw.get("at").map(|v| v.as_vec3_list("").unwrap_or_default());
+    let tools = pos.first_mut().map(meshes_of).unwrap_or_default();
+    if let Some(places) = places {
+        let moved: Vec<Vec3> = places
+            .iter()
+            .map(|&p| p + tools.iter().find_map(|t| marmor_core::boolean::hairline_shift(&[mesh], t, p)).unwrap_or(Vec3::ZERO))
+            .collect();
+        if moved != places {
+            let point = |p: Vec3| Val::List(vec![Val::Num(p.x), Val::Num(p.y), Val::Num(p.z)]);
+            kw.insert("at".into(), Val::List(moved.into_iter().map(point).collect()));
+        }
+        return;
+    }
+    // Each on the part and on what the list put there before it.
+    let mut placed: Vec<&PolyMesh> = vec![mesh];
+    for t in tools {
+        marmor_core::boolean::close_hairline_gaps(&placed, t);
+        placed.push(t);
+    }
+}
+
 /// Let both sides of a boolean keep their shading ([`marmor_core::normals::settle_shading`]): the
 /// tool's creases to mark on the result. Empty for every other op.
-pub(super) fn settle_shading(mesh: &mut PolyMesh, pos: &mut [Val], kw: &mut HashMap<String, Val>, op: &str) -> Vec<(Vec3, Vec3)> {
-    if !matches!(op, "add" | "union" | "cut" | "sub" | "diff" | "intersect") {
+pub(super) fn settle_shading(mesh: &mut PolyMesh, pos: &mut [Val], kw: &HashMap<String, Val>, op: &str) -> Vec<(Vec3, Vec3)> {
+    if !is_boolean(op) {
         return Vec::new();
     }
     let places = kw.get("at").and_then(|v| v.as_vec3_list("").ok()).unwrap_or_default();
-    let tool = match (pos.first_mut(), kw.get_mut("other")) {
-        (Some(Val::Mesh(m)), _) | (None, Some(Val::Mesh(m))) => m,
-        _ => return Vec::new(),
-    };
-    marmor_core::normals::settle_shading(mesh, &mut [(tool, places)])
+    let mut tools: Vec<(&mut PolyMesh, Vec<Vec3>)> = pos.first_mut().map(meshes_of).unwrap_or_default().into_iter().map(|m| (m, places.clone())).collect();
+    if tools.is_empty() {
+        return Vec::new();
+    }
+    marmor_core::normals::settle_shading(mesh, &mut tools)
 }
 
 /// Stamp the input and the mesh operands before `op` runs (see `marmor_core::attributes`).
 /// `None` when no mesh involved has attributes (nothing is touched).
 pub(super) fn prepare_carry(mesh: &mut PolyMesh, pos: &mut [Val], kw: &mut HashMap<String, Val>, op: &str) -> Option<AttrCarry> {
     // Placements of a boolean tool (`at=[...]`).
-    let offs: Vec<Vec3> = match (op, kw.get("at")) {
-        ("add" | "union" | "cut" | "sub" | "diff" | "intersect", Some(v)) => v.as_vec3_list("").unwrap_or_default(),
+    let is_boolean = is_boolean(op);
+    let offs: Vec<Vec3> = match kw.get("at") {
+        Some(v) if is_boolean => v.as_vec3_list("").unwrap_or_default(),
         _ => Vec::new(),
     };
     // A boolean tool's own UVs go to the faces taken from it (the input's active map).
-    let is_boolean = matches!(op, "add" | "union" | "cut" | "sub" | "diff" | "intersect");
     let uv_layer = if is_boolean { marmor_core::marks_layers::active_uv_layer(mesh) } else { None };
     let mut operands: Vec<(&mut PolyMesh, Vec<Vec3>)> = Vec::new();
     for v in pos.iter_mut() {
-        if let Val::Mesh(m) = v {
+        let meshes = match v {
+            Val::Mesh(m) => vec![m],
+            v if is_boolean => meshes_of(v),
+            _ => Vec::new(),
+        };
+        for m in meshes {
             if let Some(name) = &uv_layer {
                 marmor_core::marks_layers::inject_operand_uvs(m, name);
             }

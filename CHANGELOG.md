@@ -8,6 +8,10 @@
   [Baking and game-ready assets](docs/reference/language-and-formats.md#baking-and-game-ready-assets).
 - **`clearance(a, b)` knows contact from overlap:** parts that lie flush say `CONTACT` with a distance of 0 and the
   place. `INTERSECTING` now means that they share room, by more than 1/10,000 of their size.
+- **Lists of parts:** `add([a, b, c])` and `cut([a, b, c])` take a list, also from a comprehension. A part that only
+  fits once its neighbours are there waits for them, and an error names the item of the list.
+- **Plates that lie on a face join, also with a rounding error between them:** a gap of 0.0000001 to 0.00002 of the
+  size made `add` refuse one such plate in four, or left it as a loose piece. It is closed now. Real gaps stay.
 
 ## 0.8.0 (December 2026)
 

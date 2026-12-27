@@ -2628,6 +2628,14 @@ impl<'a> Parser<'a> {
                     return Ok(Val::Mesh(out));
                 }
                 let mut rest = pos;
+                // add([a, b, c]): the first part takes the others.
+                if let ("add" | "union", [Val::List(items)]) = (name, rest.as_mut_slice()) {
+                    if items.is_empty() {
+                        return Err(format!("{ctx}: the list is empty"));
+                    }
+                    let first = items.remove(0);
+                    rest.insert(0, first);
+                }
                 let base = rest.remove(0).as_mesh(&ctx)?;
                 let out = self.apply_pipe_op(base, name, rest, kw, line)?;
                 return Ok(Val::Mesh(out));
@@ -3103,8 +3111,9 @@ impl<'a> Parser<'a> {
         let origin_note = origin_use_note(op_name, &pos, &kw, origin_in);
         let mapped = op_name == "remesh" && mesh.materials.iter().any(|m| m.maps.is_some()) && marmor_core::marks_layers::has_active_uvs(&mesh);
         let shape_in = matches!(op_name, "remesh" | "decimate" | "lod").then(|| (mesh.aabb().size(), mesh.signed_volume().abs()));
+        attr_ops::take_operand(&mesh, &mut pos, &mut kw, op_name);
         // Each side of a boolean keeps its own shading, flat beside smooth.
-        let tool_creases = attr_ops::settle_shading(&mut mesh, &mut pos, &mut kw, op_name);
+        let tool_creases = attr_ops::settle_shading(&mut mesh, &mut pos, &kw, op_name);
         // Seams, sharp marks, UV maps and custom normals follow the part (marmor_core::marks).
         let carry = marmor_core::marks::MarksCarry::take(&mesh);
         // ... and through topology changes as hidden layers of the attribute carry.
@@ -3248,14 +3257,27 @@ impl<'a> Parser<'a> {
                     "intersect" => BoolOp::Intersect,
                     _ => BoolOp::Difference,
                 };
-                let mut other_mesh = pos.first().or_else(|| kw.get("other")).ok_or(format!("{ctx}: missing operand"))?.as_mesh(&ctx)?;
+                let operand = pos.first().ok_or(format!("{ctx}: missing operand"))?;
+                let listed = matches!(operand, Val::List(_));
+                let mut tools: Vec<PolyMesh> = match operand {
+                    Val::List(_) if kind == BoolOp::Intersect => {
+                        return Err(format!("{ctx}: takes one part, not a list (join them first: intersect(add([a, b])))"))
+                    }
+                    Val::List(items) => items
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| v.as_mesh(&format!("{ctx}: item {} of the list", i + 1)))
+                        .collect::<Result<_, _>>()?,
+                    one => vec![one.as_mesh(&ctx)?],
+                };
                 // Blender's Boolean Materials: Index Based by default (the operand's faces keep
                 // their slot number in this part's materials); "transfer" adds its materials.
                 match kw.get("material_mode").map(|v| v.as_str(&ctx)).transpose()?.map(|s| s.trim().to_ascii_lowercase()) {
-                    None => index_based_materials(&mesh, &mut other_mesh),
-                    Some(m) if m == "index" || m == "index_based" => index_based_materials(&mesh, &mut other_mesh),
                     Some(m) if m == "transfer" => {}
-                    Some(m) => return Err(format!("{ctx}: material_mode must be \"index\" (Blender's default) or \"transfer\" (got \"{m}\")")),
+                    Some(m) if m != "index" && m != "index_based" => {
+                        return Err(format!("{ctx}: material_mode must be \"index\" (Blender's default) or \"transfer\" (got \"{m}\")"))
+                    }
+                    _ => tools.iter_mut().for_each(|t| index_based_materials(&mesh, t)),
                 }
                 let placements = if let Some(at) = kw.get("at") {
                     let pts = at.as_vec3_list(&ctx)?;
@@ -3274,38 +3296,36 @@ impl<'a> Parser<'a> {
                     BoolOp::Intersect => Some("intersect"),
                     BoolOp::Union => None,
                 };
-                if let Some(r) = blend.filter(|r| *r != 0.0) {
-                    for p in placements {
-                        let mut inst = other_mesh.clone();
-                        if p.len_sq() > 1e-12 {
-                            inst.translate(p);
-                        }
-                        mesh = self.weld_into(&mesh, &inst, r, DEFAULT_WELD_SEGS, op_id, &ctx)?;
-                    }
-                    return Ok(mesh);
+                if tools.len() * placements.len() > MAX_BATCH_POINTS {
+                    return Err(format!("{ctx}: {} parts at {} places exceed the limit ({MAX_BATCH_POINTS})", tools.len(), placements.len()));
                 }
-                if placements.len() > 1 {
-                    let tools: Vec<PolyMesh> = placements
-                        .into_iter()
-                        .map(|p| {
-                            let mut inst = other_mesh.clone();
+                let mut tools: Vec<PolyMesh> = tools
+                    .into_iter()
+                    .flat_map(|t| {
+                        placements.iter().map(move |&p| {
+                            let mut inst = t.clone();
                             if p.len_sq() > 1e-12 {
                                 inst.translate(p);
                             }
                             inst
                         })
-                        .collect();
-                    mesh = marmor_core::boolean::boolean_batch(&mesh, &tools, kind, tool_tag, op_id)
-                        .map_err(|e| format!("{ctx}: {e}"))?;
-                } else if let Some(&p) = placements.first() {
-                    let mut inst = other_mesh;
-                    if p.len_sq() > 1e-12 {
-                        inst.translate(p);
+                    })
+                    .collect();
+                if let Some(r) = blend.filter(|r| *r != 0.0) {
+                    for inst in &tools {
+                        mesh = self.weld_into(&mesh, inst, r, DEFAULT_WELD_SEGS, op_id, &ctx)?;
                     }
-                    mesh = marmor_core::boolean::boolean_op(&mesh, &inst, kind, tool_tag, op_id)
-                        .map_err(|e| format!("{ctx}: {e}"))?;
+                    return Ok(mesh);
                 }
-                Ok(mesh)
+                if tools.len() == 1 {
+                    let tool = tools.remove(0);
+                    return marmor_core::boolean::boolean_op(&mesh, &tool, kind, tool_tag, op_id).map_err(|e| format!("{ctx}: {e}"));
+                }
+                match marmor_core::boolean::boolean_batch(&mesh, &tools, kind, tool_tag, op_id) {
+                    Ok(m) => Ok(m),
+                    Err(_) if listed => list_boolean(mesh, tools, placements.len(), kind, tool_tag, op_id, &ctx),
+                    Err(e) => Err(format!("{ctx}: {e}")),
+                }
             }
             "bevel" => {
                 // Blender's Bevel modifier defaults: `bevel()` = every edge sharper than 30
@@ -4700,6 +4720,31 @@ impl Parser<'_> {
 /// Blender's Boolean "Index Based" materials: the operand's faces keep their material slot
 /// number, read in the target's slots (past the last slot: the last one; a target without
 /// materials gives them none).
+/// The parts of a list one after the other, for a list the kernel does not take at once: a part that
+/// is refused waits for the others (a plate that meets the part only at a corner fits once its
+/// neighbour is there). The error names the part that never fits.
+fn list_boolean(mut mesh: PolyMesh, tools: Vec<PolyMesh>, places: usize, kind: BoolOp, tag: Option<&str>, op_id: u32, ctx: &str) -> Result<PolyMesh, String> {
+    let mut left: Vec<(usize, PolyMesh)> = tools.into_iter().enumerate().collect();
+    while !left.is_empty() {
+        let mut refused: Option<(usize, String)> = None;
+        let before = left.len();
+        left.retain(|(i, t)| match marmor_core::boolean::boolean_op(&mesh, t, kind, tag, op_id) {
+            Ok(m) => {
+                mesh = m;
+                false
+            }
+            Err(e) => {
+                refused.get_or_insert((i / places.max(1) + 1, e));
+                true
+            }
+        });
+        if let Some((item, e)) = refused.filter(|_| left.len() == before) {
+            return Err(format!("{ctx}: item {item} of the list: {e}"));
+        }
+    }
+    Ok(mesh)
+}
+
 fn index_based_materials(target: &PolyMesh, operand: &mut PolyMesh) {
     if operand.materials.is_empty() && target.materials.is_empty() {
         return;
