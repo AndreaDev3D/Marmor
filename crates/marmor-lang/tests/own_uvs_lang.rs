@@ -1,5 +1,6 @@
 //! Parts that bring a UV layout of their own keep it through `bake()` and `game_ready()`.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_core::PolyMesh;
 use marmor_lang::{eval_script, Dialect};
@@ -93,7 +94,7 @@ fn a_layout_alone_in_its_group_stays_and_so_do_its_texels() {
         m.faces
             .iter()
             .filter(|f| f.verts.iter().any(|&v| m.verts[v].z.abs() < 0.98) || f.verts.iter().any(|&a| f.verts.iter().any(|&b| m.verts[a].z * m.verts[b].z < 0.0)))
-            .map(|f| f.verts.iter().zip(&f.uvs).map(|(&v, uv)| { let p = m.verts[v]; [p.y.atan2(p.x) / std::f64::consts::TAU, p.z, f64::from(uv[0]), f64::from(uv[1])] }).collect())
+            .map(|f| f.verts.iter().zip(&f.uvs).map(|(&v, uv)| { let p = m.verts[v]; [p.y.fatan2(p.x) / std::f64::consts::TAU, p.z, f64::from(uv[0]), f64::from(uv[1])] }).collect())
             .collect()
     };
     let round = |x: f64| x - x.round();
@@ -105,7 +106,7 @@ fn a_layout_alone_in_its_group_stays_and_so_do_its_texels() {
         assert!(faces.len() > 40, "{level}: {}", faces.len());
         for f in faces {
             let us = f.iter().map(|c| c[2]);
-            assert!(us.clone().fold(f64::MIN, f64::max) - us.fold(f64::MAX, f64::min) < 0.5, "{level}: a face runs across the seam: {f:?}");
+            assert!(us.clone().fold(f64::MIN, Fmath::fmax) - us.fold(f64::MAX, Fmath::fmin) < 0.5, "{level}: a face runs across the seam: {f:?}");
             for [angle, z, u, v] in f {
                 assert!(round(u - turn * angle - u0).abs() < 0.012 && (v - z * 0.375 - v0).abs() < 0.006, "{level}: {angle} {z} has {u} {v}");
             }
@@ -124,7 +125,7 @@ fn beside_other_parts_a_layout_is_packed_as_one_block() {
     let far = pairs.iter().max_by(|a, b| (a.0[0] + a.0[1]).total_cmp(&(b.0[0] + b.0[1]))).unwrap();
     let near = pairs.iter().min_by(|a, b| (a.0[0] + a.0[1]).total_cmp(&(b.0[0] + b.0[1]))).unwrap();
     let d = [far.0[0] - near.0[0], far.0[1] - near.0[1], far.1[0] - near.1[0], far.1[1] - near.1[1]];
-    let size = (d[2].hypot(d[3])) / d[0].hypot(d[1]);
+    let size = d[2].fhypot(d[3]) / d[0].fhypot(d[1]);
     let turned = d[2] * d[3] < 0.0;
     for (p, q) in &pairs {
         let (x, y) = ((p[0] - near.0[0]) * size, (p[1] - near.0[1]) * size);

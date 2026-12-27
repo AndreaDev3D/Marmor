@@ -1,5 +1,6 @@
 //! `uv_rectify`: tailored pieces as straight rectangles.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::scene::Scene;
 use marmor_core::PolyMesh;
 use marmor_lang::{eval_script, Dialect};
@@ -29,7 +30,7 @@ fn spread(m: &PolyMesh, pick: impl Fn(usize) -> bool) -> ([f32; 4], usize, usize
     let (mut us, mut vs) = (Vec::new(), Vec::new());
     for (_, f) in m.faces.iter().enumerate().filter(|(fi, _)| pick(*fi)) {
         for q in &f.uvs {
-            b = [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])];
+            b = [b[0].fmin(q[0]), b[1].fmin(q[1]), b[2].fmax(q[0]), b[3].fmax(q[1])];
             us.push((q[0] * 1e5).round() as i64);
             vs.push((q[1] * 1e5).round() as i64);
         }

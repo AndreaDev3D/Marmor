@@ -175,7 +175,7 @@ impl Grid {
         let words = room / 64 + 1;
         // A run of `len` cells is free where two runs of the next lower power of two are: one from
         // its first cell on, one up to its last.
-        let runs: Vec<(usize, usize, [(usize, u32); 2], usize)> = runs
+        let runs: Vec<_> = runs
             .iter()
             .map(|&(row, x, len)| {
                 let (x, len) = (usize::from(x), usize::from(len));
@@ -322,7 +322,7 @@ pub(super) fn lay_out(islands: &[Island], targets: &[&PolyMesh], side: usize, ga
         (Reverse((a.fmin(b) * guess).ceil() as usize), Reverse((a.fmax(b) * guess) as usize), i)
     });
     let most = (grid.saturating_sub(2 * half) as f64 / longest).fmin(scale_for(&shapes, grid, half, 1.05));
-    let mut best: Option<(f64, Vec<(usize, usize, bool)>)> = None;
+    let mut best = None;
     // Of many islands one knows beforehand how they fill the image, and every try takes its time.
     let (low, near) = if shapes.len() > 800 { (0.87, 0.03) } else { (0.75, 0.012) };
     let (mut lo, mut hi) = (most * low, most);

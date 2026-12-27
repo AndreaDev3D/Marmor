@@ -852,7 +852,7 @@ fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, sid
             held.push(island);
         }
     }
-    own.again.sort_by(|a, b| a.0.cmp(&b.0));
+    own.again.sort_by_key(|a| a.0);
     let per_target: Vec<Result<Vec<Island>, String>> = parallel(targets.len(), |k| if own.kept.contains(&k) { Ok(Vec::new()) } else { unwrap_islands(targets[k], &faces[k], k as u32, boost(k)) });
     let mut islands = held;
     for r in per_target {

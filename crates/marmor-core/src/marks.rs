@@ -502,7 +502,6 @@ pub fn custom_normals_world(mesh: &PolyMesh) -> Option<Vec<Vec<Vec3>>> {
 /// `mirrored`: the points were mirrored before, so a normal keeps its part along the face and
 /// changes the side; else the surface is turned over and the whole normal is reversed. `None` when
 /// there are no valid marks.
-#[expect(clippy::type_complexity, reason = "the marks and the normals per face corner")]
 pub(crate) fn reversed(mesh: &PolyMesh, mirrored: bool) -> Option<(MeshMarks, Option<Vec<Vec<Vec3>>>)> {
     if !marks_valid(mesh) {
         return None;
