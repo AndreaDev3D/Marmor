@@ -15,10 +15,8 @@ REPO = "https://github.com/AndreaDev3D/Marmor"
 FOOTER = f"""
 ### Good to know
 
-- Baking is much faster in the downloaded programs than through npm, where textures also stop
-  at 2048 px and texture folders are not available.
-- Photographs, painting and baking run on the processor. A photograph of a large model takes from
-  seconds to a few minutes; a preview takes milliseconds.
+- Baking is much faster in the downloaded programs than through npm, where textures also stop at 2048 px and texture folders are not available.
+- Photographs, painting and baking run on the processor. A photograph of a large model takes from seconds to a few minutes; a preview takes milliseconds.
 
 ### Get it
 
@@ -27,9 +25,7 @@ npx -y marmor-3d@latest --version
 npx -y marmor-3d@latest skills --install   # the skills, for your AI agent
 ```
 
-Or download the archive for your system below and unpack it: Windows, macOS (Apple silicon and
-Intel) or Linux. Each holds `marmor` and `marmor-mcp`. They are not code-signed, so Windows and
-macOS may ask you to confirm the first start.
+Or download the archive for your system below and unpack it: Windows, macOS (Apple silicon and Intel) or Linux. Each holds `marmor` and `marmor-mcp`. They are not code-signed, so Windows and macOS may ask you to confirm the first start.
 """
 
 
@@ -57,6 +53,11 @@ def notes(version):
     text = section(version)
     # Links to files of the repository point at the tag.
     text = re.sub(r"\]\((?!https?:|#)([^)]+)\)", rf"]({REPO}/blob/v{version}/\1)", text)
+    # GitHub shows every line break in a release as one, so wrapped lines are joined; fences and
+    # nested lists keep theirs.
+    parts = re.split(r"(^ *```.*?^ *```$)", text, flags=re.M | re.S)
+    parts[::2] = [re.sub(r"(?<=\S)\n *(?![-*#>|\s]|\d+\. )(?=\S)", " ", p) for p in parts[::2]]
+    text = "".join(parts)
     lead, _, rest = text.partition("\n\n")
     if lead.startswith(("- ", "#")):
         lead, rest = "", text
