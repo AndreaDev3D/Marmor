@@ -4,7 +4,7 @@
 
 # Marmor
 
-**3D modelling for AI agents.** An agent writes a short script; Marmor turns it into a solid, textured, animated model, checks it, and hands back pictures and files. One program of 11 to 17 MB, no GPU, no Blender.
+**3D modelling for AI agents.** An agent writes a short script; Marmor turns it into a solid, textured, animated model, checks it, and hands back pictures and files. One program of 13 to 19 MB, no GPU, no Blender.
 
 **[Gallery and website](https://andreadev3d.github.io/Marmor/)** · [146 materials](docs/reference/materials.md) · [Documentation](docs/README.md) · [npm](https://www.npmjs.com/package/marmor-3d) · [Changelog](CHANGELOG.md)
 
@@ -88,10 +88,10 @@ The npm version does the same, with textures up to 2048 px and without separate 
 | | Headless Blender 5.1 (`bpy`) | **Marmor** | Difference |
 |---|---:|---:|---:|
 | Start, build a part, export `.glb` (median of 12 parts) | 1,886 ms | **26 ms** | **72× faster** (33× to 96× by part) |
-| Install size | 1,020 MB | **11–17 MB** (WASM ~6.8 MB) | **60× smaller** on Windows |
+| Install size | 1,020 MB | **13–19 MB** (WASM ~6.8 MB) | **53× smaller** on Windows |
 | Peak memory, one part | 189 MiB | **8 MiB** | **24× less** |
 
-<sub>Measured on 17 December 2026 with Marmor 0.4.5 and Blender 5.1.0 on one Windows 11 PC (Intel i7-8700) that was also compiling other code. Every run is a fresh process on both sides; the two programs ran alternately, 24 runs per part each. Sizes are the release builds of 0.7.0: 11.3 MB (macOS, Apple silicon), 13.2 MB (macOS, Intel), 14.1 MB (Linux x86_64), 17.1 MB (Windows).</sub>
+<sub>Measured on 17 December 2026 with Marmor 0.4.5 and Blender 5.1.0 on one Windows 11 PC (Intel i7-8700) that was also compiling other code. Every run is a fresh process on both sides; the two programs ran alternately, 24 runs per part each. Sizes are the release builds of 0.8.0: 12.8 MB (macOS, Apple silicon), 14.7 MB (macOS, Intel), 15.8 MB (Linux x86_64), 19.3 MB (Windows).</sub>
 
 The original author also tested how well 12 language models use each tool, on six tasks with exact dimensions. 79.1% of the tasks passed with `bpy` and 95.5% with the pipe language, which needed 3.49 times fewer completion tokens. Those runs were made on Forma 0.4 and have not been repeated on Marmor. All tables and methods: [benchmark report](docs/EXTENDED_BENCHMARK_REPORT.md), [language comparison](docs/PHASE2_LANGUAGE_ABLATION.md), [verification report](docs/VERIFICATION_REPORT.md).
 
