@@ -336,6 +336,8 @@ struct PackedGlbPrim {
     colors: Vec<[f32; 4]>,
     /// Shape-key position deltas (morph targets), one vector per key, parallel to `positions`.
     morphs: Vec<Vec<[f32; 3]>>,
+    /// What each key adds to the normals, parallel to `morphs`.
+    morph_normals: Vec<Vec<[f32; 3]>>,
     morph_names: Vec<String>,
     /// Skin: up to four joints and weights per vertex (`JOINTS_0` / `WEIGHTS_0`; empty: none).
     joints: Vec<[u16; 4]>,
@@ -393,7 +395,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
     // Stored data layers (marmor_core::shape_keys): the active colour per corner, shape keys.
     let layer_colors = crate::shape_keys::corner_colors(mesh);
     let corner_base = crate::attributes::corner_offsets(mesh);
-    let shape_keys = crate::shape_keys::shape_keys(mesh);
+    let shape_keys = crate::shape_keys::key_shapes(mesh, &corner_normals);
     let skin = crate::armature::joints_weights(mesh);
 
     // Tangents for normal-mapped materials, so every viewer uses the frame the map was baked in.
@@ -410,6 +412,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
         extra_uvs: Vec<Vec<[f32; 2]>>,
         colors: Vec<[f32; 4]>,
         morphs: Vec<Vec<[f32; 3]>>,
+        morph_normals: Vec<Vec<[f32; 3]>>,
         joints: Vec<[u16; 4]>,
         weights: Vec<[f32; 4]>,
         tangents: Vec<[f32; 4]>,
@@ -427,6 +430,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
             extra_uvs: vec![Vec::new(); extra_layers.len()],
             colors: Vec::new(),
             morphs: vec![Vec::new(); shape_keys.len()],
+            morph_normals: vec![Vec::new(); shape_keys.len()],
             joints: Vec::new(),
             weights: Vec::new(),
             tangents: Vec::new(),
@@ -505,11 +509,15 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
                 });
                 // Data layers split vertices too: colour per corner, shape-key deltas per vertex.
                 let col: Option<[f32; 4]> = layer_colors.as_ref().map(|c| srgb_rgba_to_linear(c[corner_base[fi] + ci]));
-                let morph: Vec<[f32; 3]> = shape_keys.iter().map(|(_, d)| conv(d[vi] * scale)).collect();
+                let morph: Vec<[f32; 3]> = shape_keys.iter().map(|k| conv(k.offsets[vi] * scale)).collect();
+                let turned: Vec<[f32; 3]> = shape_keys.iter().map(|k| conv(k.normals[corner_base[fi] + ci])).collect();
                 if col.is_some() || !morph.is_empty() {
                     extra_key ^= 0x9e37_79b9_7f4a_7c15;
                     for x in col.iter().flatten().chain(morph.iter().flatten()) {
                         extra_key = (extra_key ^ uv_bits(*x) as u64).wrapping_mul(0x0100_0000_01b3);
+                    }
+                    for x in turned.iter().flatten() {
+                        extra_key = (extra_key ^ (*x as f64 * 1e3).round() as i64 as u64).wrapping_mul(0x0100_0000_01b3);
                     }
                 }
                 let jw = skin.as_ref().map(|(j, w)| (j[vi], w[vi]));
@@ -561,7 +569,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
                     if let Some(c) = col {
                         grp.colors.push(c);
                     }
-                    for (layer, d) in grp.morphs.iter_mut().zip(&morph) {
+                    for (layer, d) in grp.morphs.iter_mut().zip(&morph).chain(grp.morph_normals.iter_mut().zip(&turned)) {
                         layer.push(*d);
                     }
                     if let Some((j, w)) = jw {
@@ -591,7 +599,8 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
             extra_uvs: g.extra_uvs,
             colors: g.colors,
             morphs: g.morphs,
-            morph_names: shape_keys.iter().map(|k| k.0.clone()).collect(),
+            morph_normals: g.morph_normals,
+            morph_names: shape_keys.iter().map(|k| k.name.clone()).collect(),
             joints: g.joints,
             weights: g.weights,
             tangents: g.tangents,
@@ -602,9 +611,11 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Result<Vec<Pac
         .collect())
 }
 
+/// Vertex attributes by name with their accessors, and the two accessors of each morph target.
+type LayerChannels = (Vec<(String, usize)>, Vec<(usize, usize)>);
+
 /// Buffers and accessors of a primitive's data-layer channels (`COLOR_0`, morph-target
-/// `POSITION` deltas). New buffer views and accessors are numbered from `bv_base` / `acc_base`.
-/// Returns the extra vertex attributes and one accessor per morph target.
+/// `POSITION` and `NORMAL` deltas). New buffer views and accessors are numbered from `bv_base` / `acc_base`.
 fn push_layer_channels(
     p: &PackedGlbPrim,
     bin: &mut Vec<u8>,
@@ -612,7 +623,7 @@ fn push_layer_channels(
     acc_base: usize,
     bviews: &mut Vec<serde_json::Value>,
     accs: &mut Vec<serde_json::Value>,
-) -> (Vec<(String, usize)>, Vec<usize>) {
+) -> LayerChannels {
     #[expect(clippy::too_many_arguments, reason = "local helper appending one accessor; a struct would only rename its arguments")]
     fn push(
         bin: &mut Vec<u8>,
@@ -660,9 +671,10 @@ fn push_layer_channels(
         let flat: Vec<f32> = p.tangents.iter().flatten().copied().collect();
         attrs.push(("TANGENT".to_string(), push(bin, &flat, 4, "VEC4", false, (bv_base, acc_base), bviews, accs)));
     }
-    for m in &p.morphs {
-        let flat: Vec<f32> = m.iter().flatten().copied().collect();
-        targets.push(push(bin, &flat, 3, "VEC3", true, (bv_base, acc_base), bviews, accs));
+    for (m, n) in p.morphs.iter().zip(&p.morph_normals) {
+        let (flat, turned): (Vec<f32>, Vec<f32>) = (m.iter().flatten().copied().collect(), n.iter().flatten().copied().collect());
+        let at = push(bin, &flat, 3, "VEC3", true, (bv_base, acc_base), bviews, accs);
+        targets.push((at, push(bin, &turned, 3, "VEC3", false, (bv_base, acc_base), bviews, accs)));
     }
     if !p.joints.is_empty() && p.joints.len() == p.positions.len() {
         while (bin.len() & 3) != 0 {
@@ -860,7 +872,7 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
         let targets_str = if chan_targets.is_empty() {
             String::new()
         } else {
-            let t: Vec<String> = chan_targets.iter().map(|a| format!(r#"{{"POSITION":{a}}}"#)).collect();
+            let t: Vec<String> = chan_targets.iter().map(|(a, n)| format!(r#"{{"POSITION":{a},"NORMAL":{n}}}"#)).collect();
             format!(r#","targets":[{}]"#, t.join(","))
         };
         let attrs = match uv_acc_opt {
@@ -1058,16 +1070,18 @@ pub fn write_scene_glb_bytes_with_rig(
     opts: crate::instancing::GlbSceneOptions,
     rig: &std::collections::BTreeMap<&str, NodeRig<'_>>,
 ) -> Result<Vec<u8>, String> {
-    write_scene_glb_bytes_with_clips(nodes, unit, opts, rig, &[])
+    write_scene_glb_bytes_moving(nodes, unit, opts, rig, &[], &[])
 }
 
-/// [`write_scene_glb_bytes_with_rig`] with animation clips (see [`crate::animation`]).
-pub fn write_scene_glb_bytes_with_clips(
+/// [`write_scene_glb_bytes_with_rig`] with animation clips (see [`crate::animation`]) and sockets
+/// (see [`crate::socket`]).
+pub fn write_scene_glb_bytes_moving(
     nodes: &[crate::instancing::SceneExportNode<'_>],
     unit: Unit,
     opts: crate::instancing::GlbSceneOptions,
     rig: &std::collections::BTreeMap<&str, NodeRig<'_>>,
     clips: &[crate::animation::Clip],
+    sockets: &[crate::socket::Socket],
 ) -> Result<Vec<u8>, String> {
     use crate::instancing::{
         choose_scene_pack_strategy, deduplicate_scene_nodes, partition_spatial_cells,
@@ -1083,10 +1097,13 @@ pub fn write_scene_glb_bytes_with_clips(
 
     // Rigged parts (in a parent/child link) keep their own mesh: a deduplicated node would carry
     // the match's rotation/scale, so its local axes would no longer be the joint's frame.
-    let in_rig = |name: &str| rig.contains_key(name) || rig.values().any(|r| r.parent == Some(name));
+    let holds = |name: &str| sockets.iter().any(|s| s.part.as_deref() == Some(name));
+    let in_rig = |name: &str| rig.contains_key(name) || rig.values().any(|r| r.parent == Some(name)) || holds(name);
     // Skinned parts (with an armature) keep their own mesh and node too: the skin's joints are
     // written per node.
     let skinned = |m: &PolyMesh| !crate::attributes::bones(m).is_empty();
+    // A clip moves the shape keys of one node.
+    let keyed = |m: &PolyMesh| crate::attributes::layers(m).iter().any(|l| l.role == crate::attributes::Role::ShapeKey);
     let (free_nodes, rigged_nodes): (Vec<_>, Vec<_>) = nodes.iter().copied().partition(|n| !in_rig(n.name) && !skinned(n.mesh));
     let (prototypes, instances): (Vec<&std::sync::Arc<PolyMesh>>, Vec<DedupInstance<'_>>) = {
         let (mut protos, mut insts, plain): (Vec<_>, Vec<_>, Vec<_>) = if opts.deduplicate {
@@ -1213,7 +1230,7 @@ pub fn write_scene_glb_bytes_with_clips(
                 "mode": 4
             });
             if !chan_targets.is_empty() {
-                prim["targets"] = serde_json::json!(chan_targets.iter().map(|a| serde_json::json!({"POSITION": a})).collect::<Vec<_>>());
+                prim["targets"] = serde_json::json!(chan_targets.iter().map(|(a, n)| serde_json::json!({"POSITION": a, "NORMAL": n})).collect::<Vec<_>>());
             }
             if has_mats {
                 let mat = &mesh.materials[p.gid];
@@ -1375,7 +1392,7 @@ pub fn write_scene_glb_bytes_with_clips(
         .flat_map(|(name, r)| std::iter::once(*name).chain(r.parent))
         .collect();
     for inst in &instances {
-        if rigged.contains(inst.name) || skinned(prototypes[inst.proto_idx]) {
+        if rigged.contains(inst.name) || holds(inst.name) || skinned(prototypes[inst.proto_idx]) || keyed(prototypes[inst.proto_idx]) {
             proto_strategies[inst.proto_idx] = ScenePackStrategy::Standalone;
         }
     }
@@ -1446,6 +1463,10 @@ pub fn write_scene_glb_bytes_with_clips(
                 if split {
                     group_children.entry(mesh_node).or_default().push(gltf_nodes.len());
                     gltf_nodes.push(serde_json::json!({"name": format!("{}_LOD0", inst.name), "mesh": mesh_idx}));
+                }
+                let keys = crate::shape_keys::live_keys(prototypes[inst.proto_idx]);
+                if !keys.is_empty() {
+                    moving.shapes.push((inst.name, gltf_nodes.len() - 1, keys));
                 }
                 let bones = crate::attributes::bones(prototypes[inst.proto_idx]);
                 let known = skeletons.iter().position(|(g, q, t, b)| *g == inst.group && *t == gtrs && *b == bones && q.parent == r.parent && q.joint.is_none() && r.joint.is_none());
@@ -1667,9 +1688,34 @@ pub fn write_scene_glb_bytes_with_clips(
         }
     }
 
+    // Sockets: empty nodes on the part, the bone or the group they belong to.
+    for s in sockets {
+        let bone = s.bone_in(nodes);
+        let skeleton = bone.and_then(|b| moving.skeletons.iter().find(|k| s.part.as_deref().is_some_and(|p| k.parts.contains(&p))).map(|k| k.first + b.0));
+        let part = s.part.as_deref().and_then(|p| name_to_node.get(p).copied());
+        let group = s.group.as_deref().and_then(|g| group_node_map.get(g).copied());
+        let local = match skeleton {
+            Some(_) => s.local(None, bone.map(|b| b.1)),
+            None => s.local(part.map(|p| p.1), None),
+        };
+        let mut node = emit_trs_node(&s.name, 0, local.to_gltf_space(opts.yup, k));
+        if let Some(o) = node.as_object_mut() {
+            o.remove("mesh");
+        }
+        node["extras"] = serde_json::json!({"marmor_socket": true});
+        match skeleton.or(part.map(|p| p.0)).or(group) {
+            Some(p) => group_children.entry(p).or_default().push(gltf_nodes.len()),
+            None => root_node_indices.push(gltf_nodes.len()),
+        }
+        gltf_nodes.push(node);
+    }
+
     for (pidx, children) in group_children {
-        if !children.is_empty() {
-            gltf_nodes[pidx]["children"] = serde_json::json!(children);
+        // A bone has its child bones already.
+        let mut all: Vec<usize> = gltf_nodes[pidx]["children"].as_array().map(|c| c.iter().filter_map(|i| i.as_u64().map(|i| i as usize)).collect()).unwrap_or_default();
+        all.extend(children);
+        if !all.is_empty() {
+            gltf_nodes[pidx]["children"] = serde_json::json!(all);
         }
     }
 

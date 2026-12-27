@@ -111,3 +111,14 @@ fn preserve_volume_envelope_heat_and_scene_skin() {
     let up = at::point_weights(part(&s, "env"), "upper").unwrap();
     assert!(up.iter().all(|&w| (0.0..=1.0).contains(&w)) && up.contains(&1.0));
 }
+
+#[test]
+fn a_pose_may_touch_itself_when_asked() {
+    let limb = "leg = cyl(0.3, 4, segs=16) | loop_cut((0.3,0,0), cuts=9) | armature(bones=[(\"low\", (0,0,-2), (0,0,0)), (\"up\", (0,0,0), (0,0,2), \"low\")])\n";
+    let e = err(&format!("{limb}bent = leg | pose(\"up\", (170, 0, 0))"));
+    assert!(e.contains("passes through itself") && e.contains("contact=true"), "{e}");
+    let (s, text) = run(&format!("{limb}bent = leg | pose(\"up\", (170, 0, 0), contact=true)\nsoft = leg | pose(\"up\", (30, 0, 0), contact=true)"));
+    assert_eq!(text.matches("the skin meets itself").count(), 1, "{text}");
+    assert!(part(&s, "bent").aabb().max.z < 0.6, "folded down");
+    assert!(part(&s, "soft").faces.len() == part(&s, "leg").faces.len());
+}

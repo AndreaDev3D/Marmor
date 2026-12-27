@@ -493,6 +493,18 @@ pub struct CollapseOpts<'a> {
     /// The edge order Blender's mesh has (each edge's two vertices, `v1` kept on collapse); by
     /// default edges are numbered as faces first use them.
     pub edges: Option<&'a [[usize; 2]]>,
+    /// Marmor's own: other shapes the mesh takes. An edge then costs what it costs in the worst
+    /// of them, and no face may flip in any.
+    pub poses: &'a [OtherShape],
+}
+
+/// A shape that a mesh takes later: a shape key at full, a bent arm.
+#[derive(Debug, Clone)]
+pub struct OtherShape {
+    /// Every vertex's way there from where it is.
+    pub by: Vec<Vec3>,
+    /// No face may flip in it, even when the wanted number of triangles is then out of reach.
+    pub firm: bool,
 }
 
 /// Mirror edge of every edge across the plane `axis = 0` (`bm_edge_symmetry_map`).
@@ -555,6 +567,77 @@ fn symmetry_map(bm: &BMesh, axis: usize, limit: f32) -> Vec<Option<usize>> {
     map
 }
 
+/// The quadric of every vertex (`bm_decim_build_quadrics`), with the vertices at `at` and the face
+/// normals `no`.
+fn quadrics(bm: &BMesh, at: &dyn Fn(usize) -> V3, no: &dyn Fn(usize) -> V3) -> Vec<Quadric> {
+    let mut q = vec![Quadric::default(); bm.verts.len()];
+    for f in 0..bm.faces.len() {
+        if !bm.faces[f].alive {
+            continue;
+        }
+        let ls = bm.face_loops(f);
+        let mut c = [0.0f32; 3];
+        for &l in &ls {
+            let p = at(bm.loops[l].v);
+            c = [c[0] + p[0], c[1] + p[1], c[2] + p[2]];
+        }
+        #[expect(clippy::cast_precision_loss, reason = "face size")]
+        let inv = 1.0 / ls.len() as f32;
+        let c = [c[0] * inv, c[1] * inv, c[2] * inv];
+        let no = no(f);
+        let mut pl = [f64::from(no[0]), f64::from(no[1]), f64::from(no[2]), 0.0];
+        pl[3] = -(pl[0] * f64::from(c[0]) + pl[1] * f64::from(c[1]) + pl[2] * f64::from(c[2]));
+        let fq = Quadric::from_plane(pl);
+        for &l in &ls {
+            q[bm.loops[l].v].add(&fq);
+        }
+    }
+    for e in 0..bm.edges.len() {
+        if !bm.edges[e].alive || !bm.is_boundary(e) {
+            continue;
+        }
+        let [a, b] = bm.edges[e].v;
+        let f = bm.loops[bm.edges[e].radial[0]].f;
+        let ep = cross(sub(at(b), at(a)), no(f));
+        let mut pl = [f64::from(ep[0]), f64::from(ep[1]), f64::from(ep[2]), 0.0];
+        let d = pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2];
+        let len = if d > 1.0e-35 {
+            let d = d.sqrt();
+            let m = 1.0 / d;
+            for x in pl.iter_mut().take(3) {
+                *x *= m;
+            }
+            d
+        } else {
+            0.0
+        };
+        if len > f64::from(f32::EPSILON) {
+            let (pa, pb) = (at(a), at(b));
+            let c = [0.5 * (pa[0] + pb[0]), 0.5 * (pa[1] + pb[1]), 0.5 * (pa[2] + pb[2])];
+            pl[3] = -(pl[0] * f64::from(c[0]) + pl[1] * f64::from(c[1]) + pl[2] * f64::from(c[2]));
+            let mut eq = Quadric::from_plane(pl);
+            eq.mul(BOUNDARY_PRESERVE_WEIGHT);
+            q[a].add(&eq);
+            q[b].add(&eq);
+        }
+    }
+    q
+}
+
+/// One of [`CollapseOpts::poses`]: what lies between it and the mesh as it is, and its quadrics.
+struct Pose {
+    firm: bool,
+    by: Vec<V3>,
+    q: Vec<Quadric>,
+}
+
+impl Pose {
+    /// Where a point `fac` of the way from vertex `a` to `b`, now at `p`, is in the pose.
+    fn of(&self, p: V3, a: usize, b: usize, fac: f32) -> V3 {
+        std::array::from_fn(|i| p[i] + self.by[a][i] * (1.0 - fac) + self.by[b][i] * fac)
+    }
+}
+
 struct Decim {
     bm: BMesh,
     q: Vec<Quadric>,
@@ -562,9 +645,24 @@ struct Decim {
     w_factor: f32,
     heap: Heap,
     sym: Option<Vec<Option<usize>>>,
+    poses: Vec<Pose>,
+    /// Out of edges with the poses that are not firm: they no longer forbid anything.
+    pressed: bool,
 }
 
 impl Decim {
+    /// How far along `e` the point `opt` lies: 0 at its first vertex, 1 at its second.
+    fn along(&self, e: usize, opt: V3) -> f32 {
+        let [a, b] = self.bm.edges[e].v;
+        let (p1, p2) = (self.bm.verts[a].co, self.bm.verts[b].co);
+        if (0..3).all(|i| (p1[i] - p2[i]).abs() <= f32::EPSILON) {
+            return 0.5;
+        }
+        let u = sub(p2, p1);
+        let d = len_sq(u);
+        if d > 0.0 { dot(u, sub(opt, p1)) / d } else { 0.0 }
+    }
+
     fn target_co_db(&self, e: usize) -> [f64; 3] {
         let [a, b] = self.bm.edges[e].v;
         let q = Quadric::sum(&self.q[a], &self.q[b]);
@@ -602,6 +700,14 @@ impl Decim {
         let opt = self.target_co_db(e);
         let mut cost = (self.q[a].eval(opt) + self.q[b].eval(opt)) as f32;
         cost = cost.abs();
+        if !self.poses.is_empty() {
+            let at = opt.map(|x| x as f32);
+            let fac = self.along(e, at).clamp(0.0, 1.0);
+            for p in &self.poses {
+                let there = p.of(at, a, b, fac).map(f64::from);
+                cost = cost.fmax((p.q[a].eval(there) + p.q[b].eval(there)).abs() as f32);
+            }
+        }
         let (pa, pb) = (self.bm.verts[a].co, self.bm.verts[b].co);
         if cost < TOPOLOGY_FALLBACK_EPS {
             let nd = dot(self.bm.verts[a].no, self.bm.verts[b].no).abs();
@@ -692,7 +798,30 @@ impl Decim {
                 }
             }
         }
-        false
+        !self.poses.is_empty() && self.flips_in_a_pose(e, opt)
+    }
+
+    /// Would a face turn over in one of the poses? Faces that a pose has already folded flat may
+    /// go anywhere.
+    fn flips_in_a_pose(&self, e: usize, opt: V3) -> bool {
+        let bm = &self.bm;
+        let [a, b] = bm.edges[e].v;
+        let fac = self.along(e, opt).clamp(0.0, 1.0);
+        let faces: Vec<[usize; 3]> = [a, b]
+            .into_iter()
+            .flat_map(|v| bm.vert_loops(v).into_iter().map(move |l| (v, l)))
+            .filter(|&(_, l)| bm.loops[l].e != e && bm.loops[bm.loops[l].prev].e != e)
+            .map(|(v, l)| [bm.loops[bm.loops[l].prev].v, bm.loops[bm.loops[l].next].v, v])
+            .collect();
+        self.poses.iter().filter(|p| p.firm || !self.pressed).any(|p| {
+            let at = |v: usize| p.of(bm.verts[v].co, v, v, 0.0);
+            let new = p.of(opt, a, b, fac);
+            faces.iter().any(|&[before, after, v]| {
+                let (p0, p1) = (at(before), at(after));
+                let side = sub(p0, p1);
+                dot(cross(side, sub(p0, at(v))), cross(side, sub(p0, new))) < 0.0
+            })
+        })
     }
 
     /// `bm_edge_collapse`: removes `v_clear` (an end of `e`); the killed edges besides `e`.
@@ -754,15 +883,7 @@ impl Decim {
                 return false;
             }
         }
-        let (p1, p2) = (self.bm.verts[v_other].co, self.bm.verts[v_clear].co);
-        let same = (0..3).all(|i| (p1[i] - p2[i]).abs() <= f32::EPSILON);
-        let fac = if same {
-            0.5
-        } else {
-            let u = sub(p2, p1);
-            let d = len_sq(u);
-            if d > 0.0 { dot(u, sub(opt, p1)) / d } else { 0.0 }
-        };
+        let fac = self.along(e, opt);
         let Some(cleared) = self.collapse_edge(e, v_clear) else {
             self.invalidate(e);
             return false;
@@ -776,6 +897,11 @@ impl Decim {
         }
         let qc = self.q[v_clear];
         self.q[v_other].add(&qc);
+        for p in &mut self.poses {
+            let qc = p.q[v_clear];
+            p.q[v_other].add(&qc);
+            p.by[v_other] = p.of([0.0; 3], v_other, v_clear, fac.clamp(0.0, 1.0));
+        }
         let s = 1.0 - fac;
         let n = self.bm.verts[v_other].no;
         self.bm.verts[v_other].no = normalize([s * n[0] + fac * v_clear_no[0], s * n[1] + fac * v_clear_no[1], s * n[2] + fac * v_clear_no[2]]);
@@ -803,6 +929,16 @@ impl Decim {
             while self.bm.totface > target && self.heap.top_value().is_some_and(|v| v != COST_INVALID) {
                 let Some(e) = self.heap.pop_min() else { break };
                 self.decim_collapse(e, [0.0; 3], true);
+            }
+            if self.bm.totface > target && !self.pressed && self.poses.iter().any(|p| !p.firm) {
+                self.pressed = true;
+                for e in 0..self.bm.edges.len() {
+                    if self.bm.edges[e].alive {
+                        self.heap.remove(e);
+                        self.edge_cost(e);
+                    }
+                }
+                self.run(target, None);
             }
             return;
         };
@@ -1169,65 +1305,24 @@ pub(crate) fn decimate_collapse(mesh: &PolyMesh, o: &CollapseOpts) -> (Vec<Vec3>
         }
     }
 
-    // Quadrics (`bm_decim_build_quadrics`).
-    let mut q = vec![Quadric::default(); nv];
-    for f in 0..bm.faces.len() {
-        if !bm.faces[f].alive {
-            continue;
-        }
-        let ls = bm.face_loops(f);
-        let mut c = [0.0f32; 3];
-        for &l in &ls {
-            let p = bm.verts[bm.loops[l].v].co;
-            c = [c[0] + p[0], c[1] + p[1], c[2] + p[2]];
-        }
-        #[expect(clippy::cast_precision_loss, reason = "face size")]
-        let inv = 1.0 / ls.len() as f32;
-        let c = [c[0] * inv, c[1] * inv, c[2] * inv];
-        let no = bm.faces[f].no;
-        let mut pl = [f64::from(no[0]), f64::from(no[1]), f64::from(no[2]), 0.0];
-        pl[3] = -(pl[0] * f64::from(c[0]) + pl[1] * f64::from(c[1]) + pl[2] * f64::from(c[2]));
-        let fq = Quadric::from_plane(pl);
-        for &l in &ls {
-            q[bm.loops[l].v].add(&fq);
-        }
-    }
-    for e in 0..bm.edges.len() {
-        if !bm.edges[e].alive || !bm.is_boundary(e) {
-            continue;
-        }
-        let [a, b] = bm.edges[e].v;
-        let f = bm.loops[bm.edges[e].radial[0]].f;
-        let ep = cross(sub(bm.verts[b].co, bm.verts[a].co), bm.faces[f].no);
-        let mut pl = [f64::from(ep[0]), f64::from(ep[1]), f64::from(ep[2]), 0.0];
-        let d = pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2];
-        let len = if d > 1.0e-35 {
-            let d = d.sqrt();
-            let m = 1.0 / d;
-            for x in pl.iter_mut().take(3) {
-                *x *= m;
-            }
-            d
-        } else {
-            0.0
-        };
-        if len > f64::from(f32::EPSILON) {
-            let (pa, pb) = (bm.verts[a].co, bm.verts[b].co);
-            let c = [0.5 * (pa[0] + pb[0]), 0.5 * (pa[1] + pb[1]), 0.5 * (pa[2] + pb[2])];
-            pl[3] = -(pl[0] * f64::from(c[0]) + pl[1] * f64::from(c[1]) + pl[2] * f64::from(c[2]));
-            let mut eq = Quadric::from_plane(pl);
-            eq.mul(BOUNDARY_PRESERVE_WEIGHT);
-            q[a].add(&eq);
-            q[b].add(&eq);
-        }
-    }
+    let q = quadrics(&bm, &|v| bm.verts[v].co, &|f| bm.faces[f].no);
+    let poses: Vec<Pose> = o
+        .poses
+        .iter()
+        .map(|p| {
+            let by: Vec<V3> = p.by.iter().map(|d| f32v(*d)).collect();
+            let at = |v: usize| -> V3 { std::array::from_fn(|i| bm.verts[v].co[i] + by[v][i]) };
+            let q = quadrics(&bm, &at, &|f| poly_normal(&bm.face_loops(f).iter().map(|&l| at(bm.loops[l].v)).collect::<Vec<_>>()));
+            Pose { firm: p.firm, by, q }
+        })
+        .collect();
 
     let ne = bm.edges.len();
     #[expect(clippy::cast_possible_truncation, reason = "weights are single precision in Blender")]
     let w = o.weights.filter(|(_, f)| *f > 0.0).map(|(w, _)| (0..nv).map(|i| w.get(i).copied().unwrap_or(0.0) as f32).collect::<Vec<f32>>());
     #[expect(clippy::cast_possible_truncation, reason = "single precision factor")]
     let w_factor = o.weights.map_or(0.0, |(_, f)| f as f32);
-    let mut d = Decim { bm, q, w, w_factor, heap: Heap::new(ne), sym: None };
+    let mut d = Decim { bm, q, w, w_factor, heap: Heap::new(ne), sym: None, poses, pressed: false };
     for e in 0..ne {
         if d.bm.edges[e].alive {
             d.edge_cost(e);

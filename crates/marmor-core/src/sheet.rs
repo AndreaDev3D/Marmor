@@ -128,7 +128,7 @@ fn shoot(name: &str, parts: &[&PolyMesh], windows: &[Window], tile: [f64; 3], o:
     b.cage = Some(o.cage.unwrap_or(cage.fmax(size * 1e-4)));
     let targets: Vec<&PolyMesh> = quads.iter().collect();
     let sources: Vec<&PolyMesh> = sources.iter().collect();
-    let out = bake::bake(&targets, Some(&sources), &[], &b, cache)?;
+    let out = bake::bake(&targets, Some(&sources), &[], &[], &b, cache)?;
     if !cutout && out.report.misses > 0 {
         let share = out.report.misses as f64 * 100.0 / (out.report.misses + out.report.texels) as f64;
         if share > 0.05 {

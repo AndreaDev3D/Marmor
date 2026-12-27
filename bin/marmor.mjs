@@ -34,7 +34,7 @@ function printHelp() {
       `  --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n` +
       `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad), plus\n` +
       `                        +photo (photograph; slow here, start with +photo=16), +wire (mesh over the\n` +
-      `                        picture), +tris, +clay, +density, e.g. iso+wire;\n` +
+      `                        picture), +tris, +clay, +density, +rig (bones, joints, sockets), e.g. iso+wire;\n` +
       `                        iso@open:0.8 shows clip "open" at 0.8 s, iso@open four moments;\n` +
       `                        a .gif shows the clip moving, or the model turning round\n` +
       `  --size PX             Preview PNG size in pixels (default: 512)\n` +

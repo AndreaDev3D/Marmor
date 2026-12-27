@@ -113,6 +113,8 @@ VRM writes Unity's names with a small first letter. Unity and VRM need the same 
 - Rest scale is 1 everywhere, never negative.
 - **4 influences per vertex** is what the `.glb` carries, Unity's default and Roblox's limit.
 - Every vertex needs a bone, and in Roblox none may hang on the root. One without a weight stays behind and draws a long spike.
+- **Look at the skeleton in the body:** `--view front+rig` draws every bone with its name, `right+wire+rig@walk:0.3` the mesh lines around it in a pose. A knee bone between two edge loops instead of on one shows at once.
+- **Hands need sockets.** `socket("hand_R_grip", bone="hand_r", at=(x, y, z), facing="front")`: in the middle of the closed fist, not at the wrist. Give every character of a game the same names and the same direction, and every item fits every hand (`marmor-weapons-props`, section 3). Usual ones: `hand_R_grip`, `hand_L_grip`, `back`, `hip_L`, `hip_R`, `head_top`, `eyes` for the first-person camera.
 - `weights="heat"` for a body, `weights="none"` with `vgroup(..., expr=)` for lids, sleeves and machines.
 
 **Twist bones.** A forearm that turns with only a hand bone wrings like a sweet wrapper. Extra bones along the limb share the turn. Thinnest radius left, measured on a forearm:
@@ -202,7 +204,7 @@ eyeball = sphere(1.2) | rot(90, 0, 0) | smooth() | mat("sclera", color="#EDE8E2"
 Shut is `pose([("LidUpper",(36,0,0)), ("LidLower",(-5,0,0))])`, 0.12 mm clear of the ball. The corners weigh 0: if they move, the cheek tears along.
 
 - **Mouth:** closed rings on the inner edge of the lips, on the red border and outside it, evenly spaced and close together in the corners. Behind them a bag that closes the inside; teeth and tongue as parts. One more line runs from the wing of the nose round the corner of the mouth, where a smile folds. Model the mouth slightly open, or `heat` ties the lips together.
-- **Expressions** are shape keys: `shape_key("jawOpen", offset="(...)")` goes into the `.glb` as a morph target of that name. Face tracking on phones (ARKit) knows 52 fixed names such as `jawOpen` and `eyeBlinkLeft`. MetaHumans keep their 669 shapes only on the first level.
+- **Speech, blinks and expressions** are shape keys, moved by clips: the skill `marmor-faces` has a talking head to copy, the names that face tracking reads, and the timing. MetaHumans keep their 669 shapes only on the first level.
 
 ## 9. Robots: Rigid Parts, One Skeleton
 
@@ -242,6 +244,8 @@ game_ready(target_tris=8000, texture_size=512, lods=[1.0, 0.4], cage=0.25, ao_di
 
 `game_ready` keeps one skeleton for all levels (the walker: 8,000 and 3,190 triangles, 9 bones). Set `target_tris` above the model's own count and the first level keeps its loops.
 
+Below that count it bends the joints while it simplifies, so elbows and knees keep their edges: an arm of 90 triangles bent by 100 degrees kept 86 % of its volume, against 52 % when only the straight arm was looked at. **Write the clips before `game_ready`**; it looks at them as well. Then bend the lowest level by hand once: `arm_LOD2 | pose("LeftLowerArm", (0, 0, -100))`.
+
 | Where | Triangles | Bones |
 |---|---|---|
 | VRChat on PC, "Excellent" / "Good" | 32,000 / 70,000 | 75 / 150 |
@@ -254,7 +258,7 @@ game_ready(target_tris=8000, texture_size=512, lods=[1.0, 0.4], cage=0.25, ao_di
 
 1. **`features(body)`**: quads near 100 %, 0 slivers. `WT=ok NM=0` for every part and level.
 2. **Size**: `bbox` starts at z = 0, the height is as ordered, the middle at x = 0.
-3. **The range test.** Add `test = body | pose([("LeftLowerLeg",(100,0,0))]) | move(200,0,0)` to a copy. `pose` refuses a result that passes through itself, so raise the angle until it does and note the last good one. Every joint, then a stride, a squat, both arms up.
+3. **The range test.** Add `test = body | pose([("LeftLowerLeg",(100,0,0))]) | move(200,0,0)` to a copy. `pose` refuses a result that passes through itself, so raise the angle until it does and note the last good one. In a deep squat skin does meet skin: `pose(..., contact=true)` lets it, for the look of it. Every joint, then a stride, a squat, both arms up.
 4. **Look at the bent joints** from the side and from below (`marmor render --eye --look`). Flat elbow, sharp fold, dent in the shoulder: section 4.
 5. **`clearance(a, b)`** on posed copies of cloth and skin, or of two robot parts: more than 0 in every pose.
 6. **The report line**: silhouette match 99 % or more, "skeleton of n bones, shared by all levels".
@@ -267,7 +271,7 @@ game_ready(target_tris=8000, texture_size=512, lods=[1.0, 0.4], cage=0.25, ao_di
 | Arms hang wrong after retargeting | Rest pose differs from the target's | Bring both to a T-pose |
 | `pose` refuses a full fist or a deep squat | Skin touches skin there | Normal for flesh; test up to that angle |
 
-**Clips:** idle, walk, breath and tails are written in the script with `animate`: the `marmor-animation` skill has tested ones to copy.
+**Clips:** idle, walk, breath and tails are written in the script with `animate`: the `marmor-animation` skill has tested ones to copy, `marmor-faces` those for the face.
 
 **What Marmor does not do:** solve IK, constraints, shapes driven by a joint, motion capture, `.fbx`. Bones, weights, clips and shape keys go out in `.glb`, or in `.blend`, from which Blender writes the `.fbx` for Mixamo and Unity Humanoid.
 

@@ -51,7 +51,8 @@ fn print_help() {
            --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n\
            --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad); overlays follow\n\
                                  with +: iso+wire (mesh lines), +tris (triangles), +clay (no materials),\n\
-                                 +density or +density=512 (texture pixels per metre)\n\
+                                 +density or +density=512 (texture pixels per metre),\n\
+                                 +rig (bones, joint axes and sockets with their names)\n\
                                  iso+photo = path-traced photograph (seconds); +photo=256 finer,\n\
                                  +light=studio|soft|dark|sun|sunset|overcast, +exposure=0.5 (stops)\n\
                                  @ shows a clip: iso@open:0.8 (at 0.8 s), iso@open (four moments);\n\
@@ -596,9 +597,11 @@ fn main() {
     let by_eye = cam_json.contains_key("eye") || cam_json.contains_key("look");
     // `--mode wire` on an ordinary preview is the same as `--view iso+wire`.
     if let (false, 1, Some(mode)) = (by_eye, cam_json.len(), cam_json.get("mode").and_then(|m| m.as_str()).filter(|m| !matches!(*m, "shaded" | "mask"))) {
-        render_view = format!("{render_view}+{}", mode.trim_start_matches("shaded+"));
+        let (name, clip) = render_view.split_at(render_view.find('@').unwrap_or(render_view.len()));
+        render_view = format!("{name}+{}{clip}", mode.trim_start_matches("shaded+"));
         cam_json.clear();
     }
+    let film = render_path.as_ref().and_then(|p| p.extension()).is_some_and(|e| e.eq_ignore_ascii_case("gif"));
     let measured: Option<marmor_core::render::MeasuredSpec> = if cam_json.is_empty() {
         None
     } else {
@@ -611,7 +614,13 @@ fn main() {
                 eprintln!("ERR: measured render (--scale) needs --view front|back|right|left|top|bottom or --right/--up axes");
                 process::exit(2);
             }
-            cam_json.insert("view".into(), serde_json::json!(render_view));
+            cam_json.insert("view".into(), serde_json::json!(render_view.split(['+', '@']).next().unwrap_or("")));
+        }
+        if view_given {
+            marmor_core::render::MeasuredSpec::take_view(&mut cam_json, &render_view);
+        }
+        if film {
+            cam_json.insert("film".into(), serde_json::json!(true));
         }
         let Some(raw) = render_size_raw.as_deref() else {
             eprintln!("ERR: a render with --scale or --eye needs --size WxH (or N for square) in pixels");

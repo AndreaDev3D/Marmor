@@ -339,3 +339,280 @@ fn the_same_clips_give_the_same_bytes() {
     };
     assert!(files() == files());
 }
+
+/// Name of the parent and place in the model (z up) of a node, along the tree of the file.
+fn node(g: &Gltf, name: &str) -> (String, Vec3) {
+    let nodes = g.json["nodes"].as_array().expect("nodes");
+    let of = |n: &str| nodes.iter().position(|x| x["name"] == n).unwrap_or_else(|| panic!("no node {n}"));
+    let num = |v: &Value, k: usize, or: f64| v.get(k).and_then(Value::as_f64).unwrap_or(or);
+    let up = |i: usize| nodes.iter().position(|x| x["children"].as_array().is_some_and(|c| c.iter().any(|k| k.as_u64() == Some(i as u64))));
+    let mut p = Vec3::ZERO;
+    let mut at = Some(of(name));
+    while let Some(i) = at {
+        let (q, t) = (&nodes[i]["rotation"], &nodes[i]["translation"]);
+        let m = marmor_core::instancing::quat_to_mat3([num(q, 0, 0.0), num(q, 1, 0.0), num(q, 2, 0.0), num(q, 3, 1.0)]);
+        p = p.mul_mat3(&m) + Vec3::new(num(t, 0, 0.0), num(t, 1, 0.0), num(t, 2, 0.0));
+        at = up(i);
+    }
+    let parent = up(of(name)).map_or(String::new(), |i| nodes[i]["name"].as_str().unwrap_or("").to_string());
+    (parent, Vec3::new(p.x, -p.z, p.y))
+}
+
+#[test]
+fn sockets_hang_on_their_part_or_bone_and_move_with_it() {
+    let (s, text) = run(&format!(
+        "{DOOR}{LIMB}socket(\"grip\", at=(-0.4, -0.18, 0), facing=\"right\", part=\"door\")\nsocket(\"tip\", at=(0.1, 0, 1), bone=\"up\")\nsocket(\"base\", at=(0, 0, -1.1))\n\
+         animate(\"go\", \"door\", [(0, 0), (1, -90)])\nanimate(\"go\", \"up\", turn=[(0, (0,0,0)), (1, (0,90,0))])"
+    ));
+    assert!(text.contains("socket 'grip': on 'door'") && text.contains("bone 'up' of") && text.contains("on the model as a whole"), "{text}");
+    let g = Gltf::of(&s);
+    for (n, parent, p) in [("grip", "door", Vec3::new(-0.4, -0.18, 0.0)), ("tip", "up", Vec3::new(0.1, 0.0, 1.0)), ("base", "", Vec3::new(0.0, 0.0, -1.1))] {
+        let (q, at) = node(&g, n);
+        assert!(q == parent && near(at, p, 1e-6), "{n}: {q} {at:?}");
+    }
+    let nodes = g.json["nodes"].as_array().expect("nodes");
+    let grip = nodes.iter().find(|n| n["name"] == "grip").expect("grip");
+    assert!(grip.get("mesh").is_none() && grip["extras"]["marmor_socket"] == true && grip["rotation"].is_array());
+    // The bones above `up` still hold their children.
+    assert_eq!(node(&g, "up").0, "low");
+    // In a pose they are where the part is: the door turns about (0.45, -0.13), the limb about its middle.
+    let p = s.posed(s.clip("go").expect("a clip"), 1.0);
+    let at = |n: &str| p.socket(n).expect("a socket").at();
+    assert!(near(at("grip"), Vec3::new(0.4, 0.72, 0.0), 1e-9) && near(at("tip"), Vec3::new(1.0, 0.0, -0.1), 1e-9) && near(at("base"), Vec3::new(0.0, 0.0, -1.1), 1e-12), "{:?} {:?}", at("grip"), at("tip"));
+    assert!(near(p.socket("grip").expect("grip").front(), -Vec3::Y, 1e-9));
+    let usd = s.usd_files("textures").expect("a layer").layer;
+    assert!(usd.contains("def Xform \"grip\"") && usd.contains("def Xform \"tip\"") && usd.contains("userProperties:marmor_socket"));
+    // One part alone keeps its own.
+    let one = Gltf::read(&s.export_mesh_bytes(s.get_part("cap").expect("cap"), "glb").expect("a .glb"));
+    assert_eq!(node(&one, "tip").0, "up");
+    assert!(!one.json.to_string().contains("grip"));
+}
+
+#[test]
+fn attach_puts_a_part_on_a_socket() {
+    let (mut s, _) = run(&format!("{DOOR}socket(\"hook\", at=(-0.4, -0.155, 0.3), facing=\"right\", part=\"door\")\nknob = box(0.02, 0.1, 0.04, at=(0, -0.05, 0.02)) | attach(\"hook\")\nloose = box(0.02, 0.1, 0.04, at=(0, -0.05, 0.02)) | attach(\"hook\", hang=false)"));
+    // It was made in front of the origin; now it reaches to the right of the socket.
+    let bb = s.get_part("knob").expect("knob").aabb();
+    assert!(near(bb.min, Vec3::new(-0.4, -0.165, 0.3), 1e-9) && near(bb.max, Vec3::new(-0.3, -0.145, 0.34), 1e-9), "{bb:?}");
+    assert_eq!(s.part_rig("knob").and_then(|r| r.parent.as_deref()), Some("door"));
+    assert!(s.part_rig("loose").is_none());
+    assert_eq!(node(&Gltf::of(&s), "knob").0, "door");
+    eval(&mut s, "del(\"hook\")");
+    assert!(s.sockets.is_empty());
+    eval(&mut s, "undo()");
+    assert_eq!(s.sockets.len(), 1);
+}
+
+#[test]
+fn sockets_survive_game_ready() {
+    let script = |engine: &str| {
+        run(&format!(
+            "{DOOR}socket(\"sign\", at=(0, -0.1, 1), part=\"frame\")\nsocket(\"grip\", at=(-0.4, -0.18, 0), part=\"door\")\n\
+             game_ready(target_tris=300, texture_size=64, lods=[1.0, 0.4], name=\"gate\"{engine})"
+        ))
+        .0
+    };
+    let g = Gltf::of(&script(""));
+    assert_eq!((node(&g, "sign").0.as_str(), node(&g, "grip").0.as_str()), ("gate", "door"));
+    let g = Gltf::of(&script(", engine=\"unreal\""));
+    assert_eq!((node(&g, "SOCKET_sign").0.as_str(), node(&g, "SOCKET_grip").0.as_str()), ("gate_LOD0", "door"));
+    let (s, _) = run(&format!("{LIMB}socket(\"tip\", at=(0.1, 0, 1), bone=\"up\", part=\"limb\")\ngame_ready(target_tris=300, texture_size=64, lods=[1.0, 0.4], name=\"unit\")"));
+    let (parent, at) = node(&Gltf::of(&s), "tip");
+    assert!(parent == "up" && near(at, Vec3::new(0.1, 0.0, 1.0), 1e-6), "{parent} {at:?}");
+    let usd = s.usd_files("textures").expect("a layer").layer;
+    assert!(usd.contains("def Xform \"tip\""));
+}
+
+#[test]
+fn a_wrong_socket_says_what_to_do() {
+    for (line, says) in [
+        ("socket(\"a\", part=\"door\")", "say where 'a' is"),
+        ("socket(\"a\", at=(0,0,0), part=\"dor\")", "write the socket after its part"),
+        ("socket(\"a\", bone=\"arm\")", "armature(bones"),
+        ("socket(\"door\", at=(0,0,0))", "there is a part 'door'"),
+        ("socket(\"a\", at=(0,0,0), facing=\"ahead\")", "not a direction"),
+        ("socket(\"a\", at=(0,0,0), facing=\"up\", rot=(0,0,1))", "use one of them"),
+        ("x = box(1) | attach(\"a\")", "the scene has none yet"),
+    ] {
+        let e = fails(&format!("{DOOR}{line}"));
+        assert!(e.contains(says), "{line}: {e}");
+    }
+    let (mut s, text) = run(&format!("{DOOR}socket(\"far\", at=(40, 0, 0), part=\"door\")"));
+    assert!(text.contains("check at="), "{text}");
+    assert!(eval(&mut s, "del(\"door\")").contains("socket 'far' sits on part 'door'"));
+    // A script from before may use the names for itself.
+    let (_, text) = run("def socket(d) = cyl(d, 1)\ndef attach(p) = p | move(0, 0, 1)\na = socket(0.2) | attach()");
+    assert!(text.contains("takes the place of the built-in"), "{text}");
+}
+
+#[test]
+fn the_rig_is_drawn_over_a_picture() {
+    let (s, _) = run(&format!("{DOOR}{LIMB}socket(\"grip\", at=(-0.4, -0.18, 0), part=\"door\")\nanimate(\"go\", \"door\", [(0, 0), (1, -90)])"));
+    let pic = |v: &str| s.render_preview_scene_view_bytes(256, v).map_err(|e| e.to_string());
+    let rgba = |v: &str| marmor_core::image::decode_image(&pic(v).expect("a picture")).expect("a picture").rgba;
+    let has = |px: &[u8], c: [i32; 3]| px.chunks_exact(4).filter(|p| (0..3).all(|k| (p[k] as i32 - c[k]).abs() < 24)).count();
+    let (plain, rig) = (rgba("front"), rgba("front+rig"));
+    for c in [[32, 104, 236], [232, 112, 16], [204, 24, 142]] {
+        assert!(has(&plain, c) == 0 && has(&rig, c) > 20, "{c:?}: {} {}", has(&plain, c), has(&rig, c));
+    }
+    assert!(rgba("front+rig@go:1") != rgba("front+rig@go:0") && rgba("top+wire+sockets") != rgba("top+wire"));
+    assert!(pic("iso+rig+photo").expect_err("a photo").contains("quick preview"));
+    // One part shows its own.
+    let one = |v: &str| marmor_core::image::decode_image(&s.render_preview_view_bytes(Some("limb"), 256, v).expect("a picture")).expect("a picture").rgba;
+    assert!(has(&one("front+rig"), [32, 104, 236]) > 20 && has(&one("front+rig"), [204, 24, 142]) == 0);
+}
+
+/// Two parts with shape keys: `open` is on both, `wide` on one, half of it by a vertex group.
+const FACE: &str = "head = sphere(1, segs=24) | smooth() | shape_key(\"open\", offset=\"(0, 0, -0.4*max(0, -z))\") | vgroup(\"half\", expr=\"0.5\") | shape_key(\"wide\", offset=\"(0.4*x, 0, 0)\", vgroup=\"half\")\n\
+    brow = box(1, 0.2, 0.2, at=(0, -1, 0.5)) | shape_key(\"open\", offset=\"(0, 0, 0.3)\")\n\
+    animate(\"talk\", \"open\", shape=[(0, 0), (0.2, 1), (0.6, 0)], ease=\"linear\")\n\
+    animate(\"talk\", \"wide\", shape=[(0, 0), (0.3, 1)], ease=\"step\", part=\"head\")\n";
+
+/// The channel that moves the shape keys of a node: its times and the values, a row per time.
+fn weights(g: &Gltf, node: &str) -> Vec<(f64, Vec<f64>)> {
+    let i = g.json["nodes"].as_array().expect("nodes").iter().position(|n| n["name"] == node).unwrap_or_else(|| panic!("no node {node}"));
+    let a = &g.json["animations"][0];
+    let c = a["channels"].as_array().expect("channels").iter().find(|c| c["target"]["node"] == i && c["target"]["path"] == "weights").unwrap_or_else(|| panic!("nothing moves the keys of {node}"));
+    let s = &a["samplers"][c["sampler"].as_u64().expect("an index") as usize];
+    let times = g.floats(&s["input"]);
+    let values: Vec<f64> = g.floats(&s["output"]).concat();
+    let wide = values.len() / times.len();
+    assert_eq!(wide * times.len(), values.len());
+    times.iter().map(|t| t[0]).zip(values.chunks(wide).map(<[f64]>::to_vec)).collect()
+}
+
+#[test]
+fn a_clip_moves_shape_keys() {
+    let (s, text) = run(FACE);
+    assert!(text.contains("open 0..1 of its shape, wide 0..1 of its shape"), "{text}");
+    let g = Gltf::of(&s);
+    let head = weights(&g, "head");
+    // Straight between the keys; the jump of `wide` takes half a millisecond.
+    let at = |t: f64| &head.iter().find(|x| (x.0 - t).abs() < 1e-6).unwrap_or_else(|| panic!("no value at {t}: {head:?}")).1;
+    assert_eq!((at(0.0).as_slice(), at(0.2)[0]), ([0.0, 0.0].as_slice(), 1.0));
+    assert!((at(0.3)[0] - 0.75).abs() < 1e-6 && at(0.3)[1] == 1.0 && at(0.2995)[1] == 0.0, "{head:?}");
+    assert_eq!(weights(&g, "brow").iter().map(|x| x.1.clone()).collect::<Vec<_>>(), [[0.0], [1.0], [0.0]]);
+    // The file holds the whole effect of a key: `wide` counts by half, and turns the normals.
+    let mesh = g.json["meshes"].as_array().expect("meshes").iter().find(|m| m["name"] == "head").expect("head");
+    let p = &mesh["primitives"][0];
+    let (rest, by, turn) = (g.floats(&p["attributes"]["POSITION"]), g.floats(&p["targets"][1]["POSITION"]), g.floats(&p["targets"][1]["NORMAL"]));
+    assert!(rest.iter().zip(&by).all(|(p, d)| (d[0] - 0.2 * p[0]).abs() < 1e-6 && d[1] == 0.0 && d[2] == 0.0));
+    assert!(turn.iter().any(|n| n[0].abs() > 0.05));
+    // A pose has the same shape.
+    let posed = s.posed(s.clip("talk").expect("a clip"), 0.4);
+    let (h, b) = (posed.get_part("head").expect("head").aabb(), posed.get_part("brow").expect("brow").aabb());
+    assert!((h.min.z + 1.2).abs() < 1e-6 && (h.max.x - 1.2).abs() < 1e-6 && (b.max.z - 0.75).abs() < 1e-6, "{h:?} {b:?}");
+}
+
+#[test]
+fn shape_keys_survive_game_ready() {
+    let (s, text) = run(&format!("{FACE}game_ready(target_tris=600, texture_size=128, name=\"bust\")"));
+    assert!(text.contains("2 shape key(s) on all levels"), "{text}");
+    let g = Gltf::of(&s);
+    for level in ["bust_LOD0", "bust_LOD1", "bust_LOD2"] {
+        // The keys of one name are one now; `wide` was asked for on the head only, which is in here.
+        let w = weights(&g, level);
+        assert!(w.iter().any(|x| x.1 == [1.0, 0.0]) && w.iter().any(|x| x.1[1] == 1.0), "{level}: {w:?}");
+        let posed = s.posed(s.clip("talk").expect("a clip"), 0.2);
+        let bb = posed.get_part(level).expect(level).aabb();
+        assert!((bb.min.z + 1.4).abs() < 0.03, "{level}: {bb:?}");
+    }
+    let (many, _) = run(&format!("{FACE}game_ready(target_tris=600, texture_size=128, name=\"bust\", keep_source=true)"));
+    let g = Gltf::of(&many);
+    assert_eq!((weights(&g, "head").len(), weights(&g, "bust_LOD0").len()), (weights(&Gltf::of(&run(FACE).0), "head").len(), weights(&g, "bust_LOD2").len()));
+}
+
+#[test]
+fn touching_lips_keep_their_own_shapes() {
+    // Two blocks that touch: the upper one goes up, the lower one down. Their simplified copies
+    // must not read the neighbour's movement at the common plane.
+    let (s, _) = run("lips = box(2, 1, 1, at=(0, 0, 0.5)) | bevel(vertical, 0.2, 4) | shape_key(\"open\", offset=\"(0, 0, 1)\")\n\
+        low = box(2, 1, 1, at=(0, 0, -0.5)) | bevel(vertical, 0.2, 4) | shape_key(\"open\", offset=\"(0, 0, -1)\")\n\
+        animate(\"say\", \"open\", shape=[(0, 0), (1, 1)])\ngame_ready(target_tris=200, texture_size=64, lods=[1.0], name=\"mouth\")");
+    let m = s.posed(s.clip("say").expect("a clip"), 1.0);
+    let m = m.get_part("mouth_LOD0").expect("the asset");
+    assert!(m.verts.iter().all(|v| v.z.abs() > 0.999), "{:?}", m.verts.iter().map(|v| v.z).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_wrong_shape_track_says_what_to_do() {
+    let key = "b = box(1,1,1) | shape_key(\"up\", offset=\"(0,0,1)\")\n";
+    for (line, says) in [
+        ("animate(\"a\", \"upp\", shape=[(0, 0), (1, 1)])", "shape keys: up"),
+        ("animate(\"a\", \"up\", shape=[(0, 0), (1, 1.5)])", "goes from 0 to 1"),
+        ("animate(\"a\", \"up\", shape=[(0, (0, 0, 0))])", "shape=[(0, 0), (0.1, 1), (0.3, 0)]"),
+        ("animate(\"a\", \"up\", [(0, 0), (1, 1)], shape=[(0, 0)])", "two animate() lines"),
+        ("animate(\"a\", \"up\", shape=[(0, 0), (1, 1)], loop=true)", "end on the start value"),
+        ("animate(\"a\", \"up\", shape=[(0, 0), (1, 1)], part=\"c\")", "c"),
+    ] {
+        let e = fails(&format!("{key}{line}"));
+        assert!(e.contains(says), "{line}: {e}");
+    }
+    let (_, text) = run(&format!("{key}animate(\"a\", \"up\", shape=[(0, 0), (1, 1)])\nb = box(1, 1, 1)"));
+    assert!(text.contains("clip 'a' moves up, which the scene no longer has"), "{text}");
+}
+
+/// Width and height of a PNG or a GIF.
+fn picture_size(b: &[u8]) -> (u32, u32) {
+    if b.starts_with(b"GIF89a") {
+        return (u32::from(b[6]) | u32::from(b[7]) << 8, u32::from(b[8]) | u32::from(b[9]) << 8);
+    }
+    let n = |i: usize| u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    (n(16), n(20))
+}
+
+#[test]
+fn a_camera_sees_the_clip() {
+    use marmor_core::render::MeasuredSpec;
+    let (s, _) = run(&format!("{DOOR}animate(\"open\", \"door\", [(0, 0), (1, -90)])"));
+    let shot = |more: serde_json::Value| {
+        let mut cam = serde_json::json!({"eye": [1.5, -3, 1], "look": [0, 0, 0], "size": [96, 64]});
+        cam.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        MeasuredSpec::from_json(&cam).and_then(|c| s.render_measured_bytes(None, true, &c).map_err(|e| e.to_string()))
+    };
+    let clip = s.clips[0].name.clone();
+    let (rest, start, later) = (shot(serde_json::json!({})).unwrap(), shot(serde_json::json!({"pose": format!("{clip}:0")})).unwrap(), shot(serde_json::json!({"pose": format!("{clip}:1")})).unwrap());
+    assert_eq!((picture_size(&rest), picture_size(&later)), ((96, 64), (96, 64)));
+    assert!(rest == start && start != later, "the pose shows");
+    let film = shot(serde_json::json!({"pose": clip, "film": true})).unwrap();
+    assert!(film.starts_with(b"GIF89a") && picture_size(&film) == (96, 64));
+    assert_eq!(picture_size(&shot(serde_json::json!({"film": true, "size": [32, 24]})).unwrap()), (32, 24), "a turn of the model");
+    for (more, says) in [
+        (serde_json::json!({"pose": clip}), "one moment"),
+        (serde_json::json!({"pose": "nothing:0.5"}), "nothing"),
+        (serde_json::json!({"pose": format!("{clip}:soon")}), "in seconds"),
+        (serde_json::json!({"pose": format!("{clip}:0.5"), "film": true}), "whole clip"),
+        (serde_json::json!({"pose": clip, "film": true, "background": "transparent"}), "transparent"),
+    ] {
+        let e = shot(more).unwrap_err();
+        assert!(e.contains(says), "{e}");
+    }
+    // What the view says and the camera does not goes to the camera.
+    let mut cam = serde_json::json!({"mode": "clay"}).as_object().unwrap().clone();
+    MeasuredSpec::take_view(&mut cam, "iso+gif+wire@open:0.4");
+    assert_eq!(serde_json::Value::Object(cam), serde_json::json!({"mode": "clay", "pose": "open:0.4"}));
+    let mut cam = serde_json::Map::new();
+    MeasuredSpec::take_view(&mut cam, "front+gif+photo=8+light=sun");
+    assert_eq!(serde_json::Value::Object(cam), serde_json::json!({"mode": "photo=8+light=sun"}));
+}
+
+#[test]
+fn hard_edges_stay_hard_in_a_clip() {
+    // The first part is smooth all over; the edges of the box beside it must stay hard.
+    let (s, _) = run("ball = sphere(1) | smooth()\nbox1 = box(1, 1, 1, at=(3, 0, 0)) | smooth(30) | joint(\"ball\", \"revolute\", axis=\"z\", pivot=\"center\")\nanimate(\"spin\", \"box1\", [(0, 0), (1, 360)], loop=true)");
+    let at = |view: &str| s.render_preview_scene_view_bytes(256, view).unwrap();
+    let whole_turn = at("front+clay@spin:1");
+    assert_eq!(at("front+clay@spin:0"), whole_turn);
+    // The box fills its sides evenly: a blurred edge would shade them from side to side.
+    let img = marmor_core::image::decode_image(&whole_turn).unwrap();
+    let px = |x: usize, y: usize| i32::from(img.rgba[(y * img.width as usize + x) * 4]);
+    let row: Vec<i32> = (0..img.width as usize).map(|x| px(x, img.height as usize / 2)).collect();
+    let (from, to) = (row.len() * 4 / 5, row.len() * 17 / 20);
+    assert!(row[from..to].windows(2).all(|w| (w[0] - w[1]).abs() <= 2), "{:?}", &row[from..to]);
+}
+
+#[test]
+fn notes_are_told_once() {
+    let (_, text) = run("a = box(1,1,1) | smooth()\nb = box(1,1,1,at=(3,0,0)) | smooth()\n[socket(n, at=(0,0,0), part=\"a\") for n in [\"one\", \"two\", \"three\"]]");
+    assert_eq!((text.matches("Shade Smooth").count(), text.matches("(2 times)").count(), text.matches("iso+rig").count()), (1, 1, 1), "{text}");
+}

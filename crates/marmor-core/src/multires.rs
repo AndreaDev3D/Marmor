@@ -580,6 +580,7 @@ impl Multires {
             bones: input.attrs.bones.clone(),
             shape_meta: input.attrs.shape_meta.clone(),
             vgroup_locks: input.attrs.vgroup_locks.clone(),
+            touching: false,
         };
         true
     }

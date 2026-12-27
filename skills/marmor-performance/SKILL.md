@@ -231,7 +231,9 @@ timings: 1.61 s in 8 statement(s)
 
 The model of section 5 takes 0.06 s, its textures the rest: 1.6 s at 512 px, 4.1 s at 1024, 17 to 22 s at 2048. At 512 px, one level (`lods=[1.0]`) saves 0.4 s, `samples=1` 0.6 s (rough edges), `ao_rays=8` 0.2 s (grainy shadows).
 
-- **Work with `--draft`** (MCP: `draft: true`): every texture at most 512 px, quick shadows, same script. Run without it once, at the end.
+- **Work with `--draft`** (MCP: `draft: true`): every texture at most 512 px, quick shadows, same script. A part with thousands of islands that do not fit there gets as much as they need. Run without it once, at the end.
+- **A finished bake is kept on disk.** The same script again, for another view, another file or a change on another part, takes it from there in a fraction of a second. So change one part at a time, ask for more pictures freely, and put what you still try out in a part of its own. `marmor cache` shows the folder, `--no-cache` bakes anew.
+- **Look before you bake:** shape, proportions and joints are judged in plain pictures (`iso`, `+wire`, `+rig`), which need no textures. Write `bake()` or `game_ready()` when the shape is right.
 - **All cutters in one call:** 64 round holes with `at=[...]` take 0.4 s, in 64 separate `cut` lines 0.9 s; 256 holes in one call 0.6 s. For thousands, cut one row or one tile and repeat that, because each `cut` works on the whole part it gets:
 
 ```marmor

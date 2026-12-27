@@ -11,16 +11,18 @@ A clip is a name plus one line for each thing that moves. Lines with the same cl
 |---|---|---|
 | A part on its `joint`: door, wheel, piston, turret | `animate("open", "door", [(0, 0), (1.2, 100)])` | seconds, then degrees or distance, inside the joint's limits |
 | A bone of an `armature`: arm, tail, chest | `animate("walk", "shin_L", turn=[(0, (0,0,0)), (0.5, (40,0,0))])`, also `move=`, `scale=` | seconds, then degrees about x, y, z of the model |
+| A shape key: mouth, eyelid, a bulging muscle, a dent, a flag | `animate("talk", "jawOpen", shape=[(0, 0), (0.2, 0.6), (0.5, 0)])` | seconds, then how much of the shape, 0 to 1 |
 
-- **Joints for hard things, bones for soft ones.** A robot with separate parts needs no skeleton: joints are exact, cheap, and nothing can bend by accident.
+- **Joints for hard things, bones for what bends, shapes for what changes its form.** A robot with separate parts needs no skeleton: joints are exact, cheap, and nothing can bend by accident.
 - Whole clip: `loop=true`, `length=`. One line: `ease="smooth"` (default), `"linear"`, `"step"`.
-- Details: `marmor spec --topic scene`. Clips go into `.glb`, USD and `.blend`, and `game_ready()` keeps them. Write them last, when the parts are final.
+- Details: `marmor spec --topic scene`. Clips go into `.glb`, USD and `.blend`, and `game_ready()` keeps them. Write them when the parts are final and **before** `game_ready()`, which keeps triangles where the clips bend the model.
 
-**Look at it after every change.** Four moments in one picture find wrong poses. Only the film shows wrong timing:
+**Look at it after every change.** Four moments in one picture find wrong poses. Only the film shows wrong timing. `+rig` draws the joint axes, bones and sockets into it: wrong pivots are easier seen than guessed.
 
 ```bash
 marmor render door.marmor --scene --out poses.png --view iso@open --size 900
 marmor render door.marmor --scene --out door.gif  --view iso@open --size 480
+marmor render door.marmor --scene --out axes.png  --view iso+rig@open:0.6 --size 900
 ```
 
 ## 1. Work in This Order
@@ -246,6 +248,7 @@ animate("idle", "ribs", scale=[(0, (1, 1, 1)), (0.8, (1.06, 1, 1.05)), (2, (1, 1
 - **A loop ends on its first value**, and everything inside runs a whole number of times. `sin(2*pi*(i/n + phase))` over `i = 0..n` always does. Marmor refuses a loop that does not close, full turns excepted.
 - The last key is the first one again, not an extra pause: 16 steps are 17 keys.
 - A loop must close in speed too: in a cycle of many keys the step across the seam must be as large as its neighbours.
+- **What the clip carries** (sword in the hand, lamp on the crane, flash at the muzzle) hangs on a `socket` of the part or bone. In the engine it then follows by itself.
 - One clip, one purpose: `open` and `close`, not `open_close`. `idle`, `walk`, `run`, `attack` with the same bones and the same first pose, so that the engine can fade between them.
 - **Attacks:** the pause before the hit warns the opponent, the time after it is the price. Players feel a long start as lag, so shorten that first and put the weight into the follow-through.
 
@@ -304,8 +307,9 @@ Before you hand over:
 | Door goes through its frame | Pivot in the middle of the panel, or wrong sign | Pivot on the outer face, `clearance` |
 | Skin tears or folds at a joint | Too few edge loops, weights | `marmor-characters`, section 4 |
 | Error "outside its limits" | The overshoot | Wider `limits` |
+| A shape cuts through the thing below it halfway | A shape key moves in a straight line | An in-between key, or a bone (`marmor-faces`, section 4) |
 
-**What Marmor does not do:** solve IK or physics for you, animate shape keys, materials or lights, `.fbx`. For cloth, crowds and motion capture take the `.glb` or `.blend` to Blender.
+**What Marmor does not do:** solve IK or physics for you, animate materials or lights, `.fbx`. For cloth, crowds and motion capture take the `.glb` or `.blend` to Blender.
 
 ## Sources
 

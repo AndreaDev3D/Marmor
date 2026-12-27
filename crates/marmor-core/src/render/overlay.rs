@@ -1,9 +1,9 @@
 //! What a picture shows besides the shaded model: the mesh drawn over it, plain clay instead of
-//! the materials, or colours for texel density. Written after the view's name (`iso+wire`,
+//! the materials, bones and joints, or colours for texel density. Written after the view's name (`iso+wire`,
 //! `front+clay+tris`, `quad+density=512`) or in a camera's `mode`.
 
 use super::photo::{Light, Photo, MAX_SAMPLES};
-use super::{covers, edge_fn, Framebuffer, RenderTri};
+use super::{covers, edge_fn, Framebuffer, Marks, RenderTri};
 use crate::fmath::Fmath;
 use crate::mesh::PolyMesh;
 use crate::texel;
@@ -30,6 +30,8 @@ pub struct ViewStyle {
     pub blur: bool,
     /// A photo with real light instead of the quick preview.
     pub photo: Option<Photo>,
+    /// Draw bones, the axes of joints and sockets over the model.
+    pub rig: bool,
     /// Rendered this many times larger and averaged down.
     pub(super) over: usize,
     /// Side of a checker square, in image pixels.
@@ -40,11 +42,16 @@ pub struct ViewStyle {
 
 impl Default for ViewStyle {
     fn default() -> Self {
-        Self { wire: Wire::None, clay: false, density: None, blur: false, photo: None, over: 1, square: 64.0, per_metre: 1.0, assumed: false }
+        Self { wire: Wire::None, clay: false, density: None, blur: false, photo: None, rig: false, over: 1, square: 64.0, per_metre: 1.0, assumed: false }
     }
 }
 
-pub const STYLE_NAMES: &str = "photo, photo=SAMPLES, light=studio|soft|dark|sun|sunset|overcast, exposure=STOPS, wire, tris, clay, density, density=PX_PER_METRE";
+/// The overlay of bones, joints and sockets.
+pub(super) fn is_rig(word: &str) -> bool {
+    matches!(word.to_ascii_lowercase().as_str(), "rig" | "bones" | "joints" | "sockets")
+}
+
+pub const STYLE_NAMES: &str = "photo, photo=SAMPLES, light=studio|soft|dark|sun|sunset|overcast, exposure=STOPS, wire, tris, clay, rig, density, density=PX_PER_METRE";
 
 impl ViewStyle {
     /// Split `iso+wire` into the view's name and its style.
@@ -70,6 +77,7 @@ impl ViewStyle {
             ("tris" | "triangles", None) => self.wire = Wire::Triangles,
             ("clay", None) => self.clay = true,
             ("blur", None) => self.blur = true,
+            (w, None) if is_rig(w) => self.rig = true,
             ("density" | "texels", None) => self.density = Some(0.0),
             ("density" | "texels", Some(v)) => {
                 self.density = Some(v.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).ok_or_else(|| format!("overlay density={v}: expected pixels per metre, e.g. density=512"))?);
@@ -91,14 +99,14 @@ impl ViewStyle {
         if self.clay && (self.density.is_some() || self.blur) {
             return Err("clay hides the images that density and blur show; use one of them".into());
         }
-        if self.photo.is_some() && (self.density.is_some() || self.blur) {
-            return Err("density and blur are measured in the quick preview; leave out photo, light and exposure".into());
+        if self.photo.is_some() && (self.density.is_some() || self.blur || self.rig) {
+            return Err("density, blur and rig are drawn in the quick preview; leave out photo, light and exposure".into());
         }
         Ok(())
     }
 
     pub fn is_plain(&self) -> bool {
-        self.wire == Wire::None && !self.clay && self.density.is_none() && !self.blur && self.photo.is_none()
+        self.wire == Wire::None && !self.clay && self.density.is_none() && !self.blur && self.photo.is_none() && !self.rig
     }
 
     pub fn describe(&self) -> String {
@@ -116,6 +124,9 @@ impl ViewStyle {
         }
         if self.blur {
             out.push_str("+blur");
+        }
+        if self.rig {
+            out.push_str("+rig");
         }
         out
     }
@@ -294,8 +305,14 @@ fn short(v: f64) -> String {
 
 /// Explain the colours of a density or blur picture in its lower left corner. `sharp`: share of
 /// the picture that is not magnified (blur only).
-pub(super) fn draw_legend(rgb: &mut Vec<u8>, w: usize, h: usize, style: &ViewStyle, sharp: Option<f64>) {
-    let Some(rows) = legend_rows(style, sharp) else { return };
+pub(super) fn draw_legend(rgb: &mut Vec<u8>, w: usize, h: usize, style: &ViewStyle, sharp: Option<f64>, marks: &Marks) {
+    let mut rows = legend_rows(style, sharp).unwrap_or_default();
+    if style.rig {
+        rows.extend(marks.legend());
+    }
+    if rows.is_empty() {
+        return;
+    }
     let px = (h.min(w) / 400).clamp(2, 4) as i32;
     let mut fb = Framebuffer { w, h, rgb: std::mem::take(rgb), zbuf: Vec::new(), frags: Vec::new() };
     let mut y = h as i32 - 6 * px - rows.len() as i32 * 7 * px;

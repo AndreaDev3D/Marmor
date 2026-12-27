@@ -144,6 +144,7 @@ const TOPIC_FRAGMENTS: &[&str] = &[
     "hull = loft(...)",
     "part = expr |",
     "wheel = expr |",
+    "scope = expr |",
     "_bar = ...",
     "px = origin_px",
     "py = origin_px",

@@ -243,6 +243,10 @@ pub struct Attributes {
     /// Vertex groups whose weights are locked (Blender's per-group Lock).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vgroup_locks: Vec<String>,
+    /// Posed with `contact=true`: skin may press into skin, so the scene keeps the part although
+    /// it passes through itself.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub touching: bool,
 }
 
 /// Settings of one shape key (Blender's Relative To, absolute-key frame, Vertex Group, Range
@@ -289,7 +293,7 @@ impl ShapeMeta {
 
 impl Attributes {
     pub fn is_empty(&self) -> bool {
-        self.layers.is_empty() && self.bones.is_empty() && self.shape_meta.is_empty() && self.vgroup_locks.is_empty()
+        self.layers.is_empty() && self.bones.is_empty() && self.shape_meta.is_empty() && self.vgroup_locks.is_empty() && !self.touching
     }
 }
 
@@ -974,7 +978,7 @@ impl AttrCarry {
                 vgroup_locks.push(g.clone());
             }
         }
-        out.attrs = Attributes { topo: h, layers: Vec::new(), bones, shape_meta, vgroup_locks };
+        out.attrs = Attributes { topo: h, layers: Vec::new(), bones, shape_meta, vgroup_locks, touching: false };
         if specs.is_empty() || out.faces.is_empty() {
             return None;
         }

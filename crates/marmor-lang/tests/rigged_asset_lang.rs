@@ -108,3 +108,20 @@ fn simplified_open_shells_stay_surfaces() {
         assert!(s.get_part(&format!("cap_LOD{l}")).unwrap().surface, "level {l}");
     }
 }
+
+#[test]
+fn a_simplified_limb_keeps_edges_where_it_bends() {
+    // A straight arm needs no edge between its ends, until it bends.
+    let arm = "arm = tube([(0, 0, -1.5 + i*0.05) for i in range(61)], r=0.3, segs=24) | smooth() | mat(\"m\") | armature(bones=[(\"low\", (0,0,-1.5), (0,0.1,0)), (\"up\", (0,0.1,0), (0,0,1.5), \"low\")])\n\
+        high = arm | pose(\"up\", (100, 0, 0))\n";
+    let bent = |extra: &str| {
+        let (s, _) = run(&format!("{arm}{extra}game_ready(target_tris=90, texture_size=64, lods=[1.0], parts=[\"arm\"], collision=\"none\", name=\"a\")\nbent = a_LOD0 | pose(\"up\", (100, 0, 0), contact=true)"));
+        let volume = |n: &str| s.get_part(n).expect(n).signed_volume();
+        assert!(s.get_part("bent").expect("bent").faces.len() <= 100);
+        volume("bent") / volume("high")
+    };
+    for extra in ["", "animate(\"lift\", \"up\", turn=[(0, (0, 0, 0)), (1, (110, 0, 0))])\n"] {
+        let kept = bent(extra);
+        assert!(kept > 0.8, "{extra}: {kept}");
+    }
+}

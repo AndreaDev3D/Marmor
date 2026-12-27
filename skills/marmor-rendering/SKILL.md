@@ -125,6 +125,7 @@ marmor render flask_studio.marmor --scene --out flask.png --mode photo+light=dar
 | Clay with wires | `--view iso+photo+clay+wire` |
 | Four sides for the engineer | `--view quad --size 2048` |
 | Triangles for the game team | `--view iso+tris` plus the counts from the report |
+| Joints, bones and sockets for the animator | `--view right+rig`, or `right+rig@open:0.4` in a pose |
 | Cut-out for a page | `--mode photo --eye ... --bg transparent`: the shadow stays, half see-through |
 | Size | A picture with something everybody knows next to it: a hand, a coin, a person of 1.8 m |
 

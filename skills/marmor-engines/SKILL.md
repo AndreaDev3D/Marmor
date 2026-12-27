@@ -222,7 +222,17 @@ handle = sweep([(0.3*cos(pi*i/5), 0.3*sin(pi*i/5)) for i in range(10)], _bow) | 
 
 ## 6. Pivots, Sockets, Bones
 
-- **A node is a socket.** Every part with a `pivot` or `joint` becomes a node with its origin there: `flame` for a light, `handle` for a hand. Marmor has no empty nodes. For a bare point add a tiny part, `muzzle = icosphere(0.2, 1) | move(...) | joint("gun", "fixed", pivot=...)`, and switch its mesh off in the engine. Unreal's own sockets come from `.fbx`: a mesh named `SOCKET_` + mesh name + `_01`.
+- **A node is a socket.** Every part with a `pivot` or `joint` becomes a node with its origin there: `flame` for a light, `handle` for a hand. For a bare point write `socket("muzzle", at=(x, y, z), facing="front", part="gun")`: an empty node with a direction, no mesh, no draw call. It follows its part, or a bone with `bone="hand_R"`.
+
+| Engine | What a socket becomes | Its front |
+|---|---|---|
+| Unity | An empty child object; parent the flash to it | `transform.forward` |
+| Godot | A `Node3D`; under a skeleton, on a `BoneAttachment3D` | `+basis.z` (a light or camera shines along `-z`: turn it round) |
+| three.js | An `Object3D`: `scene.getObjectByName("muzzle").add(flash)` | `getWorldDirection()` |
+| Blender | An Empty, under its part or bone | -Y |
+| Unreal | `game_ready(engine="unreal")` writes `SOCKET_muzzle`. Unreal documents that name for `.fbx` only: look in the Socket Manager after the import, else add the socket there by hand at the place Marmor's log names | |
+| Roblox | Not documented for ordinary meshes: make an `Attachment` in a script at the place the log names | |
+
 - **Turning:** Unity mirrors x, so rotations about the other two axes change their sign (`marmor-game-assets`, section 7).
 
 ```marmor

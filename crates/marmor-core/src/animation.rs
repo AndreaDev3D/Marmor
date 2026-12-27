@@ -64,6 +64,8 @@ pub enum Motion {
     Move,
     /// A bone: size along x, y and z.
     Scale,
+    /// A shape key: its value (the first number).
+    Shape,
 }
 
 impl Motion {
@@ -73,15 +75,25 @@ impl Motion {
             Self::Turn => "turn",
             Self::Move => "move",
             Self::Scale => "scale",
+            Self::Shape => "shape",
         }
+    }
+
+    /// One number moves it.
+    pub fn is_single(self) -> bool {
+        matches!(self, Self::Joint | Self::Shape)
+    }
+
+    fn of_bone(self) -> bool {
+        !self.is_single()
     }
 }
 
-/// One movement of one part or bone.
+/// One movement of one part, bone or shape key.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Track {
     pub target: String,
-    /// Only the skeleton of this part (bones; `None` = every skeleton with such a bone).
+    /// Only the skeleton or the shape keys of this part (`None` = every part with such a bone or key).
     pub part: Option<String>,
     pub motion: Motion,
     pub ease: Ease,
@@ -92,6 +104,11 @@ pub struct Track {
 }
 
 impl Track {
+    /// True unless the track is for another part than this one; all levels of detail count as one.
+    pub(crate) fn on_levels_of(&self, part: &str) -> bool {
+        self.part.as_deref().is_none_or(|p| crate::rig::without_level(p) == crate::rig::without_level(part))
+    }
+
     /// Full turns to add to `first` so that it is the nearest pose after `last`.
     fn turns(&self, last: [f64; 3], first: [f64; 3]) -> [f64; 3] {
         std::array::from_fn(|i| {
@@ -145,7 +162,7 @@ impl Clip {
                 return Err(format!("clip '{}' is {end} s long, but '{}' has a key at {} s", self.name, t.target, last.0));
             }
             if self.looped && last.0 - first.0 > end - EPS && !t.same_pose(last.1, first.1) {
-                let show = |v: [f64; 3]| if t.motion == Motion::Joint { format!("{}", v[0]) } else { format!("({}, {}, {})", v[0], v[1], v[2]) };
+                let show = |v: [f64; 3]| if t.motion.is_single() { format!("{}", v[0]) } else { format!("({}, {}, {})", v[0], v[1], v[2]) };
                 return Err(format!(
                     "clip '{}' loops, but '{}' starts at {} and ends at {}: end on the start value, or give a length= after the last key and it returns by itself",
                     self.name, t.target, show(first.1), show(last.1)
@@ -313,6 +330,8 @@ pub(crate) struct GltfSkeleton<'a> {
 pub(crate) struct GltfTargets<'a> {
     pub parts: BTreeMap<&'a str, Vec<usize>>,
     pub skeletons: Vec<GltfSkeleton<'a>>,
+    /// Parts with shape keys: name, the node with the mesh, the keys in the order of the file.
+    pub shapes: Vec<(&'a str, usize, Vec<String>)>,
 }
 
 /// The binary chunk of a glTF file and the lists that describe it.
@@ -344,6 +363,18 @@ impl GltfData<'_> {
 pub(crate) fn write_gltf(clips: &[Clip], to: &GltfTargets<'_>, rig: &BTreeMap<&str, NodeRig<'_>>, nodes: &[Value], (yup, unit): (bool, f64), out: &mut GltfData<'_>) -> Vec<Value> {
     let vec = |v: [f64; 3]| if yup { [v[0], v[2], -v[1]] } else { v };
     let mut clocks: BTreeMap<Vec<u32>, usize> = BTreeMap::new();
+    // The times a file can tell apart, and their place in it.
+    let mut clock = |all: Vec<f64>, out: &mut GltfData<'_>| -> (Vec<f64>, usize) {
+        let mut times: Vec<f64> = Vec::new();
+        for x in all {
+            if times.last().is_none_or(|l| x as f32 > *l as f32) {
+                times.push(x);
+            }
+        }
+        let list: Vec<f32> = times.iter().map(|t| *t as f32).collect();
+        let at = *clocks.entry(list.iter().map(|t| t.to_bits()).collect()).or_insert_with(|| out.floats(&list, 1, json!({"min": [list[0]], "max": [list[list.len() - 1]]})));
+        (times, at)
+    };
     let mut list = Vec::new();
     for clip in clips {
         let (mut channels, mut samplers) = (Vec::new(), Vec::new());
@@ -351,6 +382,7 @@ pub(crate) fn write_gltf(clips: &[Clip], to: &GltfTargets<'_>, rig: &BTreeMap<&s
             let joint = rig.get(t.target.as_str()).and_then(|r| r.joint);
             let at: Vec<usize> = match t.motion {
                 Motion::Joint => to.parts.get(t.target.as_str()).cloned().unwrap_or_default(),
+                Motion::Shape => continue,
                 _ => {
                     let wanted = |s: &&GltfSkeleton<'_>| t.part.as_deref().is_none_or(|p| s.parts.contains(&p));
                     to.skeletons.iter().filter(wanted).filter_map(|s| Some(s.first + s.bones.iter().position(|b| b.name == t.target)?)).collect()
@@ -362,22 +394,13 @@ pub(crate) fn write_gltf(clips: &[Clip], to: &GltfTargets<'_>, rig: &BTreeMap<&s
                 (Motion::Joint, _) => continue,
                 (Motion::Turn, _) => ("rotation", Vec3::Z),
                 (Motion::Move, _) => ("translation", Vec3::Z),
-                (Motion::Scale, _) => ("scale", Vec3::Z),
+                (Motion::Scale | Motion::Shape, _) => ("scale", Vec3::Z),
             };
             if at.is_empty() {
                 continue;
             }
             let curve = Curve::new(clip, t);
-            let mut times: Vec<f64> = Vec::new();
-            for x in curve.times(path == "rotation") {
-                if times.last().is_none_or(|l| x as f32 > *l as f32) {
-                    times.push(x);
-                }
-            }
-            let clock: Vec<f32> = times.iter().map(|t| *t as f32).collect();
-            let input = *clocks.entry(clock.iter().map(|t| t.to_bits()).collect()).or_insert_with(|| {
-                out.floats(&clock, 1, json!({"min": [clock[0]], "max": [clock[clock.len() - 1]]}))
-            });
+            let (times, input) = clock(curve.times(path == "rotation"), out);
             let way = if curve.steps_only() { "STEP" } else { "LINEAR" };
             let mut shared = None;
             for node in at {
@@ -410,6 +433,28 @@ pub(crate) fn write_gltf(clips: &[Clip], to: &GltfTargets<'_>, rig: &BTreeMap<&s
                 channels.push(json!({"sampler": output, "target": {"node": node, "path": path}}));
             }
         }
+        // One channel holds the values of all shape keys of a mesh.
+        for (part, node, names) in &to.shapes {
+            let curves: Vec<Option<Curve>> = names.iter().map(|n| clip.tracks.iter().find(|t| t.motion == Motion::Shape && t.target == *n && t.on_levels_of(part)).map(|t| Curve::new(clip, t))).collect();
+            if curves.iter().all(Option::is_none) {
+                continue;
+            }
+            let jumps = curves.iter().flatten().all(Curve::steps_only);
+            let mut all: Vec<f64> = Vec::new();
+            for c in curves.iter().flatten() {
+                let own = c.times(false);
+                if c.steps_only() && !jumps {
+                    // Between straight steps a jump takes half a millisecond.
+                    all.extend(own.iter().skip(1).map(|t| t - MIN_STEP / 2.0));
+                }
+                all.extend(own);
+            }
+            all.sort_by(f64::total_cmp);
+            let (times, input) = clock(all, out);
+            let data: Vec<f32> = times.iter().flat_map(|&x| curves.iter().map(move |c| c.as_ref().map_or(0.0, |c| c.at(x)[0] as f32))).collect();
+            samplers.push(json!({"input": input, "output": out.floats(&data, 1, json!({})), "interpolation": if jumps { "STEP" } else { "LINEAR" }}));
+            channels.push(json!({"sampler": samplers.len() - 1, "target": {"node": node, "path": "weights"}}));
+        }
         if !channels.is_empty() {
             list.push(json!({"name": clip.name, "channels": channels, "samplers": samplers, "extras": {"marmor_loop": clip.looped}}));
         }
@@ -417,10 +462,19 @@ pub(crate) fn write_gltf(clips: &[Clip], to: &GltfTargets<'_>, rig: &BTreeMap<&s
     list
 }
 
+/// True when the track moves a shape key of this part.
+fn shapes(t: &Track, part: &str, mesh: &PolyMesh) -> bool {
+    t.motion == Motion::Shape && t.on_levels_of(part) && crate::attributes::layer(mesh, &t.target).is_some_and(|l| l.role == crate::attributes::Role::ShapeKey)
+}
+
 /// Points without faces, which only widen the frame of a picture. The part keeps its layers.
 fn add_loose_points(m: &mut PolyMesh, points: &[Vec3]) {
-    let valid = crate::attributes::valid(m);
+    let (valid, marked) = (crate::attributes::valid(m), crate::marks::marks_valid(m));
     m.verts.extend_from_slice(points);
+    if marked {
+        // Hard edges and normals of its own sit on edges and corners, which are still the same.
+        m.marks.topo = crate::marks::topo_hash(m);
+    }
     if valid {
         for l in m.attrs.layers.iter_mut().filter(|l| l.domain == crate::attributes::Domain::Point) {
             l.data.resize(l.data.len() + points.len() * l.comps(), 0.0);
@@ -484,14 +538,14 @@ impl Scene {
         if t.motion == Motion::Joint {
             return self.get_part(&t.target).is_ok() && self.part_rig(&t.target).is_some_and(|r| r.joint.is_some());
         }
-        self.part_names().iter().any(|n| self.track_reaches(t, n))
+        self.part_names().iter().any(|n| self.track_reaches(t, n) || self.get_part(n).is_ok_and(|m| shapes(t, n, m)))
     }
 
     /// True when a bone track moves the skeleton of this part. Parts with the same bones share one.
     fn track_reaches(&self, t: &Track, part: &str) -> bool {
         let bones = |n: &str| self.get_part(n).map(|m| crate::attributes::bones(m)).unwrap_or(&[]);
         let own = bones(part);
-        own.iter().any(|b| b.name == t.target) && t.part.as_deref().is_none_or(|p| p == part || bones(p) == own)
+        t.motion.of_bone() && own.iter().any(|b| b.name == t.target) && t.part.as_deref().is_none_or(|p| p == part || bones(p) == own)
     }
 
     /// The scene as it stands `t` seconds into a clip, with every moved part in its new place.
@@ -507,23 +561,22 @@ impl Scene {
                 JointKind::Prismatic => Place { t: j.axis * v, ..Place::REST },
             }
         };
-        self.with_meshes(|name, mesh| {
+        let part_place = |name: &str| -> Place {
             let mut place = own(name);
             let (mut at, mut left) = (name, 64);
             while let Some(p) = self.part_rig(at).and_then(|r| r.parent.as_deref()).filter(|_| left > 0) {
                 place = own(p).after(&place);
                 (at, left) = (p, left - 1);
             }
-            let bones = crate::attributes::bones(mesh);
-            let tracks: Vec<&Track> = clip.tracks.iter().filter(|k| k.motion != Motion::Joint && self.track_reaches(k, name)).collect();
+            place
+        };
+        // Where each bone of a part is, when the clip moves one of them.
+        let bone_places = |name: &str, bones: &[crate::attributes::Bone]| -> Option<Vec<Place>> {
+            let tracks: Vec<&Track> = clip.tracks.iter().filter(|k| self.track_reaches(k, name)).collect();
             if tracks.is_empty() {
-                let moved = place.t != Vec3::ZERO || place.m != Place::REST.m;
-                return moved.then(|| {
-                    let mut m = mesh.clone();
-                    m.verts.iter_mut().for_each(|v| *v = place.of(*v));
-                    m
-                });
+                return None;
             }
+            let place = part_place(name);
             let mut places: Vec<Place> = Vec::with_capacity(bones.len());
             for b in bones {
                 let get = |m: Motion, rest: [f64; 3]| tracks.iter().find(|k| k.motion == m && k.target == b.name).map_or(rest, |k| value(k));
@@ -533,18 +586,59 @@ impl Scene {
                 let k = Place::about(m, b.head, Vec3::from_array(get(Motion::Move, [0.0; 3])));
                 places.push(b.parent.map_or(place, |p| places[p]).after(&k));
             }
+            Some(places)
+        };
+        let mut out = self.with_meshes(|name, mesh| {
+            let values: Vec<(String, f64)> = clip.tracks.iter().filter(|k| shapes(k, name, mesh)).map(|k| (k.target.clone(), value(k)[0])).collect();
+            let shaped = if values.is_empty() { None } else { crate::shape_keys::mix(mesh, &values).ok() };
+            let mesh = shaped.as_ref().unwrap_or(mesh);
+            let bones = crate::attributes::bones(mesh);
+            let put = |m: &mut PolyMesh, at: &dyn Fn(usize) -> Place| {
+                if !bones.is_empty() {
+                    let moved = bones.iter().enumerate().map(|(i, b)| crate::attributes::Bone { head: at(i).of(b.head), tail: at(i).of(b.tail), ..b.clone() }).collect();
+                    crate::attributes::set_bones(m, moved);
+                }
+            };
+            let Some(places) = bone_places(name, bones) else {
+                let place = part_place(name);
+                let moved = place.t != Vec3::ZERO || place.m != Place::REST.m;
+                let turned = moved.then(|| {
+                    let mut m = mesh.clone();
+                    m.verts.iter_mut().for_each(|v| *v = place.of(*v));
+                    put(&mut m, &|_| place);
+                    m
+                });
+                return turned.or(shaped);
+            };
             let (joints, weights) = crate::armature::joints_weights(mesh)?;
             let mut m = mesh.clone();
             for (i, v) in m.verts.iter_mut().enumerate() {
                 let p = *v;
                 *v = (0..4).filter(|&k| weights[i][k] > 0.0).fold(Vec3::ZERO, |sum, k| sum + places[joints[i][k] as usize].of(p) * weights[i][k] as f64);
             }
+            put(&mut m, &|i| places[i]);
             Some(m)
-        })
+        });
+        for (name, r) in &mut out.part_rigs {
+            let place = part_place(name);
+            r.pivot = Some(place.of(r.pivot.unwrap_or(Vec3::ZERO)));
+            if let Some(j) = &mut r.joint {
+                // The limits count from the pose at rest.
+                (j.axis, j.limits) = (j.axis.mul_mat3(&place.m).normalized(), None);
+            }
+        }
+        for s in &mut out.sockets {
+            let Some(part) = s.part.as_deref() else { continue };
+            let bones = self.get_part(part).map(|m| crate::attributes::bones(m)).unwrap_or(&[]);
+            let on = s.bone.as_ref().and_then(|b| bones.iter().position(|x| x.name == *b)).and_then(|i| Some(bone_places(part, bones)?[i]));
+            let place = on.unwrap_or_else(|| part_place(part));
+            s.place = crate::render::moved(&s.place, &place.m, place.of(s.at()));
+        }
+        out
     }
 
-    /// A scene of this mesh alone with the clips that move its bones, if there are any, so that a
-    /// file of one part keeps them too.
+    /// A scene of this mesh alone with the clips that move its bones or shape keys and the sockets on it, if there
+    /// are any, so that a file of one part keeps them too.
     pub(crate) fn animated_part(&self, name: &str, mesh: &PolyMesh) -> Option<Scene> {
         let bones = crate::attributes::bones(mesh);
         let mut clips = self.clips.clone();
@@ -552,16 +646,17 @@ impl Scene {
             c.length = Some(c.seconds());
             c.tracks.retain(|t| {
                 let same = t.part.as_deref().is_none_or(|p| self.get_part(p).is_ok_and(|m| crate::attributes::bones(m) == bones));
-                t.motion != Motion::Joint && same && bones.iter().any(|b| b.name == t.target)
+                shapes(t, name, mesh) || (t.motion.of_bone() && same && bones.iter().any(|b| b.name == t.target))
             });
             c.tracks.iter_mut().for_each(|t| t.part = None);
         }
         clips.retain(|c| !c.tracks.is_empty());
-        if clips.is_empty() {
+        let sockets: Vec<crate::socket::Socket> = self.sockets.iter().filter(|s| s.part.as_deref() == Some(name)).cloned().collect();
+        if clips.is_empty() && sockets.is_empty() {
             return None;
         }
         let mut s = Scene::new();
-        (s.unit, s.clips) = (self.unit, clips);
+        (s.unit, s.clips, s.sockets) = (self.unit, clips, sockets);
         s.insert_asset_part(name, mesh.clone());
         Some(s)
     }
@@ -603,77 +698,27 @@ impl Scene {
     }
 
     fn draw_clip(&self, part: Option<&str>, all: bool, size: usize, view: &str, film: bool, what: &str) -> Result<Vec<u8>, String> {
-        let (name, time) = match what.rsplit_once(':') {
-            Some((n, t)) => {
-                let secs = t.trim().trim_end_matches('s').parse::<f64>().ok().filter(|x| x.is_finite() && *x >= 0.0);
-                (n, Some(secs.ok_or_else(|| format!("view '{view}@{what}': write the time in seconds, as in {view}@{n}:0.5"))?))
-            }
-            None => (what, None),
-        };
-        let merged = |s: &Scene| (if all { s.merged_scene_mesh() } else { s.merged_mesh(part) }).map_err(|e| e.to_string());
-        let clip = match self.clip(name) {
-            Err(_) if name == TURNTABLE => None,
-            c => Some(c?),
-        };
-        let (end, looped) = clip.map_or((TURN, true), |c| (c.seconds(), c.looped));
-        if let Some(t) = time.filter(|t| *t > end + 1e-6 && !looped) {
-            return Err(format!("clip '{name}' is {end} s long, so it has no pose at {t} s"));
-        }
+        let (name, time) = moment(what).map_err(|e| format!("view '{view}@{what}': {e}"))?;
+        let take = Take::new(self, part, all, name, time)?;
         if film && time.is_some() {
             return Err(format!("a film shows the whole clip: write {view}@{name} without a time"));
         }
         // Four sides that turn at once say little: the turntable shows one.
-        let view = match (clip, view.split_once('+').map_or((view, ""), |(a, _)| (a, &view[a.len()..]))) {
+        let view = match (take.clip, view.split_once('+').map_or((view, ""), |(a, _)| (a, &view[a.len()..]))) {
             (None, (name, rest)) if film && matches!(name.trim().to_ascii_lowercase().as_str(), "quad" | "all" | "") => &format!("iso{rest}"),
             _ => view,
         };
-        // The model at rest and the axis it turns about on the turntable.
-        let table = if clip.is_none() { Some(merged(self)?) } else { None };
-        let middle = table.as_ref().map_or(Vec3::ZERO, |m| m.aabb().center());
-        let posed = |t: f64| -> Result<PolyMesh, String> {
-            match (clip, &table) {
-                (Some(c), _) => merged(&self.posed(c, t)),
-                (None, Some(m)) => {
-                    let place = Place::about(quat_to_mat3(axis_quat(Vec3::Z, 360.0 * t / TURN)), middle, Vec3::ZERO);
-                    let mut m = m.clone();
-                    m.verts.iter_mut().for_each(|v| *v = place.of(*v));
-                    Ok(m)
-                }
-                (None, None) => Err("nothing to turn".into()),
-            }
-        };
-        // Every picture of the clip shows the same space.
-        let room: Vec<Vec3> = if let Some(m) = &table {
-            let bb = m.aabb();
-            let r = m.verts.iter().map(|v| (v.x - middle.x).fhypot(v.y - middle.y)).fold(0.0, f64::fmax);
-            (0..48).map(|i| { let (s, c) = (i as f64 * 15f64.to_radians()).fsin_cos(); Vec3::new(middle.x + r * c, middle.y + r * s, if i < 24 { bb.min.z } else { bb.max.z }) }).collect()
-        } else {
-            let (mut lo, mut hi) = (Vec3::splat(f64::INFINITY), Vec3::splat(f64::NEG_INFINITY));
-            for i in 0..=8 {
-                let bb = posed(end * i as f64 / 8.0)?.aabb();
-                (lo, hi) = (lo.min(bb.min), hi.max(bb.max));
-            }
-            (0..8).map(|i| Vec3::new([lo.x, hi.x][i & 1], [lo.y, hi.y][i >> 1 & 1], [lo.z, hi.z][i >> 2])).collect()
-        };
         let draw = |t: f64, size: usize| -> Result<(usize, Vec<u8>), String> {
-            let mut m = posed(t)?;
-            add_loose_points(&mut m, &room);
-            crate::render::render_view_rgb_in(&m, size, view, self.unit)
+            let marks = if crate::render::wants_marks(view) { take.marks(t) } else { Default::default() };
+            crate::render::render_view_rgb_in(&take.mesh(t)?, size, view, self.unit, &marks)
         };
         if let Some(t) = time {
             let (side, rgb) = draw(t, size)?;
             return Ok(crate::render::encode_png_rgb_bytes(side as u32, side as u32, &rgb));
         }
         if film {
-            // The last pose of a loop is its first; a clip that ends rests there for a second.
-            let steps = if clip.is_none() { TURN_FRAMES } else { ((end * FILM_RATE).round() as usize).clamp(usize::from(end > 0.0), MAX_FRAMES) };
-            let tick = |i: usize| (end * 100.0 * i as f64 / steps.max(1) as f64).round() as u32;
-            let mut delays: Vec<u16> = (0..steps).map(|i| (tick(i + 1) - tick(i)).clamp(2, 60_000) as u16).collect();
-            if !looped || steps == 0 {
-                delays.push(100);
-            }
             let size = size.clamp(128, 2048);
-            return crate::render::gif::film(size, size, &delays, |i| Ok(draw(end * i as f64 / steps.max(1) as f64, size)?.1));
+            return take.film(size, size, |t| Ok(draw(t, size)?.1));
         }
         if matches!(view.to_ascii_lowercase().split('+').next(), Some("quad" | "all")) {
             return Err(format!("four moments of a clip need one view, as in iso@{name}; for one moment write {view}@{name}:0.5"));
@@ -681,12 +726,158 @@ impl Scene {
         let half = size.clamp(256, 2048) / 2;
         let mut rgb = vec![0u8; half * half * 12];
         for i in 0..4 {
-            let (_, one) = draw(end * i as f64 / if looped { 4.0 } else { 3.0 }, half)?;
+            let (_, one) = draw(take.end * i as f64 / if take.looped { 4.0 } else { 3.0 }, half)?;
             for y in 0..half {
                 let (from, to) = (y * half * 3, ((y + i / 2 * half) * half * 2 + i % 2 * half) * 3);
                 rgb[to..to + half * 3].copy_from_slice(&one[from..from + half * 3]);
             }
         }
         Ok(crate::render::encode_png_rgb_bytes(2 * half as u32, 2 * half as u32, &rgb))
+    }
+
+    /// The scene in a pose: a moment of a clip (`talk:0.5`), or a shape key at full (`jawOpen`) or
+    /// at a value (`jawOpen:0.6`) on every part that has it.
+    pub(crate) fn in_pose(&self, what: &str) -> Result<Scene, String> {
+        let (name, at) = moment(what)?;
+        if let Ok(clip) = self.clip(name) {
+            let t = at.ok_or_else(|| format!("say when in the clip, in seconds: \"{name}:0.5\""))?;
+            in_time(name, (clip.seconds(), clip.looped), t)?;
+            return Ok(self.posed(clip, t));
+        }
+        let mut keys: Vec<String> = self.part_names().iter().filter_map(|n| self.get_part(n).ok()).flat_map(|m| crate::shape_keys::live_keys(m)).collect();
+        if keys.iter().any(|k| k == name) {
+            return Ok(self.with_meshes(|_, m| crate::shape_keys::at_value(m, name, at).ok()));
+        }
+        keys.sort();
+        keys.dedup();
+        let clips: Vec<&str> = self.clips.iter().map(|c| c.name.as_str()).collect();
+        let list = |what: &str, l: String| if l.is_empty() { format!("no {what}") } else { format!("{what}: {l}") };
+        Err(format!("no clip or shape key is called '{name}' ({}; {})", list("clips", clips.join(", ")), list("shape keys", keys.join(", "))))
+    }
+
+    /// A moment of a clip, or all of it as a film, through a measured or an eye camera.
+    pub(crate) fn clip_shot(&self, part: Option<&str>, all: bool, spec: &crate::render::MeasuredSpec) -> Result<Vec<u8>, String> {
+        let what = spec.pose.as_deref().unwrap_or(TURNTABLE);
+        let (name, time) = moment(what).map_err(|e| format!("camera pose '{what}': {e}"))?;
+        let take = Take::new(self, part, all, name, time)?;
+        let draw = |t: f64| {
+            let marks = if spec.style.rig { take.marks(t) } else { Default::default() };
+            crate::render::render_spec_rgba(&take.mesh(t)?, spec, self.unit, &marks)
+        };
+        match (spec.film, time) {
+            (true, Some(_)) => Err(format!("a film shows the whole clip: write '{name}' without a time")),
+            (true, None) if spec.transparent => Err("a film has no transparent background".into()),
+            (true, None) => {
+                let (w, h) = spec.eye.as_ref().map_or((spec.camera.width, spec.camera.height), |e| (e.width, e.height));
+                take.film(w, h, |t| Ok(draw(t)?.2.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect()))
+            }
+            (false, None) => Err(format!("a camera shows one moment of a clip: write '{name}:0.5', or save the picture as .gif for all of it")),
+            (false, Some(t)) => draw(t).map(|(w, h, rgba)| crate::render::encode_spec_png(w, h, &rgba, spec.transparent)),
+        }
+    }
+}
+
+/// `open:0.5` is the clip `open` at 0.5 s, `open` all of it.
+fn moment(what: &str) -> Result<(&str, Option<f64>), String> {
+    let Some((name, t)) = what.rsplit_once(':') else { return Ok((what, None)) };
+    match t.trim().trim_end_matches('s').parse::<f64>() {
+        Ok(x) if x.is_finite() && x >= 0.0 => Ok((name, Some(x))),
+        _ => Err(format!("write the time in seconds, as in {name}:0.5")),
+    }
+}
+
+/// Is there a pose at `t`? A looped clip has one at any time.
+fn in_time(name: &str, (end, looped): (f64, bool), t: f64) -> Result<(), String> {
+    if t > end + 1e-6 && !looped {
+        return Err(format!("clip '{name}' is {end} s long, so it has no pose at {t} s"));
+    }
+    Ok(())
+}
+
+/// A clip, or the turntable, ready to be looked at: every picture of it shows the same space.
+struct Take<'a> {
+    scene: &'a Scene,
+    /// The part shown; `None` is all of them.
+    part: Option<&'a str>,
+    clip: Option<&'a Clip>,
+    /// On the turntable: the model at rest.
+    table: Option<PolyMesh>,
+    middle: Vec3,
+    room: Vec<Vec3>,
+    /// Seconds.
+    end: f64,
+    looped: bool,
+}
+
+impl<'a> Take<'a> {
+    fn new(scene: &'a Scene, part: Option<&'a str>, all: bool, name: &str, time: Option<f64>) -> Result<Self, String> {
+        let clip = match scene.clip(name) {
+            Err(_) if name == TURNTABLE => None,
+            c => Some(c?),
+        };
+        let (end, looped) = clip.map_or((TURN, true), |c| (c.seconds(), c.looped));
+        time.map_or(Ok(()), |t| in_time(name, (end, looped), t))?;
+        let part = if all { None } else { part.or_else(|| scene.last_part_name()) };
+        let mut take = Self { scene, part, clip, table: None, middle: Vec3::ZERO, room: Vec::new(), end, looped };
+        if clip.is_none() {
+            let m = take.merged(scene)?;
+            let bb = m.aabb();
+            let c = bb.center();
+            let r = m.verts.iter().map(|v| (v.x - c.x).fhypot(v.y - c.y)).fold(0.0, f64::fmax);
+            take.room = (0..48).map(|i| { let (s, co) = (i as f64 * 15f64.to_radians()).fsin_cos(); Vec3::new(c.x + r * co, c.y + r * s, if i < 24 { bb.min.z } else { bb.max.z }) }).collect();
+            (take.table, take.middle) = (Some(m), c);
+        } else {
+            let (mut lo, mut hi) = (Vec3::splat(f64::INFINITY), Vec3::splat(f64::NEG_INFINITY));
+            for i in 0..=8 {
+                let bb = take.mesh(end * i as f64 / 8.0)?.aabb();
+                (lo, hi) = (lo.min(bb.min), hi.max(bb.max));
+            }
+            take.room = (0..8).map(|i| Vec3::new([lo.x, hi.x][i & 1], [lo.y, hi.y][i >> 1 & 1], [lo.z, hi.z][i >> 2])).collect();
+        }
+        Ok(take)
+    }
+
+    fn merged(&self, s: &Scene) -> Result<PolyMesh, String> {
+        (if self.part.is_none() { s.merged_scene_mesh() } else { s.merged_mesh(self.part) }).map_err(|e| e.to_string())
+    }
+
+    fn turned(&self, t: f64) -> Place {
+        Place::about(quat_to_mat3(axis_quat(Vec3::Z, 360.0 * t / TURN)), self.middle, Vec3::ZERO)
+    }
+
+    /// The model `t` seconds in, with loose points round the space of the whole clip.
+    fn mesh(&self, t: f64) -> Result<PolyMesh, String> {
+        let mut m = match (self.clip, &self.table) {
+            (Some(c), _) => self.merged(&self.scene.posed(c, t))?,
+            (None, Some(m)) => {
+                let place = self.turned(t);
+                let mut m = m.clone();
+                m.verts.iter_mut().for_each(|v| *v = place.of(*v));
+                m
+            }
+            (None, None) => return Err("nothing to turn".into()),
+        };
+        add_loose_points(&mut m, &self.room);
+        Ok(m)
+    }
+
+    /// Bones, joints and sockets `t` seconds in.
+    fn marks(&self, t: f64) -> crate::render::Marks {
+        match self.clip {
+            Some(c) => self.scene.posed(c, t).marks(self.part),
+            None => self.scene.marks(self.part).mapped(|p| self.turned(t).of(p)),
+        }
+    }
+
+    /// The whole of it as a GIF of `w` x `h` pixels; `draw(t)` gives the RGB picture at `t` seconds.
+    fn film(&self, w: usize, h: usize, draw: impl Fn(f64) -> Result<Vec<u8>, String> + Sync) -> Result<Vec<u8>, String> {
+        // The last pose of a loop is its first; a clip that ends rests there for a second.
+        let steps = if self.clip.is_none() { TURN_FRAMES } else { ((self.end * FILM_RATE).round() as usize).clamp(usize::from(self.end > 0.0), MAX_FRAMES) };
+        let tick = |i: usize| (self.end * 100.0 * i as f64 / steps.max(1) as f64).round() as u32;
+        let mut delays: Vec<u16> = (0..steps).map(|i| (tick(i + 1) - tick(i)).clamp(2, 60_000) as u16).collect();
+        if !self.looped || steps == 0 {
+            delays.push(100);
+        }
+        crate::render::gif::film(w, h, &delays, |i| draw(self.end * i as f64 / steps.max(1) as f64))
     }
 }

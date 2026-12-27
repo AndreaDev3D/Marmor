@@ -101,6 +101,8 @@ Everything that moves, breaks off, is see-through or lights up. One part, one mo
 | Steering wheel | Body | Its middle | About its own column |
 | Turret; gun | Hull; turret | Middle of the ring; the gun's bearing | About z; about x, +20 to -10 degrees (M1) |
 
+**What the game hangs on it** gets a `socket`, on the part that carries it: `light_FL` on the lens facing front, `brake_L` facing back, `exhaust` in the mouth of the pipe facing back, `driver` at the hip point of the seat, `eyes` for the camera inside, `handle_L` on the **door**, `tow` at the coupling, `muzzle` on the gun. For four lamps it is one line: `[socket("light_" + n, at=(x, y, z), facing=f, part="body") for n, x, y, z, f in [...]]`.
+
 **Steering angles** follow from the turning circle: outer wheel `asin(wheelbase / radius)`, inner wheel `atan(wheelbase / (sqrt(radius^2 - wheelbase^2) - track))`. The Golf (11.1 m circle) needs 28 and 38 degrees. Both wheels at one angle look wrong.
 
 **Engines:** Unreal wants a root and at least four wheel joints, each exactly in the middle of its wheel. Unreal and Unity find the ground with a ray and move the wheel on a straight line; arms, dampers and rods follow only if a script turns them. Unity starts with a 0.5 m wheel radius and 0.3 m travel: enter the model's numbers.
@@ -242,6 +244,7 @@ Far away, parts and see-through materials cost more than triangles: join body, d
 - The dummy fits: head under the roof, hands on the wheel, feet at the pedals.
 - `clearance` is CLEAR for doors at 5 degrees and fully open, front wheels at both locks, every wheel at full travel.
 - Lint shows no `PART_INTERSECTION` and no `Z_FIGHT`. "Disconnected shells" is right for a pair of lamps, wrong for a body.
+- `--view right+rig` and `top+rig`: every axis goes through its hinge or hub, every lamp's arrow points out.
 - Pictures from the front corner, the side (compare with a photo), below, and through a window.
 - Tell the user which parts move, about which axis, and which need a script.
 

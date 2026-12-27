@@ -2,7 +2,7 @@
 //! Shows what a preview from far away hides, above all how blurred a texture is up close.
 
 use super::overlay::{self, ViewStyle, Wire};
-use super::{collect, Framebuffer, RenderTri, StudioLights, TexShade, TriTex, OPAQUE_LIGHT, TRANSLUCENT_LIGHT};
+use super::{collect, Framebuffer, Marks, RenderTri, StudioLights, TexShade, TriTex, OPAQUE_LIGHT, TRANSLUCENT_LIGHT};
 use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -85,7 +85,7 @@ struct Piece {
 }
 
 /// RGB picture, coverage mask and the share of the covered picture whose image is not magnified.
-pub(super) fn render(mesh: &PolyMesh, cam: &EyeCamera, style: &mut ViewStyle) -> Result<(Vec<u8>, Vec<u8>, f64), String> {
+pub(super) fn render(mesh: &PolyMesh, cam: &EyeCamera, style: &mut ViewStyle, marks: &Marks) -> Result<(Vec<u8>, Vec<u8>, f64), String> {
     cam.validate()?;
     let over = if cam.width * cam.height <= 4_200_000 { 2 } else { 1 };
     style.over = over;
@@ -167,6 +167,13 @@ pub(super) fn render(mesh: &PolyMesh, cam: &EyeCamera, style: &mut ViewStyle) ->
     }
     if style.wire != Wire::None {
         overlay::draw_mesh_lines(&mut fb, pieces.iter().map(|x| (x.p, x.sides)), vp, over as f32, |z| z + (1.0 - z) * 2e-4 + 2e-7);
+    }
+    if style.rig {
+        marks.draw(&mut fb, vp, over as f32 * (cam.height as f32 / 512.0).fmax(1.0), |p| {
+            let p = p - cam.eye;
+            let (x, y, z) = (p.dot(right), p.dot(up), p.dot(fwd));
+            (z > near).then(|| [(w as f64 * 0.5 + x / z * focal) as f32, (h as f64 * 0.5 - y / z * focal) as f32, (1.0 - near / z) as f32])
+        });
     }
     let mask = (0..cam.width * cam.height).map(|i| u8::from(fb.zbuf[(i / cam.width * over) * w + i % cam.width * over] < 1.5)).collect();
     let total = sharp.get() + blurred.get();

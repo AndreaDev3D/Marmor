@@ -202,12 +202,22 @@ struct Prim<'a> {
     local: Trs,
     joint: Option<(crate::rig::Joint, Option<&'a str>)>,
     bones: Option<&'a [Bone]>,
+    /// The bone is only there because USD moves shape keys by way of a skeleton.
+    still: bool,
     meshes: Vec<Body<'a>>,
     /// Levels of detail, the full one first.
     levels: Vec<(usize, Body<'a>)>,
     /// Shows this prototype instead of meshes of its own.
     copy_of: Option<usize>,
+    /// An empty place where an engine attaches something.
+    socket: bool,
     children: Vec<usize>,
+}
+
+/// The skeleton of a part that only has shape keys: one bone at its origin that never moves.
+fn still_bone() -> &'static [Bone] {
+    static BONES: std::sync::OnceLock<[Bone; 1]> = std::sync::OnceLock::new();
+    BONES.get_or_init(|| [Bone { name: "root".into(), head: Vec3::ZERO, tail: Vec3::Y, parent: None, ext: Default::default() }])
 }
 
 const BONE: [Motion; 3] = [Motion::Turn, Motion::Move, Motion::Scale];
@@ -229,7 +239,7 @@ struct Tree<'a> {
 
 impl<'a> Tree<'a> {
     fn push(&mut self, name: &'a str, world: Trs) -> usize {
-        self.prims.push(Prim { name, world, local: world, joint: None, bones: None, meshes: Vec::new(), levels: Vec::new(), copy_of: None, children: Vec::new() });
+        self.prims.push(Prim { name, world, local: world, joint: None, bones: None, still: false, meshes: Vec::new(), levels: Vec::new(), copy_of: None, socket: false, children: Vec::new() });
         self.prims.len() - 1
     }
 
@@ -262,13 +272,36 @@ impl<'a> Tree<'a> {
     /// The track of a clip that changes bone `b` of the skeleton under this prim.
     fn bone_track<'c>(&self, id: usize, clip: &'c Clip, b: &Bone, motion: Motion) -> Option<&'c Track> {
         let p = &self.prims[id];
+        if p.still {
+            return None;
+        }
         let mut parts = p.meshes.iter().chain(p.levels.iter().map(|l| &l.1));
         clip.tracks.iter().find(|t| t.motion == motion && t.target == b.name && t.part.as_deref().is_none_or(|n| parts.any(|b| b.name == n)))
     }
 
+    /// The shape keys of the meshes under this prim, each with the track of the clip that moves it.
+    fn key_tracks<'c>(&self, id: usize, clip: &'c Clip) -> Vec<(String, Option<&'c Track>)> {
+        let p = &self.prims[id];
+        let mut out: Vec<(String, Option<&'c Track>)> = Vec::new();
+        for b in p.meshes.iter().chain(p.levels.iter().map(|l| &l.1)) {
+            for k in crate::shape_keys::live_keys(b.mesh) {
+                let track = clip.tracks.iter().find(|t| t.motion == Motion::Shape && t.target == k && t.on_levels_of(b.name));
+                match out.iter_mut().find(|x| x.0 == k) {
+                    Some(x) => x.1 = x.1.or(track),
+                    None => out.push((k, track)),
+                }
+            }
+        }
+        out
+    }
+
+    fn keyed(&self, id: usize, clips: &[Clip]) -> bool {
+        clips.iter().any(|c| self.key_tracks(id, c).iter().any(|k| k.1.is_some()))
+    }
+
     /// True when a clip moves the prim or one below it.
     fn moves(&self, id: usize, clips: &[Clip]) -> bool {
-        self.jointed(id, clips) || self.boned(id, clips) || self.prims[id].children.iter().any(|&c| self.moves(c, clips))
+        self.jointed(id, clips) || self.boned(id, clips) || self.keyed(id, clips) || self.prims[id].children.iter().any(|&c| self.moves(c, clips))
     }
 
     fn jointed(&self, id: usize, clips: &[Clip]) -> bool {
@@ -311,7 +344,7 @@ fn level_of(name: &str) -> Option<(&str, usize)> {
     (!stem.is_empty()).then_some((stem, k))
 }
 
-fn tree<'a>(nodes: &[SceneExportNode<'a>], rig: &BTreeMap<&str, NodeRig<'a>>) -> Tree<'a> {
+fn tree<'a>(nodes: &[SceneExportNode<'a>], rig: &BTreeMap<&str, NodeRig<'a>>, sockets: &'a [crate::socket::Socket]) -> Tree<'a> {
     let mut t = Tree { prims: Vec::new(), roots: Vec::new(), prototypes: Vec::new() };
     let nodes: Vec<SceneExportNode<'a>> = nodes.iter().filter(|n| !n.mesh.faces.is_empty() && !n.mesh.verts.is_empty()).copied().collect();
     let group_of: BTreeMap<&str, Option<&str>> = nodes.iter().map(|n| (n.name, n.group)).collect();
@@ -384,7 +417,7 @@ fn tree<'a>(nodes: &[SceneExportNode<'a>], rig: &BTreeMap<&str, NodeRig<'a>>) ->
         if level.is_none() {
             prim_of.insert(n.name, id);
         }
-        if users[&key(n)] > 1 && bones.is_empty() && level.is_none() && stands(n.name) {
+        if users[&key(n)] > 1 && bones.is_empty() && level.is_none() && stands(n.name) && crate::shape_keys::live_keys(n.mesh).is_empty() {
             t.prims[id].copy_of = Some(*prototype.entry(key(n)).or_insert_with(|| {
                 t.prototypes.push((n.name, &**n.mesh));
                 t.prototypes.len() - 1
@@ -421,7 +454,21 @@ fn tree<'a>(nodes: &[SceneExportNode<'a>], rig: &BTreeMap<&str, NodeRig<'a>>) ->
         }
         t.hang(*id, local.map(|_| q));
     }
-    t.prims.iter_mut().for_each(|p| p.levels.sort_by_key(|l| l.0));
+    // Sockets are empty prims on their part or group; one on a bone stays where the bone rests.
+    for s in sockets {
+        let on = s.part.as_deref().and_then(|p| prim_of.get(p).copied().or_else(|| level_of(p).and_then(|(stem, _)| t.prims.iter().position(|q| q.name == stem && !q.levels.is_empty()))));
+        let on = on.or_else(|| s.group.as_deref().and_then(|g| groups.get(&format!("/{g}")).copied()));
+        let id = t.push(&s.name, s.place);
+        t.prims[id].local = s.local(on.map(|q| t.prims[q].world), None);
+        t.prims[id].socket = true;
+        t.hang(id, on);
+    }
+    for p in &mut t.prims {
+        p.levels.sort_by_key(|l| l.0);
+        if p.bones.is_none() && p.meshes.iter().chain(p.levels.iter().map(|l| &l.1)).any(|b| !crate::shape_keys::live_keys(b.mesh).is_empty()) {
+            (p.bones, p.still) = (Some(still_bone()), true);
+        }
+    }
     t
 }
 
@@ -553,8 +600,9 @@ impl Writer<'_> {
         format!("@./{}/{}@", self.folder, self.textures[i].0)
     }
 
-    fn mesh(&mut self, b: &Body<'_>, name: &str, skeleton: Option<&str>) -> Result<(), String> {
-        let m = b.mesh;
+    /// `within` is the path of the prim above.
+    fn mesh(&mut self, b: &Body<'_>, name: &str, within: &str, skeleton: Option<&str>) -> Result<(), String> {
+        let (m, at) = (b.mesh, format!("{within}/{name}"));
         let poly = polygons(m).map_err(|e| format!("part '{}': {e}", b.name))?;
         let slot = |f: usize| (m.faces[f].mat_id as usize).min(m.materials.len().saturating_sub(1));
         let colors = crate::shape_keys::corner_colors(m).filter(|_| !b.collider);
@@ -614,9 +662,21 @@ impl Writer<'_> {
             self.shading(m, &poly, colors.as_deref(), &|f| slot(f), &plain);
         }
         self.line("uniform token subdivisionScheme = \"none\"");
-        if let (Some(s), Some((joints, weights))) = (skeleton, crate::armature::joints_weights(m)) {
+        let shapes = if skeleton.is_some() { crate::shape_keys::key_shapes(m, &[]) } else { Vec::new() };
+        let mut used = BTreeSet::new();
+        let shape_prims: Vec<String> = shapes.iter().map(|k| unique(&mut used, &k.name)).collect();
+        if let Some(s) = skeleton {
+            // Shape keys alone hang on one still bone.
+            let (joints, weights) = crate::armature::joints_weights(m).unwrap_or_else(|| (vec![[0; 4]; m.verts.len()], vec![[1.0, 0.0, 0.0, 0.0]; m.verts.len()]));
             self.line(&format!("rel skel:skeleton = <{s}>"));
-            self.line("matrix4d primvars:skel:geomBindTransform = ((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1))");
+            // The skeleton carries the mesh, whose own place then no longer counts.
+            let o = b.place.apply_point(Vec3::ZERO);
+            let side = |v: Vec3| row(b.place.apply_point(v) - o, 0.0);
+            self.line(&format!("matrix4d primvars:skel:geomBindTransform = ({},{},{},{})", side(Vec3::X), side(Vec3::Y), side(Vec3::Z), row(o, 1.0)));
+            if !shapes.is_empty() {
+                self.array("uniform token[] skel:blendShapes", shapes.iter().map(|k| quoted(&k.name)), &[]);
+                self.array("rel skel:blendShapeTargets", shape_prims.iter().map(|p| format!("<{at}/{p}>")), &[]);
+            }
             // As many influences per vertex as the part needs.
             let wide = kept.iter().map(|&i| weights[i].iter().filter(|w| **w > 0.0).count()).max().unwrap_or(1).max(1);
             let size = format!("elementSize = {wide}");
@@ -625,6 +685,13 @@ impl Writer<'_> {
             self.array("float[] primvars:skel:jointWeights", kept.iter().flat_map(|&i| weights[i][..wide].iter()).map(|w| num(*w as f64, 6)), &meta);
         }
         self.place(&b.place, None);
+        for (k, prim) in shapes.iter().zip(&shape_prims) {
+            let moved: Vec<(usize, Vec3)> = kept.iter().enumerate().map(|(i, &v)| (i, k.offsets[v])).filter(|x| x.1.len_sq() > 0.0).collect();
+            self.open(&format!("def BlendShape \"{prim}\""), &[]);
+            self.array("uniform vector3f[] offsets", moved.iter().map(|x| point(x.1.to_f32_array().map(|c| c + 0.0))), &[]);
+            self.array("uniform int[] pointIndices", moved.iter().map(|x| x.0), &[]);
+            self.close();
+        }
         if bound.len() > 1 {
             self.line("uniform token subsetFamily:materialBind:familyType = \"partition\"");
             for (s, path) in &bound {
@@ -865,13 +932,16 @@ impl Writer<'_> {
         if let Some((j, parent)) = &p.joint {
             self.joint(j, *parent);
         }
+        if p.socket {
+            self.line("custom bool userProperties:marmor_socket = 1");
+        }
         let names = t.names(id);
         let skeleton = p.bones.map(|b| {
             self.skeleton(b, &names.skeleton, &self.frames(b));
             format!("{at}/{}", names.skeleton)
         });
         for (b, n) in p.meshes.iter().zip(&names.meshes) {
-            self.mesh(b, n, skeleton.as_deref())?;
+            self.mesh(b, n, &at, skeleton.as_deref())?;
         }
         for (&c, n) in p.children.iter().zip(&names.children) {
             self.prim(t, c, &at, n, led || !p.levels.is_empty())?;
@@ -885,7 +955,7 @@ impl Writer<'_> {
                 self.line(&format!("\"LOD{k}\" {{"));
                 self.depth += 1;
                 while let Some((_, b)) = p.levels.get(i).filter(|l| l.0 == k) {
-                    self.mesh(b, &names.levels[i], skeleton.as_deref())?;
+                    self.mesh(b, &names.levels[i], &at, skeleton.as_deref())?;
                     i += 1;
                 }
                 if !led {
@@ -948,7 +1018,7 @@ impl Writer<'_> {
                 });
             }
         }
-        if t.boned(id, self.clips) {
+        if t.boned(id, self.clips) || t.keyed(id, self.clips) {
             self.bone_motion(t, id, &at, &names, clip);
         }
         for (&c, n) in t.prims[id].children.iter().zip(&names.children) {
@@ -963,15 +1033,33 @@ impl Writer<'_> {
         let tracks = BONE.map(|m| bones.iter().map(|b| t.bone_track(id, clip, b, m)).collect::<Vec<_>>());
         // What changes shares its times: Blender's importer reads all three at the times of one.
         let all = moments(clip, &tracks.iter().flatten().copied().flatten().collect::<Vec<_>>());
-        if all.is_empty() {
+        let keys = t.key_tracks(id, clip);
+        let shaped = moments(clip, &keys.iter().filter_map(|k| k.1).collect::<Vec<_>>());
+        if all.is_empty() && shaped.is_empty() {
             return;
         }
         let [turns, places, sizes] = tracks.each_ref().map(|l| if l.iter().any(Option::is_some) { all.as_slice() } else { &[] });
         let curves = tracks.map(|l| l.into_iter().map(|k| k.map(|k| Curve::new(clip, k))).collect::<Vec<_>>());
         let value = |m: usize, b: usize, x: f64, rest: f64| curves[m][b].as_ref().map_or([rest; 3], |c| c.at(x));
+        self.open(&format!("def SkelAnimation \"{}\"", names.motion), &[]);
+        if !shaped.is_empty() {
+            let curves: Vec<Option<Curve>> = keys.iter().map(|k| k.1.map(|t| Curve::new(clip, t))).collect();
+            self.array("uniform token[] blendShapes", keys.iter().map(|k| quoted(&k.0)), &[]);
+            self.samples("float[] blendShapeWeights", &shaped, |x| format!("[{}]", curves.iter().map(|c| num(c.as_ref().map_or(0.0, |c| c.at(x)[0]), 6)).collect::<Vec<_>>().join(",")));
+        }
+        if !all.is_empty() {
+            self.bone_samples(bones, (turns, places, sizes), &value);
+        }
+        self.close();
+        self.open(&format!("over \"{}\"", names.skeleton), &[]);
+        self.line(&format!("rel skel:animationSource = <{at}/{}>", names.motion));
+        self.close();
+    }
+
+    /// The samples of the bones: `value(kind, bone, time, rest)`, each kind with its times.
+    fn bone_samples(&mut self, bones: &[Bone], (turns, places, sizes): (&[f64], &[f64], &[f64]), value: &dyn Fn(usize, usize, f64, f64) -> [f64; 3]) {
         let frames = self.frames(bones);
         let axes: Vec<[f64; 4]> = frames.iter().map(|f| mat3_to_quat(&std::array::from_fn(|i| f.map(|a| a.to_array()[i])))).collect();
-        self.open(&format!("def SkelAnimation \"{}\"", names.motion), &[]);
         self.array("uniform token[] joints", joint_paths(bones).iter().map(|p| quoted(p)), &[]);
         let mut last: Vec<Option<[f64; 4]>> = vec![None; bones.len()];
         self.samples("quatf[] rotations", turns, |x| {
@@ -992,10 +1080,6 @@ impl Writer<'_> {
             };
             format!("[{}]", bones.iter().enumerate().map(one).collect::<Vec<_>>().join(","))
         });
-        self.close();
-        self.open(&format!("over \"{}\"", names.skeleton), &[]);
-        self.line(&format!("rel skel:animationSource = <{at}/{}>", names.motion));
-        self.close();
     }
 
     /// An attribute with its value at every moment, or one value when it does not change.
@@ -1125,8 +1209,8 @@ fn extent(points: &[[f32; 3]]) -> String {
 }
 
 /// Write the parts as one USD layer. `folder` is where the images will be, relative to the layer.
-pub fn write_scene(nodes: &[SceneExportNode<'_>], unit: Unit, rig: &BTreeMap<&str, NodeRig<'_>>, clips: &[Clip], folder: &str) -> Result<UsdFiles, String> {
-    let t = tree(nodes, rig);
+pub fn write_scene(nodes: &[SceneExportNode<'_>], unit: Unit, rig: &BTreeMap<&str, NodeRig<'_>>, clips: &[Clip], sockets: &[crate::socket::Socket], folder: &str) -> Result<UsdFiles, String> {
+    let t = tree(nodes, rig, sockets);
     if t.prims.is_empty() {
         return Err("the scene has no geometry to export to USD".into());
     }
@@ -1183,7 +1267,7 @@ pub fn write_scene(nodes: &[SceneExportNode<'_>], unit: Unit, rig: &BTreeMap<&st
         for (k, (name, mesh)) in t.prototypes.iter().enumerate() {
             let n = prototype_name(&t, k);
             w.open(&format!("def Xform \"{n}\""), &[]);
-            w.mesh(&Body { name, mesh, place: Trs::IDENTITY, collider: false }, &n, None)?;
+            w.mesh(&Body { name, mesh, place: Trs::IDENTITY, collider: false }, &n, "", None)?;
             w.close();
         }
         w.close();
@@ -1205,7 +1289,7 @@ pub fn write_scene(nodes: &[SceneExportNode<'_>], unit: Unit, rig: &BTreeMap<&st
 pub fn write_mesh(mesh: &PolyMesh, name: &str, unit: Unit, folder: &str) -> Result<UsdFiles, String> {
     let mesh = Arc::new(mesh.clone());
     let node = SceneExportNode { name, group: None, mesh: &mesh, trs: Trs::IDENTITY };
-    write_scene(&[node], unit, &BTreeMap::new(), &[], folder)
+    write_scene(&[node], unit, &BTreeMap::new(), &[], &[], folder)
 }
 
 /// Folder of the images inside a `.usdz`.
@@ -1302,7 +1386,7 @@ pub fn stem(path: &Path) -> String {
 impl Scene {
     /// Every part and instance as a USD layer (see [`write_scene`]).
     pub fn usd_files(&self, folder: &str) -> Result<UsdFiles, String> {
-        self.with_export_nodes(|nodes, rig| write_scene(nodes, self.unit, rig, &self.clips, folder))
+        self.with_export_nodes(|nodes, rig| write_scene(nodes, self.unit, rig, &self.clips, &self.sockets, folder))
     }
 
     /// [`Self::usd_files`] as the bytes of a `.usda` or `.usdz`.

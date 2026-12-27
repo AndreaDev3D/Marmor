@@ -39,10 +39,12 @@ mod paint_ops;
 mod sheet_ops;
 #[path = "pipeline_animation.rs"]
 mod anim_ops;
+#[path = "pipeline_socket.rs"]
+mod socket_ops;
 
 /// Usage line of a painting or baking op, for error hints.
 pub(crate) fn paint_usage(op: &str) -> Option<&'static str> {
-    paint_ops::usage(op).or_else(|| sheet_ops::usage(op)).or_else(|| anim_ops::usage(op))
+    paint_ops::usage(op).or_else(|| sheet_ops::usage(op)).or_else(|| anim_ops::usage(op)).or_else(|| socket_ops::usage(op))
 }
 
 #[path = "pipeline_curves.rs"]
@@ -561,7 +563,7 @@ fn max_pipe_positional(op_name: &str) -> Option<usize> {
     if let Some(n) = attr_ops::max_positional(op_name) {
         return Some(n);
     }
-    if let Some(n) = paint_ops::max_positional(op_name).or_else(|| sheet_ops::max_positional(op_name)) {
+    if let Some(n) = paint_ops::max_positional(op_name).or_else(|| sheet_ops::max_positional(op_name)).or_else(|| socket_ops::max_positional(op_name)) {
         return Some(n);
     }
     Some(match op_name {
@@ -1091,7 +1093,7 @@ fn is_bare_selector_kw(id: &str) -> bool {
 /// Built-in names younger than 0.7.0. A script may have had a macro of that name all along, so its
 /// own `def` wins. Every new operation or function belongs here.
 const YIELDING: &[&str] =
-    &["animate", "cracks", "frost", "moss", "mud", "oil", "peel", "polyhedron", "smudges", "snow", "soot", "stains", "sun_fade", "wet"];
+    &["animate", "attach", "cracks", "frost", "moss", "mud", "oil", "peel", "polyhedron", "smudges", "snow", "socket", "soot", "stains", "sun_fade", "wet"];
 
 fn is_builtin_name(name: &str) -> bool {
     CALL_NAMES.contains(&name)
@@ -1109,6 +1111,8 @@ fn is_builtin_name(name: &str) -> bool {
         || sheet_ops::OPS.contains(&name)
         || sheet_ops::CALLS.contains(&name)
         || anim_ops::CALLS.contains(&name)
+        || socket_ops::CALLS.contains(&name)
+        || socket_ops::OPS.contains(&name)
         || matches!(name, "def" | "for" | "in" | "range" | "if" | "else")
         || is_reserved_constant(name)
 }
@@ -1126,6 +1130,7 @@ pub fn known_pipe_ops() -> Vec<&'static str> {
         .chain(attr_ops::OPS)
         .chain(paint_ops::OPS)
         .chain(sheet_ops::OPS)
+        .chain(socket_ops::OPS)
         .chain(attr_ops::VGROUP_DEFORMERS)
         .chain(curve_ops::PATH_PIPE_OPS)
         .copied()
@@ -1140,7 +1145,7 @@ pub fn known_pipe_ops() -> Vec<&'static str> {
 #[doc(hidden)]
 pub fn known_calls() -> Vec<&'static str> {
     let mut v: Vec<&'static str> =
-        CALL_NAMES.iter().chain(paint_ops::CALLS).chain(sheet_ops::CALLS).chain(anim_ops::CALLS).chain(curve_ops::CALLS).chain(deform_ops::FUNCS).copied().chain(proc_ops::known()).collect();
+        CALL_NAMES.iter().chain(paint_ops::CALLS).chain(sheet_ops::CALLS).chain(anim_ops::CALLS).chain(socket_ops::CALLS).chain(curve_ops::CALLS).chain(deform_ops::FUNCS).copied().chain(proc_ops::known()).collect();
     v.sort_unstable();
     v.dedup();
     v
@@ -1211,7 +1216,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
     if let Some(k) = attr_ops::allowed_kwargs(op_name) {
         return Some(k);
     }
-    if let Some(k) = paint_ops::allowed_kwargs(op_name).or_else(|| sheet_ops::allowed_kwargs(op_name)) {
+    if let Some(k) = paint_ops::allowed_kwargs(op_name).or_else(|| sheet_ops::allowed_kwargs(op_name)).or_else(|| socket_ops::allowed_kwargs(op_name)) {
         return Some(k);
     }
     Some(match op_name {
@@ -1454,6 +1459,7 @@ impl<'a> Parser<'a> {
         self.note_unset_uvs();
         paint_ops::note_unbaked(self);
         anim_ops::note_lost(self);
+        socket_ops::note_lost(self);
         if let Some((line, name, sel)) = self.last_stmt_bare_selector.take() {
             let fallback = self.scene.last_part_name().unwrap_or("none").to_string();
             if self.scene.strict_manifold {
@@ -2170,7 +2176,7 @@ impl<'a> Parser<'a> {
         if let Some(res) = proc_ops::call(self, name, &pos, &kw, arg_names, line, &ctx) {
             return res;
         }
-        if let Some(res) = paint_ops::call(self, name, &pos, &kw, &ctx).or_else(|| sheet_ops::call(self, name, &pos, &kw, &ctx)).or_else(|| anim_ops::call(self, name, &pos, &kw, &ctx)) {
+        if let Some(res) = paint_ops::call(self, name, &pos, &kw, &ctx).or_else(|| sheet_ops::call(self, name, &pos, &kw, &ctx)).or_else(|| anim_ops::call(self, name, &pos, &kw, &ctx)).or_else(|| socket_ops::call(self, name, &pos, &kw, &ctx)) {
             return res;
         }
         // Selector functions (`in_sphere((x,0,1), r)`, `grow(top, 2)`, `loop((0,0,1))`) called in
@@ -2626,7 +2632,7 @@ impl<'a> Parser<'a> {
                 let out = self.apply_pipe_op(base, name, rest, kw, line)?;
                 return Ok(Val::Mesh(out));
             }
-            n if uv_ops::OPS.contains(&n) || attr_ops::OPS.contains(&n) || paint_ops::OPS.contains(&n) || sheet_ops::OPS.contains(&n) => {
+            n if uv_ops::OPS.contains(&n) || attr_ops::OPS.contains(&n) || paint_ops::OPS.contains(&n) || sheet_ops::OPS.contains(&n) || socket_ops::OPS.contains(&n) => {
                 // Functional form of the UV / normals ops: seam(part, "top_rim").
                 if !matches!(pos.first(), Some(Val::Mesh(_))) {
                     return Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)"));
@@ -3227,7 +3233,7 @@ impl<'a> Parser<'a> {
         if let Some(res) = attr_ops::dispatch(self, &mesh, op_name, &pos, &kw, &ctx, op_id) {
             return res;
         }
-        if let Some(res) = paint_ops::dispatch(self, &mesh, op_name, &pos, &kw, &ctx).or_else(|| sheet_ops::dispatch(self, &mesh, op_name, &pos, &kw, &ctx)) {
+        if let Some(res) = paint_ops::dispatch(self, &mesh, op_name, &pos, &kw, &ctx).or_else(|| sheet_ops::dispatch(self, &mesh, op_name, &pos, &kw, &ctx)).or_else(|| socket_ops::dispatch(self, &mesh, op_name, &pos, &kw, &ctx)) {
             return res;
         }
         match op_name {

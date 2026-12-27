@@ -8,11 +8,11 @@ use marmor_core::rig::JointKind;
 
 pub(super) const CALLS: &[&str] = &["animate"];
 
-const KWARGS: &[&str] = &["clip", "target", "keys", "turn", "move", "scale", "ease", "loop", "length", "part"];
+const KWARGS: &[&str] = &["clip", "target", "keys", "turn", "move", "scale", "shape", "ease", "loop", "length", "part"];
 
 pub(super) fn usage(op: &str) -> Option<&'static str> {
     (op == "animate").then_some(
-        "animate(\"clip\", \"part\", [(seconds, degrees or distance), ...]) moves a part on its joint; animate(\"clip\", \"bone\", turn=[(s, (rx, ry, rz)), ...], move=[(s, (x, y, z)), ...], scale=[(s, 1.2), ...], part=) a bone; ease=\"smooth\"|\"linear\"|\"step\", loop=true, length=seconds",
+        "animate(\"clip\", \"part\", [(seconds, degrees or distance), ...]) moves a part on its joint; animate(\"clip\", \"bone\", turn=[(s, (rx, ry, rz)), ...], move=[(s, (x, y, z)), ...], scale=[(s, 1.2), ...], part=) a bone; animate(\"clip\", \"key\", shape=[(s, 0..1), ...], part=) a shape key; ease=\"smooth\"|\"linear\"|\"step\", loop=true, length=seconds",
     )
 }
 
@@ -42,8 +42,8 @@ fn animate(p: &mut Parser, pos: &[Val], kw: &Kw, ctx: &str) -> Result<String, St
         Ok(s)
     };
     let clip_name = word(0, "clip", "the clip")?;
-    let target = word(1, "target", "the part or bone to move")?;
-    let part = kw.get("part").map(|_| word(9, "part", "the part with the bone")).transpose()?;
+    let target = word(1, "target", "the part, bone or shape key to move")?;
+    let part = kw.get("part").map(|_| word(9, "part", "the part with the bone or shape key")).transpose()?;
     let ease = kw.get("ease").map(|v| v.as_str(ctx)).transpose()?.map_or(Ok(Ease::Smooth), Ease::parse).map_err(|e| format!("{ctx}: {e}"))?;
     let mut clip = p.scene.clips.iter().find(|c| c.name == clip_name).cloned().unwrap_or_else(|| Clip::new(&clip_name));
     if let Some(v) = kw.get("loop") {
@@ -58,9 +58,9 @@ fn animate(p: &mut Parser, pos: &[Val], kw: &Kw, ctx: &str) -> Result<String, St
     }
 
     let on_joint = pos.get(2).or_else(|| kw.get("keys"));
-    let on_bone: Vec<(&Val, Motion)> = [("turn", Motion::Turn), ("move", Motion::Move), ("scale", Motion::Scale)].into_iter().filter_map(|(k, m)| Some((kw.get(k)?, m))).collect();
+    let on_bone: Vec<(&Val, Motion)> = [("turn", Motion::Turn), ("move", Motion::Move), ("scale", Motion::Scale), ("shape", Motion::Shape)].into_iter().filter_map(|(k, m)| Some((kw.get(k)?, m))).collect();
     match (on_joint, on_bone.is_empty()) {
-        (Some(_), false) => return Err(format!("{ctx}: a list of keys moves a part on its joint, turn=, move= and scale= move a bone: write two animate() lines")),
+        (Some(_), false) => return Err(format!("{ctx}: a list of keys moves a part on its joint, turn=, move= and scale= move a bone, shape= a shape key: write two animate() lines")),
         (None, true) => return Err(format!("{ctx}: '{target}' has no keys")),
         (Some(v), true) => {
             let joint = joint_of(p, &target, ctx)?;
@@ -76,9 +76,14 @@ fn animate(p: &mut Parser, pos: &[Val], kw: &Kw, ctx: &str) -> Result<String, St
             clip.put(Track { target, part: None, motion: Motion::Joint, ease, round: !slides && joint.limits.is_none(), keys });
         }
         (None, false) => {
-            check_bone(p, &target, part.as_deref(), ctx)?;
+            if on_bone.iter().any(|x| x.1 != Motion::Shape) {
+                check_bone(p, &target, part.as_deref(), ctx)?;
+            }
             for (v, motion) in on_bone {
                 let keys = keys(v, motion, ctx)?;
+                if motion == Motion::Shape {
+                    check_shape(p, &target, part.as_deref(), &keys, ctx)?;
+                }
                 clip.put(Track { target: target.clone(), part: part.clone(), motion, ease, round: motion == Motion::Turn, keys });
             }
         }
@@ -103,12 +108,13 @@ fn summary(p: &Parser, clip: &Clip) -> String {
         .tracks
         .iter()
         .map(|t| {
-            if t.motion != Motion::Joint {
+            if !t.motion.is_single() {
                 return format!("{} {} ({} keys)", t.target, t.motion.as_str(), t.keys.len());
             }
             let slides = p.scene.part_rig(&t.target).and_then(|r| r.joint).is_some_and(|j| j.kind == JointKind::Prismatic);
             let (lo, hi) = t.keys.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), k| (if k.1[0] < a { k.1[0] } else { a }, if k.1[0] > b { k.1[0] } else { b }));
-            format!("{} {}..{} {}", t.target, fmt_num(lo), fmt_num(hi), if slides { p.scene.unit.symbol() } else { "deg" })
+            let unit = if t.motion == Motion::Shape { "of its shape" } else if slides { p.scene.unit.symbol() } else { "deg" };
+            format!("{} {}..{} {unit}", t.target, fmt_num(lo), fmt_num(hi))
         })
         .collect();
     let still = if clip.seconds() == 0.0 { ", a single pose" } else { "" };
@@ -116,7 +122,7 @@ fn summary(p: &Parser, clip: &Clip) -> String {
 }
 
 /// Every bone of the scene with the first part that has it.
-fn bones(p: &Parser, part: Option<&str>) -> Vec<(String, String)> {
+pub(super) fn bones(p: &Parser, part: Option<&str>) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for n in p.scene.part_names().into_iter().filter(|n| part.is_none_or(|q| q == n)) {
         let Ok(m) = p.scene.get_part(&n) else { continue };
@@ -162,12 +168,42 @@ fn check_bone(p: &Parser, target: &str, part: Option<&str>, ctx: &str) -> Result
     Err(format!("{ctx}: there is no bone '{target}' ({names})"))
 }
 
+/// The shape key is there, and every value within its range.
+fn check_shape(p: &Parser, target: &str, part: Option<&str>, keys: &[(f64, [f64; 3])], ctx: &str) -> Result<(), String> {
+    use marmor_core::shape_keys as sk;
+    if let Some(q) = part {
+        p.scene.get_part(q).map_err(|e| format!("{ctx}: {e}"))?;
+    }
+    let (mut found, mut have) = (false, Vec::new());
+    for n in p.scene.part_names().into_iter().filter(|n| part.is_none_or(|q| q == n)) {
+        let Ok(m) = p.scene.get_part(&n) else { continue };
+        for k in sk::live_keys(m) {
+            if k == target {
+                found = true;
+                let (lo, hi) = sk::range(&sk::meta(m, &k));
+                if let Some(x) = keys.iter().find(|x| x.1[0] < lo - 1e-9 || x.1[0] > hi + 1e-9) {
+                    return Err(format!("{ctx}: the shape key '{target}' of '{n}' goes from {} to {} (slider_min=, slider_max= of shape_key widen it), but the key at {} s asks for {}", fmt_num(lo), fmt_num(hi), fmt_num(x.0), fmt_num(x.1[0])));
+                }
+            }
+            if !have.contains(&k) {
+                have.push(k);
+            }
+        }
+    }
+    if found {
+        return Ok(());
+    }
+    let have = if have.is_empty() { "there are none yet: shape_key(\"blink\", offset=\"(0, 0, -0.01)\", sel=...)".to_string() } else { format!("shape keys: {}", have.join(", ")) };
+    Err(format!("{ctx}: there is no shape key '{target}' ({have})"))
+}
+
 fn keys(v: &Val, motion: Motion, ctx: &str) -> Result<Vec<(f64, [f64; 3])>, String> {
     let shape = match motion {
         Motion::Joint => "[(0, 0), (1.5, 80)]",
         Motion::Turn => "turn=[(0, (0, 0, 0)), (0.5, (0, 40, 0))]",
         Motion::Move => "move=[(0, (0, 0, 0)), (0.5, (0, 0, 0.1))]",
         Motion::Scale => "scale=[(0, 1), (0.5, 1.2)]",
+        Motion::Shape => "shape=[(0, 0), (0.1, 1), (0.3, 0)]",
     };
     let wrong = || format!("{ctx}: keys are (seconds, value) pairs, as in {shape}");
     let Val::List(list) = v else { return Err(wrong()) };
@@ -177,7 +213,7 @@ fn keys(v: &Val, motion: Motion, ctx: &str) -> Result<Vec<(f64, [f64; 3])>, Stri
         let [t, value] = k.as_slice() else { return Err(wrong()) };
         let t = t.as_num(ctx).map_err(|_| wrong())?;
         let value = match (motion, value) {
-            (Motion::Joint, Val::Num(x)) => [*x, 0.0, 0.0],
+            (Motion::Joint | Motion::Shape, Val::Num(x)) => [*x, 0.0, 0.0],
             (Motion::Scale, Val::Num(x)) => [*x; 3],
             (Motion::Turn | Motion::Move | Motion::Scale, Val::List(_)) => value.as_vec3(ctx).map_err(|_| wrong())?.to_array(),
             _ => return Err(wrong()),

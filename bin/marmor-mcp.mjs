@@ -39,12 +39,12 @@ function buildToolsSchema(specPipe) {
           size: { type: "integer" },
           view: {
             type: "string",
-            description: "quad|front|back|right|left|top|iso, plus +photo[=samples][+light=studio|soft|dark|sun|sunset|overcast] (path traced, slow) |+wire|+tris|+clay|+density, @clip[:seconds]; .gif plays the clip or a turn",
+            description: "quad|front|back|right|left|top|iso, plus +photo[=samples][+light=studio|soft|dark|sun|sunset|overcast] (path traced, slow) |+wire|+tris|+clay|+density|+rig (bones, joints, sockets), @clip[:seconds]; .gif plays the clip or a turn",
           },
           camera: {
             type: "object",
             description:
-              "Measured ortho PNG: {view|right+up, center:[x,y,z]|origin_px, scale:px/unit, size:[w,h], mode:shaded|mask, background:transparent}; first person: {eye,look,fov,size,mode} (topic tiling)",
+              "Measured ortho PNG: {view|right+up, center:[x,y,z]|origin_px, scale:px/unit, size:[w,h], mode:shaded|mask, background:transparent}; first person: {eye,look,fov,size,mode} (topic tiling); with view iso@clip:0.8 at that moment, .gif films the clip",
           },
         },
         required: ["code"],
@@ -167,12 +167,15 @@ async function exportSinglePath(session, p, { part, isScene, size, view, camera 
     await mkdir(parent, { recursive: true });
   }
   const ext = extname(p).replace(/^\./, "").toLowerCase();
-  if (ext === "png" && camera) {
+  if ((ext === "png" || ext === "gif") && camera) {
     const t0 = performance.now();
-    const bytes = session.renderMeasuredPngBytes(camera, { part, scene: isScene });
+    const [name, clip] = String(view ?? "").split("@");
+    const over = name.split("+").slice(1).filter((w) => w.trim().toLowerCase() !== "gif").join("+");
+    const cam = { ...(clip ? { pose: clip } : {}), ...(over ? { mode: over } : {}), ...camera, film: ext === "gif" };
+    const bytes = session.renderMeasuredPngBytes(cam, { part, scene: isScene });
     await writeFile(p, bytes);
     const ms = performance.now() - t0;
-    return [`OK rendered measured ${isScene ? "scene " : ""}preview '${p}' [${ms.toFixed(2)}ms]`, bytes];
+    return [`OK rendered measured ${isScene ? "scene " : ""}preview '${p}' [${ms.toFixed(2)}ms]`, ext === "png" ? bytes : null];
   }
   if (isScene) {
     const partsCount = Object.keys(session.inspect().parts ?? {}).length;

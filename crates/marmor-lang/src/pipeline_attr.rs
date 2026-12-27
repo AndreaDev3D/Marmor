@@ -90,7 +90,7 @@ pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
         "vcolor_reverse" => &["faces", "name"],
         "vcolor_convert" => &["name", "domain", "type"],
         "armature" => &["bones", "weights", "falloff", "envelope"],
-        "pose" => &["rot", "preserve_volume", "vertex_groups", "envelopes", "vgroup", "invert_vgroup"],
+        "pose" => &["rot", "preserve_volume", "vertex_groups", "envelopes", "vgroup", "invert_vgroup", "contact"],
         "bone" => &[
             "roll", "connect", "deform", "envelope", "envelope_weight", "envelope_multiply", "segments", "mapping", "ease", "roll_in", "roll_out",
             "inherit_end_roll", "curve_in", "curve_out", "scale_in", "scale_out", "scale_easing", "handle_start", "handle_end", "handle_start_bone",
@@ -171,7 +171,7 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "vcolor_reverse" => "vcolor_reverse(\"face sel\", name=\"layer\") (Reverse Colors)",
         "vcolor_convert" => "vcolor_convert(\"layer\", domain=\"point\"|\"corner\", type=\"float\"|\"byte\") (Convert Color Attribute)",
         "armature" => "armature(bones=[(\"name\", (hx,hy,hz), (tx,ty,tz)[, \"parent\"][, roll]), ...] | \"joints\", weights=\"auto\"|\"heat\"|\"envelope\"|\"none\", falloff=2, envelope=(0.1, 0.05, 0.25))",
-        "pose" => "pose(\"bone\", (rx, ry, rz), \"bone2\", angle_z, ..., preserve_volume=false, vertex_groups=true, envelopes=false, vgroup=, invert_vgroup=) or pose([(\"bone\", (rx, ry, rz)), ...]) (world-axis rotations on top of the pose_bone() channels; pose() alone applies those)",
+        "pose" => "pose(\"bone\", (rx, ry, rz), \"bone2\", angle_z, ..., preserve_volume=false, vertex_groups=true, envelopes=false, vgroup=, invert_vgroup=, contact=false) or pose([(\"bone\", (rx, ry, rz)), ...]) (world-axis rotations on top of the pose_bone() channels; pose() alone applies those; contact=true lets skin touch skin)",
         "bone" => "bone(\"name\", roll=deg, connect=, deform=, envelope=(head_r, tail_r, dist), envelope_weight=1, envelope_multiply=, segments=1, mapping=\"straight\"|\"curved\", ease=(1, 1), roll_in=, roll_out=, inherit_end_roll=, curve_in=(x, z), curve_out=(x, z), scale_in=(x,y,z), scale_out=, scale_easing=, handle_start=\"auto\"|\"absolute\"|\"relative\"|\"tangent\", handle_start_bone=, handle_start_scale=(x,y,z), handle_start_ease=, handle_end..)",
         "pose_bone" => "pose_bone(\"name\", rot=(rx,ry,rz), loc=(x,y,z), scale=(x,y,z), ease=(in, out), roll_in=, roll_out=, curve_in=(x, z), curve_out=(x, z), scale_in=, scale_out=) (bone axes; pose() applies)",
         "data_transfer" => "data_transfer(source, data=[\"vgroups\", \"colors\", \"attrs\", \"crease\", \"bevel_weight\", \"sharp\", \"seam\", \"uvs\", \"normals\"], mapping=\"nearest\"|\"nearest_face_interpolated\"|\"topology\", vert_mapping=, edge_mapping=, loop_mapping=, face_mapping=, mix_mode=\"replace\"|\"above_threshold\"|\"below_threshold\"|\"mix\"|\"add\"|\"sub\"|\"mul\", mix_factor=1, max_distance=, ray_radius=0, vgroup=, invert_vgroup=)",
@@ -2474,13 +2474,25 @@ fn pose_op(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Va
         world_rot: rot.clone(),
     };
     let out = marmor_core::armature_blender::armature_deform(mesh, &opts).map_err(|e| format!("{ctx}: {e}"))?;
-    let out = marmor_core::deformers::finish(mesh, out, "pose").map_err(|e| format!("{ctx}: {e}"))?;
+    let contact = bool_kw(kw, "contact", false, ctx)?;
+    let hint = "bend it less, give the joint more rows, or say contact=true where skin may touch skin (a calf against the thigh)";
+    let (mut out, touches) = match marmor_core::validity::finish_moved(mesh, out.clone(), "pose", hint) {
+        Err(_) if contact && out.verts.iter().all(|v| v.is_finite()) => {
+            let mut out = out;
+            out.surface = mesh.surface;
+            marmor_core::validity::split_invalid_polygons(mesh, &mut out);
+            (out, true)
+        }
+        r => (r.map_err(|e| format!("{ctx}: {e}"))?, false),
+    };
+    out.attrs.touching = touches;
     let posed: Vec<String> = at::bones(mesh).iter().filter(|b| b.ext.pose != marmor_core::armature_blender::PoseChannel::default()).map(|b| b.name.clone()).collect();
     let mut note: Vec<String> = rot.iter().map(|(n, e)| format!("{n}=({}, {}, {})", e.x, e.y, e.z)).collect();
     if !posed.is_empty() {
         note.push(format!("pose channels of {}", posed.join(", ")));
     }
-    p.scene.push_note(format!("pose: {}", if note.is_empty() { "rest pose".to_string() } else { note.join(", ") }));
+    let meets = if touches { "; the skin meets itself" } else { "" };
+    p.scene.push_note(format!("pose: {}{meets}", if note.is_empty() { "rest pose".to_string() } else { note.join(", ") }));
     Ok(out)
 }
 

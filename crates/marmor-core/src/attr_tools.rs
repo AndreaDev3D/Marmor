@@ -430,7 +430,7 @@ pub(crate) fn subsurf_continue(mesh: &PolyMesh, levels: usize, crease_deg: Optio
         }
         let new_layers = carry_level(&cur, &layers, &st);
         cur = st.mesh;
-        cur.attrs = Attributes { topo: topo_hash(&cur), layers: new_layers.clone(), bones: mesh.attrs.bones.clone(), shape_meta: mesh.attrs.shape_meta.clone(), vgroup_locks: mesh.attrs.vgroup_locks.clone() };
+        cur.attrs = Attributes { topo: topo_hash(&cur), layers: new_layers.clone(), bones: mesh.attrs.bones.clone(), shape_meta: mesh.attrs.shape_meta.clone(), vgroup_locks: mesh.attrs.vgroup_locks.clone(), touching: false };
         layers = new_layers;
         sharp = ns;
         vsharp = nv;

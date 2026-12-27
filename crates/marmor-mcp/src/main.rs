@@ -87,8 +87,8 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
-                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso, plus +photo[=samples][+light=studio|soft|dark|sun|sunset|overcast][+exposure=stops] (path traced) |+wire|+tris|+clay|+density, @clip[:seconds]; .gif plays the clip or a turn" },
-                    "camera": { "type": "object", "description": "Measured ortho PNG: {view|right+up, center:[x,y,z]|origin_px, scale:px/unit, size:[w,h], mode:shaded|mask, background:transparent}; first person: {eye,look,fov,size,mode} (topic tiling)" }
+                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso, plus +photo[=samples][+light=studio|soft|dark|sun|sunset|overcast][+exposure=stops] (path traced) |+wire|+tris|+clay|+density|+rig (bones, joints, sockets), @clip[:seconds]; .gif plays the clip or a turn" },
+                    "camera": { "type": "object", "description": "Measured ortho PNG: {view|right+up, center:[x,y,z]|origin_px, scale:px/unit, size:[w,h], mode:shaded|mask, background:transparent}; first person: {eye,look,fov,size,mode} (topic tiling); with view iso@clip:0.8 at that moment, .gif films the clip" }
                 },
                 "required": ["code"]
             }
@@ -237,8 +237,9 @@ fn export_single_path(
         return Ok((format!("OK wrote UV layout '{p}' ({bytes} bytes)"), None));
     }
 
-    if let (Some(spec), "png") = (camera, ext.as_str()) {
+    if let (Some(spec), "png" | "gif") = (camera, ext.as_str()) {
         let t0 = Instant::now();
+        let spec = &MeasuredSpec { film: ext == "gif", ..spec.clone() };
         let bytes = scene
             .render_measured_bytes(part, is_scene, spec)
             .and_then(|bytes| {
@@ -253,7 +254,7 @@ fn export_single_path(
             spec.describe(),
             t0.elapsed().as_secs_f64() * 1000.0
         );
-        return Ok((msg, Some(bytes)));
+        return Ok((msg, (ext == "png").then_some(bytes)));
     }
 
     if is_scene {
@@ -349,7 +350,13 @@ fn export_single_path(
 fn parse_camera(args: &Value) -> Result<Option<MeasuredSpec>, String> {
     match args.get("camera") {
         None | Some(Value::Null) => Ok(None),
-        Some(v) => MeasuredSpec::from_json(v).map(Some).map_err(|e| format!("ERR: camera: {e}")),
+        Some(v) => {
+            let mut v = v.clone();
+            if let (Some(cam), Some(view)) = (v.as_object_mut(), args.get("view").and_then(Value::as_str)) {
+                MeasuredSpec::take_view(cam, view);
+            }
+            MeasuredSpec::from_json(&v).map(Some).map_err(|e| format!("ERR: camera: {e}"))
+        }
     }
 }
 
@@ -1420,7 +1427,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         assert!(eval_tool["inputSchema"]["properties"]["out"]["description"].as_str().is_some());
         // Views take an overlay after a plus, so they are described, not enumerated.
         let views = eval_tool["inputSchema"]["properties"]["view"]["description"].as_str().unwrap();
-        for v in ["quad", "front", "back", "right", "left", "top", "iso", "+photo", "+light", "+wire", "+tris", "+clay", "+density"] {
+        for v in ["quad", "front", "back", "right", "left", "top", "iso", "+photo", "+light", "+wire", "+tris", "+clay", "+density", "+rig"] {
             assert!(views.contains(v), "{v} missing from: {views}");
         }
 

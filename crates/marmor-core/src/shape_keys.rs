@@ -324,17 +324,164 @@ pub fn mix_offsets(mesh: &PolyMesh, values: &[(String, f64)]) -> Result<Vec<Vec3
         }
         let (lo, hi) = range(&m);
         let v = v.clamp(lo, hi);
-        let w = m.vgroup.as_deref().and_then(|g| at::point_weights(mesh, g)).map(|w| w.into_iter().map(|x| x.clamp(0.0, 1.0)).collect::<Vec<f64>>());
-        let rel: Option<&Vec<Vec3>> = m.relative_to.and_then(|r| keys.iter().find(|(n, _)| *n == r).map(|(_, o)| o));
-        for (i, (p, o)) in out.iter_mut().zip(offs).enumerate() {
-            let d = match rel {
-                Some(r) => *o - r[i],
-                None => *o,
-            };
-            *p += d * (v * w.as_ref().map_or(1.0, |w| w[i]));
+        for (p, d) in out.iter_mut().zip(effect(mesh, &keys, &m, offs)) {
+            *p += d * v;
         }
     }
     Ok(out)
+}
+
+/// What a key adds to every vertex at value 1: its offset from its Relative To key, by the weight
+/// of its vertex group.
+fn effect(mesh: &PolyMesh, keys: &[(String, Vec<Vec3>)], m: &at::ShapeMeta, offs: &[Vec3]) -> Vec<Vec3> {
+    let w = m.vgroup.as_deref().and_then(|g| at::point_weights(mesh, g));
+    let rel = m.relative_to.as_ref().and_then(|r| keys.iter().find(|(n, _)| n == r).map(|(_, o)| o));
+    let one = |i: usize, o: Vec3| rel.map_or(o, |r| o - r[i]) * w.as_ref().map_or(1.0, |w| w[i].clamp(0.0, 1.0));
+    offs.iter().enumerate().map(|(i, o)| one(i, *o)).collect()
+}
+
+/// A key as files hold it: what it adds at value 1.
+pub struct KeyShape {
+    pub name: String,
+    /// Per vertex.
+    pub offsets: Vec<Vec3>,
+    /// Change of the shading normal per corner, faces in order.
+    pub normals: Vec<Vec3>,
+}
+
+/// The names of the keys that files hold: all but the muted ones.
+pub fn live_keys(mesh: &PolyMesh) -> Vec<String> {
+    shape_keys(mesh).into_iter().map(|k| k.0).filter(|n| !meta(mesh, n).mute).collect()
+}
+
+/// The keys as files hold them, for the corner normals the mesh is written with (none: the
+/// change of the normals is left out).
+pub fn key_shapes(mesh: &PolyMesh, normals: &[Vec<Vec3>]) -> Vec<KeyShape> {
+    let keys = shape_keys(mesh);
+    if keys.is_empty() {
+        return Vec::new();
+    }
+    // Corners that shade as one at rest stay one, however far a key bends the edge between them:
+    // a normal that jumped to another group of faces would flash as the value grows.
+    let (off, n) = crate::normals::corner_offsets(mesh);
+    let fan: Vec<usize> = match mesh.smooth_angle_deg {
+        Some(a) => crate::normals::corner_fans(mesh, Some(a), &crate::marks::edge_marks(mesh, crate::marks::EdgeMark::Sharp)).0,
+        None => (0..n).collect(),
+    };
+    let shaded = |m: &PolyMesh| -> Vec<Vec3> {
+        let mut sum = vec![Vec3::ZERO; n];
+        for (fi, f) in m.faces.iter().enumerate() {
+            let nf = m.face_normal(fi);
+            if nf.len_sq() <= 1e-18 {
+                continue;
+            }
+            let area = if m.weighted_normals { m.face_area(fi) } else { 1.0 };
+            for ci in 0..f.verts.len() {
+                sum[fan[off[fi] + ci]] += nf.normalized() * (area * crate::normals::corner_angle(m, fi, ci));
+            }
+        }
+        sum.into_iter().map(|s| if s.len_sq() > 1e-30 { s.normalized() } else { Vec3::ZERO }).collect()
+    };
+    let rest = shaded(mesh);
+    let mut bent = mesh.clone();
+    let mut out = Vec::new();
+    for (name, offs) in &keys {
+        let m = meta(mesh, name);
+        if m.mute {
+            continue;
+        }
+        let offsets = effect(mesh, &keys, &m, offs);
+        if normals.is_empty() {
+            out.push(KeyShape { name: name.clone(), offsets, normals: Vec::new() });
+            continue;
+        }
+        for (v, (p, d)) in bent.verts.iter_mut().zip(mesh.verts.iter().zip(&offsets)) {
+            *v = *p + *d;
+        }
+        let now = shaded(&bent);
+        let mut turned = vec![Vec3::ZERO; n];
+        for (from, normals) in off.iter().zip(normals) {
+            for (ci, &at_rest) in normals.iter().enumerate() {
+                let i = from + ci;
+                let by = now[fan[i]] - rest[fan[i]];
+                let new = at_rest + by;
+                if by.len_sq() > 1e-12 && new.len_sq() > 1e-12 {
+                    turned[i] = new.normalized() - at_rest;
+                }
+            }
+        }
+        out.push(KeyShape { name: name.clone(), offsets, normals: turned });
+    }
+    out
+}
+
+/// The shapes that a simplified copy of the mesh must hold up in: its keys at full, as every
+/// vertex's way there. Keys that move different vertices share one.
+pub fn full_shapes(mesh: &PolyMesh) -> Vec<Vec<Vec3>> {
+    let keys = shape_keys(mesh);
+    let mut out: Vec<Vec<Vec3>> = Vec::new();
+    for (name, offs) in &keys {
+        let m = meta(mesh, name);
+        if m.mute {
+            continue;
+        }
+        let d = effect(mesh, &keys, &m, offs);
+        match out.iter_mut().find(|o| o.iter().zip(&d).all(|(a, b)| *a == Vec3::ZERO || *b == Vec3::ZERO)) {
+            Some(o) => o.iter_mut().zip(&d).for_each(|(a, b)| *a += *b),
+            None => out.push(d),
+        }
+    }
+    out
+}
+
+/// Give `low` the keys of `high`, read at the nearest point of its surface: a simplified copy then
+/// changes its shape like the original.
+pub fn carry(low: &mut PolyMesh, high: &PolyMesh) -> Result<(), String> {
+    let keys = shape_keys(high);
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let from = crate::armature::nearest_corners(low, high);
+    for (name, offs) in &keys {
+        let m = meta(high, name);
+        if m.mute {
+            continue;
+        }
+        let d = effect(high, &keys, &m, offs);
+        let own: Vec<Vec3> = from.iter().map(|f| f.iter().flatten().fold(Vec3::ZERO, |s, &(v, w)| s + d[v] * w)).collect();
+        set_shape_key(low, name, &own)?;
+        keep_range(low, name, &m)?;
+    }
+    Ok(())
+}
+
+fn keep_range(mesh: &mut PolyMesh, name: &str, m: &at::ShapeMeta) -> Result<(), String> {
+    if range(m) == (0.0, 1.0) {
+        return Ok(());
+    }
+    edit_meta(mesh, name, &MetaEdit { slider_min: m.slider_min, slider_max: m.slider_max, ..Default::default() })
+}
+
+/// `out` was made by appending `parts` in this order: give it their keys. Keys of one name become
+/// one, so lashes and lids close together. Returns the number of keys.
+pub fn join(out: &mut PolyMesh, parts: &[&PolyMesh]) -> Result<usize, String> {
+    let mut names: Vec<(String, at::ShapeMeta)> = Vec::new();
+    for m in parts {
+        for (n, _) in shape_keys(m) {
+            if !names.iter().any(|x| x.0 == n) {
+                names.push((n.clone(), meta(m, &n)));
+            }
+        }
+    }
+    for (name, m) in &names {
+        let mut all = Vec::with_capacity(out.verts.len());
+        for p in parts {
+            all.extend(shape_keys(p).into_iter().find(|k| k.0 == *name).map_or_else(|| vec![Vec3::ZERO; p.verts.len()], |k| k.1));
+        }
+        set_shape_key(out, name, &all)?;
+        keep_range(out, name, m)?;
+    }
+    Ok(names.len())
 }
 
 /// Evaluate shape keys: every vertex moves by [`mix_offsets`]. The keys stay stored, relative to
@@ -347,6 +494,20 @@ pub fn mix(mesh: &PolyMesh, values: &[(String, f64)]) -> Result<PolyMesh, String
         *p += *d;
     }
     Ok(out)
+}
+
+/// The part in the shape that `jawOpen` (at full) or `jawOpen:0.6` names.
+pub fn in_shape(mesh: &PolyMesh, what: &str) -> Result<PolyMesh, String> {
+    let (name, value) = match what.rsplit_once(':') {
+        None => (what, None),
+        Some((n, v)) => (n, Some(v.trim().parse::<f64>().map_err(|_| format!("write the value as a number, as in {n}:0.5"))?)),
+    };
+    at_value(mesh, name, value)
+}
+
+/// The part with one key at a value, at full when none is given.
+pub fn at_value(mesh: &PolyMesh, name: &str, value: Option<f64>) -> Result<PolyMesh, String> {
+    mix(mesh, &[(name.to_string(), value.unwrap_or(1.0))])
 }
 
 /// Frame of every key for absolute evaluation, basis first at 0: a key's own `frame`, else 10 x

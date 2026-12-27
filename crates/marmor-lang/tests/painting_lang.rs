@@ -710,6 +710,68 @@ fn glass_casts_no_occlusion_on_what_it_holds() {
 }
 
 #[test]
+fn shade_can_be_measured_with_the_lid_open() {
+    // A lid that lies on a pan: shut, the bottom of the pan is dark.
+    let parts = "pan = box(1,1,0.3) | cut(box(0.8,0.8,0.3), at=(0,0,0.1)) | mat(\"m\")\n\
+        lid = box(1,1,0.05, at=(0,0,0.18)) | mat(\"m\") | shape_key(\"lift\", offset=\"(0,0,3)\") | joint(\"pan\", \"prismatic\", axis=\"z\", limits=(0,3))\n\
+        animate(\"open\", \"lid\", [(0,0),(1,3)])\n";
+    let shade = |last: &str, part: &str| {
+        let s = run(&format!("{parts}{last}"));
+        let m = s.get_part(part).expect(part);
+        assert!(m.verts.iter().all(|v| v.z < 0.3), "nothing moved");
+        let map = maps(m);
+        f64::from(at(m, map.occlusion.as_deref().or(map.metallic_roughness.as_deref()).expect("ao"), [0.0, 0.0, -0.05], [0.0, 0.0, 1.0])[0])
+    };
+    let shut = shade("bake(resolution=128, ao_distance=1)", "pan");
+    for pose in ["open:1", "lift", "lift:0.9"] {
+        let open = shade(&format!("bake(resolution=128, ao_distance=1, ao_pose=\"{pose}\")"), "pan");
+        assert!(open > shut + 90.0, "{pose}: {shut} -> {open}");
+    }
+    let game = "game_ready(target_tris=200, texture_size=128, lods=[1.0], collision=\"none\", ao_distance=1, name=\"a\"";
+    let (shut, open) = (shade(&format!("{game})"), "a_LOD0"), shade(&format!("{game}, ao_pose=\"open:1\")"), "a_LOD0"));
+    assert!(open > shut + 90.0, "{shut} -> {open}");
+    for (pose, says) in [("open", "say when"), ("open:9", "1 s long"), ("shut:1", "no clip or shape key is called 'shut' (clips: open; shape keys: lift)")] {
+        let e = fails(&format!("{parts}bake(ao_pose=\"{pose}\")"));
+        assert!(e.contains(says), "{e}");
+    }
+    // One part has no clips, but its own keys.
+    let s = run("m = box(1,1,1) | cut(box(0.8,0.8,0.8), at=(0,0,0.2)) | shape_key(\"flat\", offset=\"(0,0,-0.9*max(0,z))\") | bake(128, ao_pose=\"flat\")");
+    assert!(maps(s.get_part("m").expect("m")).occlusion.is_some());
+}
+
+#[test]
+fn a_simplified_part_holds_up_in_its_shapes() {
+    // A dense tube whose upper half folds over by 100 degrees: its few triangles must fold too.
+    let tube = "def turn(z) = 1.75*clamp((z + 0.3)/0.6, 0, 1)\n\
+        t = tube([(0, 0, -1.5 + i*0.05) for i in range(61)], r=0.3, segs=32) | smooth() | mat(\"m\") | shape_key(\"fold\", \
+        offset=\"(0, y*cos(turn(z)) - (z - clamp(z, -0.3, 0.3))*sin(turn(z)) - 0.343*(1 - cos(turn(z))) - y, \
+        y*sin(turn(z)) + (z - clamp(z, -0.3, 0.3))*cos(turn(z)) + 0.343*sin(turn(z)) - 0.3 - z)\")\n";
+    let high = run(tube);
+    let high = high.get_part("t").expect("t");
+    let folded = marmor_core::shape_keys::in_shape(high, "fold").expect("the key");
+    let around = marmor_core::bvh::TriBvh::build(&folded);
+    // Faces that look into the tube once it is folded.
+    let turned = |low: &PolyMesh| {
+        let m = marmor_core::shape_keys::in_shape(low, "fold").expect("the key");
+        (0..m.faces.len()).filter(|&f| {
+            let v = &m.faces[f].verts;
+            let c = (m.verts[v[0]] + m.verts[v[1]] + m.verts[v[2]]) * (1.0 / 3.0);
+            around.closest_point(c).expect("a surface").normal.dot(m.face_normal(f)) < 0.0
+        }).count()
+    };
+    assert_eq!(turned(high), 0);
+    let s = run(&format!("{tube}game_ready(target_tris=160, texture_size=128, lods=[1.0, 0.5], collision=\"none\", name=\"a\")"));
+    for level in ["a_LOD0", "a_LOD1"] {
+        let m = s.get_part(level).expect(level);
+        assert!(m.faces.len() <= 160, "{level}: {} triangles", m.faces.len());
+        assert_eq!(turned(m), 0, "{level}");
+        // The fold keeps its edges: the bent tube is as long and as thick as it was.
+        let (a, b) = (marmor_core::shape_keys::in_shape(m, "fold").expect("the key").signed_volume(), folded.signed_volume());
+        assert!((a / b - 1.0).abs() < 0.12, "{level}: {a} of {b}");
+    }
+}
+
+#[test]
 fn focus_gives_a_part_more_texels() {
     let area = |extra: &str| {
         let s = run(&format!("wall = box(2,0.1,2)\nscreen = box(0.2,0.1,0.2, at=(0,-0.2,0))\n{extra}"));
@@ -755,7 +817,7 @@ fn shade_does_not_leak_between_uv_islands() {
     tile(50.0, 0.0, true, [px(208.0), px(8.0), px(1000.0), px(900.0)]);
     tile(50.0, 0.01, false, [px(8.0), px(1000.0), px(1000.0), px(1900.0)]);
     let o = BakeOptions { resolution: 2048, samples: 1, uv: UvMode::Keep, ..BakeOptions::default() };
-    let out = bake(&[&m], None, &[], &o, &mut MaskCache::default()).expect("bake");
+    let out = bake(&[&m], None, &[], &[], &o, &mut MaskCache::default()).expect("bake");
     let ao = out.material.maps.as_ref().and_then(|x| x.occlusion.clone()).expect("ao");
     let img = ao.image().expect("a decoded image");
     let row = 2048 - 450;

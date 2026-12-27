@@ -172,6 +172,10 @@ export interface MarmorMeasuredCamera {
   fstop?: number;
   /** Vertical field of view in degrees (default 60). */
   fov?: number;
+  /** A moment of a clip: `"open:0.8"`. With `film`, the clip's name alone. */
+  pose?: string;
+  /** Bytes of a GIF instead of a PNG: the clip in `pose`, or the model turning once. */
+  film?: boolean;
   /** `studio` (default), `white`, or `transparent`. */
   background?: "studio" | "white" | "transparent";
   transparent?: boolean;
@@ -266,7 +270,7 @@ export interface ExportOptions extends EvalOptions {
   scene?: boolean;
   /** Render resolution in pixels for PNG exports (default `512`). */
   size?: number;
-  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`, plus `iso+photo`, `+light=sun`, `+exposure=0.5`, and overlays: `iso+wire`, `+tris`, `+clay`, `+density`; `iso@open:0.8` = a clip at 0.8 s; `iso+gif@open` = a film of it, `iso+gif` = a turn of the model). */
+  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`, plus `iso+photo`, `+light=sun`, `+exposure=0.5`, and overlays: `iso+wire`, `+tris`, `+clay`, `+rig`, `+density`; `iso@open:0.8` = a clip at 0.8 s; `iso+gif@open` = a film of it, `iso+gif` = a turn of the model). */
   view?: MarmorRenderView | string;
 }
 

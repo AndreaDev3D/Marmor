@@ -15,10 +15,13 @@ use std::path::Path;
 
 mod eye;
 pub mod gif;
+mod marks;
 mod overlay;
 mod photo;
 mod polish;
 pub use eye::EyeCamera;
+pub use marks::Marks;
+pub(crate) use marks::moved;
 pub use overlay::{ViewStyle, Wire, STYLE_NAMES};
 pub use photo::{Light, Photo};
 
@@ -568,6 +571,10 @@ impl Framebuffer {
                 b'8' => [0b111, 0b101, 0b111, 0b101, 0b111],
                 b'9' => [0b111, 0b101, 0b111, 0b001, 0b110],
                 b'.' => [0, 0, 0, 0, 0b010],
+                b'J' => [0b001, 0b001, 0b001, 0b101, 0b010],
+                b'Z' => [0b111, 0b001, 0b010, 0b100, 0b111],
+                b'_' => [0, 0, 0, 0, 0b111],
+                b'-' => [0, 0, 0b111, 0, 0],
                 b'/' => [0b001, 0b001, 0b010, 0b100, 0b100],
                 b'=' => [0, 0b111, 0, 0b111, 0],
                 _ => [0; 5],
@@ -658,12 +665,12 @@ struct Framing {
 
 fn render_views_rgb(
     mesh: &PolyMesh,
-    width: usize,
-    height: usize,
+    (width, height): (usize, usize),
     views: &[ViewSpec<'_>],
     draw_crosshairs: bool,
     fixed: Option<Framing>,
     style: &ViewStyle,
+    marks: &Marks,
 ) -> Result<Vec<u8>, String> {
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err("cannot render empty mesh".into());
@@ -810,6 +817,12 @@ fn render_views_rgb(
                 let seen = tris.iter().filter(|t| t.double_sided || t.face_n.dot(cam.fwd) <= 0.05);
                 let shapes = seen.map(|t| (t.verts.map(|v| proj_verts[v]), if style.wire == Wire::Triangles { 7 } else { t.sides }));
                 overlay::draw_mesh_lines(&mut fb, shapes, *vp, style.over as f32, |z| z + 5e-5);
+            }
+            if style.rig {
+                let wide = style.over as f32 * (vph / style.over as f64 / 512.0).fmax(1.0) as f32;
+                marks.draw(&mut fb, *vp, wide, |p| {
+                    Some([(frame.off_x + p.dot(cam.right) * frame.sx) as f32, (frame.off_y - p.dot(cam.up) * frame.sy) as f32, ((p.dot(cam.fwd) - d_min) * inv_d_span) as f32])
+                });
             }
             if !label.is_empty() {
                 let k = style.over as i32;
@@ -1040,8 +1053,18 @@ pub fn render_view_png_bytes(mesh: &PolyMesh, size: usize, view: &str) -> Result
 
 /// [`render_view_png_bytes`] of a model in `unit`, which a density view counts pixels per metre in.
 pub fn render_view_png_bytes_in(mesh: &PolyMesh, size: usize, view: &str, unit: crate::units::Unit) -> Result<Vec<u8>, String> {
-    let (size, rgb) = render_view_rgb_in(mesh, size, view, unit)?;
+    render_view_png_marked(mesh, size, view, unit, &Marks::default())
+}
+
+/// [`render_view_png_bytes_in`] with what `+rig` draws over the picture (see [`crate::scene::Scene::marks`]).
+pub fn render_view_png_marked(mesh: &PolyMesh, size: usize, view: &str, unit: crate::units::Unit, marks: &Marks) -> Result<Vec<u8>, String> {
+    let (size, rgb) = render_view_rgb_in(mesh, size, view, unit, marks)?;
     Ok(encode_png_rgb(size as u32, size as u32, &rgb))
+}
+
+/// Does the view ask for bones, joints and sockets?
+pub(crate) fn wants_marks(view: &str) -> bool {
+    view.split('@').next().is_some_and(|v| v.split('+').skip(1).any(|w| overlay::is_rig(w.trim())))
 }
 
 /// The view that makes a film of `view` when the file `ext` holds one: `iso@open` becomes
@@ -1063,11 +1086,11 @@ pub(crate) fn takes_film(view: &str) -> Option<String> {
 
 /// The pixels of [`render_view_png_bytes_in`] and the side of the square, which is kept between 128
 /// and 2048.
-pub(crate) fn render_view_rgb_in(mesh: &PolyMesh, size: usize, view: &str, unit: crate::units::Unit) -> Result<(usize, Vec<u8>), String> {
+pub(crate) fn render_view_rgb_in(mesh: &PolyMesh, size: usize, view: &str, unit: crate::units::Unit, marks: &Marks) -> Result<(usize, Vec<u8>), String> {
     let size = size.clamp(128, 2048);
     let (name, mut style) = ViewStyle::split(view)?;
     if style.is_plain() {
-        let rgb = render_views_rgb(mesh, size, size, &named_views(&name, size)?, matches!(name.to_ascii_lowercase().as_str(), "quad" | "all"), None, &style)?;
+        let rgb = render_views_rgb(mesh, (size, size), &named_views(&name, size)?, matches!(name.to_ascii_lowercase().as_str(), "quad" | "all"), None, &style, marks)?;
         return Ok((size, rgb));
     }
     if let Some(p) = &style.photo {
@@ -1078,9 +1101,9 @@ pub(crate) fn render_view_rgb_in(mesh: &PolyMesh, size: usize, view: &str, unit:
     let big = size * style.over;
     let views = named_views(&name, big)?;
     style.fit_square(mesh, big / if views.len() > 1 { 2 } else { 1 });
-    let rgb = render_views_rgb(mesh, big, big, &views, views.len() > 1, None, &style)?;
+    let rgb = render_views_rgb(mesh, (big, big), &views, views.len() > 1, None, &style, marks)?;
     let mut rgb = overlay::shrink(&rgb, big, big, style.over);
-    overlay::draw_legend(&mut rgb, size, size, &style, None);
+    overlay::draw_legend(&mut rgb, size, size, &style, None, marks);
     Ok((size, rgb))
 }
 
@@ -2235,29 +2258,39 @@ pub(crate) fn fill_triangle_mask(m: &mut [u8], w: usize, h: usize, a: (f64, f64)
 }
 
 /// Render `mesh` as `spec` asks: a measured or an eye camera, with its overlays.
-pub fn render_spec_png_bytes(mesh: &PolyMesh, spec: &MeasuredSpec, unit: crate::units::Unit) -> Result<Vec<u8>, String> {
+pub fn render_spec_png_bytes(mesh: &PolyMesh, spec: &MeasuredSpec, unit: crate::units::Unit, marks: &Marks) -> Result<Vec<u8>, String> {
+    let (w, h, rgba) = render_spec_rgba(mesh, spec, unit, marks)?;
+    Ok(encode_spec_png(w, h, &rgba, spec.transparent))
+}
+
+/// The PNG of [`render_spec_rgba`]'s pixels: with alpha only for a transparent background.
+pub(crate) fn encode_spec_png(w: usize, h: usize, rgba: &[u8], transparent: bool) -> Vec<u8> {
+    if transparent {
+        return encode_png_rgba(w as u32, h as u32, rgba);
+    }
+    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    encode_png_rgb(w as u32, h as u32, &rgb)
+}
+
+/// Width, height and RGBA pixels of [`render_spec_png_bytes`].
+pub(crate) fn render_spec_rgba(mesh: &PolyMesh, spec: &MeasuredSpec, unit: crate::units::Unit, marks: &Marks) -> Result<(usize, usize, Vec<u8>), String> {
     if mesh.faces.is_empty() || mesh.verts.is_empty() {
         return Err("cannot render empty mesh".into());
     }
     let mut style = spec.style;
     if let Some(p) = &style.photo {
-        let (w, h, rgba) = photo::measured(mesh, spec, p, unit)?;
-        if spec.transparent {
-            return Ok(encode_png_rgba(w as u32, h as u32, &rgba));
-        }
-        let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
-        return Ok(encode_png_rgb(w as u32, h as u32, &rgb));
+        return photo::measured(mesh, spec, p, unit);
     }
     if !style.is_plain() {
         style.prepare(mesh, unit);
     }
     let (w, h, rgb, mask, sharp) = if let Some(cam) = &spec.eye {
-        let (rgb, mask, sharp) = eye::render(mesh, cam, &mut style)?;
+        let (rgb, mask, sharp) = eye::render(mesh, cam, &mut style, marks)?;
         (cam.width, cam.height, rgb, mask, Some(sharp))
     } else {
         let cam = &spec.camera;
         if style.is_plain() || spec.mode == MeasuredMode::Mask {
-            return render_measured_png_bytes(mesh, cam, spec.mode, spec.transparent);
+            return Ok((cam.width, cam.height, render_measured_rgba(mesh, cam, spec.mode, spec.transparent)?));
         }
         cam.validate()?;
         style.over = if cam.width.max(cam.height) * 2 <= MEASURED_MAX_SIDE { 2 } else { 1 };
@@ -2267,16 +2300,15 @@ pub fn render_spec_png_bytes(mesh: &PolyMesh, spec: &MeasuredSpec, unit: crate::
         let ocam = OrthoCam { right: cam.right, up: cam.up, fwd: cam.forward() };
         let frame = Framing { off_x: big.origin_px[0], off_y: big.origin_px[1], sx: big.px_per_unit[0], sy: big.px_per_unit[1] };
         let views: [ViewSpec<'_>; 1] = [("", ocam, (0, 0, big.width as i32, big.height as i32))];
-        let rgb = render_views_rgb(mesh, big.width, big.height, &views, false, Some(frame), &style)?;
+        let rgb = render_views_rgb(mesh, (big.width, big.height), &views, false, Some(frame), &style, marks)?;
         (cam.width, cam.height, overlay::shrink(&rgb, big.width, big.height, style.over), silhouette_mask(mesh, cam), None)
     };
     let mut rgb = rgb;
     if !spec.transparent {
-        overlay::draw_legend(&mut rgb, w, h, &style, sharp);
-        return Ok(encode_png_rgb(w as u32, h as u32, &rgb));
+        overlay::draw_legend(&mut rgb, w, h, &style, sharp, marks);
     }
-    let rgba: Vec<u8> = rgb.chunks_exact(3).zip(&mask).flat_map(|(p, &m)| [p[0], p[1], p[2], if m != 0 { 255 } else { 0 }]).collect();
-    Ok(encode_png_rgba(w as u32, h as u32, &rgba))
+    let rgba = rgb.chunks_exact(3).zip(&mask).flat_map(|(p, &m)| [p[0], p[1], p[2], if m != 0 || !spec.transparent { 255 } else { 0 }]).collect();
+    Ok((w, h, rgba))
 }
 
 /// Render `mesh` with a measured camera to straight-alpha RGBA bytes (`width * height * 4`).
@@ -2316,7 +2348,7 @@ pub fn render_measured_rgba(
                 sy: cam.px_per_unit[1],
             };
             let views: [ViewSpec<'_>; 1] = [("", ocam, (0, 0, w as i32, h as i32))];
-            let rgb = render_views_rgb(mesh, w, h, &views, false, Some(frame), &ViewStyle::default())?;
+            let rgb = render_views_rgb(mesh, (w, h), &views, false, Some(frame), &ViewStyle::default(), &Marks::default())?;
             for ((px, src), &m) in out.chunks_exact_mut(4).zip(rgb.chunks_exact(3)).zip(&mask) {
                 px[..3].copy_from_slice(src);
                 px[3] = if transparent && m == 0 { 0 } else { 255 };
@@ -2344,7 +2376,7 @@ pub fn render_measured_png_bytes(
 }
 
 /// A full measured-render request: camera, paint mode and background.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MeasuredSpec {
     pub camera: MeasuredCamera,
     pub mode: MeasuredMode,
@@ -2353,6 +2385,10 @@ pub struct MeasuredSpec {
     pub style: ViewStyle,
     /// A perspective camera at eye height, instead of `camera`.
     pub eye: Option<EyeCamera>,
+    /// A moment of a clip, `open:0.8`; the name alone for a film.
+    pub pose: Option<String>,
+    /// A GIF of the clip in `pose`, or of the model turning once.
+    pub film: bool,
 }
 
 /// `shaded`, `mask`, or overlays joined with `+` (`wire`, `shaded+wire`, `density=512`).
@@ -2388,6 +2424,19 @@ fn json_vec(v: &serde_json::Value, n: usize, what: &str) -> Result<Vec<f64>, Str
 }
 
 impl MeasuredSpec {
+    /// Let a camera request take the clip and the overlays of a view (`iso+wire@open:0.8`) that it
+    /// does not name itself.
+    pub fn take_view(cam: &mut serde_json::Map<String, serde_json::Value>, view: &str) {
+        let (name, pose) = view.split_once('@').map_or((view, None), |(v, p)| (v, Some(p)));
+        if let Some(p) = pose {
+            cam.entry("pose").or_insert_with(|| p.into());
+        }
+        let over: Vec<&str> = name.split('+').skip(1).filter(|w| !w.trim().eq_ignore_ascii_case("gif")).collect();
+        if !over.is_empty() {
+            cam.entry("mode").or_insert_with(|| over.join("+").into());
+        }
+    }
+
     /// Parse a measured camera request, e.g.
     /// `{"view":"back","center":[0,0,30],"scale":4.66,"size":[560,270],"mode":"mask","background":"transparent"}`.
     /// Keys: `view` (front|back|right|left|top|bottom) or `right` + `up` axes (`"-x"`, `"+z"`, ...);
@@ -2397,11 +2446,13 @@ impl MeasuredSpec {
     /// `tris`, `clay`, `density=512`, joined with `+`); `background` studio|white|transparent.
     /// Or a person's view: `{"eye":[x,y,z],"look":[x,y,z],"fov":60,"size":[1280,720]}`, also with
     /// mode `blur`; with mode `photo` it also takes `fstop` for a shallow focus on `look`.
+    /// Both take `pose`, a moment of a clip (`"open:0.8"`), and `film`: true for a GIF of `pose`
+    /// (the clip's name alone) or of the model turning once.
     pub fn from_json(v: &serde_json::Value) -> Result<Self, String> {
         let obj = v.as_object().ok_or("camera must be a JSON object")?;
-        const KEYS: [&str; 16] = [
+        const KEYS: [&str; 18] = [
             "view", "right", "up", "center", "origin_px", "scale", "px_per_unit", "size", "width", "height", "mode",
-            "background", "eye", "look", "fov", "fstop",
+            "background", "eye", "look", "fov", "fstop", "pose", "film",
         ];
         for k in obj.keys() {
             if !KEYS.contains(&k.as_str()) && k != "transparent" {
@@ -2424,6 +2475,8 @@ impl MeasuredSpec {
             return Err("camera size must be whole positive pixels".into());
         }
         let (w, h) = (width as usize, height as usize);
+        let pose = obj.get("pose").map(|p| p.as_str().map(str::to_string).ok_or("camera pose must be a clip and a time, as in \"open:0.8\"")).transpose()?;
+        let film = obj.get("film").map_or(Ok(false), |f| f.as_bool().ok_or("camera film must be true/false"))?;
         let has_eye = obj.contains_key("eye");
         let (mode, style) = match obj.get("mode") {
             Some(m) => parse_mode(m.as_str().ok_or("camera mode must be a string")?, has_eye)?,
@@ -2454,7 +2507,7 @@ impl MeasuredSpec {
             let eye = EyeCamera { eye: point("eye")?, look: point("look")?, fov_deg, width: w, height: h, fstop };
             eye.validate()?;
             let camera = MeasuredCamera { right: Vec3::X, up: Vec3::Z, origin_px: [0.0; 2], px_per_unit: [1.0; 2], width: w, height: h };
-            return Ok(Self { camera, mode, transparent, style, eye: Some(eye) });
+            return Ok(Self { camera, mode, transparent, style, eye: Some(eye), pose, film });
         }
         if obj.contains_key("fstop") {
             return Err("camera fstop needs an eye camera (eye, look, fov)".into());
@@ -2494,19 +2547,20 @@ impl MeasuredSpec {
             };
             MeasuredCamera::from_axes_center(right, up, Vec3::new(c[0], c[1], c[2]), scale, w, h)?
         };
-        Ok(Self { camera, mode, transparent, style, eye: None })
+        Ok(Self { camera, mode, transparent, style, eye: None, pose, film })
     }
 
     /// One-line description for tool output.
     pub fn describe(&self) -> String {
         format!(
-            "{} mode={} bg={}",
+            "{} mode={} bg={}{}",
             self.eye.as_ref().map_or_else(|| self.camera.describe(), EyeCamera::describe),
             match self.mode {
                 MeasuredMode::Shaded => self.style.describe(),
                 MeasuredMode::Mask => "mask".into(),
             },
-            if self.transparent { "transparent" } else { "opaque" }
+            if self.transparent { "transparent" } else { "opaque" },
+            self.pose.as_ref().map_or_else(String::new, |p| format!(" pose={p}"))
         )
     }
 }
@@ -2525,7 +2579,7 @@ mod raster_tests {
         let size = 700usize;
         let vp = (0, 0, size as i32, size as i32);
         let views = [("TOP", OrthoCam::from_dir(Vec3::new(0.0, 0.0, -1.0), Vec3::Y), vp)];
-        let rgb = render_views_rgb(&m, size, size, &views, false, None, &ViewStyle::default()).unwrap();
+        let rgb = render_views_rgb(&m, (size, size), &views, false, None, &ViewStyle::default(), &Marks::default()).unwrap();
         let lum = |x: usize, y: usize| {
             let i = (y * size + x) * 3;
             (rgb[i] as i32 * 3 + rgb[i + 1] as i32 * 6 + rgb[i + 2] as i32) / 10

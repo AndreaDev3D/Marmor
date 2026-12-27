@@ -7,9 +7,9 @@ A quick look at what works today, what's up next, and where to jump in. See [`CO
 - **Watertight pure-Rust mesh kernel:** booleans (with multi-hole batching), bevels, shell, crease-aware Catmull-Clark `subsurf`, voxel `remesh`, QEM `decimate`, `pipe`, `loft`, `sweep`, `thread`, `text3d`, and linear/radial patterns.
 - **`Marmor-Pipe` & strict safety:** semantic selectors, relational placement (`on`, `align`), `clearance()` / `section()` queries, transactional rollback, strict-by-default manifold checks, and GBNF grammar.
 - **Zero-GPU visuals & I/O:** 4-view studio PNG renderer, vector SVG blueprints, `.glb`/`.obj`/`.stl` import, and `.glb`/`.usdz`/`.usda`/`.step`/`.3mf`/`.stl`/`.obj`/`.svg`/`.blend` export; path-traced photographs and `.gif` films on the processor.
-- **Animation clips:** parts on their joints and bones, several clips in one `.glb` or USD file, kept by `game_ready()`.
+- **Rigs and clips:** bones, shape keys, sockets; clips that move parts on their joints, bones and faces, several clips in one `.glb` or USD file, kept by `game_ready()`.
 - **Textures & game assets:** image textures, 146 procedural materials, weathering, decals and lettering, your own textures, trim sheets and texel density, CPU texture baking, and `game_ready()` with LODs, a collision shape and moving parts on their pivots.
-- **Agent Skills:** a core skill and 19 topics in [`skills/`](skills), installed with `marmor skills --install`.
+- **Agent Skills:** a core skill and 20 topics in [`skills/`](skills), installed with `marmor skills --install`.
 - **3D Printing Addon (`marmor-print` Tier 1):** Opt-in workspace crate (`crates/marmor-print`, excluded from `default-members` — `0 bytes` core impact) with 18 printer profiles, 9 materials, 6 heat-set insert specs, 9 pure-Rust DFM checks, 4-view DFM heatmap PNGs, auto-orientation, Deflate AMS/MMU `.3mf` + mm `.step` export, opt-in `--mcp` server, offline research RAG KB (`research/`), and a 222-test E2E suite (`tests/e2e/`).
 - **Distribution:** 11–17 MB native CLI/MCP (`static-release`), ~6.2 MB WASM npm package (`marmor-3d`), and opt-in `marmor-server`.
 
@@ -28,4 +28,4 @@ A quick look at what works today, what's up next, and where to jump in. See [`CO
 To keep Marmor's modeling kernel fast and tiny, these are planned as separate companion apps/addons that consume Marmor's `.glb` output rather than living in core:
 
 - **Real-time renderer** (fog, light under skin, hair, glare): beyond the path-traced photographs that are built in.
-- **Animation retargeting, IK and motion capture** (bones, weights, shape keys and clips are in the core).
+- **Animation retargeting, IK and motion capture** (bones, weights, shape keys and clips of all three are in the core).

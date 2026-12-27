@@ -520,17 +520,21 @@ pub fn joints_weights(mesh: &PolyMesh) -> Option<SkinData> {
     Some((j, w))
 }
 
-/// Give `low` the bones of `high` and the weights at the nearest point of its surface: a simplified
-/// copy then bends like the original.
-pub fn carry_rig(low: &mut PolyMesh, high: &PolyMesh) -> Result<(), String> {
-    if at::bones(high).is_empty() {
-        return Ok(());
-    }
+/// For every vertex of `low` the three corners of `high` around the nearest point of its surface,
+/// and their shares. Triangulating keeps the vertices, so the numbers are those of `high`.
+pub(crate) fn nearest_corners(low: &PolyMesh, high: &PolyMesh) -> Vec<Option<[(usize, f64); 3]>> {
     let tri = high.triangulated();
     let bvh = crate::bvh::TriBvh::build(&tri);
-    // Per vertex the three corners it reads and their shares.
-    let from: Vec<Option<[(usize, f64); 3]>> = crate::bake::parallel(low.verts.len(), |i| {
-        let h = bvh.closest_point(low.verts[i])?;
+    let facing = crate::deformers::vertex_normals(low);
+    let inside = low.aabb().size().len() * 1e-3;
+    crate::bake::parallel(low.verts.len(), |i| {
+        let p = low.verts[i];
+        let mut h = bvh.closest_point(p)?;
+        // Two lips that touch: the nearest skin may be the other one, which faces the other way.
+        // A little under the own skin, the own one is nearer.
+        if tri.face_normal(h.face_idx).dot(facing[i]) < 0.0 {
+            h = bvh.closest_point(p - facing[i] * inside).filter(|x| tri.face_normal(x.face_idx).dot(facing[i]) > 0.0).unwrap_or(h);
+        }
         let c = &tri.faces[h.face_idx].verts;
         let [a, b, d] = [0, 1, 2].map(|k| tri.verts[c[k]]);
         let (e1, e2, q) = (b - a, d - a, h.point - a);
@@ -538,9 +542,17 @@ pub fn carry_rig(low: &mut PolyMesh, high: &PolyMesh) -> Result<(), String> {
         let det = d00 * d11 - d01 * d01;
         let (v, w) = if det <= d00 * d11 * 1e-12 { (0.0, 0.0) } else { ((d11 * d20 - d01 * d21) / det, (d00 * d21 - d01 * d20) / det) };
         Some([(c[0], (1.0 - v - w).clamp(0.0, 1.0)), (c[1], v.clamp(0.0, 1.0)), (c[2], w.clamp(0.0, 1.0))])
-    });
+    })
+}
+
+/// Give `low` the bones of `high` and the weights at the nearest point of its surface: a simplified
+/// copy then bends like the original.
+pub fn carry_rig(low: &mut PolyMesh, high: &PolyMesh) -> Result<(), String> {
+    if at::bones(high).is_empty() {
+        return Ok(());
+    }
+    let from = nearest_corners(low, high);
     for b in at::bones(high) {
-        // Triangulating keeps the vertices, so the original's weights fit the copy's corners.
         let Some(w) = at::point_weights(high, &b.name) else { continue };
         let mut g = crate::vgroups::Group::open(low, &b.name)?;
         for (i, f) in from.iter().enumerate() {

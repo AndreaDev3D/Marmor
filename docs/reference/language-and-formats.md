@@ -356,7 +356,7 @@ ring  = tube(loop, r=0.1)
 | `smooth_path(path, factor=0.5, iterations=1)` | Each pass moves every point `factor` of the way to its neighbours' midpoint; open ends stay. |
 | `fillet_path(path, r, segs=4)` | Every corner rounded with a tangent arc of radius `r`. A corner whose segments are too short gets the largest radius that fits, with a warning. |
 | `offset_path(path, d)` | Offset in the XY plane with mitred corners (very sharp outer corners are bevelled). Loops move outward for `d > 0` whatever their winding; open paths move to the left of their direction. An offset that would flip a segment or make the path cross itself is refused. |
-| `join_paths(a, b, ...)`, `join_paths([a, b, ...])` | One path through all of them; a shared end point is kept once, a gap becomes a straight segment. |
+| `join_paths(a, b, ...)`, `join_paths([a, b, ...])` | One path through all of them; a shared end point is kept once, a gap becomes a straight segment. `a + b` keeps every point, which lists of radii need. |
 | `path_length(path)` | Length (a list of paths: the total). |
 | `pick(list, i)` | Item `i` of a list: one path of a curve, one point of a path; `i < 0` counts from the end. |
 
@@ -1093,6 +1093,7 @@ bake(resolution=512)
 | `uv="auto"` | Baking one part keeps its own UVs when they fit inside the square without overlaps, else makes new ones, as a scene bake always does. `"keep"` insists, `"unwrap"` always makes new ones. |
 | `samples=4`, `padding=` | Samples per texel (1, 4, 9 or 16) and texels between islands (1/256 of the side by default, less when a model has thousands of small islands). |
 | `ao_rays=24`, `ao_distance=` | Occlusion quality, and how far away a surface still shades. |
+| `ao_pose="talk:0.45"` | The pose that shade is measured in: a clip at a time in seconds, or a shape key at full (`"jawOpen"`) or at a value (`"jawOpen:0.6"`). A mouth baked shut stays black when it opens, and so does the frame behind a closed door. The model itself stays as it is. On one part: shape keys only. |
 | `maps=[...]` | Further images: `height`, `ao`, `curvature`, `thickness`, `position`, `world_normal`, `id`. They come out as [texture files](#texture-files), not in the `.glb`. `height` is a displacement map with 16 bits: painted relief and, with `from=`, what the high part adds along the normal. Middle grey (0.5) is the surface; the log gives the distance from black to white, which is the renderer's scale (Blender's Displacement node: *Midlevel* 0.5, *Scale* that distance). |
 | `focus=["screen"]`, `focus_scale=3` | Parts that get more texels than the rest, 1 to 16 times as many per unit of length: small screens, gauges and labels in a large scene. |
 | `from=`, `cage=` | Read a detailed model onto this one (operation only). `cage` is the search distance, measured from the two models by default. Parts of this model that hang closer over it than that (a cuff over a hand) are kept out. |
@@ -1110,6 +1111,8 @@ del("high")
 `game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision="convex", name="asset")` replaces the scene with `asset_LOD0`, `asset_LOD1`, ... and `asset_collision`, and reports triangles, draw calls, texture memory and how well the outline matches the original.
 
 Bones are kept: when the parts carry an `armature`, every level gets the bones and the weights of the nearest point of the original, and all levels share one skeleton (`asset_armature`) in the `.glb`. Parts of one character must hold the same bones in the same places; a part without bones follows the first one, and the report names it.
+
+Triangles go where a part moves: every edge is judged in all shapes the part will take, not only at rest. These are its shape keys at full, some moments of its clips and, when it has bones, every joint bent by 45 degrees both ways. No face turns over in a key or a clip.
 
 ```text
 body = cyl(0.5, 1.2, segs=48) | bevel(all, 0.04, 3) | smart_mat("painted_steel", color="#3F6B52")
@@ -1193,19 +1196,20 @@ texel_density()
 
 ### Wireframe, density and first-person pictures
 
-Add `+wire`, `+tris`, `+clay` or `+density` to any `view`, in the command line's `--view` and in MCP's `view`:
+Add `+wire`, `+tris`, `+clay`, `+rig` or `+density` to any `view`, in the command line's `--view` and in MCP's `view`:
 
 | View | Shows |
 |---|---|
 | `iso+wire` | The finished picture with the mesh's own edges over it |
 | `iso+tris` | The same with the triangles an engine draws |
 | `iso+clay` | The mesh over plain grey, without textures |
+| `iso+rig` | Bones (blue), joint axes with their travel (orange) and [sockets](#sockets) (magenta, the arrow is the front), with names; paler where they are behind the surface |
 | `iso+density`, `iso+density=512` | Pixels per metre as colours: green on target, orange half, red a quarter or less, blue double, violet four times |
 | `iso+photo` | A path-traced photograph, see below |
 | `iso@open:0.8`, `iso@open` | A [clip](#animation-clips) at 0.8 s, or four moments of it |
 | `iso` or `iso@open` into a `.gif` | A [film](#films): the model turning once, or the clip playing |
 
-A camera at eye height shows what a player sees: `--eye X,Y,Z --look X,Y,Z --fov 60 --size 1280x720 --mode shaded`, in MCP `camera: {eye: [x,y,z], look: [x,y,z], fov: 60, size: [1280,720], mode: "shaded"}`. `mode` is `shaded`, `wire`, `tris`, `clay`, `density` or `blur`; `blur` colours each pixel by how far its texture is enlarged there, green for sharp and red for blurred, and reports the shares.
+A camera at eye height shows what a player sees: `--eye X,Y,Z --look X,Y,Z --fov 60 --size 1280x720 --mode shaded`, in MCP `camera: {eye: [x,y,z], look: [x,y,z], fov: 60, size: [1280,720], mode: "shaded"}`. `mode` is `shaded`, `wire`, `tris`, `clay`, `density` or `blur`; overlays may also stand in the view (`--view iso+wire`); `blur` colours each pixel by how far its texture is enlarged there, green for sharp and red for blurred, and reports the shares.
 
 ### Photographs
 
@@ -1234,7 +1238,7 @@ marmor render room.marmor --scene --out room.png --eye 2,-3,1.6 --look 0,0,1 --f
 
 ## Animation clips
 
-`animate("clip", "target", ...)` moves a part on its [joint](#export-and-import-formats) or a bone of an `armature` over time. The `.glb` and USD files hold the clips; the model itself stays in its rest pose.
+`animate("clip", "target", ...)` moves a part on its [joint](#export-and-import-formats), a bone of an `armature` or a [shape key](#attributes) over time. The `.glb` and USD files hold the clips; the model itself stays in its rest pose.
 
 ```text
 frame = box(1.2, 0.2, 2.2)
@@ -1254,10 +1258,11 @@ One line per moving thing. Lines with the same clip name play together; a second
 | `turn=[(s, (rx, ry, rz)), ...]` | A bone: degrees about x, then y, then z of the model, about the bone's head and on top of its parent, as `pose` writes them. |
 | `move=[(s, (x, y, z)), ...]` | A bone: distance from its rest place. |
 | `scale=[(s, 1.2), ...]` | A bone: size, one number or `(sx, sy, sz)`. |
+| `shape=[(s, 0.5), ...]` | A shape key, with its name as the target: its value, within the key's own range (0 to 1 by default). |
 | `ease="smooth"` | `"smooth"` speeds up and slows down, and rests where the movement turns back; it never passes the value of a key. `"linear"` keeps a constant speed, `"step"` jumps. |
 | `loop=true` | For the whole clip. A loop must end on its start value; for a turn without limits, full turns count as the same value. |
 | `length=1.2` | For the whole clip, in seconds; the last key by default. A loop returns by itself in the time after the last key. |
-| `part="body"` | Only the skeleton of this part, when several have a bone of that name. |
+| `part="body"` | Only the skeleton or the shape keys of this part, when several have a bone or key of that name. Without it, every part with that key moves along. |
 
 ```text
 def rig(p) = p | armature(bones=[("hip", (0,0,0), (0,0,1)), ("chest", (0,0,1), (0,0,2), "hip")])
@@ -1266,14 +1271,20 @@ animate("nod", "chest", turn=[(0, (0,0,0)), (0.4, (0,35,0))], length=1, loop=tru
 animate("nod", "hip", move=[(0, (0,0,0)), (0.4, (0.1,0,0))])
 ```
 
+```text
+lid = sphere(1) | shape_key("blink", offset="(0, 0, -0.4*max(0, z))")
+animate("blink", "blink", shape=[(0, 0), (0.08, 1), (0.25, 0)])
+```
+
 - **Look at it:** `@` after a view shows a clip. `iso@open:0.8` is the pose at 0.8 s, `front@open` four moments of the clip in one picture (left to right, top to bottom; a loop leaves out its last pose, which equals the first). The frame stays the same for the whole clip. It works with overlays (`iso+wire@open:0.8`), in `--view` and in MCP's `view`.
 - **Watch it:** the same view into a `.gif` file plays the clip, see [films](#films).
-- `game_ready()` keeps the clips: moving parts and bones keep their names, and all levels of detail follow. Clips can also be written after it.
+- **Through a camera:** `--view iso@open:0.8` together with `--eye` and `--look`, or with `--scale`, shows that moment from there; into a `.gif` file it films the whole clip, in any picture format (`--size 1280x720`). In MCP and JavaScript the camera takes `pose: "open:0.8"`; `film: true` in JavaScript gives the bytes of the `.gif`.
+- `game_ready()` keeps the clips: moving parts, bones and shape keys keep their names, and all levels of detail follow. Clips can also be written after it.
 - `del("open")` removes a clip.
 - `.glb`: one animation per clip. Smooth movement is written as up to 24 straight steps between two keys (more in a long turn), because programs differ in how they read curves. `extras.marmor_loop` says whether it loops; glTF has no such setting, so set it in the engine too.
 - USD: a variant set `Clip` on the root prim, with the first clip chosen, at 24 time codes per second. `customLayerData` lists each clip's length and loop.
 - `.blend` has them as actions. `.obj`, `.stl`, `.3mf` and `.step` hold no movement.
-- Without `--scene` a file holds one part: its bones are animated, joints are not.
+- Without `--scene` a file holds one part: its bones and shape keys are animated, joints are not.
 
 ### Films
 
@@ -1291,6 +1302,34 @@ marmor render robot.marmor --scene --out hero.gif --view iso+photo=32+light=soft
 - 255 colours for the whole film, mixed from a fine pattern where a gradient needs more. Only what changed from one picture to the next is stored: a clip at 480 px takes a few hundred kB, a turn 1 to 3 MB.
 - In MCP: `eval` or `export` with `out: ["walk.gif"]` and `view: "right@walk"`. In JavaScript: `exportMesh(code, "gif", { view: "right@walk" })`.
 - For a film of better quality, render single pictures (`iso+photo@walk:0.04`, `:0.08`, ...) and join them with a video program.
+
+## Sockets
+
+A socket is a named point with a direction: where the hand closes, the flash appears, a sight is mounted, a light shines. Files hold it as an empty node, so it costs nothing to draw.
+
+```text
+frame = box(0.03, 0.2, 0.03)
+slide = box(0.03, 0.2, 0.02, at=(0, 0, 0.026)) | joint("frame", "prismatic", axis="y", limits=(0, 0.03), pivot="center")
+socket("muzzle", at=(0, -0.1, 0.026), part="frame")
+socket("eject", at=(0.015, 0, 0.03), facing="right", part="slide")
+socket("rail", at=(0, 0.06, 0.036), part="slide")
+sight = box(0.012, 0.02, 0.01, at=(0, 0, 0.005)) | attach("rail")
+```
+
+| Argument | Meaning |
+|---|---|
+| `at=(x, y, z)` | Where, in the model as it stands. With `bone=` the bone's head by default. |
+| `facing="front"` | Which way it points: `front` (-Y, the default), `back`, `left`, `right`, `up`, `down` or `(x, y, z)`. Its up stays as near to +Z as it can. `rot=(rx, ry, rz)` turns it freely instead. |
+| `part="slide"` | It moves with this part. Without it, and with several parts, it belongs to the model as a whole. |
+| `bone="hand_R"` | It moves with this bone. `part=` picks the skeleton when several have such a bone. |
+
+- **`| attach("rail")`** puts a part on a socket: model it around the origin, facing front; it lands turned and in place, and becomes a `fixed` child of the socket's part. `hang=false` only places it. Write the socket first: moving it afterwards does not move the part.
+- **Look at it:** `iso+rig` draws all sockets, joints and bones; `right+rig@open:0.4` does so in the pose of a clip.
+- `game_ready()` keeps them, on moving parts and bones too. With `engine="unreal"` each gets the prefix `SOCKET_`.
+- **`.glb`:** a node with that name, the front along its local +Z, up along +Y, as glTF models face, and `extras.marmor_socket`. Blender shows an Empty.
+- **USD:** an empty `Xform` with `userProperties:marmor_socket`. One on a bone stays at its rest place in a clip, because a `Skeleton` cannot hold children that move with it.
+- `.obj`, `.stl`, `.3mf` and `.step` have no place for them. Without `--scene` a file holds the sockets of its own part.
+- `del("rail")` removes a socket; the same name written again replaces it.
 
 ## Normals tools
 
@@ -1450,11 +1489,11 @@ Named per-element data stored on a part (Blender's attributes; `marmor spec --to
 | `face_set_extract(id, add_solidify=true, apply_shrinkwrap=true, thickness=0.01, offset=-1, add_boundary_loop=false, smooth_iterations=0)` | Face Set Extract (Sculpt) | `mask_extract` on the faces of face set `id` (also `active_face_set=`), with Blender's fixed settings for this operator: no boundary loop, no smoothing. |
 | `mask_slice(threshold=0.5, fill_holes=true, side="unmasked"\|"masked")` | Mask Slice, Slice to New Object (Sculpt) | Blender's Mask Slice: the faces whose every vertex has mask >= `threshold` are deleted (`side="masked"` keeps only those instead, the part Slice to New Object makes). `fill_holes` closes each hole with Blender's edge-net fill and triangulates it (Beauty), then makes the normals consistent, giving Blender's faces in Blender's order. The unmasked side keeps its mask; its fill triangles go to a new face set, one above the largest (the masked side's fill has none). Equal to Blender 5.1 face for face, both sides, in 4 cases. |
 | `sculpt_expand(from=(x,y,z), to=(x,y,z), target="mask"\|"face_sets", falloff_type="geodesic"\|"topology"\|"topology_diagonals"\|"normals"\|"spherical"\|"boundary_topology"\|"boundary_face_set"\|"active_face_set", invert=false, use_mask_preserve=false, use_falloff_gradient=false, use_modify_active=false, use_auto_mask=false, normal_falloff_smooth=2, symmetry="x", face_set=id)` | Expand (Sculpt: Expand Mask, Expand Face Set) | Blender's Expand, ported from `sculpt_expand.cc`. Blender's is modal: it starts at the vertex under the cursor and, as the mouse moves, enables everything whose falloff from the start is below the falloff of the vertex under the cursor. Here `from=` and `to=` are those two vertices (the nearest to each point); without `to=` everything is enabled, as Blender with the cursor off the mesh. The falloffs are Blender's: geodesic distance, edge hops, hops through faces, normals (300 edge sensitivity, `normal_falloff_smooth` blur steps), straight distance, hops from the open boundary (a start on an open boundary always uses it, as in Blender), and the boundary of the active face set (outside it, or inside with `active_face_set`). Target mask: 1 on enabled vertices, 0 elsewhere (`use_falloff_gradient`: 1 at the start falling to 0 at the end; `invert` swaps; `use_mask_preserve` keeps the larger of the old and new mask, the smaller when inverted; `use_auto_mask` fills the mask with 1 first when anything is already masked, which is what Blender's code does whatever its tooltip says). Target face sets: enabled faces (by the average falloff of their vertices) go to a new set, max + 1 (`use_modify_active`: the active set grows instead, after its faces took a neighbouring set; `use_mask_preserve` adds the new id to the old one, as Blender). The active face set is the set of the face nearest `from=`, or `face_set=id`. Other loose parts are left alone for the topological falloffs. `symmetry="x"` adds the mirrored start vertices (the mesh's own symmetry in Blender, off here by default). The modal keys (loop count, recursion, snapping, moving the origin, texture distortion, the brush gradient, the pivot) have no script form. Checked against Blender 5.1 on 18 cases: masks equal (gradients within 5e-7), face sets equal. |
-| `shape_key("name", from=part[, key="k"] \| expr="(x, y, z)" \| offset="(dx, dy, dz)" \| mix=[("k", value), ...], sel=, relative_to=, frame=, vgroup=, slider_min=0, slider_max=1, mute=false, interpolation=)` | Shape Keys, Relative To, absolute key frames, Vertex Group, Range Min / Max, Mute, Interpolation, Join as Shapes, Transfer Shape Key, New Shape from Mix, Apply Modifier as Shape Key | Stores each vertex's offset from the current positions (the basis) as a vec3 point layer listed as `name(shape key)`: from another part with the same vertices (Join as Shapes; a part built from this one by deformers or modifiers that keep the vertices is Apply Modifier as Shape Key), the offsets of that part's key `key=` (Transfer Shape Key, Offset mode), a new-position expression, an offset expression, or `mix=` (New Shape from Mix: the key is the mix `shape_mix` would give with those values). `sel=` keeps the key to the selected vertices. Keys turn with mirrored and arrayed copies and are written to `.glb` as morph targets (`POSITION` deltas; mesh `weights` 0 and `extras.targetNames`, which Blender reads back as shape keys). `relative_to="key"` makes the key relative to another key (Blender's Relative To: `shape_mix` adds value x (key - that key); `"basis"` resets it); `frame=` places the key for absolute evaluation; `vgroup="g"` scales the key by the group's weights; `slider_min` / `slider_max` (Range Min / Max, -10..10) bound its value; `mute=true` leaves it out of mixes; `interpolation="linear"\|"cardinal"\|"catmull_rom"\|"bspline"` is how absolute evaluation moves into the key. Without a new shape, `shape_key("name", ...)` changes those settings of an existing key. The settings follow the part. |
+| `shape_key("name", from=part[, key="k"] \| expr="(x, y, z)" \| offset="(dx, dy, dz)" \| mix=[("k", value), ...], sel=, relative_to=, frame=, vgroup=, slider_min=0, slider_max=1, mute=false, interpolation=)` | Shape Keys, Relative To, absolute key frames, Vertex Group, Range Min / Max, Mute, Interpolation, Join as Shapes, Transfer Shape Key, New Shape from Mix, Apply Modifier as Shape Key | Stores each vertex's offset from the current positions (the basis) as a vec3 point layer listed as `name(shape key)`: from another part with the same vertices (Join as Shapes; a part built from this one by deformers or modifiers that keep the vertices is Apply Modifier as Shape Key), the offsets of that part's key `key=` (Transfer Shape Key, Offset mode), a new-position expression, an offset expression, or `mix=` (New Shape from Mix: the key is the mix `shape_mix` would give with those values). `sel=` keeps the key to the selected vertices. Keys turn with mirrored and arrayed copies and are written to `.glb` as morph targets (`POSITION` and `NORMAL` deltas; mesh `weights` 0 and `extras.targetNames`, which Blender reads back as shape keys) and to USD as blend shapes. [Clips](#animation-clips) move them, and `game_ready()` keeps them on every level; muted keys stay out of files. `relative_to="key"` makes the key relative to another key (Blender's Relative To: `shape_mix` adds value x (key - that key); `"basis"` resets it); `frame=` places the key for absolute evaluation; `vgroup="g"` scales the key by the group's weights; `slider_min` / `slider_max` (Range Min / Max, -10..10) bound its value; `mute=true` leaves it out of mixes; `interpolation="linear"\|"cardinal"\|"catmull_rom"\|"bspline"` is how absolute evaluation moves into the key. Without a new shape, `shape_key("name", ...)` changes those settings of an existing key. The settings follow the part. |
 | `armature(bones=[("name", head, tail[, "parent"][, roll]), ...] \| "joints", weights="auto"\|"heat"\|"envelope"\|"none", falloff=2, envelope=(0.1, 0.05, 0.25))` | Armature, Parent with Automatic / Envelope Weights | Stores the bones with the part (parents listed before children; an optional last number is the roll in degrees, Blender's edit-bone roll; a bone whose head sits on its parent's tail is connected; `"joints"` makes one bone per part that has a `pivot()` / `joint()`, head at the pivot, tail at its children's mean pivot, parented like the parts). `weights="auto"` writes one vertex group per bone: each vertex weighs the bones by `1 / d^falloff` (distance to the bone segment), keeps the four strongest and normalizes them. `weights="heat"` is Blender's With Automatic Weights (bone heat: each bone's heat equilibrium on the cotangent Laplacian, heated by the visible nearest bone, weights below 0.025 dropped; matches Blender 5.1 to 7e-7 on a two-bone bar; on a three-bone L with n-gons at the junction posed results differ by up to 0.014 because Blender triangulates n-gons differently). `weights="envelope"` is With Envelope Weights: each vertex gets Blender's envelope factor per bone (1 inside the capsule whose radius goes from the head to the tail radius, `1 - (d/dist)^2` over the falloff distance, not normalized; `envelope=(head_radius, tail_radius, dist)`, Blender's new-bone defaults). `"none"` only creates the groups (paint them with `vgroup`). Bones follow moves, rotations, scales and mirrors of the whole part. |
 | `bone("name", roll=, segments=, ...)` | Bone properties (Bendy Bones, Deform, Envelope) | Sets Blender's bone settings: `roll=` (degrees), `connect=`, `deform=`, `envelope=(head_radius, tail_radius, distance)`, `envelope_weight=`, `envelope_multiply=` (Multiply Vertex Group by Envelope), and the Bendy Bones panel: `segments=` (1..32), `mapping="straight"\|"curved"`, `ease=(in, out)`, `roll_in=` / `roll_out=` (degrees), `inherit_end_roll=`, `curve_in=(x, z)` / `curve_out=(x, z)`, `scale_in=(x, y, z)` / `scale_out=`, `scale_easing=`, `handle_start=` / `handle_end=` `"auto"\|"absolute"\|"relative"\|"tangent"` with `handle_start_bone=` / `handle_end_bone=`, `handle_start_scale=(x, y, z)` / `handle_end_scale=` and `handle_start_ease=` / `handle_end_ease=`. A connected joint has one radius: the parent's tail radius is the child's head radius, as in Blender. |
 | `pose_bone("name", rot=(rx, ry, rz), loc=, scale=, ...)` | Pose bone transform and Bendy Bones pose values | Sets the bone's pose channel, as Blender's pose bone: location, Euler XYZ rotation (degrees) and scale in the bone's own axes (a connected bone ignores its location), plus `ease=`, `roll_in=`, `roll_out=`, `curve_in=`, `curve_out=`, `scale_in=`, `scale_out=` added to (scales: multiplied with) the bone's rest values. The geometry does not move until `pose()`. |
-| `pose()`, `pose("bone", (rx, ry, rz), ...)`, `pose([("bone", (rx, ry, rz)), ...])` | Armature modifier | Blender's Armature modifier with the pose channels: bones posed down the hierarchy, B-bone segments (handles, ease, roll, curve, scale, straight or curved mapping), vertices moved by the groups named after the bones (`vertex_groups=true`) and, with `envelopes=true`, by the bone envelopes where no group moved them; `vgroup=` / `invert_vgroup=` is the modifier's Vertex Group. Linear blend normalized by the summed weight (vertices whose weights sum to 1e-4 or less stay); `preserve_volume=true` blends dual quaternions (Blender's Preserve Volume). Matches Blender 5.1 to 1.1e-6 on nine rigs. Named rotations are extra world-axis rotations about the bone's head (Euler XYZ degrees in its parent's posed frame; a single number is a Z rotation), applied on top of the pose channel. A pose whose result passes through itself is refused. The posed bones become the new rest. `.glb` writes the armature as a glTF skin: one joint node per bone, `JOINTS_0` / `WEIGHTS_0` (four per vertex) and inverse bind matrices; `--scene` files write one skin per skinned part, its joints under a `<part>_armature` node carrying the part's placement. |
+| `pose()`, `pose("bone", (rx, ry, rz), ...)`, `pose([("bone", (rx, ry, rz)), ...])` | Armature modifier | Blender's Armature modifier with the pose channels: bones posed down the hierarchy, B-bone segments (handles, ease, roll, curve, scale, straight or curved mapping), vertices moved by the groups named after the bones (`vertex_groups=true`) and, with `envelopes=true`, by the bone envelopes where no group moved them; `vgroup=` / `invert_vgroup=` is the modifier's Vertex Group. Linear blend normalized by the summed weight (vertices whose weights sum to 1e-4 or less stay); `preserve_volume=true` blends dual quaternions (Blender's Preserve Volume). Matches Blender 5.1 to 1.1e-6 on nine rigs. Named rotations are extra world-axis rotations about the bone's head (Euler XYZ degrees in its parent's posed frame; a single number is a Z rotation), applied on top of the pose channel. A pose whose result passes through itself is refused; `contact=true` lets it pass, as in a game, where the calf may press into the thigh, and says so in the log. The posed bones become the new rest. `.glb` writes the armature as a glTF skin: one joint node per bone, `JOINTS_0` / `WEIGHTS_0` (four per vertex) and inverse bind matrices; `--scene` files write one skin per skinned part, its joints under a `<part>_armature` node carrying the part's placement. |
 | `shape_mix("name", value, "name2", value2, ...)`, `shape_mix([("name", value), ...])`, `shape_mix(time=t, interpolation="linear")` | Shape key Value sliders, Evaluation Time (Relative off) | Moves every vertex to `basis + sum(clamp(value, Range Min, Range Max) x vertex-group weight x (offset - offset of its Relative To key))`, muted keys left out; the keys stay stored, relative to the new positions. A value outside the key's range is clamped (0..1 unless `slider_min` / `slider_max` widen it), as Blender's slider, and the note says so. `time=t` evaluates the keys as Blender's absolute keys: the basis sits at frame 0, the n-th key at frame 10 n (or its `frame=`); the time is clamped to the first and last frame and the shape is blended from the four keys around the segment that holds it (the first and last key repeated at the ends) with Blender's Linear, Cardinal, Catmull-Rom or B-Spline weights. Each key's own `interpolation=` wins; `interpolation=` here sets the basis and every key without one; when the two keys of the segment differ, their weights are blended along the segment, as in Blender. |
 | `shape_blend("key", blend=1, add=true, sel=, into=)` | Blend from Shape | Moves the selected vertices of the basis (or of the key `into=`) by `blend x (key - its Relative To key)` (`add=true`) or towards the key by `blend` (`add=false`). As in Blender's edit mode, keys follow an edit of the key they are relative to: every key moves with the basis, and keys relative to `into=` move with it. |
 | `shape_propagate(from="key", sel=)` | Propagate to Shapes | The selected vertices of every key and of the basis take their position in `from=` (default the basis). |
@@ -1685,8 +1724,10 @@ marmor eval --scene --out drum.usdz --out drum.usda drum.marmor
 | Levels of detail | A variant set `LOD` on the asset, with `LOD0` chosen. Switching it switches the moving parts too. |
 | Collision shape | A guide mesh, hidden in renders, with the physics collision schema. |
 | Bones | A `SkelRoot` with a `Skeleton` (bind and rest pose) and joint weights. |
-| [Clips](#animation-clips) | A variant set `Clip` on `/Root`: time samples on the joints, a `SkelAnimation` for bones. |
+| Shape keys | `BlendShape` prims with their offsets under the mesh. USD moves them by way of a skeleton, so a part without bones gets one of a single, still bone. |
+| [Sockets](#sockets) | An empty `Xform` with `userProperties:marmor_socket`, under its part or beside the skeleton. |
+| [Clips](#animation-clips) | A variant set `Clip` on `/Root`: time samples on the joints, a `SkelAnimation` for bones and shape keys. |
 
-A bone or part whose name has characters that USD does not allow (`arm.L`) is written as `arm_L`; the full name is kept as the display name. Shape keys, and a colour layer under a colour image, are not written.
+A bone or part whose name has characters that USD does not allow (`arm.L`) is written as `arm_L`; the full name is kept as the display name. A colour layer under a colour image is not written.
 
 Import (`load("path.glb|obj|stl", yup=, weld=)`): the vertices keep the file's order (an OBJ's `v` lines that faces use, in turn; a GLB's POSITION accessors, primitive by primitive), so a part read twice from files of one topology lines up vertex for vertex (`shape_key(from=)`), and an OBJ written by Marmor reads back with the same indices. Points closer than 1e-5 are welded into one vertex by default (the first of them in the file); `weld=false` keeps every point of an OBJ or GLB (an OBJ whose seams repeat points then stays open there), and a number is the weld distance (scene units). An STL stores each triangle's corners apart and is always welded.

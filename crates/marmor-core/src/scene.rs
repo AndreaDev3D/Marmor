@@ -138,6 +138,7 @@ fn strict_surface_check(name: &str, mesh: &PolyMesh, inv: &MeshInvariants, what:
     }
     match crate::boolean::check_self_intersections_with_witness(mesh, crate::boolean::SELF_INTERSECTION_BUDGET) {
         (OverlapCheck::Clear, _) => Ok(()),
+        (OverlapCheck::Overlap, _) if mesh.attrs.touching => Ok(()),
         (OverlapCheck::Overlap, witness) => {
             let loc = witness
                 .filter(|p| p.is_finite())
@@ -172,6 +173,7 @@ struct SceneSnapshot {
     unit: Unit,
     sheets: BTreeMap<String, Arc<crate::sheet::Sheet>>,
     clips: Vec<crate::animation::Clip>,
+    sockets: Vec<crate::socket::Socket>,
 }
 
 /// Full transactional savepoint for `eval_script`, isolated from `undo_stack` and `snapshots`
@@ -199,7 +201,7 @@ pub struct Scene {
     parts: BTreeMap<String, Arc<CachedPart>>,
     part_groups: BTreeMap<String, String>,
     /// Pivots, parent links and joints (export-time only; geometry stays in world space).
-    part_rigs: BTreeMap<String, crate::rig::PartRig>,
+    pub(crate) part_rigs: BTreeMap<String, crate::rig::PartRig>,
     instances: BTreeMap<String, Vec<SceneInstance>>,
     scalars: BTreeMap<String, f64>,
     last_modified: Option<String>,
@@ -227,9 +229,11 @@ pub struct Scene {
     pub sheets: BTreeMap<String, Arc<crate::sheet::Sheet>>,
     /// Named movements of joints and bones, in the order they were made.
     pub clips: Vec<crate::animation::Clip>,
+    /// Named places where an engine attaches something, in the order they were made.
+    pub sockets: Vec<crate::socket::Socket>,
 }
 
-/// Formats that hold animation clips.
+/// Formats that hold animation clips and sockets.
 fn animated(ext: &str) -> bool {
     matches!(ext, "glb" | "blend") || crate::usd::is_usd(ext)
 }
@@ -273,7 +277,13 @@ impl Scene {
             bake_masks: Default::default(),
             sheets: BTreeMap::new(),
             clips: Vec::new(),
+            sockets: Vec::new(),
         }
+    }
+
+    /// The scene has changed.
+    pub(crate) fn touch(&mut self) {
+        self.revision += 1;
     }
 
     /// Monotonic revision counter bumped whenever scene geometry, units, or rollback/undo state mutates.
@@ -523,7 +533,7 @@ impl Scene {
         view: &str,
     ) -> Result<(), SceneError> {
         let view = &crate::render::view_for(path.extension().and_then(|e| e.to_str()).unwrap_or(""), view);
-        if view.contains('@') || crate::render::takes_film(view).is_some() {
+        if view.contains('@') || crate::render::takes_film(view).is_some() || crate::render::wants_marks(view) {
             return write_picture(path, &self.render_preview_view_bytes(part_opt, size, view)?);
         }
         let mesh = self.merged_mesh(part_opt)?;
@@ -539,7 +549,7 @@ impl Scene {
     /// Render a named view (`quad|front|back|right|left|top|iso`) of ALL named parts in the scene combined.
     pub fn render_preview_scene_view(&self, path: &Path, size: usize, view: &str) -> Result<(), SceneError> {
         let view = &crate::render::view_for(path.extension().and_then(|e| e.to_str()).unwrap_or(""), view);
-        if view.contains('@') || crate::render::takes_film(view).is_some() {
+        if view.contains('@') || crate::render::takes_film(view).is_some() || crate::render::wants_marks(view) {
             return write_picture(path, &self.render_preview_scene_view_bytes(size, view)?);
         }
         let mesh = self.merged_scene_mesh()?;
@@ -557,7 +567,8 @@ impl Scene {
             return picture;
         }
         let mesh = self.merged_mesh(part_opt)?;
-        crate::render::render_view_png_bytes_in(&mesh, size, view, self.unit).map_err(SceneError::OpFailed)
+        let marks = self.marks_for(part_opt, false, view);
+        crate::render::render_view_png_marked(&mesh, size, view, self.unit, &marks).map_err(SceneError::OpFailed)
     }
 
     /// Render a 2x2 studio quad preview PNG of ALL named parts in the scene directly to in-memory bytes.
@@ -591,8 +602,12 @@ impl Scene {
         scene: bool,
         spec: &crate::render::MeasuredSpec,
     ) -> Result<Vec<u8>, SceneError> {
+        if spec.film || spec.pose.is_some() {
+            return self.clip_shot(part_opt, scene, spec).map_err(SceneError::OpFailed);
+        }
         let mesh = if scene { self.merged_scene_mesh()? } else { self.merged_mesh(part_opt)? };
-        crate::render::render_spec_png_bytes(&mesh, spec, self.unit).map_err(SceneError::OpFailed)
+        let marks = if spec.style.rig { self.marks(if scene { None } else { part_opt.or_else(|| self.last_part_name()) }) } else { Default::default() };
+        crate::render::render_spec_png_bytes(&mesh, spec, self.unit, &marks).map_err(SceneError::OpFailed)
     }
 
     /// Measure the scene against calibrated reference drawings (see [`crate::fit`]).
@@ -614,7 +629,16 @@ impl Scene {
             return picture;
         }
         let mesh = self.merged_scene_mesh()?;
-        crate::render::render_view_png_bytes_in(&mesh, size, view, self.unit).map_err(SceneError::OpFailed)
+        let marks = self.marks_for(None, true, view);
+        crate::render::render_view_png_marked(&mesh, size, view, self.unit, &marks).map_err(SceneError::OpFailed)
+    }
+
+    /// What `+rig` draws over a view of all parts or of one, when the view asks for it.
+    pub(crate) fn marks_for(&self, part: Option<&str>, all: bool, view: &str) -> crate::render::Marks {
+        if !crate::render::wants_marks(view) {
+            return Default::default();
+        }
+        self.marks(if all { None } else { part.or_else(|| self.last_part_name()) })
     }
 
     pub fn export_blueprint_svg(&self, path: &Path, part_opt: Option<&str>) -> Result<(), SceneError> {
@@ -657,7 +681,7 @@ impl Scene {
     /// Export ALL named scene parts and lightweight instances with explicit `GlbSceneOptions`
     /// (including opt-in `EXT_mesh_gpu_instancing` via the quantized `int4` packaging policy).
     pub fn export_scene_glb_bytes_with_options(&self, opts: GlbSceneOptions) -> Result<Vec<u8>, SceneError> {
-        self.with_export_nodes(|nodes, rig| crate::export::write_scene_glb_bytes_with_clips(nodes, self.unit, opts, rig, &self.clips))
+        self.with_export_nodes(|nodes, rig| crate::export::write_scene_glb_bytes_moving(nodes, self.unit, opts, rig, &self.clips, &self.sockets))
             .map_err(SceneError::OpFailed)
     }
 
@@ -881,6 +905,7 @@ impl Scene {
             unit: self.unit,
             sheets: self.sheets.clone(),
             clips: self.clips.clone(),
+            sockets: self.sockets.clone(),
         }
     }
 
@@ -919,6 +944,7 @@ impl Scene {
         self.unit = tx.pre_snapshot.unit;
         self.sheets = tx.pre_snapshot.sheets;
         self.clips = tx.pre_snapshot.clips;
+        self.sockets = tx.pre_snapshot.sockets;
         self.snapshots = tx.snapshots;
         self.undo_stack = tx.undo_stack;
         self.query_notes.clear();
@@ -965,6 +991,7 @@ impl Scene {
         self.unit = snap.unit;
         self.sheets = snap.sheets;
         self.clips = snap.clips;
+        self.sockets = snap.sockets;
         self.query_notes.clear();
         self.eval_warnings.clear();
         Ok(())
@@ -983,6 +1010,7 @@ impl Scene {
         self.unit = snap.unit;
         self.sheets = snap.sheets;
         self.clips = snap.clips;
+        self.sockets = snap.sockets;
         self.query_notes.clear();
         self.eval_warnings.clear();
         Ok(())
@@ -1108,6 +1136,7 @@ impl Scene {
                 (OverlapCheck::Clear, _) => {
                     cached_self_ix = Some(OverlapCheck::Clear);
                 }
+                (OverlapCheck::Overlap, _) if mesh.attrs.touching => cached_self_ix = Some(OverlapCheck::Overlap),
                 (OverlapCheck::Overlap, witness) => {
                     let loc = witness
                         .filter(|p| p.is_finite())
@@ -1177,11 +1206,19 @@ impl Scene {
         }
         // Parts left out still cast occlusion.
         let context: Vec<Arc<PolyMesh>> = self.parts.iter().filter(|(k, _)| !names.contains(k)).map(|(_, p)| Arc::clone(&p.mesh)).collect();
+        // The same parts in the same order as they stand in the pose; copies stay as they are.
+        let pose = o.ao_pose.as_deref().map(|w| self.in_pose(w).map_err(|e| format!("ao_pose: {e}"))).transpose()?;
+        let posed: Vec<Arc<PolyMesh>> = pose.iter().flat_map(|s| {
+            let part = |k: &String| Arc::clone(&s.parts[k].mesh);
+            let rest = self.parts.keys().filter(|k| !names.contains(k)).map(part);
+            names.iter().map(part).chain(meshes[parts..].iter().cloned()).chain(rest).collect::<Vec<_>>()
+        }).collect();
+        let posed: Vec<&PolyMesh> = posed.iter().map(|m| &**m).collect();
         let targets: Vec<&PolyMesh> = meshes.iter().map(|m| &**m).collect();
         let context: Vec<&PolyMesh> = context.iter().map(|m| &**m).collect();
         let mut o = o.clone();
         o.focus_on(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
-        let out = crate::bake::bake(&targets, None, &context, &o, &mut self.bake_masks)?;
+        let out = crate::bake::bake(&targets, None, &context, &posed, &o, &mut self.bake_masks)?;
         for (k, m) in out.meshes.into_iter().enumerate() {
             if k < parts {
                 let ptr = Arc::clone(&meshes[k]);
@@ -1319,6 +1356,10 @@ impl Scene {
             self.clips.remove(i);
             self.revision += 1;
             Ok(())
+        } else if let Some(i) = self.sockets.iter().position(|s| s.name == name) {
+            self.sockets.remove(i);
+            self.revision += 1;
+            Ok(())
         } else {
             Err(SceneError::UnknownPart(name.to_string(), self.part_list_str()))
         }
@@ -1343,6 +1384,7 @@ impl Scene {
             parts: parts.collect(),
             part_rigs: self.part_rigs.clone(),
             instances: self.instances.clone(),
+            sockets: self.sockets.clone(),
             last_modified: self.last_modified.clone(),
             unit: self.unit,
             ..Scene::new()
@@ -1977,6 +2019,7 @@ impl Scene {
             if overlap != OverlapCheck::Overlap {
                 match entry.self_ix_check() {
                     OverlapCheck::Clear => {}
+                    OverlapCheck::Overlap if entry.mesh.attrs.touching => {}
                     OverlapCheck::Overlap => {
                         all_manifold = false;
                         part_has_issue = true;
@@ -2096,11 +2139,9 @@ impl Scene {
             lines.push(format!("diff: {diff}"));
         }
         if !warnings.is_empty() {
-            lines.push(format!("WARN: {}", warnings.join(" | ")));
+            lines.push(format!("WARN: {}", told_once(&warnings).join(" | ")));
         }
-        for note in &self.query_notes {
-            lines.push(format!("query: {note}"));
-        }
+        lines.extend(told_once(&self.query_notes).iter().map(|note| format!("query: {note}")));
         if let Some(sync) = self.sync_status(true) {
             lines.push(sync);
         }
@@ -2130,6 +2171,10 @@ impl Scene {
         }
         if let Some(rig) = self.part_rigs.get(name) {
             lines.push(format!("rig: {}", rig.summary()));
+        }
+        let sockets: Vec<&str> = self.sockets.iter().filter(|s| s.part.as_deref() == Some(name)).map(|s| s.name.as_str()).collect();
+        if !sockets.is_empty() {
+            lines.push(format!("sockets: {}", sockets.join(", ")));
         }
         if self.unit != Unit::default() {
             lines.push(format!("unit={}", self.unit));
@@ -2294,6 +2339,30 @@ impl Scene {
             contacts,
         }
     }
+}
+
+/// Every note once, in the order they came: equal ones are counted, and a hint where to look that an
+/// earlier note gave is left out.
+fn told_once(notes: &[String]) -> Vec<String> {
+    let mut at: std::collections::HashMap<&str, usize> = Default::default();
+    let mut out: Vec<(&str, usize)> = Vec::new();
+    for n in notes {
+        match at.get(n.as_str()) {
+            Some(&i) => out[i].1 += 1,
+            None => {
+                at.insert(n, out.len());
+                out.push((n, 1));
+            }
+        }
+    }
+    let mut hints: std::collections::HashSet<&str> = Default::default();
+    out.into_iter()
+        .map(|(n, times)| {
+            let cut = n.find("; look at it with view=").filter(|&i| !hints.insert(&n[i..]));
+            let n = &n[..cut.unwrap_or(n.len())];
+            if times > 1 { format!("{n} ({times} times)") } else { n.to_string() }
+        })
+        .collect()
 }
 
 #[cfg(test)]

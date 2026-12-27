@@ -196,3 +196,21 @@ fn a_text_file_puts_its_images_beside_it() {
     assert!(files.iter().all(|f| f.starts_with("./my_crate_textures/") && dir.join(f).is_file()), "{files:?}");
     std::fs::remove_dir_all(&dir).expect("cleaned up");
 }
+
+#[test]
+fn shape_keys_are_blend_shapes_that_a_clip_moves() {
+    let s = run("ball = sphere(1) | shape_key(\"up\", offset=\"(0, 0, max(0, z))\") | shape_key(\"eye.L\", offset=\"(x, 0, 0)\", mute=true) | joint(\"foot\", \"revolute\", axis=\"y\", pivot=(0, 0, -1))\n\
+        foot = box(1, 1, 0.2, at=(0, 0, -1.1))\nanimate(\"grow\", \"up\", shape=[(0, 0), (1, 1)], ease=\"linear\")\nanimate(\"grow\", \"ball\", [(0, 0), (1, 90)], ease=\"linear\")");
+    let usd = layer(&s);
+    let ball = prim(&usd, "def SkelRoot \"ball\"");
+    // USD moves blend shapes by way of a skeleton: one bone that stays where it is.
+    assert!(ball.contains("def Skeleton \"ball_armature\"") && ball.contains("uniform token[] joints = [\"root\"]"));
+    assert!(ball.contains("uniform token[] skel:blendShapes = [\"up\"]") && ball.contains("/ball/ball/up>]"), "a muted key stays out");
+    let up = prim(ball, "def BlendShape \"up\"");
+    let m = s.get_part("ball").expect("ball");
+    let moved = ints(up, "uniform int[] pointIndices");
+    assert_eq!((moved.len(), list(up, "uniform vector3f[] offsets").len()), (m.verts.iter().filter(|v| v.z > 0.0).count(), moved.len()));
+    let clip = &usd[usd.find("variantSet \"Clip\"").expect("a clip")..];
+    assert!(clip.contains("uniform token[] blendShapes = [\"up\"]") && clip.contains("0: [0],") && clip.contains("24: [1],"), "{clip}");
+    assert!(!clip.contains("uniform token[] joints") && clip.contains("xformOp:orient:joint"));
+}

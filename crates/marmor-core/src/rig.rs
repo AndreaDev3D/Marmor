@@ -21,6 +21,11 @@ pub fn lower_level(name: &str) -> Option<&str> {
     (k != "0" && !stem.is_empty() && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())).then_some(stem)
 }
 
+/// The name without its level: `hero` for `hero_LOD0` and `hero_LOD2`, `hero` itself for `hero`.
+pub fn without_level(name: &str) -> &str {
+    lower_level(name).or_else(|| name.strip_suffix("_LOD0")).unwrap_or(name)
+}
+
 /// The asset a collision shape belongs to, by the names engines read: `crate_collision`,
 /// `UCX_crate_LOD0_01` (Unreal), `crate_convcolonly` and `crate_2_convcolonly` (Godot).
 pub fn collision_of(name: &str) -> Option<&str> {

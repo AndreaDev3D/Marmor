@@ -79,7 +79,18 @@ Everything the hands do in an animation is a part of its own, modelled **at rest
 | Handle of a lantern or bucket | `revolute` | Line through both ears | Down on both sides |
 | Focus ring, dial | `revolute` along its own axis | Its middle | |
 
-**Attachment points.** Games hang things on named places: the hand on the grip, the flash on the muzzle, a sight on the rail. In Unreal these are sockets, in Unity empty child objects; each has a place and a direction. Marmor has no empty objects, so use a 1 mm box named `socket_<what>` with a `fixed` joint and its `pivot` in the exact spot. It arrives in the `.glb` as a node there; tell the user to hide or delete its mesh, because each one costs a draw call until then.
+**Attachment points.** Games hang things on named places: the hand on the grip, the flash on the muzzle, a sight on the rail. In Unreal these are sockets, in Unity empty child objects; each has a place and a direction. Write `socket("muzzle", at=(x, y, z), facing="front", part="frame")`: an empty node that costs nothing to draw and moves with its part. Put it on the part that carries the thing: a sight mounted on the slide belongs to the slide, the flash to the barrel, which stays. Then look: `--view right+rig` draws every socket as an arrow with its name.
+
+| Socket | Where exactly | Faces |
+|---|---|---|
+| `muzzle` | Middle of the bore, on the front face, not inside | Front |
+| `eject` | Middle of the ejection port, on the outer skin | Right, a little up and back: `(1, 0.3, 0.4)` |
+| `rail` | On top of the rail, in the middle of its length, on the centre line | Front |
+| `grip_L` | Where the palm of the second hand closes | As the fingers point |
+| `light`, `laser` | On the lens | Front |
+| `mag` | Top of the well, on the magazine's own line | Along the well |
+
+Attachments are parts of their own, made around the origin, their foot at z = 0 and facing front. `sight = ... | attach("rail")` mounts one in the scene, and every sight built that way fits every weapon with a `rail`.
 
 **Origin of the whole prop:** where the palm closes on the grip, front to -Y. Then the item lands in the hand socket without an offset, and swaps with every other item.
 
@@ -98,10 +109,10 @@ slide = box(27, 186, 23.7, at=(0, -29, 46.15)) | bevel("boundary(top) and not (b
   | metal() | joint("frame", "prismatic", axis="y", limits=(0, 25), pivot=(0, 0, 46))
 trigger = side([(-38, 28), (-28, 28), (-29, 10), (-33, -1), (-37, -2), (-36, 9)], 7) | bevel(all, 1, 2) | metal() | joint("frame", "revolute", axis="x", limits=(0, 15), pivot=(0, -33, 24))
 cell = lean(box(20, 36, 92, at=(0, 0, -44)) | add(box(30, 52, 8, at=(0, 0, -92.5)) | bevel(vertical, 8, 3))) | mat("cell", color="#C77A2C", roughness=0.5) | joint("frame", "prismatic", axis=(0, -0.259, 0.966), limits=(-110, 0), pivot=(0, 0, 0))
-# places where the game attaches things: tiny parts, hidden by the engine after the import
-def mark(p) = p | mat("socket", color="#FF00FF")
-socket_muzzle = box(1, 1, 1, at=(0, -122, 46)) | mark() | joint("frame", "fixed", pivot=(0, -122, 46))
-socket_rail = box(1, 1, 1, at=(0, -90, 20.4)) | mark() | joint("frame", "fixed", pivot=(0, -90, 20.4))
+# places where the game attaches things: empty nodes, seen with --view right+rig
+socket("muzzle", at=(0, -118, 46), part="frame")
+socket("eject", at=(13.5, -33, 48), facing=(1, 0.3, 0.4), part="frame")
+socket("light", at=(0, -90, 20), facing="front", part="frame")
 _back = slide | move(0, 25, 0)
 _pulled = trigger | move(0, 33, -24) | rot(15, 0, 0) | move(0, -33, 24)
 clearance(_back, frame)
@@ -204,7 +215,7 @@ far = revolve([(0, 0), (64, 0), (64, 36), (30, 56), (46, 106), (46, 130), (36, 1
 - `size=` against the table or a real product; the hand dummy fits; dummies are renamed with `_` or deleted.
 - Origin at the grip, front to -Y, nothing scaled afterwards.
 - Every moving part has a joint with limits; `clearance` at rest and at full travel is CLEAR; no part floats at rest.
-- Sockets sit where they should: read their `bbox` in the log.
+- Sockets sit where they should and point the right way: `--view right+rig`, and once in the pose of a clip, `right+rig@fire:0.05`.
 - The bake line or the report gives the pixels per metre; `looks sharp from` is not farther than the player holds it.
 - Pictures: held (from behind and above), both sides, the outline as a mask, one close-up of the worn places.
 - Tell the user the list of parts, axes and travel, the sockets, and that a third-person version is or is not included.

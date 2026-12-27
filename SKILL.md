@@ -15,7 +15,8 @@ This file is the core: how to run it, the language, and the rules for every mode
 | Bevels, panel lines, vents, screws, sci-fi surfaces; smudged shading | `marmor-hard-surface` |
 | Car, truck, motorbike, tank, aircraft | `marmor-vehicles` |
 | Weapon, tool, lamp, anything held in the hand | `marmor-weapons-props` |
-| Person, robot, clothes, hands, faces, skeletons | `marmor-characters` |
+| Person, robot, clothes, hands, skeletons | `marmor-characters` |
+| A face that talks, blinks or shows feelings; blend shapes, visemes, lip sync | `marmor-faces` |
 | **Anything that grew or eroded:** trees, bark, plants, fruit, creatures (also rigged ones), bones, rocks, ore; a shape looks too smooth or regular; the user asks to sculpt | `marmor-organic`: follow its steps in order |
 | The user gave a picture, turnaround sheet or blueprint | `marmor-reference` |
 | Good topology, quads, retopology, low poly, subdivision, bending parts | `marmor-topology` |

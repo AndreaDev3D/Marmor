@@ -49,7 +49,7 @@ This plate has 128 slivers among its 320 triangles, all on flat faces. That is f
 
 - **Where are they?** Tag or group them, on a `_` name so that the check never reaches the export: `_p = body | vgroup("p", sel="poles(4)")` marks every vertex without exactly 4 edges, `tag("nsides>4", "ngons")` the n-gons, `attr("s", 1, domain="edge", sel="length<0.01")` tiny edges. "Matched nothing" is an error that means zero and stops the script, so run these in a copy.
 - **100 % quads is not enough.** A voxel mesh is all quads, yet half its vertices were poles on the test blob; the quad remesh of the same blob had 5 %.
-- **Look at it:** `--view iso+wire` (MCP `view: "iso+wire"`, also `front+wire`, `quad+wire`) draws the mesh over the picture. `+tris` shows the triangles a game engine draws, `+clay` takes the colours away.
+- **Look at it:** `--view iso+wire` (MCP `view: "iso+wire"`, also `front+wire`, `quad+wire`) draws the mesh over the picture. `+tris` shows the triangles a game engine draws, `+clay` takes the colours away, `+wire+rig` puts bones and joint axes on top: every joint needs an edge loop on its point and one on each side.
 - `.obj` keeps quads and n-gons for other programs. `.glb` and `.stl` always hold triangles.
 
 ## 3. Clean Up a Boolean-Heavy Part
@@ -148,7 +148,7 @@ arm = revolve([(0,-1), (0.2,-1), (0.2,-0.6), (0.2,-0.16), (0.2,-0.08), (0.2,0), 
   | pose("upper", (0, 90, 0), preserve_volume=true)
 ```
 
-Bent by 90 degrees, this keeps 97 % of its volume and a round elbow. One row at the joint keeps 87 % and gives a hard mitre; a decimated arm creases at random places. Pose it once to test, compare `vol=` with the straight part, then take the `pose` out again.
+Bent by 90 degrees, this keeps 97 % of its volume and a round elbow. One row at the joint keeps 87 % and gives a hard mitre; a decimated arm creases at random places (`game_ready` bends the joints while it simplifies and does better, planned rows do best). Pose it once to test, compare `vol=` with the straight part, then take the `pose` out again.
 If `pose` says that the result passes through itself, the rows cross on the inside of the bend: space them wider, or keep the default `weights="auto"`. `weights="heat"` bends more sharply and failed on these rows.
 `loop_cut(edge, cuts=n)` adds evenly spaced rows to a part that has none.
 

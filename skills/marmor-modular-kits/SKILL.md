@@ -195,6 +195,7 @@ SM_Wall_4x3_A_LOD0 = SM_Wall_4x3_A_LOD0 | vcolor("blend", expr="(1, 1, 1, clamp(
 `SM_<Kit>_<Part>_<Size>_<Version>`: `SM_Bunker_Wall_4x3_A`, `SM_Bunker_WallDoor_4x3_A`, `SM_Bunker_StairU_4x4x3_A`. Kit first, so that a list sorts by kit; the size in metres; the version last. Say `Door`, not `D1`: the person who searches is not the one who built it.
 
 - **Wall, floor, post:** `collision="box"`. **Doorway, window, arch:** build the wall as separate boxes round the opening and use `collision="convex_parts"`: one hull over a wall with a hole closes the hole.
+- **Snap points** for a level tool or a generator are sockets: `socket("snap_E", at=(4, 0, 0), facing="right")` in the middle of each open end, facing out. Two pieces fit when two of them meet face to face. Lamps, signs and doors get theirs as well (`lamp`, `door_hinge`), so nobody measures by hand.
 - Collision has the full wall thickness and ends exactly on the footprint. A gap of 1 cm between two hulls is enough to catch a foot or a wheel.
 - Trim, pipes thinner than 0.2 m and rails near the wall get none.
 - `engine="unreal"` or `"godot"` gives the hulls the names that engine reads; more in `marmor-engines`.

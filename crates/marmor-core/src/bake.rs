@@ -113,6 +113,9 @@ pub struct BakeOptions {
     pub rays: u32,
     /// Farthest an occluder counts (`None`: a fifth of the scene's diagonal).
     pub ao_distance: Option<f64>,
+    /// The pose that occlusion is measured in: a clip at a time (`talk:0.5`) or a shape key
+    /// (`jawOpen`). Callers that know the scene hand the posed parts to [`bake`].
+    pub ao_pose: Option<String>,
     /// Extra maps to keep next to the glTF ones.
     pub maps: Vec<MapKind>,
     pub uv: UvMode,
@@ -144,7 +147,7 @@ impl BakeOptions {
 
 impl Default for BakeOptions {
     fn default() -> Self {
-        Self { name: "atlas".into(), resolution: 1024, grow: 0, padding: None, samples: 4, rays: 24, ao_distance: None, maps: Vec::new(), uv: UvMode::Auto, cage: None, paired: false, focus: Vec::new(), focus_scale: 3.0, boost: Vec::new(), tile: [0.0; 3], cutout: false }
+        Self { name: "atlas".into(), resolution: 1024, grow: 0, padding: None, samples: 4, rays: 24, ao_distance: None, ao_pose: None, maps: Vec::new(), uv: UvMode::Auto, cage: None, paired: false, focus: Vec::new(), focus_scale: 3.0, boost: Vec::new(), tile: [0.0; 3], cutout: false }
     }
 }
 
@@ -345,6 +348,44 @@ struct Surface {
     own: Vec<(TriBvh, u32)>,
     diag: f64,
     tile: [f64; 3],
+}
+
+/// The triangles of a [`Surface`] in the pose that occlusion is measured in, corner by corner.
+struct Posed {
+    tris: Vec<([Vec3; 3], [Vec3; 3])>,
+    /// Those that cast shadows, with the rest of the scene.
+    occluders: TriBvh,
+}
+
+impl Posed {
+    /// `items`: what the surface was built from; `posed`: the same and then the context, posed.
+    fn build(items: &[&PolyMesh], posed: &[&PolyMesh]) -> Result<Self, String> {
+        let (mut tris, mut solid) = (Vec::new(), PolyMesh::new());
+        for (m, there) in items.iter().zip(posed) {
+            if m.verts.len() != there.verts.len() || m.faces.len() != there.faces.len() {
+                return Err("ao_pose: a part has other faces in the pose".into());
+            }
+            let normals = there.compute_corner_normals();
+            // Cut as at rest: a bent quad may prefer its other diagonal.
+            for (fi, cut) in m.export_triangles()?.iter().enumerate() {
+                let f = &m.faces[fi];
+                let glass = material_of(m, fi).is_some_and(is_see_through);
+                for t in cut.iter() {
+                    let p = t.map(|c| there.verts[f.verts[c]]);
+                    tris.push((p, t.map(|c| normals[fi][c])));
+                    if !glass {
+                        let v = solid.verts.len();
+                        solid.verts.extend(p);
+                        solid.add_face(vec![v, v + 1, v + 2], 0, None);
+                    }
+                }
+            }
+        }
+        for m in posed.iter().skip(items.len()) {
+            solid.append_mesh(without_glass(m).as_ref().unwrap_or(m));
+        }
+        Ok(Self { tris, occluders: TriBvh::build(&solid) })
+    }
 }
 
 fn lerp3(v: &[Vec3; 3], b: [f64; 3]) -> Vec3 {
@@ -1079,7 +1120,7 @@ fn mask_key(cells: &[Cell], src: &Surface, occ: &[&PolyMesh], settings: [f64; 4]
 
 /// Occlusion and thickness over the atlas, at a reduced size.
 #[expect(clippy::too_many_arguments, reason = "one call site; the arguments are the bake's own locals")]
-fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, reach: f64, rays: u32, side: usize, full: usize, want_thickness: bool, over: &[TriBvh], cage: f64) -> MaskMap {
+fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, posed: Option<&Posed>, reach: f64, rays: u32, side: usize, full: usize, want_thickness: bool, over: &[TriBvh], cage: f64) -> MaskMap {
     let k = side as f64 / full as f64;
     let small: Vec<Cell> = cells
         .iter()
@@ -1108,9 +1149,15 @@ fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, reach: f64, rays
                     let q = lerp3(&c.p, w);
                     inside[i] = m;
                     let n = lerp3(&c.n, w).normalized();
-                    let q = if c.same.is_some() { q } else { project(src, over, c.target, q, n, cage, true).map_or(q, |h| lerp3(&src.tris[h.tri as usize].p, h.b)) };
+                    let hit = c.same.map(|tri| Hit { tri, b: w }).or_else(|| project(src, over, c.target, q, n, cage, true));
+                    let q = if c.same.is_some() { q } else { hit.as_ref().map_or(q, |h| lerp3(&src.tris[h.tri as usize].p, h.b)) };
                     let turn = paint::cell_rand(x as i64, y as i64, 1, 0xA0);
-                    let occ = if rays > 0 { geomask::occlusion(occluders, q, n, reach, rays, turn) } else { 0.0 };
+                    let there = posed.zip(hit.as_ref()).map(|(s, h)| {
+                        let (p, n) = &s.tris[h.tri as usize];
+                        (&s.occluders, lerp3(p, h.b), lerp3(n, h.b).normalized())
+                    });
+                    let (solid, at, out_of) = there.unwrap_or((occluders, q, n));
+                    let occ = if rays > 0 { geomask::occlusion(solid, at, out_of, reach, rays, turn) } else { 0.0 };
                     let th = if want_thickness { geomask::thickness(&src.bvh, q, n, reach, rays.max(8), turn) } else { 1.0 };
                     out[i] = (occ as f32, th as f32, c.island);
                 }
@@ -1379,12 +1426,13 @@ impl Kept {
 }
 
 /// Bake `targets` into one texture set. `source`: the painted model to read (`None`: the targets
-/// themselves). `context`: further parts that cast occlusion. A bake that took a while is kept on
+/// themselves). `context`: further parts that cast occlusion. `posed`: the source and then the
+/// context in the pose that occlusion is measured in (empty: as they are). A bake that took a while is kept on
 /// disk when [`crate::cache`] is open, and found there the next time.
-pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&PolyMesh], o: &BakeOptions, cache: &mut MaskCache) -> Result<Baked, String> {
+pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&PolyMesh], posed: &[&PolyMesh], o: &BakeOptions, cache: &mut MaskCache) -> Result<Baked, String> {
     let key = cache::key("bake", |k| {
         k.all(o);
-        for set in [targets, source.unwrap_or(&[]), context] {
+        for set in [targets, source.unwrap_or(&[]), context, posed] {
             k.word(set.len() as u64);
             set.iter().for_each(|m| m.write_key(k));
         }
@@ -1397,7 +1445,7 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         }
     }
     let begun = key.map(|k| (k, std::time::Instant::now()));
-    let made = work_out(targets, source, context, o, cache)?;
+    let made = work_out(targets, source, context, posed, o, cache)?;
     if let Some((k, t)) = begun {
         if t.elapsed().as_millis() > 150 {
             cache::save("bake", k, &made.write());
@@ -1406,7 +1454,7 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     Ok(made.dress(targets, &o.name))
 }
 
-fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&PolyMesh], o: &BakeOptions, cache: &mut MaskCache) -> Result<Kept, String> {
+fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&PolyMesh], posed: &[&PolyMesh], o: &BakeOptions, cache: &mut MaskCache) -> Result<Kept, String> {
     let side = o.resolution;
     if !(MIN_SIDE..=MAX_SIDE).contains(&side) {
         return Err(format!("resolution must be between {MIN_SIDE} and {MAX_SIDE} (got {side})"));
@@ -1486,7 +1534,9 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     let solid: Vec<Option<PolyMesh>> = items().map(|m| without_glass(m)).collect();
     let clear = solid.iter().any(Option::is_some);
     let occ_items: Vec<&PolyMesh> = items().zip(&solid).map(|(m, s)| s.as_ref().unwrap_or(m)).collect();
-    let key = mask_key(&cells, &src, &occ_items, [reach, o.rays as f64, mask_side as f64, cage]) ^ u64::from(want_thickness);
+    let shadows: Vec<&PolyMesh> = occ_items.iter().chain(posed).copied().collect();
+    let key = mask_key(&cells, &src, &shadows, [reach, o.rays as f64, mask_side as f64, cage]) ^ u64::from(want_thickness);
+    let posed = if posed.is_empty() { None } else { Some(Posed::build(source.unwrap_or(targets), posed)?) };
     let masks = match cache.entries.iter().find(|e| e.0 == key) {
         Some(e) => Arc::clone(&e.1),
         None => {
@@ -1504,7 +1554,7 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                     own = TriBvh::build(&all);
                     &own
                 };
-                let m = ray_masks(&cells, &src, occluders, reach, o.rays, mask_side, side, want_thickness, &over, cage);
+                let m = ray_masks(&cells, &src, occluders, posed.as_ref(), reach, o.rays, mask_side, side, want_thickness, &over, cage);
                 if let Some((k, _)) = begun.filter(|b| b.1.elapsed().as_millis() > 150) {
                     cache::save("rays", k, &m.write());
                 }

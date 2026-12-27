@@ -11,6 +11,24 @@
   `turn=`, `move=` and `scale=` move a bone. Several clips fit in one `.glb` or USD file, `loop=true` closes
   a clip cleanly, and `game_ready()` keeps them. The view `iso@open:0.8` shows a pose and `iso@open` four
   moments of the clip. See [Animation clips](docs/reference/language-and-formats.md#animation-clips).
+- **Faces that move:** `animate("talk", "jawOpen", shape=[(0, 0), (0.2, 0.6), (0.5, 0)])` blends a shape key over
+  time, on every part that has it. `.glb` files now hold the normals of each key too, so light follows the new
+  shape; USD files hold the keys as blend shapes; and `game_ready()`, which used to drop them without a word,
+  keeps them on every level.
+- **Fewer triangles that still move well:** `game_ready()` simplifies a part with every shape key at full, its
+  joints bent and its clips in view, so edges stay where it bends and no lip or eyelid tears. A plain arm of 90
+  triangles, bent by 100 degrees, keeps 86 % of its volume instead of 52 %. A part that has to keep more
+  triangles than asked now stays closer to the target, too.
+- **Shade with the mouth or the door open:** `bake(ao_pose="open:0.5")`, also in `game_ready()`, measures
+  occlusion at a moment of a clip or with a shape key, so what opens is not black inside.
+  `pose(..., contact=true)` allows skin to press on skin.
+- **Clips through your camera:** `--eye`, `--look` and `--scale` pictures show the moment that `--view iso@walk:0.4`
+  names, and a `.gif` films the clip from there in any format, such as 1280x720.
+- **Sockets:** `socket("muzzle", at=..., facing=..., part=...)` names a point where a game hangs a flash, a light
+  or a hand. It is an empty node in `.glb` and USD, follows a part or a bone, and `game_ready()` keeps it.
+  `| attach("rail")` mounts a part on one. See [Sockets](docs/reference/language-and-formats.md#sockets).
+- **See the rig:** the view `iso+rig` draws bones, joint axes with their travel, and sockets over the picture,
+  also in the pose of a clip (`right+rig@open:0.4`).
 - **Films:** write a picture to a `.gif` file and it moves: `--view right@walk` plays the clip, plain `iso` turns
   the model once. It works with `+photo`, `+wire` and `+clay`, over MCP and in JavaScript, and needs no other
   program. See [Films](docs/reference/language-and-formats.md#films).
@@ -42,7 +60,7 @@
 - **More to paint with:** layers can `blend=` (multiply, screen, overlay, add), `flatten=` the relief below and
   carry a `clearcoat=`. New masks `stones`, `pebbles`, `rings` and `bands`, fourteen new patterns (herringbone,
   scales, shingles, twill, knit, knurl, rubble, leaves and more), and `pick=` for single tiles.
-- **Eleven new skills:** hard surface, vehicles, weapons and props, characters, materials, rendering, animation,
+- **Twelve new skills:** hard surface, vehicles, weapons and props, characters, faces, materials, rendering, animation,
   modular kits, film assets, engines and performance, with sizes and budgets from published sources and tested
   recipes.
 - **Lists and conditions as in Python:** `for x, y in points`, `enumerate`, `zip`, `reversed`, several `for`

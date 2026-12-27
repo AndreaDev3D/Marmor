@@ -39,6 +39,7 @@ game_ready(target_tris=20000, texture_size=2048, lods=[1.0, 0.45, 0.18], collisi
 | `collision` | `"convex"` one hull: props, vehicles. `"convex_parts"` a hull per part: anything with an opening. `"box"`: walls and crates. `"none"`: you make your own |
 | `cage` | How far to look for paint. 0.004 (metres) when panels, lettering or a cabin lie close behind each other, or colours bleed through |
 | `ao_distance` | 0.25 for a car, or its cabin turns black |
+| `ao_pose` | For whatever opens: `"open:0.5"` (the clip `open` at 0.5 s) or `"jawOpen"` (a shape key). Shade measured shut leaves door frames and mouths black. `remove_hidden` then also keeps what shows only when open |
 | `ao_map`, `ao_map_size` | Only for models with repeating sheets: one small shadow map for the whole model on the second UV set, on by default. `false` for kit pieces. See `marmor-environments`, section 8 |
 | `focus`, `focus_scale` | Screens, dials and labels: up to 16 times the pixels |
 | `remove_hidden=true` | Drops whole parts that cannot be seen from outside, not single faces. Not for models that open |
@@ -150,7 +151,7 @@ game_ready(target_tris=8000, texture_size=1024, cage=0.25, ao_distance=14, name=
 - **Not the reference at any price.** Where a drawing shows a joint that cannot turn, build one that can and say so.
 - **Test the unpainted build:** turn each joint through its range and look for parts that enter others. Also list what overlaps at rest: only pins in their holes may.
 - **Cost:** each moving part is one draw call. Two full hands are 30 of them; for a crowd, give the fingers fewer links.
-- **Jets and thrusters:** nozzle and fan are parts of their own (`revolute` about x and z). Put the flame on the nozzle node in the engine, and keep the legs out of the exhaust.
+- **Jets and thrusters:** nozzle and fan are parts of their own (`revolute` about x and z). Write `socket("jet_L", at=..., facing="down", part="nozzle_L")` at the mouth of the nozzle: the engine hangs the flame there and it turns with the nozzle. Keep the legs out of the exhaust.
 
 ## 6. What Is in the File
 

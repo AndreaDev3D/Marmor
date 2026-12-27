@@ -3,6 +3,7 @@
 //! detail and a collision shape. The originals are only read.
 
 use crate::bake::{self, ao, BakeOptions, MaskCache, UvMode};
+use crate::decimate_collapse::{CollapseOpts, OtherShape};
 use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
@@ -147,7 +148,8 @@ fn keeps_shape(volume: f64, new_volume: f64, m: &PolyMesh, out: &PolyMesh) -> bo
 /// tried again with more triangles, and the original is kept when none works. One that makes the part
 /// pass through itself is tried again up to two and a half times the target, then taken as it is
 /// (second answer: true).
-fn simplify(m: &PolyMesh, target: usize, op: u32) -> (PolyMesh, bool) {
+/// `poses`: the other shapes it takes, which it must hold up in too.
+fn simplify(m: &PolyMesh, target: usize, poses: &[OtherShape], op: u32) -> (PolyMesh, bool) {
     let tri = m.triangulated();
     let n = tri.faces.len();
     if target >= n {
@@ -157,7 +159,9 @@ fn simplify(m: &PolyMesh, target: usize, op: u32) -> (PolyMesh, bool) {
     let volume = tri.signed_volume();
     let mut crossing: Option<PolyMesh> = None;
     while want < n && (crossing.is_none() || want <= target * 5 / 2) {
-        if let Ok(mut out) = crate::decimate_qem::decimate(&tri, (want as f64 / n as f64).fmax(0.05), Some(want), None, None, op) {
+        let ratio = (want as f64 / n as f64).clamp(0.05, 1.0);
+        let how = CollapseOpts { ratio, target_faces: Some(want), weights: None, symmetry: None, triangulate: true, edges: None, poses };
+        if let Ok(mut out) = crate::decimate_qem::decimate_blender(&tri, &how, op) {
             out.surface = m.surface;
             let sound = {
                 let i = crate::invariants::MeshInvariants::compute(&out);
@@ -171,9 +175,61 @@ fn simplify(m: &PolyMesh, target: usize, op: u32) -> (PolyMesh, bool) {
                 crossing.get_or_insert(out);
             }
         }
-        want = want * 3 / 2 + 2;
+        want = want * 6 / 5 + 2;
     }
     crossing.map_or((tri, false), |c| (c, true))
+}
+
+/// The part with every joint bent by 45 degrees, once each way across the bone, turning to and fro
+/// along a limb: a simplified elbow must keep the edges it bends at, whoever animates it later.
+fn bends(m: &PolyMesh) -> Vec<OtherShape> {
+    let bones = crate::attributes::bones(m);
+    let mut sign = vec![1.0; bones.len()];
+    for (i, b) in bones.iter().enumerate() {
+        sign[i] = b.parent.map_or(1.0, |p| -sign[p]);
+    }
+    let bent = |way: usize| {
+        let turns: Vec<(String, Vec3)> = bones
+            .iter()
+            .zip(&sign)
+            .filter(|(b, _)| b.parent.is_some())
+            .map(|(b, s)| {
+                let d = b.tail - b.head;
+                let mut across = [(d.x.abs(), Vec3::X), (d.y.abs(), Vec3::Y), (d.z.abs(), Vec3::Z)];
+                across.sort_by(|a, b| a.0.total_cmp(&b.0));
+                (b.name.clone(), across[way].1 * (45.0 * s))
+            })
+            .collect();
+        crate::armature::pose(m, &turns).ok()
+    };
+    if bones.len() < 2 {
+        return Vec::new();
+    }
+    [0, 1].into_iter().filter_map(bent).filter(|p| p.verts.len() == m.verts.len()).map(|p| OtherShape { by: way_there(m, &p), firm: false }).collect()
+}
+
+fn way_there(m: &PolyMesh, there: &PolyMesh) -> Vec<Vec3> {
+    there.verts.iter().zip(&m.verts).map(|(a, b)| *a - *b).collect()
+}
+
+/// The shapes each part takes: its shape keys at full, and when it has bones its bent joints and
+/// some moments of the clips.
+fn shapes_taken(scene: &Scene, names: &[&str], parts: &[&PolyMesh]) -> Vec<Vec<OtherShape>> {
+    let firm = |by| OtherShape { by, firm: true };
+    let mut out: Vec<Vec<OtherShape>> = parts.iter().map(|m| crate::shape_keys::full_shapes(m).into_iter().map(firm).chain(bends(m)).collect()).collect();
+    if parts.iter().any(|m| !crate::attributes::bones(m).is_empty()) {
+        let moments: Vec<_> = scene.clips.iter().flat_map(|c| [0.25, 0.5, 0.75].map(|k| (c, c.seconds() * k))).collect();
+        for (c, t) in moments.iter().step_by(moments.len().div_ceil(8).max(1)) {
+            let there = scene.posed(c, *t);
+            for ((name, m), out) in names.iter().zip(parts).zip(&mut out) {
+                let Ok(p) = there.get_part(name) else { continue };
+                if !crate::attributes::bones(m).is_empty() && p.verts != m.verts {
+                    out.push(firm(way_there(m, p)));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Can any of the part be seen from outside? Rays start on the surface and must leave the scene.
@@ -274,7 +330,16 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let diag = whole.aabb().size().len();
     let timed = timing::stage("game_ready: find hidden parts");
     let bvh = crate::bvh::TriBvh::build(&whole);
-    let hidden: Vec<String> = fixed.iter().filter(|(_, m)| !visible(m, &bvh, diag)).map(|p| p.0.clone()).collect();
+    let mut hidden: Vec<String> = fixed.iter().filter(|(_, m)| !visible(m, &bvh, diag)).map(|p| p.0.clone()).collect();
+    let pose = o.bake.ao_pose.as_deref().map(|w| scene.in_pose(w).map_err(|e| format!("ao_pose: {e}"))).transpose()?;
+    let stands = |n: &str| pose.as_ref().and_then(|s| s.get_part(n).ok()).map(Arc::clone);
+    if pose.is_some() && !hidden.is_empty() {
+        // Teeth behind closed lips are there to be seen when the mouth opens.
+        let mut whole = PolyMesh::new();
+        fixed.iter().chain(&moving).filter_map(|(n, _)| stands(n)).for_each(|m| whole.append_mesh(&m));
+        let bvh = crate::bvh::TriBvh::build(&whole);
+        hidden.retain(|n| !stands(n).is_some_and(|m| visible(&m, &bvh, diag)));
+    }
     drop(timed);
     if o.remove_hidden {
         fixed.retain(|p| !hidden.contains(&p.0));
@@ -285,6 +350,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let parts: Vec<&(String, Arc<PolyMesh>)> = fixed.iter().chain(&moving).collect();
     let source: Vec<&PolyMesh> = parts.iter().map(|p| &*p.1).collect();
     let names_of_parts: Vec<&str> = parts.iter().map(|p| p.0.as_str()).collect();
+    let posed: Vec<Arc<PolyMesh>> = names_of_parts.iter().filter_map(|n| stands(n)).collect();
+    let posed: Vec<&PolyMesh> = posed.iter().map(|m| &**m).collect();
+    let shapes = shapes_taken(scene, &names_of_parts, &source);
     let sizes: Vec<(usize, f64)> = source.iter().map(|m| (tri_count(m), (0..m.faces.len()).map(|f| m.face_area(f)).sum::<f64>())).collect();
     let before: usize = sizes.iter().map(|s| s.0).sum();
     let op = scene.next_op();
@@ -297,7 +365,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let metres = scene.unit.meters_per_unit();
     let mut folded = ao::Folded::default();
     let (mut ao_line, mut ao_side) = (String::new(), 0);
-    let mut rig_line = String::new();
+    let (mut rig_line, mut key_line) = (String::new(), String::new());
     let mut lod0_tris = 0;
     let mut texture_bytes = 0.0;
     let mut draws = 0;
@@ -307,7 +375,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         let budget = share_budget(&sizes, (full as f64 * share).round() as usize);
         let timed = timing::stage("game_ready: simplify the parts");
         let (low, crossing): (Vec<PolyMesh>, Vec<bool>) = bake::parallel(parts.len(), |i| {
-            let (mut m, crosses) = simplify(source[i], budget[i], op);
+            let (mut m, crosses) = simplify(source[i], budget[i], &shapes[i], op);
             if m.faces.len() < sizes[i].0 {
                 crate::sheet::carry_uvs(&mut m, source[i]);
             }
@@ -342,7 +410,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         }
         let (mut meshes, baked) = if own {
             let refs: Vec<&PolyMesh> = low.iter().collect();
-            let out = bake::bake(&refs, Some(&source), &[], &b, &mut MaskCache::default())?;
+            let out = bake::bake(&refs, Some(&source), &[], &posed, &b, &mut MaskCache::default())?;
             let images = out.material.maps.as_ref().map_or(0, |m| m.textures().map(|t| t.key()).collect::<std::collections::BTreeSet<_>>().len());
             texture_bytes += (out.report.resolution * out.report.resolution * 4 * images) as f64 * 4.0 / 3.0;
             (out.meshes, Some(out.report))
@@ -372,9 +440,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             }
         }
         let timed = timing::stage("game_ready: join the parts");
-        // Bones survive the simplification: every level bends like the original.
+        // Bones and shape keys survive the simplification: every level bends like the original.
         for (m, src) in meshes.iter_mut().zip(&source) {
             crate::armature::carry_rig(m, src)?;
+            crate::shape_keys::carry(m, src)?;
         }
         let mut joined = PolyMesh::new();
         for m in meshes.iter().take(fixed.len()) {
@@ -384,6 +453,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         }
         ao::carry_second_set(&mut joined, &meshes[..fixed.len()].iter().collect::<Vec<_>>());
         let loose = crate::armature::join_rigs(&mut joined, &names_of_parts.iter().copied().zip(&meshes).take(fixed.len()).collect::<Vec<_>>())?;
+        let keys = crate::shape_keys::join(&mut joined, &meshes[..fixed.len()].iter().collect::<Vec<_>>())?;
+        if li == 0 && keys > 0 {
+            key_line = format!("; {keys} shape key(s) on all levels");
+        }
         if li == 0 && !crate::attributes::bones(&joined).is_empty() {
             let bones = crate::attributes::bones(&joined);
             rig_line = format!("; skeleton of {} bones, shared by all levels", bones.len());
@@ -506,6 +579,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         renamed.extend(moving.iter().map(|(n, _)| (n.clone(), format!("{}_{n}", o.name))));
     }
     scene.carry_clips(&renamed, o.keep_source);
+    // Sockets go where the asset goes: engines hide levels of detail, so not on one of those,
+    // except for Unreal, which reads the sockets of a mesh from the nodes below it.
+    let merged: Vec<&str> = fixed.iter().map(|p| p.0.as_str()).chain(hidden.iter().map(String::as_str)).collect();
+    scene.carry_sockets(&merged, &renamed[fixed.len()..], &o.name, o.keep_source || o.engine == Engine::Unreal, if o.engine == Engine::Unreal { "SOCKET_" } else { "" });
     // One node holds the levels, the collision shape, the glass and every moving part, so the
     // asset moves as a whole and a level can be switched off without taking the wheels with it.
     if !o.keep_source {
@@ -531,6 +608,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     }
     report.push_str(&ao_line);
     report.push_str(&rig_line);
+    report.push_str(&key_line);
     for l in lines {
         report.push_str("; ");
         report.push_str(&l);
