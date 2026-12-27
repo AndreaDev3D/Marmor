@@ -42,7 +42,7 @@ Optional crates (excluded from `default-members`): `cargo build --release -p mar
 
 - **`dev`** is where work happens. Every push and pull request runs lint, the test suite and the npm package's tests on GitHub.
 - **`main`** holds finished versions. The website is published from it.
-- **A tag makes the release.** Set the version in `Cargo.toml`, `crates/marmor-print/Cargo.toml`, `package.json` and `.claude-plugin/plugin.json`, write its section in `CHANGELOG.md`, and check them with `python3 scripts/release_notes.py --check 0.9.0`. Then:
+- **A tag makes the release.** Set the version in `Cargo.toml`, `crates/marmor-print/Cargo.toml`, `package.json`, `.claude-plugin/plugin.json` and `site/index.html` (twice), write its section in `CHANGELOG.md`, and check them with `python3 scripts/release_notes.py --check 0.9.0`. Then:
 
 ```bash
 git push origin dev:main

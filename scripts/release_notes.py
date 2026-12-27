@@ -44,6 +44,8 @@ def versions():
     found = {p: re.search(crate, read(p), re.M)[1] for p in ("Cargo.toml", "crates/marmor-print/Cargo.toml")}
     for p in ("package.json", ".claude-plugin/plugin.json"):
         found[p] = json.loads(read(p))["version"]
+    for v in re.findall(r'class="version"[^>]*>([^<]+)<|>Version ([\d.]+)', read("site/index.html")):
+        found["site/index.html (footer)" if v[1] else "site/index.html (header)"] = v[0] or v[1]
     for name, v in re.findall(r'name = "(marmor-[a-z]+)"\nversion = "([^"]+)"', read("Cargo.lock").replace("\r\n", "\n")):
         found[f"Cargo.lock ({name})"] = v
     return found
