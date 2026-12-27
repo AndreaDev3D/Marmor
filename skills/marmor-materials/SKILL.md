@@ -211,7 +211,7 @@ mirror = stand(0.36) | mat("chrome", color="#C4C5C4", metallic=1, roughness=0.02
 bake(resolution=512, parts=["test"])
 ```
 
-The matt grey one (18 % grey) shows the light, the chrome one shows what there is to reflect, and the middle one is your test. Take it in three lights:
+The matt grey one (18 % grey) shows the light, the chrome one shows what there is to reflect, and the middle one is your test. A test model needs flat faces for the pattern, a ball for reflections, round edges that wear and hollows that collect dirt; the Marmor cube of the catalogue's pictures has them all in one solid (`assets/materials/marmor-cube.marmor` in the Marmor repository). Take it in three lights:
 
 ```bash
 marmor render stand.marmor --scene --out studio.png   --view iso+photo --size 1000
@@ -222,6 +222,7 @@ marmor render stand.marmor --scene --out overcast.png --view iso+photo+light=ove
 | You see | Cause | Fix |
 |---|---|---|
 | Looks like plastic | One flat roughness, no bevel | Section 3; `bevel` before painting |
+| Clear glass or a glow nearly vanishes | A pale background | `+light=dark` |
 | Metal looks black | Nothing to reflect, or colour under 180 | Another light; colours of section 3 |
 | Metal looks like grey paint | Roughness over 0.6 | 0.2 to 0.45 |
 | Toy-like | Grain or bricks too large | `scale="real"` |

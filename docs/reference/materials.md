@@ -1,6 +1,6 @@
 # Materials
 
-146 materials for [`smart_mat("name")`](language-and-formats.md#painting), photographed with `--view iso+photo` as they are, without any setting. The same list as text: `marmor spec --topic materials_list`. Which one to take, and how to make it look right: the [`marmor-materials`](../../skills/marmor-materials/SKILL.md) skill.
+146 materials for [`smart_mat("name")`](language-and-formats.md#painting), photographed with `--view iso+photo` as they are, without any setting (clear and glowing ones with `+light=dark`). The same list as text: `marmor spec --topic materials_list`. Which one to take, and how to make it look right: the [`marmor-materials`](../../skills/marmor-materials/SKILL.md) skill.
 
 ```text
 door = box(0.9, 0.05, 2.1) | bevel(all, 0.004, 2) | smart_mat("oak", color="#8A6239", age=0.3, scale="real")
@@ -10,6 +10,10 @@ bake(resolution=2048)
 - `color=` changes the main colour, `color2=` the second one where the table names it. `age=0` is new, 0.5 usual, 1 a ruin.
 - **Size** is the diagonal of an object on which the features have the size they have in life. By default they grow and shrink with the part; `scale="real"` keeps them true.
 - Glass, liquids, gems and lamps are drawn from their values and are never baked.
+
+![The Marmor cube](../../assets/materials/marmor-cube.png)
+
+All of them sit on the Marmor cube, our logo as a model ([`marmor-cube.marmor`](../../assets/materials/marmor-cube.marmor)): flat faces for the pattern, a ball for reflections, round edges that wear and hollows that collect dirt. To see a material of your own on it, add two lines to that script: `marmor_cube = marmor_cube | smart_mat("oak", age=0.6)` and `bake(resolution=1024)`.
 
 This page is written by `scripts/material_catalogue.py`.
 

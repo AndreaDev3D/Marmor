@@ -1,0 +1,32 @@
+# The Marmor cube: our preview model for materials.
+# Seen from `iso` it is the logo: a cube with one corner cut off through the middles of its edges.
+# It has what a material needs to show itself: flat faces, round and worn edges, a ball, a dome, hollows for dirt.
+units("m")
+A = 0.2                      # edge of the cube
+LIFT = 0.052                 # underside of the cube above the floor
+S3 = sqrt(3)
+CUT = A/S3                   # distance from the middle of the cube to the face of the cut corner
+TILT = acos(1/S3)*180/pi     # turns +Z towards the corner that looks at the camera
+def to_corner(p) = p | rot(0, TILT, 0) | rot(0, 0, -45)
+def grey(p, name, c) = p | mat(name, color=c, roughness=0.45)
+def orange(p, where="all") = p | mat("marmor orange", color="#EE6B17", roughness=0.4, faces=where)
+
+# the logo's colours change in the middle of each round edge
+def paint_sides(p) = p | mat("dark", color="#1E2328", roughness=0.45, faces="x>0.098") | mat("middle", color="#8B929A", roughness=0.45, faces="y<-0.098") | mat("light", color="#C9CED3", roughness=0.45, faces="z>0.098")
+
+# --- cube, corner off, all edges round
+_block = box(A, A, A) | cut(to_corner(box(A, A, A, z0=CUT))) | bevel(all, 0.007, 4) | grey("dark", "#1E2328") | orange("in_sphere((0.1, -0.1, 0.1), 0.11)") | paint_sides()
+# --- window in the cut face: a round-cornered triangle with a soft rim, and the ball that looks out of it
+def tri(r, c) = [(p[0], p[1]) for p in (fillet_path([(r*cos(2*pi*k/3), r*sin(2*pi*k/3)) for k in [0, 1, 2, 0]], c, segs=8))]
+_window = to_corner(loft([(0.07, tri(0.058, 0.01)), (CUT - 0.003, tri(0.058, 0.01)), (CUT - 0.0008, tri(0.06, 0.0105)), (CUT + 0.001, tri(0.065, 0.0115))], exact=true) | orange())
+_ball = to_corner(sphere(0.045, 96, rings=48) | move(0, 0, 0.0625) | orange())
+# --- round button in the left face
+BTN = 0.046
+_well = revolve([(0, -0.016), (BTN + 0.007, -0.016), (BTN + 0.007, -0.002), (BTN + 0.0078, -0.0006), (BTN + 0.01, 0.001), (0, 0.001)], segs=96) | grey("middle", "#8B929A") | rot(90, 0, 0) | move(0, -A/2, 0)
+_button = revolve([(0, -0.018), (BTN, -0.018), (BTN, 0.001), (BTN - 0.0009, 0.0032), (BTN - 0.003, 0.0044), (BTN*0.75, 0.007), (BTN*0.5, 0.0088), (BTN*0.25, 0.0098), (0, 0.0101)], segs=96) | grey("middle", "#8B929A") | rot(90, 0, 0) | move(0, -A/2, 0)
+_cube = _block | cut(_well, material_mode="transfer") | add(_button, material_mode="transfer") | cut(_window, material_mode="transfer") | add(_ball, material_mode="transfer")
+# --- holder: a foot with a dome, a plate, and an open ring
+_foot = revolve(join_paths([(0, 0), (0.13, 0)], fillet_path([(0.13, 0.005), (0.13, 0.021), (0.117, 0.021), (0.117, 0.016), (0.112, 0.016)], 0.0025, segs=4), [(0.105, 0.0212), (0.095, 0.0275), (0.084, 0.0325), (0.073, 0.0365), (0.066, 0.0405), (0.0615, 0.046), (0.06, 0.053), (0.06, 0.06), (0, 0.06)]), segs=128) | grey("holder", "#4A5058")
+_plate = revolve([(0, 0), (0.149, 0), (0.149, 0.006), (0.1476, 0.0074), (0, 0.0074)], segs=128) | grey("holder", "#4A5058")
+_ring = revolve(fillet_path([(0.16, 0), (0.18, 0), (0.18, 0.02), (0.168, 0.038), (0.153, 0.038), (0.153, 0.03), (0.143, 0.022), (0.143, 0), (0.16, 0)], 0.004, segs=4), segs=128, angle=250) | bevel("tag:end", 0.002, 3) | rot(0, 0, 10) | grey("holder", "#4A5058")
+marmor_cube = _cube | move(0, 0, LIFT + A/2) | add(_foot, material_mode="transfer") | add(_plate, material_mode="transfer") | add(_ring, material_mode="transfer") | smooth(32)

@@ -42,7 +42,8 @@
 - **Where the time goes:** `marmor eval --timings` lists the slowest lines and operations of a script.
 - **146 smart materials instead of 24:** metals from gunmetal to damascus steel, stone, ground, walls and
   floors, wood, cloth, plastics, paper, glass and liquids, skin and scales, science fiction, lamps and
-  screens. All of them with a picture: [`docs/reference/materials.md`](docs/reference/materials.md); as text:
+  screens. All of them photographed on the Marmor cube, our logo as a model:
+  [`docs/reference/materials.md`](docs/reference/materials.md); as text:
   `marmor spec --topic materials_list`.
 - **New settings for all of them:** `age=0..1` moves all weathering at once, `color2=` changes the second
   colour, `scale="real"` keeps bricks, grain and weave at the size they have in life, `grain="x"` turns
