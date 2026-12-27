@@ -19,7 +19,7 @@ fn layer(s: &Scene) -> String {
 /// The text of a prim from its opening line to the brace that closes it.
 fn prim<'a>(usd: &'a str, head: &str) -> &'a str {
     let start = usd.find(head).unwrap_or_else(|| panic!("no {head} in\n{}", usd.chars().take(3000).collect::<String>()));
-    let open = start + usd[start..].find("\n{").or_else(|| usd[start..].find(" {\n")).map_or(0, |x| x);
+    let open = start + usd[start..].find("\n{").or_else(|| usd[start..].find(" {\n")).unwrap_or(0);
     let indent = usd[..start].rsplit('\n').next().unwrap_or("").len();
     let close = format!("\n{}}}", " ".repeat(indent));
     let end = usd[open.max(start)..].find(&close).map_or(usd.len(), |x| open.max(start) + x + close.len());
