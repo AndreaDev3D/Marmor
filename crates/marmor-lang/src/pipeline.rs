@@ -3114,6 +3114,9 @@ impl<'a> Parser<'a> {
         // moves, and those carry it along; an op that works about it says so when it is not (0,0,0).
         let origin_in = mesh.origin;
         let first_in = mesh.verts.first().copied();
+        // So does the mark that its UVs are a layout made for it, which a bake then keeps.
+        let own_uvs = mesh.own_uvs;
+        let uvs_in = (op_name == "data_transfer").then(|| mesh.faces.iter().map(|f| f.uvs.clone()).collect::<Vec<_>>());
         let origin_note = origin_use_note(op_name, &pos, &kw, origin_in);
         let mapped = op_name == "remesh" && mesh.materials.iter().any(|m| m.maps.is_some()) && marmor_core::marks_layers::has_active_uvs(&mesh);
         let shape_in = matches!(op_name, "remesh" | "decimate" | "lod").then(|| (mesh.aabb().size(), mesh.signed_volume().abs()));
@@ -3191,6 +3194,8 @@ impl<'a> Parser<'a> {
             }
             _ => out.origin = origin_in,
         }
+        let laid = uv_ops::lays_out(op_name) || uvs_in.is_some_and(|old| old.len() != out.faces.len() || old.iter().zip(&out.faces).any(|(a, f)| *a != f.uvs));
+        out.own_uvs = (out.own_uvs || own_uvs || laid) && op_name != "uv_reset" && out.faces.iter().any(|f| f.uvs.len() == f.verts.len());
         if let Some(note) = origin_note {
             self.scene.push_note(note);
         }

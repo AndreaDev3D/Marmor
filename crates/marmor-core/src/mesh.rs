@@ -163,6 +163,10 @@ pub struct PolyMesh {
     /// and solid-only checks, operations and exports do not apply. `false` = closed solid.
     #[serde(default)]
     pub surface: bool,
+    /// The active UV map is a layout made for this part, by a UV op or by whoever wrote the file it
+    /// was read from, and not the usual one of a primitive: a bake keeps it where it can.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_uvs: bool,
     /// Stored edge marks (seams, sharp), extra UV maps and custom normals; see [`crate::marks`].
     #[serde(default, skip_serializing_if = "crate::marks::MeshMarks::is_empty")]
     pub marks: crate::marks::MeshMarks,
@@ -212,6 +216,7 @@ impl PolyMesh {
             // Corner-angle weighting, as Blender's Shade Smooth (`smooth(weight="area")` opts in).
             weighted_normals: false,
             surface: false,
+            own_uvs: false,
             marks: Default::default(),
             attrs: Default::default(),
             multires: None,
@@ -225,7 +230,7 @@ impl PolyMesh {
     /// added above.
     pub fn write_key(&self, k: &mut crate::cache::Key) {
         // Named one by one, so that a new field cannot be forgotten here.
-        let Self { verts, faces, materials, smooth_angle_deg, weighted_normals, surface, marks, attrs, multires, origin, next_lineage: _ } = self;
+        let Self { verts, faces, materials, smooth_angle_deg, weighted_normals, surface, own_uvs, marks, attrs, multires, origin, next_lineage: _ } = self;
         k.word(verts.len() as u64);
         verts.iter().for_each(|v| [v.x, v.y, v.z].iter().for_each(|x| k.word(x.to_bits())));
         k.word(faces.len() as u64);
@@ -237,7 +242,7 @@ impl PolyMesh {
                 k.all(tags);
             }
         }
-        k.all(&(materials, smooth_angle_deg, weighted_normals, surface, marks, attrs, multires, origin));
+        k.all(&(materials, smooth_angle_deg, weighted_normals, surface, own_uvs, marks, attrs, multires, origin));
     }
 
     /// Compute per-face-corner shading normals respecting `smooth_angle_deg` and `weighted_normals`.
@@ -591,6 +596,7 @@ impl PolyMesh {
         out.smooth_angle_deg = self.smooth_angle_deg;
         out.weighted_normals = self.weighted_normals;
         out.surface = self.surface;
+        out.own_uvs = self.own_uvs;
         out.next_lineage = self.next_lineage;
         for (f, ts) in self.faces.iter().zip(tris) {
             let has_uvs = f.uvs.len() == f.verts.len();

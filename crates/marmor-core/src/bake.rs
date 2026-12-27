@@ -90,8 +90,11 @@ impl MapKind {
 /// How the target gets its UVs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UvMode {
-    /// Keep a single part's UVs when they are inside the unit square and do not overlap.
+    /// Keep a single part's UVs when they are inside the unit square and do not overlap, and of
+    /// several parts those that bring a layout of their own ([`PolyMesh::own_uvs`]).
     Auto,
+    /// Keep only the layouts of parts that bring one; the caller has looked at them ([`own_layout`]).
+    Own,
     /// Keep them or fail.
     Keep,
     /// Always unwrap again.
@@ -152,6 +155,39 @@ impl Default for BakeOptions {
     }
 }
 
+/// What a bake did with the UV layouts that its parts brought along.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnUvs {
+    /// The targets that kept theirs.
+    pub kept: Vec<usize>,
+    /// They were packed beside other islands, each layout as one block at another size.
+    pub blocks: bool,
+    /// The targets that were unwrapped again, and why.
+    pub again: Vec<(usize, String)>,
+}
+
+impl OwnUvs {
+    /// For the log: ", own UVs kept"; empty when no part brought any. `names`: of the targets.
+    pub fn note(&self, names: &[&str]) -> String {
+        let list = |ids: &[usize]| {
+            let of = |ids: &[usize]| ids.iter().map(|&i| names.get(i).copied().unwrap_or("part")).collect::<Vec<_>>().join(", ");
+            if ids.len() > 4 { format!("{} and {} more", of(&ids[..3]), ids.len() - 3) } else { of(ids) }
+        };
+        let mut s = match (self.kept.is_empty(), self.blocks) {
+            (true, _) => String::new(),
+            (_, false) => ", own UVs kept".into(),
+            (_, true) => format!(", own UVs kept, packed as one block each: {}", list(&self.kept)),
+        };
+        let mut left = &self.again[..];
+        while let Some((_, why)) = left.first() {
+            let n = left.iter().take_while(|a| a.1 == *why).count();
+            s.push_str(&format!(", own UVs of {} repacked because {why}", list(&left[..n].iter().map(|a| a.0).collect::<Vec<_>>())));
+            left = &left[n..];
+        }
+        s
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct BakeReport {
     pub resolution: usize,
@@ -168,6 +204,7 @@ pub struct BakeReport {
     pub skipped_faces: usize,
     /// Height map: the distance from black to white, in model units. Middle grey is the surface.
     pub height: Option<f64>,
+    pub own: OwnUvs,
 }
 
 impl BakeReport {
@@ -329,6 +366,21 @@ struct Tri {
     rest: u32,
     /// First entry of the triangle's relief in `Surface::relief`.
     relief: u32,
+}
+
+impl Tri {
+    fn uv_at(&self, b: [f64; 3]) -> [f32; 2] {
+        std::array::from_fn(|k| (0..3).map(|c| self.uv[c][k] * b[c] as f32).sum())
+    }
+}
+
+/// The texel of a bake that keeps the part's layout: its middle in UVs, and the side of the image.
+/// An image of that size is read there, texel for texel, so that nothing gets softer.
+type Texel = ([f32; 2], usize);
+
+fn read(t: &Texture, uv: [f32; 2], texel: Option<Texel>) -> [f32; 4] {
+    let same = texel.filter(|(at, side)| t.size() == Some((*side, *side)) && (0..2).all(|k| (at[k] - uv[k]).abs() * *side as f32 <= 0.75));
+    t.sample(same.map_or(uv, |s| s.0), 0)
 }
 
 /// The painted model: every triangle of every item, with its materials.
@@ -526,7 +578,7 @@ impl Surface {
             n,
             rest: lerp3(&rest, b),
             rest_n: rn,
-            uv: std::array::from_fn(|k| (0..3).map(|c| t.uv[c][k] * b[c] as f32).sum()),
+            uv: t.uv_at(b),
             item: t.item,
             bounds: &self.bounds[t.item as usize],
             edges: &self.edges,
@@ -540,15 +592,20 @@ impl Surface {
         }
     }
 
-    /// The material's own values and textures, then its paint.
-    fn look(&self, t: &Tri, b: [f64; 3], n: Vec3, foot: f64, occlusion: f64) -> (Look, Vec3) {
+    /// The shade that a part's own occlusion image holds at a point.
+    fn held_shade(&self, t: &Tri, b: [f64; 3], texel: Option<Texel>) -> f64 {
+        let maps = self.mats[t.mat as usize].maps.as_ref().filter(|m| !m.occlusion_uv2);
+        maps.and_then(|m| Some(f64::from(1.0 - read(m.occlusion.as_ref()?, m.uv.apply(t.uv_at(b)), texel)[0]))).unwrap_or(0.0)
+    }
+
+    /// The material's own values and textures, then its paint. `texel`: see [`Texel`].
+    fn look(&self, t: &Tri, b: [f64; 3], n: Vec3, foot: f64, occlusion: f64, texel: Option<Texel>) -> (Look, Vec3) {
         let m = &self.mats[t.mat as usize];
         let mut look = self.looks[t.mat as usize];
         let mut n = n;
         if let Some(maps) = m.maps.as_ref().filter(|q| q.has_textures()) {
-            let uv: [f32; 2] = std::array::from_fn(|k| (0..3).map(|c| t.uv[c][k] * b[c] as f32).sum());
-            let uv = maps.uv.apply(uv);
-            let read = |x: &Option<Arc<Texture>>| x.as_ref().map(|x| x.sample(uv, 0));
+            let uv = maps.uv.apply(t.uv_at(b));
+            let read = |x: &Option<Arc<Texture>>| x.as_ref().map(|x| read(x, uv, texel));
             if let Some(c) = read(&maps.base_color) {
                 (0..3).for_each(|k| look.color[k] *= crate::export::srgb_to_linear(c[k]));
             }
@@ -614,6 +671,18 @@ struct Atlas {
     island: Vec<Vec<u32>>,
     islands: usize,
     unwrapped: bool,
+    own: OwnUvs,
+}
+
+/// Can the layout that a part brings along ([`PolyMesh::own_uvs`]) stay in a bake? `None` without one.
+pub fn own_layout(m: &PolyMesh) -> Option<Result<(), String>> {
+    let faces = baked_faces(m);
+    (m.own_uvs && !faces.is_empty()).then(|| uvs_usable(m, &faces))
+}
+
+/// The faces that go into the texture: not glass, nor what wears a shared sheet.
+fn baked_faces(m: &PolyMesh) -> Vec<usize> {
+    (0..m.faces.len()).filter(|&f| !material_of(m, f).is_some_and(is_kept)).collect()
 }
 
 fn uvs_usable(m: &PolyMesh, faces: &[usize]) -> Result<(), String> {
@@ -651,30 +720,119 @@ struct Island {
     low: [f64; 2],
 }
 
-fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, side: usize) -> Result<Atlas, String> {
-    if targets.len() == 1 && !matches!(o.uv, UvMode::Unwrap | UvMode::Given) {
-        match uvs_usable(targets[0], &faces[0]) {
-            Ok(()) => {
-                let m = targets[0];
-                let mut uvs = vec![None; m.faces.len()];
-                faces[0].iter().for_each(|&f| uvs[f] = Some(m.faces[f].uvs.clone()));
-                let islands = crate::marks::uv_islands(m);
-                let mut island = vec![0; m.faces.len()];
-                islands.iter().enumerate().for_each(|(i, fs)| fs.iter().for_each(|&f| island[f] = i as u32));
-                return Ok(Atlas { side, uvs: vec![uvs], island: vec![island], islands: islands.len(), unwrapped: false });
-            }
-            Err(e) if o.uv == UvMode::Keep => return Err(format!("uv=\"keep\": {e}")),
-            Err(_) => {}
+impl Island {
+    /// Add face `f` of target `k` with these UVs, `s` times as large.
+    fn take(&mut self, k: u32, f: usize, uv: &[[f32; 2]], s: f64) {
+        for (c, uv) in uv.iter().enumerate() {
+            self.corners.push((k, f as u32, c as u32));
+            self.pts.push([uv[0] as f64 * s, uv[1] as f64 * s]);
         }
-    } else if o.uv == UvMode::Given {
-        let uvs = targets.iter().zip(faces).map(|(m, fs)| { let mut v = vec![None; m.faces.len()]; fs.iter().for_each(|&f| v[f] = Some(m.faces[f].uvs.clone())); v }).collect();
-        let island = targets.iter().enumerate().map(|(k, m)| vec![k as u32; m.faces.len()]).collect();
-        return Ok(Atlas { side, uvs, island, islands: targets.len(), unwrapped: false });
-    } else if o.uv == UvMode::Keep {
-        return Err("uv=\"keep\" works for one part at a time; several parts share a new atlas".into());
     }
-    let per_target: Vec<Result<Vec<Island>, String>> = parallel(targets.len(), |k| unwrap_islands(targets[k], &faces[k], k as u32, o.boost.get(k).copied().unwrap_or(1.0)));
-    let mut islands = Vec::new();
+
+    fn measure(&mut self) {
+        let mut hi = [f64::NEG_INFINITY; 2];
+        self.low = [f64::INFINITY; 2];
+        for p in &self.pts {
+            for a in 0..2 {
+                self.low[a] = self.low[a].fmin(p[a]);
+                hi[a] = hi[a].fmax(p[a]);
+            }
+        }
+        self.size = [hi[0] - self.low[0], hi[1] - self.low[1]];
+    }
+}
+
+/// Do layouts of different targets lie over each other?
+fn layouts_cross(targets: &[&PolyMesh], faces: &[Vec<usize>]) -> bool {
+    let mut all = PolyMesh::new();
+    let (mut of, mut chosen) = (Vec::new(), Vec::new());
+    for (k, (m, fs)) in targets.iter().zip(faces).enumerate() {
+        chosen.extend(fs.iter().map(|f| f + of.len()));
+        all.append_mesh(m);
+        of.resize(all.faces.len(), k);
+    }
+    let islands = crate::marks::uv_islands(&all);
+    crate::uv_tools::overlaps(&all, Some(&chosen)).1.iter().any(|(a, b)| of[islands[*a][0]] != of[islands[*b][0]])
+}
+
+/// The layout that a part has, as one piece at the texel density of the others, and how much of
+/// the box around it is filled.
+fn block(m: &PolyMesh, faces: &[usize], k: u32, boost: f64) -> (Island, f64) {
+    let area3: f64 = faces.iter().map(|&f| m.face_area(f)).sum();
+    let area2: f64 = faces.iter().map(|&f| uv_area(&m.faces[f].uvs)).sum();
+    let s = if area2 > 1e-18 { (area3 / area2).sqrt() * boost } else { 0.0 };
+    let mut i = Island { corners: Vec::new(), pts: Vec::new(), size: [0.0; 2], low: [0.0; 2] };
+    for &f in faces {
+        i.take(k, f, &m.faces[f].uvs, s);
+    }
+    i.measure();
+    let fill = area2 * s * s / (i.size[0] * i.size[1]).fmax(1e-300);
+    (i, fill)
+}
+
+fn uv_area(uv: &[[f32; 2]]) -> f64 {
+    (0..uv.len()).map(|i| (uv[i], uv[(i + 1) % uv.len()])).map(|(p, q)| p[0] as f64 * q[1] as f64 - q[0] as f64 * p[1] as f64).sum::<f64>().abs() * 0.5
+}
+
+/// Least share of its box that a layout must fill to be packed as one block: a sparser one would
+/// make all the others smaller.
+const LEAST_BLOCK: f64 = 0.25;
+
+fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, side: usize) -> Result<Atlas, String> {
+    let as_is = |own: OwnUvs, whole: bool| {
+        let uvs = targets.iter().zip(faces).map(|(m, fs)| { let mut v = vec![None; m.faces.len()]; fs.iter().for_each(|&f| v[f] = Some(m.faces[f].uvs.clone())); v }).collect();
+        let mut islands = 0;
+        let mut number = |m: &PolyMesh| {
+            let mut island = vec![islands as u32; m.faces.len()];
+            let list = if whole { vec![(0..m.faces.len()).collect()] } else { crate::marks::uv_islands(m) };
+            list.iter().enumerate().for_each(|(i, fs)| fs.iter().for_each(|&f| island[f] = (islands + i) as u32));
+            islands += list.len();
+            island
+        };
+        let island = targets.iter().map(|m| number(m)).collect();
+        Atlas { side, uvs, island, islands, unwrapped: false, own }
+    };
+    let mut own = OwnUvs::default();
+    match o.uv {
+        UvMode::Unwrap => {}
+        UvMode::Given => return Ok(as_is(own, true)),
+        _ => {
+            let one = targets.len() == 1;
+            for (k, (m, fs)) in targets.iter().zip(faces).enumerate().filter(|(_, (_, fs))| !fs.is_empty()) {
+                let asked = o.uv == UvMode::Keep || one && o.uv == UvMode::Auto;
+                if !asked && !m.own_uvs {
+                    continue;
+                }
+                match if o.uv == UvMode::Own { Ok(()) } else { uvs_usable(m, fs) } {
+                    Ok(()) => own.kept.push(k),
+                    Err(e) if o.uv == UvMode::Keep => return Err(if one { format!("uv=\"keep\": {e}") } else { format!("uv=\"keep\": part {} of {}: {e}", k + 1, targets.len()) }),
+                    Err(e) if m.own_uvs => own.again.push((k, e)),
+                    Err(_) => {}
+                }
+            }
+            if own.kept.len() == faces.iter().filter(|f| !f.is_empty()).count() && (one || !layouts_cross(targets, faces)) {
+                return Ok(as_is(own, false));
+            }
+            if o.uv == UvMode::Keep {
+                return Err("uv=\"keep\": the UVs of these parts lie over each other in one image; leave uv= out to pack each part's layout as one block".into());
+            }
+        }
+    }
+    let boost = |k: usize| o.boost.get(k).copied().unwrap_or(1.0);
+    own.blocks = true;
+    let mut held: Vec<Island> = Vec::new();
+    for k in std::mem::take(&mut own.kept) {
+        let (island, fill) = block(targets[k], &faces[k], k as u32, boost(k));
+        if fill < LEAST_BLOCK {
+            own.again.push((k, format!("its islands fill only {:.0} % of the box around them", fill * 100.0)));
+        } else {
+            own.kept.push(k);
+            held.push(island);
+        }
+    }
+    own.again.sort_by(|a, b| a.0.cmp(&b.0));
+    let per_target: Vec<Result<Vec<Island>, String>> = parallel(targets.len(), |k| if own.kept.contains(&k) { Ok(Vec::new()) } else { unwrap_islands(targets[k], &faces[k], k as u32, boost(k)) });
+    let mut islands = held;
     for r in per_target {
         islands.extend(r?);
     }
@@ -682,7 +840,18 @@ fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, sid
     loop {
         match place_islands(targets, faces, &islands, side, o.padding) {
             Err(_) if side * 2 <= o.grow => side *= 2,
-            done => return done,
+            Err(e) => return Err(e),
+            Ok(mut a) => {
+                // A block has several islands, and shade must not run from one to the next.
+                for &k in &own.kept {
+                    for isl in crate::marks::uv_islands(targets[k]).iter().skip(1) {
+                        isl.iter().for_each(|&f| a.island[k][f] = a.islands as u32);
+                        a.islands += 1;
+                    }
+                }
+                a.own = own;
+                return Ok(a);
+            }
         }
     }
 }
@@ -711,7 +880,7 @@ fn place_islands(targets: &[&PolyMesh], faces: &[Vec<usize>], islands: &[Island]
             }
         }
     }
-    Ok(Atlas { side, uvs, island, islands: islands.len(), unwrapped: true })
+    Ok(Atlas { side, uvs, island, islands: islands.len(), unwrapped: true, own: OwnUvs::default() })
 }
 
 /// Unwrap the chosen faces and scale every island to `boost` times model units, longest side along x or y.
@@ -735,29 +904,17 @@ fn unwrap_islands(m: &PolyMesh, faces: &[usize], k: u32, boost: f64) -> Result<V
                 continue;
             }
             area3 += w.face_area(f);
-            let a: f64 = (0..uv.len()).map(|i| (uv[i], uv[(i + 1) % uv.len()])).map(|(p, q)| p[0] as f64 * q[1] as f64 - q[0] as f64 * p[1] as f64).sum();
-            area2 += a.abs() * 0.5;
+            area2 += uv_area(uv);
         }
         let s = if area2 > 1e-18 { (area3 / area2).sqrt() * boost } else { 0.0 };
         let mut i = Island { corners: Vec::new(), pts: Vec::new(), size: [0.0; 2], low: [0.0; 2] };
         for &f in &isl {
-            for (c, uv) in w.faces[f].uvs.iter().enumerate() {
-                i.corners.push((k, f as u32, c as u32));
-                i.pts.push([uv[0] as f64 * s, uv[1] as f64 * s]);
-            }
+            i.take(k, f, &w.faces[f].uvs, s);
         }
         if i.pts.is_empty() {
             continue;
         }
-        let mut hi = [f64::NEG_INFINITY; 2];
-        i.low = [f64::INFINITY; 2];
-        for p in &i.pts {
-            for a in 0..2 {
-                i.low[a] = i.low[a].fmin(p[a]);
-                hi[a] = hi[a].fmax(p[a]);
-            }
-        }
-        i.size = [hi[0] - i.low[0], hi[1] - i.low[1]];
+        i.measure();
         out.push(i);
     }
     Ok(out)
@@ -1224,10 +1381,13 @@ impl Kept {
                 f.iter().flatten().for_each(|uv| p.singles(uv));
             }
         }
-        let BakeReport { resolution, islands, coverage, density, unwrapped, misses, texels, skipped_faces, height } = &self.report;
+        let BakeReport { resolution, islands, coverage, density, unwrapped, misses, texels, skipped_faces, height, own } = &self.report;
         [resolution, islands, misses, texels, skipped_faces].into_iter().for_each(|n| p.num(*n as u64));
         [*coverage, *density, height.unwrap_or(f64::NAN), f64::from(self.glow.unwrap_or(f32::NAN))].into_iter().for_each(|x| p.float(x));
         p.num(u64::from(*unwrapped));
+        [u64::from(own.blocks), own.kept.len() as u64, own.again.len() as u64].into_iter().for_each(|n| p.num(n));
+        own.kept.iter().for_each(|k| p.num(*k as u64));
+        own.again.iter().for_each(|(k, why)| { p.num(*k as u64); p.bytes(why.as_bytes()); });
         // A bake sets the images, the finish, the coat and the cut-out, and nothing else.
         let m = &self.maps;
         let Finish {
@@ -1277,7 +1437,11 @@ impl Kept {
         let (resolution, islands, misses, texels, skipped_faces) = (p.count()?, p.count()?, p.count()?, p.count()?, p.count()?);
         let (coverage, density, height, glow) = (p.float()?, p.float()?, p.float()?, p.float()?);
         let unwrapped = p.num()? == 1;
-        let report = BakeReport { resolution, islands, coverage, density, unwrapped, misses, texels, skipped_faces, height: (!height.is_nan()).then_some(height) };
+        let (blocks, kept, again) = (p.num()? == 1, p.count()?, p.count()?);
+        let kept = (0..kept).map(|_| p.count()).collect::<Option<Vec<_>>>()?;
+        let again = (0..again).map(|_| Some((p.count()?, std::str::from_utf8(p.bytes()?).ok()?.to_string()))).collect::<Option<Vec<_>>>()?;
+        let own = OwnUvs { kept, blocks, again };
+        let report = BakeReport { resolution, islands, coverage, density, unwrapped, misses, texels, skipped_faces, height: (!height.is_nan()).then_some(height), own };
         let (sheen, tint, specular_color) = (p.singles()?, p.singles()?, p.singles()?);
         let [sheen_roughness, anisotropy, anisotropy_turn, iridescence, iridescence_ior, iridescence_thickness, thickness, tint_distance, specular, dispersion] = p.singles()?;
         let finish = Finish {
@@ -1326,30 +1490,47 @@ impl Kept {
             maps: Some(Arc::new(self.maps)),
             ..Material::default()
         };
+        // The layout of one part alone is its own from now on; a share of a common one is not.
+        let own = |m: &PolyMesh| if self.report.unwrapped { targets.len() == 1 } else { m.own_uvs || targets.len() == 1 };
         let meshes = targets.iter().zip(self.uvs).map(|(m, uvs)| {
-            let mut w = (*m).clone();
-            // Keep only the see-through materials that are still used, after the baked one.
-            let mut mats = vec![material.clone()];
-            let old = std::mem::take(&mut w.materials);
-            let mut remap: HashMap<usize, u16> = HashMap::default();
-            for (f, uv) in w.faces.iter_mut().zip(uvs) {
-                f.mat_id = if let Some(uv) = uv {
-                    f.uvs = uv;
-                    0
-                } else {
-                    let i = (f.mat_id as usize).min(old.len().max(1) - 1);
-                    *remap.entry(i).or_insert_with(|| {
-                        mats.push(Material { paint: None, ..old.get(i).cloned().unwrap_or_default() });
-                        (mats.len() - 1) as u16
-                    })
-                };
-            }
-            w.materials = mats;
-            paint::drop_spaces(&mut w);
+            let mut w = clothed(m, uvs, &material);
+            w.own_uvs = own(m);
             w
         });
         Baked { meshes: meshes.collect(), material, report: self.report }
     }
+}
+
+/// `m` with new UVs and `material` on the faces that have some.
+fn clothed(m: &PolyMesh, uvs: Vec<Option<Vec<[f32; 2]>>>, material: &Material) -> PolyMesh {
+    let mut w = m.clone();
+    // Keep only the see-through materials that are still used, after the baked one.
+    let mut mats = vec![material.clone()];
+    let old = std::mem::take(&mut w.materials);
+    let mut remap: HashMap<usize, u16> = HashMap::default();
+    for (f, uv) in w.faces.iter_mut().zip(uvs) {
+        f.mat_id = if let Some(uv) = uv {
+            f.uvs = uv;
+            0
+        } else {
+            let i = (f.mat_id as usize).min(old.len().max(1) - 1);
+            *remap.entry(i).or_insert_with(|| {
+                mats.push(Material { paint: None, ..old.get(i).cloned().unwrap_or_default() });
+                (mats.len() - 1) as u16
+            })
+        };
+    }
+    w.materials = mats;
+    paint::drop_spaces(&mut w);
+    w
+}
+
+/// A coarser level of a part whose texture is baked already: it has the same UV layout, so it wears
+/// the same images.
+pub fn dress_like(m: &PolyMesh, material: &Material) -> PolyMesh {
+    let mut uvs = vec![None; m.faces.len()];
+    baked_faces(m).into_iter().for_each(|f| uvs[f] = Some(m.faces[f].uvs.clone()));
+    clothed(m, uvs, material)
 }
 
 /// Bake `targets` into one texture set. `source`: the painted model to read (`None`: the targets
@@ -1396,7 +1577,7 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     if let Some(pad) = o.padding.filter(|pad| pad * 8 > side) {
         return Err(format!("padding {pad} is too large for a {side} px texture"));
     }
-    let faces: Vec<Vec<usize>> = targets.iter().map(|m| (0..m.faces.len()).filter(|&f| !material_of(m, f).is_some_and(is_kept)).collect()).collect();
+    let faces: Vec<Vec<usize>> = targets.iter().map(|m| baked_faces(m)).collect();
     if faces.iter().all(|f| f.is_empty()) {
         return Err("nothing to bake: every face is see-through (glass keeps its own material) or wears a shared sheet".into());
     }
@@ -1507,6 +1688,9 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     let bins = band_cells(&cells, side, rows);
     let misses = AtomicUsize::new(0);
     let effects = Effects::of(&src.mats);
+    // Parts whose own layout stayed keep the shade in their occlusion image, and their texels.
+    let held: Vec<bool> = targets.iter().enumerate().map(|(k, m)| m.own_uvs && atlas.own.kept.contains(&k)).collect();
+    let shaded = held.contains(&true) && src.mats.iter().any(|m| m.maps.as_ref().is_some_and(|x| x.occlusion.is_some() && !x.occlusion_uv2));
     let bands: Vec<(Vec<Acc>, Vec<Extra>)> = parallel(bins.len(), |bi| {
         let y0 = bi * rows;
         let y1 = (y0 + rows).min(side);
@@ -1558,9 +1742,14 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                         };
                         let t = &src.tris[tri as usize];
                         let sn = if c.same.is_some() { n } else { lerp3(&t.n, sb).normalized() };
-                        let occ = masks.read(&masks.occlusion, c.island, sx, sy, side);
+                        let mut occ = masks.read(&masks.occlusion, c.island, sx, sy, side);
+                        let mut texel = None;
+                        if held[c.target as usize] {
+                            texel = (!atlas.own.blocks).then(|| ([(x as f32 + 0.5) / side as f32, 1.0 - (y as f32 + 0.5) / side as f32], side));
+                            occ = occ.fmax(src.held_shade(t, sb, texel));
+                        }
                         let foot = c.foot / grid as f64;
-                        let (look, bent) = src.look(t, sb, sn, foot, occ);
+                        let (look, bent) = src.look(t, sb, sn, foot, occ, texel);
                         let unpainted = bent;
                         // Fine relief does not need every sample.
                         let bent = if s == 0 || a.n == 0 || src.paint(t).is_some_and(|p| p.has_height()) && s % 2 == 0 { src.bend(t, sb, bent, c.foot, occ) } else { bent };
@@ -1769,7 +1958,7 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         match made[i].0 {
             "BaseColor" if i == 0 => maps.base_color = Some(t),
             "ORM" if i == 1 => {
-                maps.occlusion = (o.rays > 0).then(|| Arc::clone(&t));
+                maps.occlusion = (o.rays > 0 || shaded).then(|| Arc::clone(&t));
                 maps.metallic_roughness = Some(t);
             }
             "Normal" => maps.normal = Some(t),
@@ -1787,6 +1976,7 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         coverage: texels as f64 / (side * side) as f64,
         density: (area2 / area3.fmax(1e-300)).sqrt(),
         unwrapped: atlas.unwrapped,
+        own: atlas.own,
         misses: misses.into_inner(),
         texels,
         skipped_faces: targets.iter().zip(&faces).map(|(m, f)| m.faces.len() - f.len()).sum(),

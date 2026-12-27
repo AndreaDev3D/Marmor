@@ -465,6 +465,7 @@ impl Scene {
             let s = 1.0 / k;
             mesh.scale(Vec3::new(s, s, s));
         }
+        mesh.own_uvs = mesh.faces.iter().all(|f| f.uvs.len() == f.verts.len());
         Ok(mesh)
     }
 

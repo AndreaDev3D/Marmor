@@ -1090,7 +1090,7 @@ bake(resolution=512)
 |---|---|
 | `resolution=1024` | Pixels a side, 64 to 8192. At most 2048 on the server and in WASM. |
 | `parts=["a", "b"]`, `atlas=true` | Which parts; `atlas=false` makes a texture set per part (statement only). |
-| `uv="auto"` | Baking one part keeps its own UVs when they fit inside the square without overlaps, else makes new ones, as a scene bake always does. `"keep"` insists, `"unwrap"` always makes new ones. |
+| `uv="auto"` | A single part keeps its UVs when they fit inside the square without overlaps. Of several parts, those whose UVs come from a UV op or a loaded file keep them: just as they are when they share the square without overlaps, else each layout is packed as one block beside the new islands of the others. The log says `own UVs kept`, or why a part was unwrapped again. `"keep"` insists on them as they are, `"unwrap"` always makes new ones. Where a layout stays as it is, an image of the same size is taken over texel by texel, and the shade in its occlusion image stays. |
 | `samples=4`, `padding=` | Samples per texel (1, 4, 9 or 16; of the 4, two are enough where they look alike) and texels between islands: 1/256 of the side by default, and half of that when a model has so many thin pieces that the gaps would take most of the image (never less than 4). |
 | `ao_rays=24`, `ao_distance=` | Occlusion quality, and how far away a surface still shades. |
 | `ao_pose="talk:0.45"` | The pose that shade is measured in: a clip at a time in seconds, or a shape key at full (`"jawOpen"`) or at a value (`"jawOpen:0.6"`). A mouth baked shut stays black when it opens, and so does the frame behind a closed door. The model itself stays as it is. On one part: shape keys only. |
@@ -1126,6 +1126,7 @@ game_ready(target_tris=30000, texture_size=2048, name="hero", engine="unity",
 - In the `.glb` all of them hang on one skeleton, `hero_armature`: one skin, one set of joints, so one animation moves everything. In USD they are meshes under one `SkelRoot`, and the variant set `LOD` switches all of them together.
 - Occlusion: the main mesh shades itself and the groups. A group shades only itself, so no dark stain is left where a helmet or a pouch was taken off. For the same reason `remove_hidden=true` does not drop a face because a helmet covers it.
 - Parts on a joint and see-through parts stay separate as always; a moving part in a group wears that group's textures.
+- A part that brings its own UV layout (a UV op, or `load()` of a file with UVs) and is alone in its group keeps the layout as it is, and with a texture of the group's size every texel of it. The lower levels have the same layout and wear the same images. Give a tailored suit or a sculpted face a group of its own. Beside other parts the layout becomes one block of the common texture.
 
 Triangles go where a part moves: every edge is judged in all shapes the part will take, not only at rest. These are its shape keys at full, some moments of its clips and, when it has bones, every joint bent by 45 degrees both ways. No face turns over in a key or a clip.
 

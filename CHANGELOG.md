@@ -24,6 +24,10 @@
   samples only where the first two differ, so most bakes take about as long as before (up to 15 % more); a model of
   thousands of thin pieces, whose image was only a fifth full, takes a third longer. `padding=` is now the gap between
   two islands, as the manual says; it was twice that.
+- **Your own UVs stay:** a part whose UVs come from a UV op or a loaded file keeps that layout in a bake of the whole
+  scene and in `game_ready()`, where every part used to be unwrapped again. Alone in its group it keeps every texel of
+  the texture it already has, and its lower levels wear the same images: the simplifier holds the UV seams. Beside
+  other parts the layout is packed as one block. The log says `own UVs kept` or why not; `uv="unwrap"` is the old way.
 - **Small things:** the "bevel clamped" warning names the part and the line. A script may call its macros 16,384 times
   (2,048 before). Glowing parts show their colour in previews instead of white.
 

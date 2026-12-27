@@ -34,7 +34,7 @@ pub(super) const CALLS: &[&str] = &["bake", "game_ready"];
 
 const BAKE_KEYS: &[&str] = &["resolution", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "maps", "uv", "cage", "name", "from", "parts", "atlas", "focus", "focus_scale"];
 const GAME_KEYS: &[&str] = &[
-    "target_tris", "texture_size", "lods", "collision", "engine", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "maps", "cage", "focus",
+    "target_tris", "texture_size", "lods", "collision", "engine", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "maps", "uv", "cage", "focus",
     "focus_scale", "ao_map", "ao_map_size", "ao_strength", "groups",
 ];
 
@@ -113,7 +113,7 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "serial" => "serial(\"IND-0842\", face=\"front\", size=, position=) (small stencilled text, lower right by default)",
         "mesh_maps" => "mesh_maps(curvature=true, ao=true, thickness=false, position=false, normal=false, id=false, resolution=1024, show=\"curvature\")",
         "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, ao_pose=\"clip:0.5\"|\"shape key\", maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true, focus=[\"screen\"], focus_scale=3)",
-        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\")",
+        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\", uv=\"unwrap\")",
         _ => return None,
     })
 }
@@ -954,7 +954,7 @@ fn ao_map_size(p: &Parser, kw: &Kw, key: &str, ctx: &str) -> Result<Option<usize
     Ok(if p.scene.draft { Some(size.unwrap_or(bake::DRAFT_SIDE).min(bake::DRAFT_SIDE)) } else { size })
 }
 
-fn describe(what: &str, r: &BakeReport, metres: f64) -> String {
+fn describe(what: &str, names: &[&str], r: &BakeReport, metres: f64) -> String {
     let mut s = format!(
         "bake: {what} -> {0}x{0} px, {1} islands{2} covering {3:.0} %, {4} px per unit",
         r.resolution,
@@ -963,6 +963,9 @@ fn describe(what: &str, r: &BakeReport, metres: f64) -> String {
         r.coverage * 100.0,
         marmor_core::render::fmt_num((r.density * 10.0).round() / 10.0)
     );
+    if r.unwrapped {
+        s.push_str(&r.own.note(names));
+    }
     if r.misses > 0 {
         s.push_str(&format!(", {:.1} % of texels found no source surface (raise cage=)", r.misses as f64 * 100.0 / (r.misses + r.texels) as f64));
     }
@@ -987,7 +990,7 @@ fn bake_part(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, ctx: &str) -
     let posed = o.ao_pose.as_deref().map(|w| marmor_core::shape_keys::in_shape(from.as_ref().unwrap_or(mesh), w)).transpose().map_err(|e| format!("{ctx}: ao_pose: {e}"))?;
     let out = bake::bake(&[mesh], source.as_deref(), &[], &posed.iter().collect::<Vec<_>>(), &o, &mut p.scene.bake_masks).map_err(|e| format!("{ctx}: {e}"))?;
     let metres = p.scene.unit.meters_per_unit();
-    p.scene.push_note(describe("part", &out.report, metres));
+    p.scene.push_note(describe("part", &["the part"], &out.report, metres));
     out.meshes.into_iter().next().ok_or_else(|| format!("{ctx}: nothing was baked"))
 }
 
@@ -1008,7 +1011,7 @@ fn mesh_maps(p: &mut Parser, mesh: &PolyMesh, kw: &Kw, ctx: &str) -> Result<Poly
     }
     let out = bake::bake(&[mesh], None, &[], &[], &o, &mut p.scene.bake_masks).map_err(|e| format!("{ctx}: {e}"))?;
     let metres = p.scene.unit.meters_per_unit();
-    p.scene.push_note(describe("mesh maps", &out.report, metres));
+    p.scene.push_note(describe("mesh maps", &["the part"], &out.report, metres));
     let mut m = out.meshes.into_iter().next().ok_or_else(|| format!("{ctx}: nothing was baked"))?;
     if let Some(kind) = show {
         // Show the map itself: the part wears it, unlit by gloss or relief.
@@ -1067,7 +1070,7 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
                 let o = bake_options(p, &kw, "resolution", 2048, "atlas", ctx)?;
                 let r = p.scene.bake(&list, &o).map_err(|e| format!("{ctx}: {e}"))?;
                 let metres = p.scene.unit.meters_per_unit();
-                p.scene.push_note(describe(&format!("{} part(s)", names.len()), &r, metres));
+                p.scene.push_note(describe(&format!("{} part(s)", names.len()), &names.iter().map(String::as_str).collect::<Vec<_>>(), &r, metres));
             } else {
                 for n in &names {
                     let mut o = bake_options(p, &kw, "resolution", 1024, n, ctx)?;
@@ -1076,7 +1079,7 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
                     }
                     let r = p.scene.bake(std::slice::from_ref(n), &o).map_err(|e| format!("{ctx}: part '{n}': {e}"))?;
                     let metres = p.scene.unit.meters_per_unit();
-                    p.scene.push_note(describe(&format!("part '{n}'"), &r, metres));
+                    p.scene.push_note(describe(&format!("part '{n}'"), &[n], &r, metres));
                 }
             }
             sync_vars(p, &names);
@@ -1095,6 +1098,9 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
                 Some(Val::List(l)) => l.iter().map(|v| v.as_num(ctx)).collect::<Result<_, _>>()?,
                 Some(v) => vec![v.as_num(ctx)?],
             };
+            if text(&kw, "uv", ctx)? == Some("keep") {
+                return Err(format!("{ctx}: uv is \"auto\" (parts that bring a UV layout keep it) or \"unwrap\" (new UVs for all)"));
+            }
             let o = GameOptions {
                 name: text(&kw, "name", ctx)?.unwrap_or("asset").to_string(),
                 engine,

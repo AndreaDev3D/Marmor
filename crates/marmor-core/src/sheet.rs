@@ -204,11 +204,11 @@ pub fn bake_tile(name: &str, part: (&str, &PolyMesh), size: f64, o: &BakeOptions
     Ok(Sheet { name: name.into(), material, size: [size, size], strips: Vec::new() })
 }
 
-/// Put UVs back on the faces of `low`, a simplified `high`, that wear a sheet: every corner reads
-/// the picture where it lies on the original.
-pub fn carry_uvs(low: &mut PolyMesh, high: &PolyMesh) {
-    let wears = |m: &PolyMesh, f: usize| m.materials.get(m.faces[f].mat_id as usize).is_some_and(bake::is_kept);
-    if low.materials.iter().all(|m| !bake::is_kept(m)) {
+/// Put UVs back on the faces of `low`, a simplified `high`, that wear a sheet (`all`: on every
+/// face): every corner reads the picture where it lies on the original.
+pub fn carry_uvs(low: &mut PolyMesh, high: &PolyMesh, all: bool) {
+    let wears = |m: &PolyMesh, f: usize| all || m.materials.get(m.faces[f].mat_id as usize).is_some_and(bake::is_kept);
+    if !all && low.materials.iter().all(|m| !bake::is_kept(m)) {
         return;
     }
     // One surface per material, so that a face finds its own even where two lie together.

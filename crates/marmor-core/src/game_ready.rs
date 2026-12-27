@@ -249,7 +249,8 @@ fn keeps_shape(volume: f64, new_volume: f64, m: &PolyMesh, out: &PolyMesh) -> bo
 /// tried again with more triangles, and the original is kept when none works. One that makes the part
 /// pass through itself is tried again up to two and a half times the target, then taken as it is
 /// (second answer: true).
-/// `poses`: the other shapes it takes, which it must hold up in too.
+/// `poses`: the other shapes it takes, which it must hold up in too. A part with
+/// [`PolyMesh::own_uvs`] keeps its UVs, and its seams where they are.
 fn simplify(m: &PolyMesh, target: usize, poses: &[OtherShape], op: u32) -> (PolyMesh, bool) {
     let tri = m.triangulated();
     let n = tri.faces.len();
@@ -259,10 +260,17 @@ fn simplify(m: &PolyMesh, target: usize, poses: &[OtherShape], op: u32) -> (Poly
     let mut want = target.max(4);
     let volume = tri.signed_volume();
     let mut crossing: Option<PolyMesh> = None;
+    let mut keep_uvs = m.own_uvs;
     while want < n && (crossing.is_none() || want <= target * 5 / 2) {
         let ratio = (want as f64 / n as f64).clamp(0.05, 1.0);
-        let how = CollapseOpts { ratio, target_faces: Some(want), weights: None, symmetry: None, triangulate: true, edges: None, poses };
+        let how = CollapseOpts { ratio, target_faces: Some(want), weights: None, symmetry: None, triangulate: true, edges: None, poses, keep_uvs };
         if let Ok(mut out) = crate::decimate_qem::decimate_blender(&tri, &how, op) {
+            if keep_uvs && out.faces.len() > want * 5 / 4 {
+                // The seams leave too little to take away. The budget comes first: read the UVs off
+                // the original afterwards, as well as that goes.
+                keep_uvs = false;
+                continue;
+            }
             out.surface = m.surface;
             let sound = {
                 let i = crate::invariants::MeshInvariants::compute(&out);
@@ -486,6 +494,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     if let Some(f) = o.bake.focus.iter().find(|f| !names_of_parts.contains(&f.as_str())) {
         return Err(format!("focus: '{f}' is not one of the baked parts ({})", names_of_parts.join(", ")));
     }
+    // Which parts bring a UV layout that can stay. The others are unwrapped, and the log says why.
+    let layouts: Vec<Option<Result<(), String>>> = bake::parallel(parts.len(), |i| if o.bake.uv == UvMode::Unwrap { None } else { bake::own_layout(source[i]) });
+    // The texture that all levels of a piece wear when every part of it keeps its layout.
+    let mut skins: Vec<Option<crate::mesh::Material>> = vec![None; pieces.len()];
     let posed: Vec<Option<Arc<PolyMesh>>> = names_of_parts.iter().map(|n| stands(n)).collect();
     // One skeleton for all pieces: each gets every bone, in the same order.
     let still: Vec<(&str, &PolyMesh)> = fixed.iter().map(|(n, m)| (n.as_str(), &**m)).collect();
@@ -517,10 +529,18 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         let budget = budgets(&sizes, &pieces, (full as f64 * share).round() as usize);
         let timed = timing::stage("game_ready: simplify the parts");
         let (low, crossing): (Vec<PolyMesh>, Vec<bool>) = bake::parallel(parts.len(), |i| {
-            let (mut m, crosses) = simplify(source[i], budget[i], &shapes[i], op);
-            if m.faces.len() < sizes[i].0 {
-                crate::sheet::carry_uvs(&mut m, source[i]);
+            let keeps = matches!(layouts[i], Some(Ok(())));
+            let (mut m, crosses) = if keeps || !source[i].own_uvs {
+                simplify(source[i], budget[i], &shapes[i], op)
+            } else {
+                let mut plain = source[i].clone();
+                plain.own_uvs = false;
+                simplify(&plain, budget[i], &shapes[i], op)
+            };
+            if m.faces.len() < sizes[i].0 && !(keeps && m.own_uvs) {
+                crate::sheet::carry_uvs(&mut m, source[i], keeps);
             }
+            m.own_uvs = keeps;
             m.attrs = Default::default();
             m.marks = Default::default();
             // Smooth shading over the simplified shape; the normal map restores the hard detail.
@@ -552,7 +572,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             }
             b.name = if li == 0 { piece.name.clone() } else { format!("{}_LOD{li}", piece.name) };
             b.resolution = (b.resolution >> li).max(b.resolution.min(256));
-            b.uv = UvMode::Unwrap;
+            b.uv = UvMode::Own;
             b.paired = true;
             // A coarser level strays further from the original.
             b.cage = Some(o.bake.cage.map_or(piece.diag * 0.015, |c| (c * 3f64.powi(li as i32)).fmin(diag * 0.05).fmax(c)));
@@ -572,12 +592,22 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 // Shade reaches as far on a small piece as on the whole model.
                 b.ao_distance.get_or_insert(diag * 0.2);
             }
-            let (mut meshes, baked) = if own {
+            let mut worn = String::new();
+            let (mut meshes, baked) = if let Some(skin) = &skins[pi] {
+                worn = ", own UVs and the textures of LOD0".into();
+                (low.iter().map(|m| bake::dress_like(m, skin)).collect(), None)
+            } else if own {
                 let refs: Vec<&PolyMesh> = low.iter().collect();
                 let out = bake::bake(&refs, Some(&of), &context, &posed, &b, &mut MaskCache::default())?;
                 let images = out.material.maps.as_ref().map_or(0, |m| m.textures().map(|t| t.key()).collect::<std::collections::BTreeSet<_>>().len());
                 texture_bytes += (out.report.resolution * out.report.resolution * 4 * images) as f64 * 4.0 / 3.0;
-                (out.meshes, Some(out.report))
+                let mut report = out.report;
+                report.own.again = piece.parts.iter().enumerate().filter_map(|(k, &i)| Some((k, layouts[i].clone()?.err()?))).chain(report.own.again).collect();
+                worn = report.own.note(&named);
+                if !report.unwrapped {
+                    skins[pi] = Some(out.material);
+                }
+                (out.meshes, Some(report))
             } else {
                 (low, None)
             };
@@ -651,14 +681,15 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             }
             let image = match baked {
                 Some(r) => format!(
-                    ", {0}x{0} px, {1} islands covering {2:.0} %{3}{4}",
+                    ", {0}x{0} px, {1} islands covering {2:.0} %{worn}{3}{4}",
                     r.resolution,
                     r.islands,
                     r.coverage * 100.0,
                     if r.misses > 0 { format!(", {:.1} % of texels found no source", r.misses as f64 * 100.0 / (r.misses + r.texels) as f64) } else { String::new() },
                     r.height_note(metres)
                 ),
-                None => ", all on shared sheets".into(),
+                None if worn.is_empty() => ", all on shared sheets".into(),
+                None => worn,
             };
             about.push(if o.groups.is_empty() { image } else { format!("{} {tris} tris{image}", piece.name) });
         }

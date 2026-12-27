@@ -18,6 +18,8 @@ type V3 = [f32; 3];
 const COST_INVALID: f32 = f32::MAX;
 const TOPOLOGY_FALLBACK_EPS: f32 = 1e-12;
 const BOUNDARY_PRESERVE_WEIGHT: f64 = 100.0;
+/// The same for UV seams ([`CollapseOpts::keep_uvs`]).
+const SEAM_PRESERVE_WEIGHT: f64 = 10.0;
 const OPTIMIZE_EPS: f64 = 1e-8;
 
 fn sub(a: V3, b: V3) -> V3 {
@@ -496,6 +498,9 @@ pub struct CollapseOpts<'a> {
     /// Marmor's own: other shapes the mesh takes. An edge then costs what it costs in the worst
     /// of them, and no face may flip in any.
     pub poses: &'a [OtherShape],
+    /// Marmor's own, for a mesh of triangles: its UV layout stays. A seam gets shorter only along
+    /// itself, and every corner keeps its place in the image.
+    pub keep_uvs: bool,
 }
 
 /// A shape that a mesh takes later: a shape key at full, a bent arm.
@@ -568,8 +573,8 @@ fn symmetry_map(bm: &BMesh, axis: usize, limit: f32) -> Vec<Option<usize>> {
 }
 
 /// The quadric of every vertex (`bm_decim_build_quadrics`), with the vertices at `at` and the face
-/// normals `no`.
-fn quadrics(bm: &BMesh, at: &dyn Fn(usize) -> V3, no: &dyn Fn(usize) -> V3) -> Vec<Quadric> {
+/// normals `no`. A UV seam is held like an open border, only not as firmly.
+fn quadrics(bm: &BMesh, at: &dyn Fn(usize) -> V3, no: &dyn Fn(usize) -> V3, layout: Option<&Layout>) -> Vec<Quadric> {
     let mut q = vec![Quadric::default(); bm.verts.len()];
     for f in 0..bm.faces.len() {
         if !bm.faces[f].alive {
@@ -592,12 +597,11 @@ fn quadrics(bm: &BMesh, at: &dyn Fn(usize) -> V3, no: &dyn Fn(usize) -> V3) -> V
             q[bm.loops[l].v].add(&fq);
         }
     }
-    for e in 0..bm.edges.len() {
-        if !bm.edges[e].alive || !bm.is_boundary(e) {
-            continue;
-        }
+    let seams = bm.edges.iter().enumerate().filter(|(e, _)| layout.is_some_and(|l| l.seam[*e])).flat_map(|(e, x)| x.radial.iter().map(move |&l| (e, l, SEAM_PRESERVE_WEIGHT)));
+    let borders = (0..bm.edges.len()).filter(|&e| bm.edges[e].alive && bm.is_boundary(e)).map(|e| (e, bm.edges[e].radial[0], BOUNDARY_PRESERVE_WEIGHT));
+    for (e, l, weight) in borders.chain(seams) {
         let [a, b] = bm.edges[e].v;
-        let f = bm.loops[bm.edges[e].radial[0]].f;
+        let f = bm.loops[l].f;
         let ep = cross(sub(at(b), at(a)), no(f));
         let mut pl = [f64::from(ep[0]), f64::from(ep[1]), f64::from(ep[2]), 0.0];
         let d = pl[0] * pl[0] + pl[1] * pl[1] + pl[2] * pl[2];
@@ -616,7 +620,7 @@ fn quadrics(bm: &BMesh, at: &dyn Fn(usize) -> V3, no: &dyn Fn(usize) -> V3) -> V
             let c = [0.5 * (pa[0] + pb[0]), 0.5 * (pa[1] + pb[1]), 0.5 * (pa[2] + pb[2])];
             pl[3] = -(pl[0] * f64::from(c[0]) + pl[1] * f64::from(c[1]) + pl[2] * f64::from(c[2]));
             let mut eq = Quadric::from_plane(pl);
-            eq.mul(BOUNDARY_PRESERVE_WEIGHT);
+            eq.mul(weight);
             q[a].add(&eq);
             q[b].add(&eq);
         }
@@ -638,8 +642,125 @@ impl Pose {
     }
 }
 
+/// The UV layout that a collapse leaves alone ([`CollapseOpts::keep_uvs`]).
+struct Layout {
+    /// Per loop. Corners of one vertex that mean the same place have the very same numbers.
+    uv: Vec<[f32; 2]>,
+    /// Per edge: the UVs of its two faces differ.
+    seam: Vec<bool>,
+    /// Vertices that stay: a seam ends, forks or meets the open border there.
+    fixed: Vec<bool>,
+}
+
+/// Where the ends of an edge may meet.
+enum Goal {
+    Anywhere,
+    /// At the first, at the second.
+    End([bool; 2]),
+    Nowhere,
+}
+
+impl Layout {
+    /// `None` when `mesh` is not all triangles with UVs. `bm`: made from it just now.
+    fn of(bm: &BMesh, mesh: &PolyMesh) -> Option<Layout> {
+        if mesh.faces.iter().any(|f| f.verts.len() != 3 || f.uvs.len() != 3) {
+            return None;
+        }
+        let mut uv: Vec<[f32; 2]> = bm.loops.iter().enumerate().map(|(l, x)| mesh.faces[bm.faces[x.f].src].uvs[l - bm.faces[x.f].l]).collect();
+        for v in 0..bm.verts.len() {
+            let mut places: Vec<[f32; 2]> = Vec::new();
+            for l in bm.vert_loops(v) {
+                match places.iter().find(|p| (0..2).all(|k| (p[k] - uv[l][k]).abs() < 1e-5)) {
+                    Some(p) => uv[l] = *p,
+                    None => places.push(uv[l]),
+                }
+            }
+        }
+        // The UVs of the edge's ends on one of its faces.
+        let ends = |e: &BEdge, l: usize| {
+            let next = bm.loops[l].next;
+            if bm.loops[l].v == e.v[0] { [uv[l], uv[next]] } else { [uv[next], uv[l]] }
+        };
+        let seam: Vec<bool> = bm.edges.iter().map(|e| matches!(e.radial[..], [l, r] if ends(e, l) != ends(e, r))).collect();
+        let fixed = bm.verts.iter().map(|v| {
+            let n = v.disk.iter().filter(|&&e| seam[e]).count();
+            n > 0 && (n != 2 || v.disk.iter().any(|&e| bm.is_boundary(e)))
+        });
+        Some(Layout { fixed: fixed.collect(), uv, seam })
+    }
+
+    fn goal(&self, bm: &BMesh, e: usize) -> Goal {
+        let ends = bm.edges[e].v;
+        match ends.map(|v| bm.verts[v].disk.iter().any(|&x| self.seam[x])) {
+            [false, false] => Goal::Anywhere,
+            [true, true] if !self.seam[e] => Goal::Nowhere,
+            [true, true] => {
+                // An island of one triangle would vanish.
+                let last = bm.edges[e].radial.iter().any(|&l| self.seam[bm.loops[bm.loops[l].next].e] && self.seam[bm.loops[bm.loops[l].prev].e]);
+                match ends.map(|v| self.fixed[v]) {
+                    [true, true] => Goal::Nowhere,
+                    _ if last => Goal::Nowhere,
+                    [false, false] => Goal::End([true, true]),
+                    held => Goal::End(held),
+                }
+            }
+            on => Goal::End(on),
+        }
+    }
+
+    /// Edge `gone` has become one with `kept`.
+    fn hand_on(&mut self, [gone, kept]: [usize; 2]) {
+        self.seam[kept] |= std::mem::take(&mut self.seam[gone]);
+    }
+
+    /// The new UVs of the corners around `e` when its ends meet at `opt`, `fac` of the way along it.
+    fn meet(&self, bm: &BMesh, e: usize, opt: V3, fac: f32) -> Vec<(usize, [f32; 2])> {
+        let ends = bm.edges[e].v;
+        // Per face at the edge: the UVs of both ends, and of the point where they meet.
+        let mut sides: Vec<([[f32; 2]; 2], [f32; 2])> = Vec::with_capacity(2);
+        for &l in &bm.edges[e].radial {
+            let next = bm.loops[l].next;
+            let (a, b) = if bm.loops[l].v == ends[0] { (l, next) } else { (next, l) };
+            sides.push(([self.uv[a], self.uv[b]], self.place(bm, [a, b, bm.loops[l].prev], opt, fac)));
+        }
+        if let ([(_, p), (_, q)], false) = (&mut sides[..], self.seam[e]) {
+            // Away from a seam both faces mean the same place.
+            *p = [0, 1].map(|k| (p[k] + q[k]) * 0.5);
+            *q = *p;
+        }
+        let mut out = Vec::new();
+        for (k, v) in ends.into_iter().enumerate() {
+            for l in bm.vert_loops(v) {
+                // Corners beyond a seam keep theirs.
+                if let Some((_, to)) = sides.iter().find(|(old, _)| old[k] == self.uv[l]) {
+                    out.push((l, *to));
+                }
+            }
+        }
+        out
+    }
+
+    /// The UV of the point `opt` on a triangle: `ls` are its corners at the two ends of an edge and
+    /// the one across, `fac` is how far along the edge the point lies.
+    fn place(&self, bm: &BMesh, ls: [usize; 3], opt: V3, fac: f32) -> [f32; 2] {
+        let p = ls.map(|l| bm.verts[bm.loops[l].v].co);
+        let uv = ls.map(|l| self.uv[l]);
+        if fac <= 0.0 || fac >= 1.0 {
+            return uv[usize::from(fac >= 1.0)];
+        }
+        let (e1, e2, d) = (sub(p[1], p[0]), sub(p[2], p[0]), sub(opt, p[0]));
+        let (d00, d01, d11, d20, d21) = (len_sq(e1), dot(e1, e2), len_sq(e2), dot(d, e1), dot(d, e2));
+        let det = d00 * d11 - d01 * d01;
+        // On a sliver: straight along the edge.
+        let w = if det > d00 * d11 * 1e-3 { ((d00 * d21 - d01 * d20) / det).clamp(-0.5, 0.5) } else { 0.0 };
+        let v = fac - if d00 > 0.0 { w * d01 / d00 } else { 0.0 };
+        [0, 1].map(|k| uv[0][k] * (1.0 - v - w) + uv[1][k] * v + uv[2][k] * w)
+    }
+}
+
 struct Decim {
     bm: BMesh,
+    layout: Option<Layout>,
     q: Vec<Quadric>,
     w: Option<Vec<f32>>,
     w_factor: f32,
@@ -666,6 +787,11 @@ impl Decim {
     fn target_co_db(&self, e: usize) -> [f64; 3] {
         let [a, b] = self.bm.edges[e].v;
         let q = Quadric::sum(&self.q[a], &self.q[b]);
+        if let Some(Goal::End(ends)) = self.layout.as_ref().map(|l| l.goal(&self.bm, e)) {
+            // The cheaper of the ends that are allowed, the first of two alike.
+            let at = [a, b].map(|v| self.bm.verts[v].co.map(f64::from));
+            return if ends[0] && (!ends[1] || q.eval(at[0]).abs() <= q.eval(at[1]).abs()) { at[0] } else { at[1] };
+        }
         if let Some(p) = q.optimize() {
             return p;
         }
@@ -686,6 +812,7 @@ impl Decim {
         let lf = |i: usize| self.bm.loops[self.bm.edges[e].radial[i]].f;
         let zero_w = self.w.as_ref().is_some_and(|w| w[a] == 0.0 || w[b] == 0.0);
         let ok = !zero_w
+            && !matches!(self.layout.as_ref().map(|l| l.goal(&self.bm, e)), Some(Goal::Nowhere))
             && if self.bm.is_boundary(e) {
                 tri(lf(0))
             } else if self.bm.is_manifold(e) {
@@ -843,6 +970,10 @@ impl Decim {
             bm.vert_splice(v_other, v_clear);
             bm.edge_splice(ea[1], ea[0]);
             bm.edge_splice(eb[1], eb[0]);
+            if let Some(l) = &mut self.layout {
+                l.hand_on(ea);
+                l.hand_on(eb);
+            }
             if let Some(m) = self.sym.as_mut() {
                 for (gone, kept) in [(ea[0], ea[1]), (eb[0], eb[1])] {
                     if let Some(mg) = m[gone] {
@@ -857,6 +988,9 @@ impl Decim {
             bm.edge_kill(e);
             bm.vert_splice(v_other, v_clear);
             bm.edge_splice(ea[1], ea[0]);
+            if let Some(l) = &mut self.layout {
+                l.hand_on(ea);
+            }
             if let Some(m) = self.sym.as_mut() {
                 if let Some(mg) = m[ea[0]] {
                     m[mg] = Some(ea[1]);
@@ -884,10 +1018,17 @@ impl Decim {
             }
         }
         let fac = self.along(e, opt);
+        // Worked out while the faces along the edge are still there.
+        let moved = self.layout.as_ref().map(|l| l.meet(&self.bm, e, opt, fac));
         let Some(cleared) = self.collapse_edge(e, v_clear) else {
             self.invalidate(e);
             return false;
         };
+        if let (Some(l), Some(moved)) = (&mut self.layout, moved) {
+            moved.into_iter().for_each(|(at, uv)| l.uv[at] = uv);
+            l.fixed[v_other] |= l.fixed[v_clear];
+            l.seam[e] = false;
+        }
         if let Some(w) = self.w.as_mut() {
             w[v_other] = ((fac * w[v_other]) + (1.0 - fac) * w[v_clear]).clamp(0.0, 1.0);
         }
@@ -1171,8 +1312,9 @@ fn find_root(p: &[usize], mut x: usize) -> usize {
 }
 
 /// Blender's collapse decimation of `mesh`: the surviving vertices (single precision, as Blender)
-/// and faces (triangles, or with Triangulate off the triangles of one source face joined again).
-pub(crate) fn decimate_collapse(mesh: &PolyMesh, o: &CollapseOpts) -> (Vec<Vec3>, Vec<CollapsedFace>) {
+/// and faces (triangles, or with Triangulate off the triangles of one source face joined again),
+/// with [`CollapseOpts::keep_uvs`] also the UVs of those faces.
+pub(crate) fn decimate_collapse(mesh: &PolyMesh, o: &CollapseOpts) -> (Vec<Vec3>, Vec<CollapsedFace>, Vec<Vec<[f32; 2]>>) {
     #[expect(clippy::cast_possible_truncation, reason = "Blender meshes are single precision")]
     let f32v = |p: Vec3| [p.x as f32, p.y as f32, p.z as f32];
     let nv = mesh.verts.len();
@@ -1305,14 +1447,15 @@ pub(crate) fn decimate_collapse(mesh: &PolyMesh, o: &CollapseOpts) -> (Vec<Vec3>
         }
     }
 
-    let q = quadrics(&bm, &|v| bm.verts[v].co, &|f| bm.faces[f].no);
+    let layout = if o.keep_uvs { Layout::of(&bm, mesh) } else { None };
+    let q = quadrics(&bm, &|v| bm.verts[v].co, &|f| bm.faces[f].no, layout.as_ref());
     let poses: Vec<Pose> = o
         .poses
         .iter()
         .map(|p| {
             let by: Vec<V3> = p.by.iter().map(|d| f32v(*d)).collect();
             let at = |v: usize| -> V3 { std::array::from_fn(|i| bm.verts[v].co[i] + by[v][i]) };
-            let q = quadrics(&bm, &at, &|f| poly_normal(&bm.face_loops(f).iter().map(|&l| at(bm.loops[l].v)).collect::<Vec<_>>()));
+            let q = quadrics(&bm, &at, &|f| poly_normal(&bm.face_loops(f).iter().map(|&l| at(bm.loops[l].v)).collect::<Vec<_>>()), layout.as_ref());
             Pose { firm: p.firm, by, q }
         })
         .collect();
@@ -1322,7 +1465,7 @@ pub(crate) fn decimate_collapse(mesh: &PolyMesh, o: &CollapseOpts) -> (Vec<Vec3>
     let w = o.weights.filter(|(_, f)| *f > 0.0).map(|(w, _)| (0..nv).map(|i| w.get(i).copied().unwrap_or(0.0) as f32).collect::<Vec<f32>>());
     #[expect(clippy::cast_possible_truncation, reason = "single precision factor")]
     let w_factor = o.weights.map_or(0.0, |(_, f)| f as f32);
-    let mut d = Decim { bm, q, w, w_factor, heap: Heap::new(ne), sym: None, poses, pressed: false };
+    let mut d = Decim { bm, layout, q, w, w_factor, heap: Heap::new(ne), sym: None, poses, pressed: false };
     for e in 0..ne {
         if d.bm.edges[e].alive {
             d.edge_cost(e);
@@ -1336,8 +1479,9 @@ pub(crate) fn decimate_collapse(mesh: &PolyMesh, o: &CollapseOpts) -> (Vec<Vec3>
     d.run(target, o.symmetry);
 
     // Surviving faces in face-pool order; Triangulate off re-joins (`bm_decim_triangulate_end`).
-    let bm = d.bm;
+    let (bm, layout) = (d.bm, d.layout);
     let verts: Vec<Vec3> = bm.verts.iter().map(|v| Vec3::new(f64::from(v.co[0]), f64::from(v.co[1]), f64::from(v.co[2]))).collect();
     let join = if !o.triangulate && has_cut { rejoin_edges(&bm) } else { Vec::new() };
-    (verts, joined_faces(&bm, &join))
+    let uvs = layout.map_or(Vec::new(), |l| (0..bm.faces.len()).filter(|&f| bm.faces[f].alive).map(|f| bm.face_loops(f).into_iter().map(|x| l.uv[x]).collect()).collect());
+    (verts, joined_faces(&bm, &join), uvs)
 }
