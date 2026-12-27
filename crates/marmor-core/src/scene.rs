@@ -2191,7 +2191,7 @@ impl Scene {
     /// Run deterministic Layer A geometric craftsmanship lint & pairwise assembly contact graph.
     pub fn lint(&self, opts: crate::invariants::LintOptions) -> crate::invariants::LintReport {
         use crate::invariants::{lint_part_invariants, LintFinding, LintReport, LintSeverity};
-        use crate::spatial::{classify_contact_with_slivers, ContactKind, PartContact};
+        use crate::spatial::{apart, classify_prepared, coplanar_overlap_prepared, ContactKind, PartContact, Prepared};
 
         let mut findings: Vec<LintFinding> = Vec::new();
         // Every placed solid: the parts (lower levels of detail and collision shapes lie on top of
@@ -2234,17 +2234,40 @@ impl Scene {
         };
         if (2..=MAX_LINT_ITEMS).contains(&items.len()) {
             let boxes: Vec<_> = items.iter().map(|it| it.2.aabb()).collect();
-            for i in 0..items.len() {
-                for j in (i + 1)..items.len() {
-                    let (na, sa, ma) = (&items[i].0, items[i].1, items[i].2.as_ref());
-                    let (nb, sb, mb) = (&items[j].0, items[j].1, items[j].2.as_ref());
-                    let (ba, bbx) = (&boxes[i], &boxes[j]);
-                    let (kind, dist, sliver) = if ma.surface || mb.surface {
-                        let (k, d) = crate::surface::classify_contact_open(ma, mb, opts.grazing_ratio);
-                        (k, d, None)
-                    } else {
-                        classify_contact_with_slivers(ma, mb, opts.grazing_ratio)
-                    };
+            // The pairs near each other, then what those parts need, then the comparisons; the
+            // findings are written down afterwards in the order of the parts.
+            let near: Vec<(usize, usize)> = (0..items.len())
+                .flat_map(|i| ((i + 1)..items.len()).map(move |j| (i, j)))
+                .filter(|&(i, j)| apart(&boxes[i], &boxes[j], opts.grazing_ratio).is_none())
+                .collect();
+            let mut used = vec![false; items.len()];
+            for &(i, j) in &near {
+                (used[i], used[j]) = (true, true);
+            }
+            let ready: Vec<Option<Prepared>> = crate::par::each(items.len(), |i| used[i].then(|| Prepared::new(items[i].2.as_ref())));
+            // Coincident same-facing faces of two parts flicker in any renderer.
+            let pair_scale = |i: usize, j: usize| {
+                let mut bb = boxes[i];
+                bb.include(boxes[j].min);
+                bb.include(boxes[j].max);
+                bb.size().len().fmax(1e-9)
+            };
+            let compared = crate::par::each(near.len(), |k| {
+                let (i, j) = near[k];
+                let (Some(a), Some(b)) = (&ready[i], &ready[j]) else { return (ContactKind::Disjoint, f64::INFINITY, None, 0.0) };
+                let (kind, dist, sliver) = if a.mesh.surface || b.mesh.surface {
+                    let (k, d) = crate::surface::classify_contact_open(a.mesh, b.mesh, opts.grazing_ratio);
+                    (k, d, None)
+                } else {
+                    classify_prepared(a, b, opts.grazing_ratio)
+                };
+                let same = if kind == ContactKind::Disjoint { 0.0 } else { coplanar_overlap_prepared(a, b, ZFIGHT_PLANE_RATIO * pair_scale(i, j)).0 };
+                (kind, dist, sliver, same)
+            });
+            {
+                for (&(i, j), (kind, dist, sliver, same)) in near.iter().zip(compared) {
+                    let (na, sa) = (&items[i].0, items[i].1);
+                    let (nb, sb) = (&items[j].0, items[j].1);
                     if kind != ContactKind::Disjoint {
                         contacts.push(PartContact {
                             a: na.clone(),
@@ -2288,13 +2311,7 @@ impl Scene {
                         );
                     }
                     if kind != ContactKind::Disjoint {
-                        // Coincident same-facing faces of two parts flicker in any renderer.
-                        let mut bb = *ba;
-                        bb.include(bbx.min);
-                        bb.include(bbx.max);
-                        let scale = bb.size().len().fmax(1e-9);
-                        let (same, _) = crate::spatial::coplanar_overlap_area(ma, mb, ZFIGHT_PLANE_RATIO * scale);
-                        let min_area = (ZFIGHT_MIN_SIDE_RATIO * scale).powi(2);
+                        let min_area = (ZFIGHT_MIN_SIDE_RATIO * pair_scale(i, j)).powi(2);
                         if same > min_area {
                             push_pair(
                                 "Z_FIGHT",

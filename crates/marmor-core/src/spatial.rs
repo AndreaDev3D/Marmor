@@ -246,20 +246,91 @@ fn tri_tri_closest(t1: &[Vec3; 3], t2: &[Vec3; 3]) -> (f64, Vec3, Vec3) {
     (best_d2, best_a, best_b)
 }
 
+/// How much of the view from `p` a triangle covers, negative when seen from behind.
+fn solid_angle(t: &FastTri, p: Vec3) -> f64 {
+    let a = t.v[0] - p;
+    let b = t.v[1] - p;
+    let c = t.v[2] - p;
+    let la = a.len();
+    let lb = b.len();
+    let lc = c.len();
+    let det = a.dot(b.cross(c));
+    let denom = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
+    2.0 * det.fatan2(denom)
+}
+
 fn point_inside_tris(tris: &[FastTri], p: Vec3) -> bool {
-    let mut sum = 0.0;
-    for t in tris {
-        let a = t.v[0] - p;
-        let b = t.v[1] - p;
-        let c = t.v[2] - p;
-        let la = a.len();
-        let lb = b.len();
-        let lc = c.len();
-        let det = a.dot(b.cross(c));
-        let denom = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
-        sum += 2.0 * det.fatan2(denom);
-    }
+    let sum: f64 = tris.iter().map(|t| solid_angle(t, p)).sum();
     (sum / (4.0 * PI)).abs() > 0.5
+}
+
+/// A mesh with everything a comparison with another one needs, made once: a body that lies near
+/// hundreds of small parts is prepared one time, not hundreds of times.
+pub(crate) struct Prepared<'a> {
+    pub mesh: &'a PolyMesh,
+    pub bb: Aabb,
+    tris: Vec<FastTri>,
+    bvh: SpatialBvh,
+    winding: Vec<Dipole>,
+    /// Unit normal of each triangle, `None` for one without area.
+    normals: Vec<Option<Vec3>>,
+    /// A vertex of every connected piece.
+    seeds: Vec<Vec3>,
+}
+
+impl<'a> Prepared<'a> {
+    pub fn new(mesh: &'a PolyMesh) -> Self {
+        let tris = mesh_tris(mesh);
+        let bvh = SpatialBvh::build(&tris);
+        let normals = tris
+            .iter()
+            .map(|t| {
+                let n = (t.v[1] - t.v[0]).cross(t.v[2] - t.v[0]);
+                let l = n.len();
+                (l > 1e-14).then(|| n * (1.0 / l))
+            })
+            .collect();
+        Self { mesh, bb: mesh.aabb(), winding: bvh.dipoles(&tris), bvh, normals, seeds: component_seeds(mesh), tris }
+    }
+
+    /// [`point_inside_tris`] in the time of a walk down the tree.
+    fn contains(&self, p: Vec3) -> bool {
+        let mut sum = 0.0;
+        let mut stack: SmallVec<[u32; 64]> = SmallVec::new();
+        if !self.bvh.nodes.is_empty() {
+            stack.push(0);
+        }
+        while let Some(ni) = stack.pop() {
+            let (node, far) = (&self.bvh.nodes[ni as usize], &self.winding[ni as usize]);
+            let d = far.center - p;
+            let l2 = d.len_sq();
+            if l2 > far.reach_sq {
+                sum += far.area.dot(d) / (l2 * l2.sqrt());
+            } else if node.count > 0 {
+                let s = node.left as usize;
+                sum += self.bvh.indices[s..s + node.count as usize].iter().map(|&i| solid_angle(&self.tris[i as usize], p)).sum::<f64>();
+            } else {
+                stack.push(node.left);
+                stack.push(node.right);
+            }
+        }
+        (sum / (4.0 * PI)).abs() > 0.5
+    }
+
+    fn holds_a_piece_of(&self, other: &Prepared) -> bool {
+        other.seeds.iter().any(|&p| self.bb.overlaps(&Aabb { min: p, max: p }, 0.0) && self.contains(p))
+    }
+}
+
+/// What a branch of the tree looks like from afar: its triangles as one patch (Barill and others,
+/// "Fast Winding Numbers for Soups and Clouds"). Around a closed solid the exact sum is a whole
+/// number and the patches are off by a few hundredths, so the answer inside or outside is the same.
+struct Dipole {
+    /// Sum of the triangles' areas along their normals.
+    area: Vec3,
+    center: Vec3,
+    /// Squared distance from which the patch may stand for its triangles.
+    reach_sq: f64,
 }
 
 struct SpatialBvhNode {
@@ -410,6 +481,40 @@ impl SpatialBvh {
         false
     }
 
+    /// One [`Dipole`] per node.
+    fn dipoles(&self, tris: &[FastTri]) -> Vec<Dipole> {
+        const FAR: f64 = 3.0;
+        // Children come after their parent: from the back, both are ready when the parent is summed.
+        let mut sums = vec![(Vec3::ZERO, Vec3::ZERO, 0.0f64); self.nodes.len()];
+        for k in (0..self.nodes.len()).rev() {
+            let n = &self.nodes[k];
+            let mut s = (Vec3::ZERO, Vec3::ZERO, 0.0);
+            if n.count > 0 {
+                for &i in &self.indices[n.left as usize..(n.left + n.count) as usize] {
+                    let v = &tris[i as usize].v;
+                    let area = (v[1] - v[0]).cross(v[2] - v[0]) * 0.5;
+                    let size = area.len();
+                    s = (s.0 + area, s.1 + (v[0] + v[1] + v[2]) * (size / 3.0), s.2 + size);
+                }
+            } else {
+                for c in [n.left, n.right] {
+                    let c = &sums[c as usize];
+                    s = (s.0 + c.0, s.1 + c.1, s.2 + c.2);
+                }
+            }
+            sums[k] = s;
+        }
+        self.nodes
+            .iter()
+            .zip(sums)
+            .map(|(n, (area, at, size))| {
+                let center = if size > 0.0 { at * (1.0 / size) } else { (n.aabb.min + n.aabb.max) * 0.5 };
+                let corner = (n.aabb.max - center).max(center - n.aabb.min);
+                Dipole { area, center, reach_sq: FAR * FAR * corner.len_sq() }
+            })
+            .collect()
+    }
+
     fn query_overlap(&self, q: &Aabb, out: &mut Vec<u32>) {
         out.clear();
         if self.nodes.is_empty() || aabb_dist_sq(q, &self.nodes[0].aabb) > 0.0 {
@@ -537,6 +642,11 @@ fn closest_surfaces(a: &[FastTri], b: &[FastTri], bounds_b: &Aabb) -> (f64, Vec3
 /// With disjoint surfaces, containment is constant on each connected component.
 /// Sample each used component once, including smaller islands after the first.
 fn has_contained_component(mesh: &PolyMesh, other: &[FastTri], bounds: &Aabb) -> bool {
+    component_seeds(mesh).into_iter().any(|p| bounds.overlaps(&Aabb { min: p, max: p }, 0.0) && point_inside_tris(other, p))
+}
+
+/// A vertex of every connected piece of the mesh.
+fn component_seeds(mesh: &PolyMesh) -> Vec<Vec3> {
     use crate::invariants::{dsu_find, dsu_union};
     let mut parents: Vec<u32> = (0..mesh.verts.len() as u32).collect();
     for face in &mesh.faces {
@@ -545,17 +655,15 @@ fn has_contained_component(mesh: &PolyMesh, other: &[FastTri], bounds: &Aabb) ->
         }
     }
     let mut checked = vec![false; parents.len()];
+    let mut seeds = Vec::new();
     for face in &mesh.faces {
         let Some(&vertex) = face.verts.first() else { continue };
         let id = dsu_find(&mut parents, vertex as u32) as usize;
         if !std::mem::replace(&mut checked[id], true) {
-            let p = mesh.verts[vertex];
-            if bounds.overlaps(&Aabb { min: p, max: p }, 0.0) && point_inside_tris(other, p) {
-                return true;
-            }
+            seeds.push(mesh.verts[vertex]);
         }
     }
-    false
+    seeds
 }
 
 /// Minimum surface distance with contact and solid containment detection.
@@ -669,44 +777,33 @@ enum Penetration {
     Thin(Vec3, bool),
 }
 
-fn has_deep_penetration(
-    tris_a: &[FastTri],
-    tris_b: &[FastTri],
-    bvh_a: &SpatialBvh,
-    bvh_b: &SpatialBvh,
-    bba: &Aabb,
-    bbb: &Aabb,
-    scale: f64,
-) -> Penetration {
+fn has_deep_penetration(a: &Prepared, b: &Prepared, scale: f64) -> Penetration {
     let eps = (1e-4 * scale).fmax(1e-9);
     let nudge = (2e-4 * scale).fmax(1e-7);
     let min_clear_sq = (eps * 0.25) * (eps * 0.25);
-    let is_strictly_inside = |p: Vec3, dst: &[FastTri], dst_bvh: &SpatialBvh, dst_bb: &Aabb| -> bool {
-        if !dst_bb.overlaps(&Aabb { min: p, max: p }, 0.0) || !point_inside_tris(dst, p) {
-            return false;
-        }
-        !dst_bvh.point_within_dist_sq(dst, p, min_clear_sq)
+    let is_strictly_inside = |p: Vec3, dst: &Prepared| -> bool {
+        dst.bb.overlaps(&Aabb { min: p, max: p }, 0.0) && dst.contains(p) && !dst.bvh.point_within_dist_sq(&dst.tris, p, min_clear_sq)
     };
 
     // 1. BVH-accelerated overlap: only test triangle pairs whose AABBs actually touch.
     let mut cands: Vec<u32> = Vec::with_capacity(32);
-    for ta in tris_a {
-        if aabb_dist_sq(&ta.aabb, bbb) > 0.0 {
+    for ta in &a.tris {
+        if aabb_dist_sq(&ta.aabb, &b.bb) > 0.0 {
             continue;
         }
-        bvh_b.query_overlap(&ta.aabb, &mut cands);
+        b.bvh.query_overlap(&ta.aabb, &mut cands);
         for &bi in &cands {
-            let tb = &tris_b[bi as usize];
+            let tb = &b.tris[bi as usize];
             if aabb_dist_sq(&ta.aabb, &tb.aabb) > 0.0 {
                 continue;
             }
             if let Some(q) = strict_piercing_witness(&ta.v, &tb.v, eps, nudge) {
-                if is_strictly_inside(q, tris_b, bvh_b, bbb) {
+                if is_strictly_inside(q, b) {
                     return Penetration::Deep;
                 }
             }
             if let Some(q) = strict_piercing_witness(&tb.v, &ta.v, eps, nudge) {
-                if is_strictly_inside(q, tris_a, bvh_a, bba) {
+                if is_strictly_inside(q, a) {
                     return Penetration::Deep;
                 }
             }
@@ -717,9 +814,9 @@ fn has_deep_penetration(
     // than the step, the point has left it through the opposite face, and landing in the other part
     // says only that a sliver of this one lies against it (reported as thin, not as overlap).
     let mut thin: Option<(Vec3, bool)> = None;
-    let mut check_centroids = |src: &[FastTri], src_bb: &Aabb, dst: &[FastTri], dst_bvh: &SpatialBvh, dst_bb: &Aabb, src_is_a: bool| -> bool {
-        for t in src {
-            if aabb_dist_sq(&t.aabb, dst_bb) > 0.0 {
+    let mut check_centroids = |src: &Prepared, dst: &Prepared, src_is_a: bool| -> bool {
+        for t in &src.tris {
+            if aabb_dist_sq(&t.aabb, &dst.bb) > 0.0 {
                 continue;
             }
             let c = (t.v[0] + t.v[1] + t.v[2]) * (1.0 / 3.0);
@@ -733,8 +830,8 @@ fn has_deep_penetration(
             // through the neighbouring face and lands in a part that only touches it there.
             let perimeter = (t.v[1] - t.v[0]).len() + (t.v[2] - t.v[1]).len() + (t.v[0] - t.v[2]).len();
             let p_in = c - n * (nudge.fmin(0.5 * nl / perimeter) / nl);
-            if is_strictly_inside(p_in, dst, dst_bvh, dst_bb) {
-                if src_bb.overlaps(&Aabb { min: p_in, max: p_in }, 0.0) && point_inside_tris(src, p_in) {
+            if is_strictly_inside(p_in, dst) {
+                if src.bb.overlaps(&Aabb { min: p_in, max: p_in }, 0.0) && src.contains(p_in) {
                     return true;
                 }
                 if thin.is_none() {
@@ -744,7 +841,7 @@ fn has_deep_penetration(
         }
         false
     };
-    if check_centroids(tris_a, bba, tris_b, bvh_b, bbb, true) || check_centroids(tris_b, bbb, tris_a, bvh_a, bba, false) {
+    if check_centroids(a, b, true) || check_centroids(b, a, false) {
         return Penetration::Deep;
     }
     match thin {
@@ -777,8 +874,28 @@ pub struct ContactSliver {
 /// a wall thinner than the step (a cut that leaves a wedge 0.15 mm thick against the tool's
 /// neighbour), not an overlap; the contact is then `FlushContact`.
 pub fn classify_contact_with_slivers(a: &PolyMesh, b: &PolyMesh, grazing_ratio: f64) -> (ContactKind, f64, Option<ContactSliver>) {
-    let bba = a.aabb();
-    let bbb = b.aabb();
+    match apart(&a.aabb(), &b.aabb(), grazing_ratio) {
+        Some(gap) => (ContactKind::Disjoint, gap, None),
+        None => classify_prepared(&Prepared::new(a), &Prepared::new(b), grazing_ratio),
+    }
+}
+
+/// The gap between two boxes when it alone says that the parts do not come near each other.
+pub(crate) fn apart(bba: &Aabb, bbb: &Aabb, grazing_ratio: f64) -> Option<f64> {
+    if !bba.is_valid() || !bbb.is_valid() {
+        return Some(f64::INFINITY);
+    }
+    let mut union_bb = *bba;
+    union_bb.include(bbb.min);
+    union_bb.include(bbb.max);
+    let grazing_max = grazing_ratio * union_bb.size().len().fmax(1e-9);
+    let d2 = aabb_dist_sq(bba, bbb);
+    (d2 > grazing_max * grazing_max).then(|| d2.sqrt())
+}
+
+/// [`classify_contact_with_slivers`] for two parts that are not [`apart`].
+pub(crate) fn classify_prepared(a: &Prepared, b: &Prepared, grazing_ratio: f64) -> (ContactKind, f64, Option<ContactSliver>) {
+    let (bba, bbb) = (a.bb, b.bb);
     if !bba.is_valid() || !bbb.is_valid() {
         return (ContactKind::Disjoint, f64::INFINITY, None);
     }
@@ -788,27 +905,12 @@ pub fn classify_contact_with_slivers(a: &PolyMesh, b: &PolyMesh, grazing_ratio: 
     let scale = union_bb.size().len().fmax(1e-9);
     let grazing_max = grazing_ratio * scale;
 
-    // Fast AABB lower bound reject
-    let bb_d2 = aabb_dist_sq(&bba, &bbb);
-    if bb_d2 > grazing_max * grazing_max {
-        return (ContactKind::Disjoint, bb_d2.sqrt(), None);
-    }
-
-    // Build triangles and BVH once and reuse across clearance + deep-penetration checks
-    let tris_a = mesh_tris(a);
-    let tris_b = mesh_tris(b);
-    let bvh_b = if tris_b.len() > 24 && tris_a.len() > 8 {
-        Some(SpatialBvh::build(&tris_b))
-    } else {
-        None
-    };
-    let (d2, _, _) = closest_surfaces_with_bvh(&tris_a, &tris_b, bvh_b.as_ref(), &bbb);
+    let tree = (b.tris.len() > 24 && a.tris.len() > 8).then_some(&b.bvh);
+    let (d2, _, _) = closest_surfaces_with_bvh(&a.tris, &b.tris, tree, &bbb);
     let cscale = bba.size().len().fmax(bbb.size().len()).fmax(1e-12);
     let contact_eps = (1e-5 * cscale).fmin(1e-5);
     let intersecting = d2 < contact_eps * contact_eps
-        || (d2.is_finite()
-            && bba.overlaps(&bbb, 0.0)
-            && (has_contained_component(a, &tris_b, &bbb) || has_contained_component(b, &tris_a, &bba)));
+        || (d2.is_finite() && bba.overlaps(&bbb, 0.0) && (b.holds_a_piece_of(a) || a.holds_a_piece_of(b)));
 
     if !intersecting {
         let min_dist = d2.sqrt();
@@ -828,9 +930,7 @@ pub fn classify_contact_with_slivers(a: &PolyMesh, b: &PolyMesh, grazing_ratio: 
         return (ContactKind::FlushContact, 0.0, None);
     }
 
-    let bvh_b_ref = bvh_b.unwrap_or_else(|| SpatialBvh::build(&tris_b));
-    let bvh_a = SpatialBvh::build(&tris_a);
-    match has_deep_penetration(&tris_a, &tris_b, &bvh_a, &bvh_b_ref, &bba, &bbb, scale) {
+    match has_deep_penetration(a, b, scale) {
         Penetration::Deep => (ContactKind::Intersecting, 0.0, None),
         Penetration::Thin(at, in_a) => (ContactKind::FlushContact, 0.0, Some(ContactSliver { in_a, at, depth: (2e-4 * scale).fmax(1e-7) })),
         Penetration::None => (ContactKind::FlushContact, 0.0, None),
@@ -844,37 +944,27 @@ pub fn classify_contact_with_slivers(a: &PolyMesh, b: &PolyMesh, grazing_ratio: 
 /// visible and the renderer flickers between them. Opposite-facing overlap is a flush face-to-face
 /// mate, normally hidden inside the assembly.
 pub fn coplanar_overlap_area(a: &PolyMesh, b: &PolyMesh, plane_tol: f64) -> (f64, f64) {
-    let bba = a.aabb();
-    let bbb = b.aabb();
-    if !bba.is_valid() || !bbb.is_valid() || !bba.overlaps(&bbb, plane_tol) {
+    coplanar_overlap_prepared(&Prepared::new(a), &Prepared::new(b), plane_tol)
+}
+
+pub(crate) fn coplanar_overlap_prepared(a: &Prepared, b: &Prepared, plane_tol: f64) -> (f64, f64) {
+    if !a.bb.is_valid() || !b.bb.is_valid() || !a.bb.overlaps(&b.bb, plane_tol) {
         return (0.0, 0.0);
     }
-    let tris_a = mesh_tris(a);
-    let tris_b = mesh_tris(b);
-    if tris_a.is_empty() || tris_b.is_empty() {
-        return (0.0, 0.0);
-    }
-    let unit_normal = |t: &FastTri| -> Option<Vec3> {
-        let n = (t.v[1] - t.v[0]).cross(t.v[2] - t.v[0]);
-        let l = n.len();
-        (l > 1e-14).then(|| n * (1.0 / l))
-    };
-    let normals_b: Vec<Option<Vec3>> = tris_b.iter().map(unit_normal).collect();
-    let bvh_b = SpatialBvh::build(&tris_b);
     let pad = Vec3::new(plane_tol, plane_tol, plane_tol);
     const PARALLEL_COS: f64 = 0.9995;
     let (mut same, mut opp) = (0.0, 0.0);
     let mut cands: Vec<u32> = Vec::with_capacity(32);
-    for ta in &tris_a {
-        if !ta.aabb.overlaps(&bbb, plane_tol) {
+    for (ta, na) in a.tris.iter().zip(&a.normals) {
+        if !ta.aabb.overlaps(&b.bb, plane_tol) {
             continue;
         }
-        let Some(na) = unit_normal(ta) else { continue };
+        let Some(na) = *na else { continue };
         let q = Aabb { min: ta.aabb.min - pad, max: ta.aabb.max + pad };
-        bvh_b.query_overlap(&q, &mut cands);
+        b.bvh.query_overlap(&q, &mut cands);
         for &bi in &cands {
-            let tb = &tris_b[bi as usize];
-            let Some(nb) = normals_b[bi as usize] else { continue };
+            let tb = &b.tris[bi as usize];
+            let Some(nb) = b.normals[bi as usize] else { continue };
             let c = na.dot(nb);
             if c.abs() < PARALLEL_COS {
                 continue;

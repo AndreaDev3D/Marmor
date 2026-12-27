@@ -3115,7 +3115,9 @@ pub fn harden_by_default(mesh: &PolyMesh) -> bool {
 /// custom normals so the new faces shade into their neighbours (Blender's Harden Normals): at a
 /// point on the bevel's border every face takes the normal of the old faces there (per smooth
 /// fan), so the flat faces beside a bevel stay flat and the band turns from their normal to the
-/// next; points inside the band take Blender's band normals (`BandInner`).
+/// next; points inside the band take Blender's band normals (`BandInner`). Where a band ends on a
+/// cap that stands across it (one edge of a box, its upright edges), the cap keeps its own normal
+/// and the band does not lean towards it.
 pub fn finish_shading(before: &PolyMesh, out: &mut PolyMesh, op_id: u32, harden_normals: bool, mark_sharp: bool) {
     if !harden_normals && !mark_sharp {
         return;
@@ -3159,26 +3161,37 @@ pub fn finish_shading(before: &PolyMesh, out: &mut PolyMesh, op_id: u32, harden_
     // band blends from one segment to the next whatever the part's auto-smooth angle (two
     // segments on a right angle turn 45 degrees each).
     let mut band_n: HashMap<usize, Vec3> = HashMap::default();
-    for (fi, f) in out.faces.iter().enumerate() {
-        if is_new(f) {
-            let n = out.face_normal(fi);
-            if n.len_sq() > 1e-30 {
-                let n = n.normalized() * out.face_area(fi);
-                for &v in f.verts.iter().filter(|v| !on_border.contains(v)) {
-                    *band_n.entry(v).or_insert(Vec3::ZERO) += n;
+    let mut bands: HashMap<usize, Vec<Vec3>> = HashMap::default();
+    for (fi, f) in out.faces.iter().enumerate().filter(|(_, f)| is_new(f)) {
+        let n = out.face_normal(fi);
+        if n.len_sq() > 1e-30 {
+            let (unit, n) = (n.normalized(), n.normalized() * out.face_area(fi));
+            for &v in &f.verts {
+                *band_n.entry(v).or_insert(Vec3::ZERO) += n;
+                if on_border.contains(&v) {
+                    bands.entry(v).or_default().push(unit);
                 }
             }
+        }
+    }
+    // A face the band runs along turns at most half a corner away from it, 60 degrees on the edge
+    // of a triangular bar; one that stands further off is where the band ends.
+    let across = 68.0_f64.to_radians().fcos();
+    for (fi, f) in out.faces.iter().enumerate() {
+        if is_new(f) {
             continue;
         }
         let n = out.face_normal(fi);
         if n.len_sq() <= 1e-30 {
             continue;
         }
-        let n = n.normalized() * out.face_area(fi);
+        let (unit, n) = (n.normalized(), n.normalized() * out.face_area(fi));
         for (ci, &v) in f.verts.iter().enumerate() {
             if on_border.contains(&v) {
                 *fan_n.entry(fan[off[fi] + ci]).or_insert(Vec3::ZERO) += n;
-                *point_n.entry(v).or_insert(Vec3::ZERO) += n;
+                if bands.get(&v).is_some_and(|b| b.iter().any(|m| m.dot(unit) > across)) {
+                    *point_n.entry(v).or_insert(Vec3::ZERO) += n;
+                }
             }
         }
     }
@@ -3193,15 +3206,11 @@ pub fn finish_shading(before: &PolyMesh, out: &mut PolyMesh, op_id: u32, harden_
                 .iter()
                 .enumerate()
                 .map(|(ci, &v)| {
-                    let blender = (new && !on_border.contains(&v)).then(|| inner.normal(fi, v)).flatten();
+                    let blender = (new && !point_n.contains_key(&v)).then(|| inner.normal(fi, v)).flatten();
                     let n = if !new {
                         fan_n.get(&fan[off[fi] + ci])
-                    } else if on_border.contains(&v) {
-                        point_n.get(&v)
-                    } else if let Some(n) = blender.as_ref() {
-                        Some(n)
                     } else {
-                        band_n.get(&v)
+                        point_n.get(&v).or(blender.as_ref()).or_else(|| band_n.get(&v))
                     };
                     match n {
                         Some(n) if n.len_sq() > 1e-30 => n.normalized(),

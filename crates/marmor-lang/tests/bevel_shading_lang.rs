@@ -91,3 +91,51 @@ fn hardened_band_normals_match_blenders_harden_normals() {
         assert!(worst < 1e-4, "{src}: a corner normal is {worst:.6} deg off Blender's");
     }
 }
+
+/// Upright edges rounded on their own end on the flat top and bottom: those stay flat, and the
+/// round corners stand upright. The shortcut for prisms once named every face it rebuilt "bevel",
+/// so the top's corners leaned 63 degrees in every export.
+#[test]
+fn rounded_upright_edges_leave_the_top_flat_and_the_corners_upright() {
+    for sel in ["vertical", "\"vertical and x>0\"", "\"sharp and z<0.4 and z>-0.4\""] {
+        for segs in [1, 2, 6] {
+            let src = format!("a = box(4,3,1) | bevel({sel}, 0.3, {segs})");
+            let s = run(&src);
+            let m = s.get_part("a").expect("part a");
+            let cn = m.compute_corner_normals();
+            for (fi, f) in m.faces.iter().enumerate() {
+                let n = m.face_normal(fi).normalized();
+                let flat = !f.has_tag("bevel");
+                for c in &cn[fi] {
+                    assert!(!flat || c.dot(n) > 1.0 - 1e-9, "{src}: a flat face's corner is {c:?}, the face {n:?}");
+                    assert!(flat || c.z.abs() < 1e-9, "{src}: the round corner leans: {c:?}");
+                }
+            }
+            let named = |t: &str| m.faces.iter().filter(|f| f.has_tag(t)).count();
+            assert_eq!([named("top"), named("bottom"), named("front"), named("left")], [1; 4], "{src}");
+            assert_eq!(named("bevel"), segs * if sel == "vertical" || sel.contains("sharp") { 4 } else { 2 }, "{src}");
+        }
+    }
+}
+
+/// The shortcuts for prisms keep the name and the colour of each face; a rounded edge takes the
+/// colour of the wall it touches (a second material was dropped).
+#[test]
+fn prism_bevels_keep_names_and_materials() {
+    for op in ["bevel(vertical, 0.3, 3)", "bevel(top_rim, 0.3, 3)", "bevel(vertical, 0.3, 3) | bevel(outer_rim, 0.1, 2)"] {
+        for painted in ["top", "front"] {
+            let src = format!("a = box(4,3,1) | mat(\"red\", color=\"#FF0000\") | mat(\"green\", color=\"#00FF00\", faces=\"{painted}\") | {op}");
+            let s = run(&src);
+            let m = s.get_part("a").expect("part a");
+            for f in m.faces.iter().filter(|f| !f.has_tag("bevel")) {
+                let want = if f.has_tag(painted) { "green" } else { "red" };
+                assert_eq!(m.materials[f.mat_id as usize].name, want, "{src}: {:?}", f.tags);
+            }
+            for side in ["top", "bottom", "front", "back", "left", "right"] {
+                assert_eq!(m.faces.iter().filter(|f| f.has_tag(side)).count(), 1, "{src}: {side}");
+            }
+            let green = m.faces.iter().filter(|f| f.has_tag("bevel") && m.materials[f.mat_id as usize].name == "green").count();
+            assert_eq!(green > 0, painted == "front", "{src}: {green} green faces on the rounding");
+        }
+    }
+}

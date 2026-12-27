@@ -36,6 +36,8 @@
   six-core PC, with the same geometry. Rays go through a wider tree, noise is remembered from one texel to the
   next, edge wear and dirt look up only the edges near them, booleans and checks skip what a step
   did not change, and more of the work runs on every core.
+- **Faster lint:** checking a car of 197 parts for contacts, gaps and overlaps took 3.9 s and takes 0.12 s, with the same
+  findings.
 - **No bake twice:** finished bakes are kept on disk, so the same script for another view, another file or with a
   change elsewhere takes them from there. `marmor cache` shows the size, `--no-cache` or `MARMOR_CACHE=off`
   goes without. See [Kept bakes](docs/reference/cli.md#kept-bakes).
@@ -94,6 +96,11 @@
 
 ### Fixed
 
+- **Flat tops after rounding the upright edges:** `bevel(vertical, ...)` on a plate leaned the normals at the corners of its
+  top by up to 63 degrees, in every export: gradients in engines, dark patches in photographs. The top is flat now, and a
+  bevel no longer leans towards the face where it ends, as in Blender.
+- **Bevels on plates and prisms keep names and materials:** `bevel(vertical)`, `bevel(top_rim)` and `bevel(bottom_rim)` gave every
+  face the first material and the name `bevel`. Old faces keep theirs, and the new ones take the material beside them.
 - **Bones of a part with a pivot:** the `.glb` placed the skeleton off by the pivot, so the part bent about
   the wrong points.
 - **Two holes above each other:** `extrude2d(holes=)` could join a hole to the wrong side of an earlier

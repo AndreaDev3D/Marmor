@@ -732,13 +732,94 @@ fn try_bevel_vertical_prism(
     } else {
         make_extrude_2d_with_holes(&rounded, &holes, z0, z1, op_id).ok()?
     };
-    res.tag_all_faces("bevel");
-    if mesh.materials.len() == 1 {
-        res.assign_material(mesh.materials[0].clone(), None);
-    }
+    keep_old_faces(mesh, &mut res, "bevel")?;
     res.smooth_angle_deg = mesh.smooth_angle_deg;
     res.weighted_normals = mesh.weighted_normals;
     Some((res, min_clamped_d))
+}
+
+/// `out` is `mesh` rebuilt with new faces in between: every face that lies on an old one takes its
+/// tags, material and op, the others keep their op and get only `tag` and the material of the
+/// wall they touch.
+/// `None` when old faces that share a plane differ (an imprinted outline, a painted patch): a
+/// rebuilt face cannot be both.
+fn keep_old_faces(mesh: &PolyMesh, out: &mut PolyMesh, tag: &str) -> Option<()> {
+    let bb = mesh.aabb();
+    let near = (bb.max - bb.min).len().fmax(1e-9) * 1e-7;
+    let old: Vec<(Vec3, Vec3, crate::math::Aabb)> = mesh
+        .faces
+        .iter()
+        .enumerate()
+        .map(|(fi, f)| {
+            let mut bb = crate::math::Aabb::empty();
+            f.verts.iter().for_each(|&v| bb.include(mesh.verts[v]));
+            (mesh.face_normal(fi).normalized(), mesh.verts[f.verts[0]], bb)
+        })
+        .collect();
+    out.materials = mesh.materials.clone();
+    let mut known = vec![false; out.faces.len()];
+    let mut caps = vec![false; out.faces.len()];
+    for fi in 0..out.faces.len() {
+        let n = out.face_normal(fi).normalized();
+        let vs = &out.faces[fi].verts;
+        let mid = vs.iter().fold(Vec3::ZERO, |s, &v| s + out.verts[v]) / vs.len() as f64;
+        let cap = n.z.abs() > 0.99;
+        let mut from: Option<usize> = None;
+        for (k, (m, p, bb)) in old.iter().enumerate() {
+            let inside = cap || (mid.x > bb.min.x - near && mid.x < bb.max.x + near && mid.y > bb.min.y - near && mid.y < bb.max.y + near);
+            if !inside || m.dot(n) < 1.0 - 1e-9 || (mid - *p).dot(n).abs() > near {
+                continue;
+            }
+            let g = &mesh.faces[k];
+            match from.map(|j| &mesh.faces[j]) {
+                None => from = Some(k),
+                Some(f) if f.mat_id == g.mat_id && f.tags == g.tags => {}
+                Some(_) => return None,
+            }
+        }
+        let f = &mut out.faces[fi];
+        f.tags.clear();
+        if let Some(g) = from.map(|k| &mesh.faces[k]) {
+            f.tags = g.tags.clone();
+            f.mat_id = g.mat_id;
+            f.op_id = g.op_id;
+        } else {
+            f.add_tag(tag);
+        }
+        (known[fi], caps[fi]) = (from.is_some(), cap);
+    }
+    if mesh.materials.len() < 2 {
+        return Some(());
+    }
+    // Colour spreads from the walls over the new faces, one row at a time; from the caps last.
+    let mut owner: HashMap<(usize, usize), usize> = HashMap::default();
+    for (fi, f) in out.faces.iter().enumerate() {
+        for i in 0..f.verts.len() {
+            owner.insert((f.verts[i], f.verts[(i + 1) % f.verts.len()]), fi);
+        }
+    }
+    for from_caps in [false, true] {
+        loop {
+            let found: Vec<(usize, u16)> = (0..out.faces.len())
+                .filter(|&fi| !known[fi])
+                .filter_map(|fi| {
+                    let vs = &out.faces[fi].verts;
+                    (0..vs.len())
+                        .filter_map(|i| owner.get(&(vs[(i + 1) % vs.len()], vs[i])).copied())
+                        .find(|&g| known[g] && (from_caps || !caps[g]))
+                        .map(|g| (fi, out.faces[g].mat_id))
+                })
+                .collect();
+            if found.is_empty() {
+                break;
+            }
+            for (fi, m) in found {
+                out.faces[fi].mat_id = m;
+                known[fi] = true;
+            }
+        }
+    }
+    Some(())
 }
 
 type ZPrismRing = (Vec<(f64, f64)>, f64);
@@ -1123,7 +1204,6 @@ fn try_bevel_z_rims(
     m.materials = mesh.materials.clone();
     m.smooth_angle_deg = mesh.smooth_angle_deg;
     m.weighted_normals = mesh.weighted_normals;
-    let uniform_mat = if mesh.materials.len() == 1 { Some(0u16) } else { None };
     let mut rings: Vec<Vec<usize>> = Vec::with_capacity(clean_rings.len());
     for (p2, z, _) in &clean_rings {
         let mut ring = Vec::with_capacity(n);
@@ -1156,12 +1236,8 @@ fn try_bevel_z_rims(
         .copied()
         .collect();
     m.add_face(top_f, op_id, Some("top"));
-    if let Some(mid) = uniform_mat {
-        for f in &mut m.faces {
-            f.mat_id = mid;
-        }
-    }
     m.ensure_outward_winding();
+    keep_old_faces(mesh, &mut m, "bevel")?;
     Some((m, clamped_w))
 }
 
