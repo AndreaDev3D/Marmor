@@ -1,0 +1,91 @@
+name: Release
+
+# One tag makes a release. Work happens on `dev`; when it is ready:
+#
+#   git push origin dev:main        # the finished version (the website goes live from here)
+#   git push origin v0.8.0          # starts this workflow
+#
+# It checks the version numbers, runs every test on every platform, and builds all downloads.
+# Only when all of that is green does it make the GitHub release and publish the npm package.
+# If a job fails for a reason outside the code (a runner, the network), "Re-run failed jobs" goes on
+# from there.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Version, changelog and branch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag, the crates, the packages and the changelog name the same version
+        run: python3 scripts/release_notes.py --check "${GITHUB_REF_NAME#v}"
+      - name: The tag is on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::$GITHUB_REF_NAME is not on main. Push the branch first: git push origin dev:main"; exit 1; }
+
+  lint-npm:
+    name: Lint and npm
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  platforms:
+    name: Tests
+    needs: check
+    uses: ./.github/workflows/platforms.yml
+
+  programs:
+    name: Programs
+    needs: check
+    uses: ./.github/workflows/binaries-release.yml
+
+  static:
+    name: Static Linux and sandbox kit
+    needs: check
+    uses: ./.github/workflows/server-release.yml
+
+  release:
+    name: GitHub release
+    needs: [lint-npm, platforms, programs, static]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: marmor-*
+          path: files
+          merge-multiple: true
+      - name: Release with notes from the changelog
+        run: |
+          ls -l files
+          test "$(ls files | wc -l)" -eq 10
+          python3 scripts/release_notes.py "${GITHUB_REF_NAME#v}" > notes.md
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" files/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" files/* --verify-tag --title "Marmor ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          fi
+
+  npm:
+    name: npm
+    needs: release
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/npm-publish.yml
+    secrets: inherit

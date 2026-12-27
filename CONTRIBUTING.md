@@ -34,6 +34,19 @@ Optional crates (excluded from `default-members`): `cargo build --release -p mar
 
 ## Sending Changes
 
-- **Bug fix or small improvement?** Just open a PR with a test covering the change.
+- **Bug fix or small improvement?** Just open a PR against `dev` with a test covering the change.
 - **Big new feature, op, or addon crate?** Open a quick GitHub Issue first so we agree on the shape before you spend time building it.
 - License: `GPL-3.0-or-later` ([`LICENSE`](LICENSE)).
+
+## Branches and Releases
+
+- **`dev`** is where work happens. Every push and pull request runs lint, the test suite and the npm package's tests on GitHub.
+- **`main`** holds finished versions. The website is published from it.
+- **A tag makes the release.** Set the version in `Cargo.toml`, `crates/marmor-print/Cargo.toml`, `package.json` and `.claude-plugin/plugin.json`, write its section in `CHANGELOG.md`, and check them with `python3 scripts/release_notes.py --check 0.9.0`. Then:
+
+```bash
+git push origin dev:main
+git tag v0.9.0 && git push origin v0.9.0
+```
+
+[`release.yml`](.github/workflows/release.yml) then runs every test on Linux, Windows and macOS and builds all downloads. Only if everything is green does it make the GitHub release, with the notes from the changelog, and publish the npm package. If a runner fails for a reason outside the code, use "Re-run failed jobs" on that run.

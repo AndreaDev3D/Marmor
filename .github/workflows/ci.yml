@@ -1,10 +1,12 @@
 name: CI
 
+# Every push to dev or main and every pull request; release.yml runs it again for a tag.
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   push:
-    branches: [main]
+    branches: [main, dev]
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}

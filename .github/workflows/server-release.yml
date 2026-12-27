@@ -1,18 +1,16 @@
 name: Release Static Linux Binaries & Sandbox Kit
 
+# Called by release.yml for a tag, which attaches the files to the release; a run by
+# hand is a dry run.
 on:
-  release:
-    types: [published]
-  push:
-    tags:
-      - "server-v*"
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   build-static:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -77,15 +75,6 @@ jobs:
         with:
           name: marmor-static-linux-${{ matrix.arch }}
           path: |
-            marmor-linux-${{ matrix.arch }}-musl.tar.gz
-            marmor-server-linux-${{ matrix.arch }}-musl.tar.gz
-            marmor-sandbox-linux-*.zip
-
-      - name: Attach static binaries to GitHub Release
-        if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/server-v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
             marmor-linux-${{ matrix.arch }}-musl.tar.gz
             marmor-server-linux-${{ matrix.arch }}-musl.tar.gz
             marmor-sandbox-linux-*.zip

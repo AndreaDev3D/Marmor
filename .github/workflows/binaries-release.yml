@@ -1,19 +1,19 @@
 name: Release CLI & MCP binaries
 
 # Builds the command-line tool (marmor) and the MCP server (marmor-mcp) for
-# Windows, macOS and Linux. On a published release the archives are attached
-# to it; a manual run only uploads them as workflow artifacts (a dry run).
+# Windows, macOS and Linux and uploads the archives as workflow artifacts.
+# release.yml calls it for a tag and attaches them to the release; a run by hand
+# is a dry run.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -83,13 +83,5 @@ jobs:
         with:
           name: marmor-${{ matrix.name }}
           path: |
-            dist/*.zip
-            dist/*.tar.gz
-
-      - name: Attach to the GitHub Release
-        if: github.event_name == 'release'
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
             dist/*.zip
             dist/*.tar.gz

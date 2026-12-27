@@ -1,10 +1,11 @@
 name: Tests on Linux, Windows and macOS
 
 # The full suite on every platform the release binaries are built for. CI (ci.yml)
-# covers Linux on every push; this one is started by hand. All three must be green
-# on the same commit before a release.
+# covers Linux on every push; release.yml runs this one for a tag, and it can be
+# started by hand for any branch. All must be green before a release.
 on:
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   test:

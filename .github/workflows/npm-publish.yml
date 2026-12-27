@@ -1,9 +1,13 @@
 name: Publish npm package
 
+# Called by release.yml once the GitHub release is out. A run by hand publishes the
+# version in package.json of the chosen branch or tag.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      NPM_TOKEN:
+        required: true
 
 jobs:
   publish:
