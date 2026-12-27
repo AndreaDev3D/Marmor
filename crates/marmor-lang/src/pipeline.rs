@@ -35,10 +35,12 @@ mod tex_ops;
 mod paint_ops;
 #[path = "pipeline_sheet.rs"]
 mod sheet_ops;
+#[path = "pipeline_animation.rs"]
+mod anim_ops;
 
 /// Usage line of a painting or baking op, for error hints.
 pub(crate) fn paint_usage(op: &str) -> Option<&'static str> {
-    paint_ops::usage(op).or_else(|| sheet_ops::usage(op))
+    paint_ops::usage(op).or_else(|| sheet_ops::usage(op)).or_else(|| anim_ops::usage(op))
 }
 
 #[path = "pipeline_curves.rs"]
@@ -992,6 +994,7 @@ fn is_builtin_name(name: &str) -> bool {
         || paint_ops::CALLS.contains(&name)
         || sheet_ops::OPS.contains(&name)
         || sheet_ops::CALLS.contains(&name)
+        || anim_ops::CALLS.contains(&name)
         || matches!(name, "def" | "for" | "in" | "range")
         || is_reserved_constant(name)
 }
@@ -1023,7 +1026,7 @@ pub fn known_pipe_ops() -> Vec<&'static str> {
 #[doc(hidden)]
 pub fn known_calls() -> Vec<&'static str> {
     let mut v: Vec<&'static str> =
-        CALL_NAMES.iter().chain(paint_ops::CALLS).chain(sheet_ops::CALLS).chain(curve_ops::CALLS).chain(deform_ops::FUNCS).copied().chain(proc_ops::known()).collect();
+        CALL_NAMES.iter().chain(paint_ops::CALLS).chain(sheet_ops::CALLS).chain(anim_ops::CALLS).chain(curve_ops::CALLS).chain(deform_ops::FUNCS).copied().chain(proc_ops::known()).collect();
     v.sort_unstable();
     v.dedup();
     v
@@ -1322,6 +1325,7 @@ impl<'a> Parser<'a> {
         }
         self.note_unset_uvs();
         paint_ops::note_unbaked(self);
+        anim_ops::note_lost(self);
         if let Some((line, name, sel)) = self.last_stmt_bare_selector.take() {
             let fallback = self.scene.last_part_name().unwrap_or("none").to_string();
             if self.scene.strict_manifold {
@@ -2097,7 +2101,7 @@ impl<'a> Parser<'a> {
         if let Some(res) = proc_ops::call(self, name, &pos, &kw, arg_names, line, &ctx) {
             return res;
         }
-        if let Some(res) = paint_ops::call(self, name, &pos, &kw, &ctx).or_else(|| sheet_ops::call(self, name, &pos, &kw, &ctx)) {
+        if let Some(res) = paint_ops::call(self, name, &pos, &kw, &ctx).or_else(|| sheet_ops::call(self, name, &pos, &kw, &ctx)).or_else(|| anim_ops::call(self, name, &pos, &kw, &ctx)) {
             return res;
         }
         // Selector functions (`in_sphere((x,0,1), r)`, `grow(top, 2)`, `loop((0,0,1))`) called in

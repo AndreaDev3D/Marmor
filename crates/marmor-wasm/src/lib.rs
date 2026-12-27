@@ -594,14 +594,10 @@ pub unsafe extern "C" fn marmor_session_export_png_view(
         let Some(scene) = s.sessions.get(&id) else {
             return s.set_err(format!("invalid session id {id}"));
         };
-        let mesh = match scene.merged_mesh(part_opt.as_deref()) {
-            Ok(m) => m,
-            Err(e) => return s.set_err(e.to_string()),
-        };
         let sz = if size == 0 { 512 } else { size as usize };
-        match marmor_core::render::render_view_png_bytes_in(&mesh, sz, &view, scene.unit) {
+        match scene.render_preview_view_bytes(part_opt.as_deref(), sz, &view) {
             Ok(bytes) => s.set_ok_bytes(bytes),
-            Err(e) => s.set_err(e),
+            Err(e) => s.set_err(e.to_string()),
         }
     })
 }

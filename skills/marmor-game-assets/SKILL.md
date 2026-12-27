@@ -78,6 +78,7 @@ Rules:
 6. **Leave room.** 0.3 mm or more round pins and drums on small objects, 5 to 10 mm round car panels. A slide needs a hollow as long as its travel.
 7. **Parts that press in** need a pocket behind them; doors need the inside of the frame modelled, because it will be seen.
 8. **Movements that meet are tested together:** steering at full lock and full bump, a crane at the corners of its travel. A crane is three nested `prismatic` joints: bridge, trolley, hook.
+9. **Clips, if the game wants them:** `animate("open", "door", [(0, 0), (1.2, -100)])` puts the movement in the file, one line per moving part, and `--view iso@open` shows four moments of it. Rules and bones: `marmor spec --topic scene`.
 9. **Sliding doors:** leave room for handles, bolts and trim, not only for the panel, and check what the open leaf covers.
 
 Copies: `mirror(x)` joins the copy to the original when it touches the centre plane. For a separate right-hand part use `scale(-1, 1, 1)`. `game_ready` refuses `inst` copies; use `array(..., union=false)` or real parts.
@@ -198,7 +199,7 @@ crawler
 ## 8. Check Before You Hand It Over
 
 1. **The report line:** triangles, draw calls, `silhouette match` 99 % or more, `WT=ok NM=0` for every part. `ERR` or `WT=BAD` on the finished asset means two surfaces share an edge; the file is written all the same without `--strict`.
-2. **A picture at rest and one in action:** render `--view iso`, then a copy of the script with the parts turned by `about(...)` instead of `joint`, everything open and steered.
+2. **A picture at rest and one in action:** render `--view iso`, then `--view iso@show:1` of a clip with everything open and steered (`animate("show", ...)`, one line per joint; `del("show")` before the export).
 3. **`--view iso+tris`** shows what the engine draws. Fans of needles across a big flat panel are normal; on a curved one they show in the highlights: `marmor-topology` skill.
 4. **Look at the lowest level** by itself: add `low = car_LOD2` as the last line of a copy and render it without `--scene`, with `--no-strict` (levels are many shells that touch). It only has to hold up from afar.
 

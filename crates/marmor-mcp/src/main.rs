@@ -86,7 +86,7 @@ fn tools_schema() -> Value {
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
-                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso, plus +wire|+tris|+clay|+density" },
+                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso, plus +wire|+tris|+clay|+density, @clip[:seconds]" },
                     "camera": { "type": "object", "description": "Measured ortho PNG: {view|right+up, center:[x,y,z]|origin_px, scale:px/unit, size:[w,h], mode:shaded|mask, background:transparent}; first person: {eye,look,fov,size,mode} (topic tiling)" }
                 },
                 "required": ["code"]

@@ -38,7 +38,7 @@ function buildToolsSchema(specPipe) {
           size: { type: "integer" },
           view: {
             type: "string",
-            description: "quad|front|back|right|left|top|iso, plus +wire|+tris|+clay|+density",
+            description: "quad|front|back|right|left|top|iso, plus +wire|+tris|+clay|+density, @clip[:seconds]",
           },
           camera: {
             type: "object",

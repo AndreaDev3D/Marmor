@@ -422,6 +422,12 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         scene.copy_rigs(&own);
     }
     scene.follow(&levels);
+    // Bones of the merged parts are on the levels now, and copies move like the originals.
+    let mut renamed: Vec<(String, String)> = fixed.iter().map(|(n, _)| (n.clone(), format!("{}_LOD0", o.name))).collect();
+    if o.keep_source {
+        renamed.extend(moving.iter().map(|(n, _)| (n.clone(), format!("{}_{n}", o.name))));
+    }
+    scene.carry_clips(&renamed, o.keep_source);
     // One node holds the levels, the collision shape, the glass and every moving part, so the
     // asset moves as a whole and a level can be switched off without taking the wheels with it.
     if !o.keep_source {

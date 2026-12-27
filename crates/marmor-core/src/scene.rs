@@ -171,6 +171,7 @@ struct SceneSnapshot {
     op_counter: u32,
     unit: Unit,
     sheets: BTreeMap<String, Arc<crate::sheet::Sheet>>,
+    clips: Vec<crate::animation::Clip>,
 }
 
 /// Full transactional savepoint for `eval_script`, isolated from `undo_stack` and `snapshots`
@@ -222,6 +223,17 @@ pub struct Scene {
     pub bake_masks: crate::bake::MaskCache,
     /// Tiles and trim sheets by name.
     pub sheets: BTreeMap<String, Arc<crate::sheet::Sheet>>,
+    /// Named movements of joints and bones, in the order they were made.
+    pub clips: Vec<crate::animation::Clip>,
+}
+
+/// Formats that hold animation clips.
+fn animated(ext: &str) -> bool {
+    matches!(ext, "glb" | "blend") || crate::usd::is_usd(ext)
+}
+
+fn write_picture(path: &Path, bytes: &[u8]) -> Result<(), SceneError> {
+    std::fs::write(path, bytes).map_err(|e| SceneError::OpFailed(format!("cannot write '{}': {e}", path.display())))
 }
 
 impl Default for Scene {
@@ -257,6 +269,7 @@ impl Scene {
             textures: Default::default(),
             bake_masks: Default::default(),
             sheets: BTreeMap::new(),
+            clips: Vec::new(),
         }
     }
 
@@ -506,6 +519,9 @@ impl Scene {
         size: usize,
         view: &str,
     ) -> Result<(), SceneError> {
+        if view.contains('@') {
+            return write_picture(path, &self.render_preview_view_bytes(part_opt, size, view)?);
+        }
         let mesh = self.merged_mesh(part_opt)?;
         crate::render::render_view_png_in(&mesh, path, size, view, self.unit).map_err(SceneError::OpFailed)
     }
@@ -518,6 +534,9 @@ impl Scene {
 
     /// Render a named view (`quad|front|back|right|left|top|iso`) of ALL named parts in the scene combined.
     pub fn render_preview_scene_view(&self, path: &Path, size: usize, view: &str) -> Result<(), SceneError> {
+        if view.contains('@') {
+            return write_picture(path, &self.render_preview_scene_view_bytes(size, view)?);
+        }
         let mesh = self.merged_scene_mesh()?;
         crate::render::render_view_png_in(&mesh, path, size, view, self.unit).map_err(SceneError::OpFailed)
     }
@@ -529,6 +548,9 @@ impl Scene {
         size: usize,
         view: &str,
     ) -> Result<Vec<u8>, SceneError> {
+        if let Some(picture) = self.clip_picture(part_opt, false, size, view) {
+            return picture;
+        }
         let mesh = self.merged_mesh(part_opt)?;
         crate::render::render_view_png_bytes_in(&mesh, size, view, self.unit).map_err(SceneError::OpFailed)
     }
@@ -583,6 +605,9 @@ impl Scene {
     }
 
     pub fn render_preview_scene_view_bytes(&self, size: usize, view: &str) -> Result<Vec<u8>, SceneError> {
+        if let Some(picture) = self.clip_picture(None, true, size, view) {
+            return picture;
+        }
         let mesh = self.merged_scene_mesh()?;
         crate::render::render_view_png_bytes_in(&mesh, size, view, self.unit).map_err(SceneError::OpFailed)
     }
@@ -611,6 +636,9 @@ impl Scene {
     /// Export `mesh` (typically from [`Scene::merged_mesh`]) to in-memory bytes by extension,
     /// using this scene's model unit.
     pub fn export_mesh_bytes(&self, mesh: &PolyMesh, ext: &str) -> Result<Vec<u8>, String> {
+        if let Some(s) = animated(ext).then(|| self.animated_part(self.last_part_name().unwrap_or("part"), mesh)).flatten() {
+            return s.export_scene_bytes(ext).map_err(|e| e.to_string());
+        }
         crate::export::export_mesh_bytes_with_unit(mesh, ext, self.unit)
     }
 
@@ -624,7 +652,7 @@ impl Scene {
     /// Export ALL named scene parts and lightweight instances with explicit `GlbSceneOptions`
     /// (including opt-in `EXT_mesh_gpu_instancing` via the quantized `int4` packaging policy).
     pub fn export_scene_glb_bytes_with_options(&self, opts: GlbSceneOptions) -> Result<Vec<u8>, SceneError> {
-        self.with_export_nodes(|nodes, rig| crate::export::write_scene_glb_bytes_with_rig(nodes, self.unit, opts, rig))
+        self.with_export_nodes(|nodes, rig| crate::export::write_scene_glb_bytes_with_clips(nodes, self.unit, opts, rig, &self.clips))
             .map_err(SceneError::OpFailed)
     }
 
@@ -642,6 +670,10 @@ impl Scene {
                 let entry = self.parts.get(name)?;
                 let mut m = (*entry.mesh).clone();
                 m.translate(-p);
+                let bones: Vec<_> = crate::attributes::bones(&m).iter().map(|b| crate::attributes::Bone { head: b.head - p, tail: b.tail - p, ..b.clone() }).collect();
+                if !bones.is_empty() {
+                    crate::attributes::set_bones(&mut m, bones);
+                }
                 Some((name.as_str(), (Arc::new(m), p)))
             })
             .collect();
@@ -842,6 +874,7 @@ impl Scene {
             op_counter: self.op_counter,
             unit: self.unit,
             sheets: self.sheets.clone(),
+            clips: self.clips.clone(),
         }
     }
 
@@ -879,6 +912,7 @@ impl Scene {
         self.revision = tx.pre_revision;
         self.unit = tx.pre_snapshot.unit;
         self.sheets = tx.pre_snapshot.sheets;
+        self.clips = tx.pre_snapshot.clips;
         self.snapshots = tx.snapshots;
         self.undo_stack = tx.undo_stack;
         self.query_notes.clear();
@@ -924,6 +958,7 @@ impl Scene {
         self.revision += 1;
         self.unit = snap.unit;
         self.sheets = snap.sheets;
+        self.clips = snap.clips;
         self.query_notes.clear();
         self.eval_warnings.clear();
         Ok(())
@@ -941,6 +976,7 @@ impl Scene {
         self.revision += 1;
         self.unit = snap.unit;
         self.sheets = snap.sheets;
+        self.clips = snap.clips;
         self.query_notes.clear();
         self.eval_warnings.clear();
         Ok(())
@@ -1273,8 +1309,37 @@ impl Scene {
             }
             self.revision += 1;
             Ok(())
+        } else if let Some(i) = self.clips.iter().position(|c| c.name == name) {
+            self.clips.remove(i);
+            self.revision += 1;
+            Ok(())
         } else {
             Err(SceneError::UnknownPart(name.to_string(), self.part_list_str()))
+        }
+    }
+
+    /// Add an animation clip, in place of the one with its name.
+    pub fn put_clip(&mut self, clip: crate::animation::Clip) {
+        match self.clips.iter_mut().find(|c| c.name == clip.name) {
+            Some(c) => *c = clip,
+            None => self.clips.push(clip),
+        }
+        self.revision += 1;
+    }
+
+    /// A copy to look at, with some meshes replaced. It has no history, assets or checks.
+    pub(crate) fn with_meshes(&self, change: impl Fn(&str, &PolyMesh) -> Option<PolyMesh>) -> Scene {
+        let parts = self.parts.iter().map(|(n, p)| {
+            let changed = change(n, &p.mesh).map(|m| Arc::new(CachedPart::new(Arc::new(m), p.inv.clone(), None, None)));
+            (n.clone(), changed.unwrap_or_else(|| Arc::clone(p)))
+        });
+        Scene {
+            parts: parts.collect(),
+            part_rigs: self.part_rigs.clone(),
+            instances: self.instances.clone(),
+            last_modified: self.last_modified.clone(),
+            unit: self.unit,
+            ..Scene::new()
         }
     }
 
@@ -1791,6 +1856,14 @@ impl Scene {
         self.merged_scene_mesh()
     }
 
+    fn export_part(&self, name: &str, mesh: &PolyMesh, path: &Path) -> Result<(), SceneError> {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        match animated(&ext).then(|| self.animated_part(name, mesh)).flatten() {
+            Some(s) => s.export_scene_path(path).map(|_| ()),
+            None => export_mesh_with_unit(mesh, path, self.unit).map(|_| ()).map_err(SceneError::OpFailed),
+        }
+    }
+
     pub fn export(&self, path: &Path, part_opt: Option<&str>) -> Result<MeshInvariants, SceneError> {
         if crate::texture::is_folder_path(path) {
             self.write_texture_folder(path)?;
@@ -1806,11 +1879,11 @@ impl Scene {
                 .parts
                 .get(p)
                 .ok_or_else(|| SceneError::UnknownPart(p.to_string(), self.part_list_str()))?;
-            export_mesh_with_unit(&entry.mesh, path, self.unit).map_err(SceneError::OpFailed)?;
+            self.export_part(p, &entry.mesh, path)?;
             return Ok(entry.inv.clone());
         }
-        if let Some(entry) = self.last_part_name().and_then(|last| self.parts.get(last)) {
-            export_mesh_with_unit(&entry.mesh, path, self.unit).map_err(SceneError::OpFailed)?;
+        if let Some((last, entry)) = self.last_part_name().and_then(|last| self.parts.get_key_value(last)) {
+            self.export_part(last, &entry.mesh, path)?;
             return Ok(entry.inv.clone());
         }
         let mesh = self.merged_scene_mesh()?;

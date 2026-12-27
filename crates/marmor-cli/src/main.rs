@@ -51,6 +51,7 @@ fn print_help() {
            --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad); overlays follow\n\
                                  with +: iso+wire (mesh lines), +tris (triangles), +clay (no materials),\n\
                                  +density or +density=512 (texture pixels per metre)\n\
+                                 @ shows a clip: iso@open:0.8 (at 0.8 s), iso@open (four moments)\n\
            --size PX             Preview PNG size in pixels (default: 512)\n\
            --scale PX_PER_UNIT   Measured, pixel-registered ortho camera (render / eval --render): needs --view\n\
                                  front|back|right|left|top|bottom (or --right/--up axes) and --size WxH;\n\

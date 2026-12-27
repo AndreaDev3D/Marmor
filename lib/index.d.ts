@@ -261,7 +261,7 @@ export interface ExportOptions extends EvalOptions {
   scene?: boolean;
   /** Render resolution in pixels for PNG exports (default `512`). */
   size?: number;
-  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`, plus overlays: `iso+wire`, `+tris`, `+clay`, `+density`). */
+  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`, plus overlays: `iso+wire`, `+tris`, `+clay`, `+density`; `iso@open:0.8` = a clip at 0.8 s). */
   view?: MarmorRenderView | string;
 }
 

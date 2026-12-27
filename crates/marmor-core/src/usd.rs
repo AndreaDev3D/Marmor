@@ -3,14 +3,16 @@
 //! The model keeps its own axes and unit (`upAxis = "Z"`, `metersPerUnit`). Every part is an
 //! `Xform` with the part's pivot, holding a `Mesh` with the part's polygons; joints nest the parts
 //! as in the `.glb`. Materials are `UsdPreviewSurface` networks, levels of detail a variant set
-//! `LOD`, bones a `UsdSkel` skeleton and the collision shape a guide mesh with the physics schema.
+//! `LOD`, bones a `UsdSkel` skeleton, clips a variant set `Clip` and the collision shape a guide mesh
+//! with the physics schema.
 //! The same scene gives the same bytes on every platform.
 
+use crate::animation::{axis_quat, euler_quat, nearest_quat, quat_mul, Clip, Curve, Motion, Track};
 use crate::attributes::Bone;
 use crate::export::{coord, fixed, srgb_rgba_to_linear, srgb_to_linear, NodeRig};
 use crate::fmath::Fmath;
 use crate::hash::HashMap;
-use crate::instancing::{SceneExportNode, Trs};
+use crate::instancing::{mat3_to_quat, SceneExportNode, Trs};
 use crate::math::Vec3;
 use crate::mesh::{Material, PolyMesh};
 use crate::scene::{Scene, SceneError};
@@ -208,8 +210,11 @@ struct Prim<'a> {
     children: Vec<usize>,
 }
 
+const BONE: [Motion; 3] = [Motion::Turn, Motion::Move, Motion::Scale];
+
 struct Names {
     skeleton: String,
+    motion: String,
     meshes: Vec<String>,
     children: Vec<String>,
     levels: Vec<String>,
@@ -240,10 +245,39 @@ impl<'a> Tree<'a> {
         let p = &self.prims[id];
         let mut used = BTreeSet::new();
         let skeleton = if p.bones.is_some() { unique(&mut used, &format!("{}_armature", p.name)) } else { String::new() };
+        let motion = if p.bones.is_some() { unique(&mut used, "Motion") } else { String::new() };
         let meshes = p.meshes.iter().map(|b| unique(&mut used, b.name)).collect();
         let children = p.children.iter().map(|&c| unique(&mut used, self.prims[c].name)).collect();
         let levels = p.levels.iter().map(|l| unique(&mut used, l.1.name)).collect();
-        Names { skeleton, meshes, children, levels }
+        Names { skeleton, motion, meshes, children, levels }
+    }
+
+    /// The track of a clip that moves this part on its joint.
+    fn joint_track<'c>(&self, id: usize, clip: &'c Clip) -> Option<&'c Track> {
+        let p = &self.prims[id];
+        p.joint?;
+        clip.tracks.iter().find(|t| t.motion == Motion::Joint && t.target == p.name)
+    }
+
+    /// The track of a clip that changes bone `b` of the skeleton under this prim.
+    fn bone_track<'c>(&self, id: usize, clip: &'c Clip, b: &Bone, motion: Motion) -> Option<&'c Track> {
+        let p = &self.prims[id];
+        let mut parts = p.meshes.iter().chain(p.levels.iter().map(|l| &l.1));
+        clip.tracks.iter().find(|t| t.motion == motion && t.target == b.name && t.part.as_deref().is_none_or(|n| parts.any(|b| b.name == n)))
+    }
+
+    /// True when a clip moves the prim or one below it.
+    fn moves(&self, id: usize, clips: &[Clip]) -> bool {
+        self.jointed(id, clips) || self.boned(id, clips) || self.prims[id].children.iter().any(|&c| self.moves(c, clips))
+    }
+
+    fn jointed(&self, id: usize, clips: &[Clip]) -> bool {
+        clips.iter().any(|c| self.joint_track(id, c).is_some())
+    }
+
+    fn boned(&self, id: usize, clips: &[Clip]) -> bool {
+        let bones = self.prims[id].bones.unwrap_or(&[]);
+        clips.iter().any(|c| bones.iter().any(|b| BONE.iter().any(|m| self.bone_track(id, c, b, *m).is_some())))
     }
 
     /// True when the prim or one below it has levels of detail.
@@ -400,6 +434,7 @@ struct Written {
 }
 
 struct Writer<'a> {
+    clips: &'a [Clip],
     out: String,
     depth: usize,
     folder: &'a str,
@@ -473,8 +508,8 @@ impl Writer<'_> {
         self.array(&format!("int[] {name}:indices"), v.index.iter(), &[]);
     }
 
-    /// Move, turn and scale of a prim, as far as it has them.
-    fn place(&mut self, t: &Trs) {
+    /// Move, turn and scale of a prim, as far as it has them, then `extra` operations.
+    fn place(&mut self, t: &Trs, extra: Option<&str>) {
         let mut order = Vec::new();
         if t.has_translation() {
             self.line(&format!("double3 xformOp:translate = {}", tuple(&t.translation, 9)));
@@ -489,6 +524,7 @@ impl Writer<'_> {
             self.line(&format!("double3 xformOp:scale = {}", tuple(&t.scale, 9)));
             order.push("\"xformOp:scale\"");
         }
+        order.extend(extra);
         if !order.is_empty() {
             self.line(&format!("uniform token[] xformOpOrder = [{}]", order.join(", ")));
         }
@@ -588,7 +624,7 @@ impl Writer<'_> {
             self.array("int[] primvars:skel:jointIndices", kept.iter().flat_map(|&i| joints[i][..wide].iter()), &meta);
             self.array("float[] primvars:skel:jointWeights", kept.iter().flat_map(|&i| weights[i][..wide].iter()).map(|w| num(*w as f64, 6)), &meta);
         }
-        self.place(&b.place);
+        self.place(&b.place, None);
         if bound.len() > 1 {
             self.line("uniform token subsetFamily:materialBind:familyType = \"partition\"");
             for (s, path) in &bound {
@@ -818,13 +854,20 @@ impl Writer<'_> {
             let all: Vec<[f32; 3]> = p.meshes.iter().chain(p.levels.iter().map(|l| &l.1)).flat_map(|b| b.mesh.verts.iter().map(|v| v.to_f32_array())).collect();
             self.line(&extent(&all));
         }
-        self.place(&p.local);
+        // A clip moves the part by an operation of its own, whose value stands with the clip.
+        let slides = p.joint.is_some_and(|j| j.0.kind == crate::rig::JointKind::Prismatic);
+        let op = if slides { "\"xformOp:translate:joint\"" } else { "\"xformOp:orient:joint\"" };
+        let moving = t.jointed(id, self.clips);
+        if moving {
+            self.line(if slides { "double3 xformOp:translate:joint" } else { "quatf xformOp:orient:joint" });
+        }
+        self.place(&p.local, moving.then_some(op));
         if let Some((j, parent)) = &p.joint {
             self.joint(j, *parent);
         }
         let names = t.names(id);
         let skeleton = p.bones.map(|b| {
-            self.skeleton(b, &names.skeleton);
+            self.skeleton(b, &names.skeleton, &self.frames(b));
             format!("{at}/{}", names.skeleton)
         });
         for (b, n) in p.meshes.iter().zip(&names.meshes) {
@@ -856,6 +899,119 @@ impl Writer<'_> {
         Ok(())
     }
 
+    /// The axes of the bones at rest: Y runs from head to tail, turned by the roll. When a clip
+    /// stretches a bone along one axis of the model, the bones keep the model's axes instead.
+    fn frames(&self, bones: &[Bone]) -> Vec<[Vec3; 3]> {
+        let stretch = |t: &Track| t.motion == Motion::Scale && t.keys.iter().any(|k| k.1[0] != k.1[1] || k.1[0] != k.1[2]);
+        if self.clips.iter().flat_map(|c| &c.tracks).any(|t| stretch(t) && bones.iter().any(|b| b.name == t.target)) {
+            return vec![[Vec3::X, Vec3::Y, Vec3::Z]; bones.len()];
+        }
+        bones.iter().map(|b| crate::armature_blender::vec_roll_to_mat3(b.tail - b.head, b.ext.roll).map(Vec3::from_array)).collect()
+    }
+
+    /// The clips as a variant set on the root prim, which picks one of them.
+    fn write_clips(&mut self, t: &Tree<'_>, roots: &[String], clips: &[(String, &Clip)]) {
+        self.line("variantSet \"Clip\" = {");
+        self.depth += 1;
+        for (name, clip) in clips {
+            self.line(&format!("\"{name}\" {{"));
+            self.depth += 1;
+            for (&id, n) in t.roots.iter().zip(roots) {
+                self.clip_of(t, id, ROOT, n, clip);
+            }
+            self.close();
+        }
+        self.close();
+    }
+
+    /// What a clip does to a prim and those below it. Anything that another clip moves is put
+    /// back to its rest.
+    fn clip_of(&mut self, t: &Tree<'_>, id: usize, path: &str, name: &str, clip: &Clip) {
+        if !t.moves(id, self.clips) {
+            return;
+        }
+        let (at, names) = (format!("{path}/{name}"), t.names(id));
+        self.open(&format!("over \"{name}\""), &[]);
+        if let Some((j, _)) = t.prims[id].joint.filter(|_| t.jointed(id, self.clips)) {
+            let track = t.joint_track(id, clip);
+            let curve = track.map(|k| Curve::new(clip, k));
+            let value = |x: f64| curve.as_ref().map_or(0.0, |c| c.at(x)[0]);
+            let times = moments(clip, track.as_slice());
+            if j.kind == crate::rig::JointKind::Prismatic {
+                self.samples("double3 xformOp:translate:joint", &times, |x| tuple(&(j.axis * value(x)).to_array(), 9));
+            } else {
+                let mut last = None;
+                self.samples("quatf xformOp:orient:joint", &times, |x| {
+                    let q = nearest_quat(last, axis_quat(j.axis, value(x)));
+                    last = Some(q);
+                    quat(q)
+                });
+            }
+        }
+        if t.boned(id, self.clips) {
+            self.bone_motion(t, id, &at, &names, clip);
+        }
+        for (&c, n) in t.prims[id].children.iter().zip(&names.children) {
+            self.clip_of(t, c, &at, n, clip);
+        }
+        self.close();
+    }
+
+    /// The bones of the skeleton under a prim during a clip, each relative to its parent.
+    fn bone_motion(&mut self, t: &Tree<'_>, id: usize, at: &str, names: &Names, clip: &Clip) {
+        let bones = t.prims[id].bones.unwrap_or(&[]);
+        let tracks = BONE.map(|m| bones.iter().map(|b| t.bone_track(id, clip, b, m)).collect::<Vec<_>>());
+        // What changes shares its times: Blender's importer reads all three at the times of one.
+        let all = moments(clip, &tracks.iter().flatten().copied().flatten().collect::<Vec<_>>());
+        if all.is_empty() {
+            return;
+        }
+        let [turns, places, sizes] = tracks.each_ref().map(|l| if l.iter().any(Option::is_some) { all.as_slice() } else { &[] });
+        let curves = tracks.map(|l| l.into_iter().map(|k| k.map(|k| Curve::new(clip, k))).collect::<Vec<_>>());
+        let value = |m: usize, b: usize, x: f64, rest: f64| curves[m][b].as_ref().map_or([rest; 3], |c| c.at(x));
+        let frames = self.frames(bones);
+        let axes: Vec<[f64; 4]> = frames.iter().map(|f| mat3_to_quat(&std::array::from_fn(|i| f.map(|a| a.to_array()[i])))).collect();
+        self.open(&format!("def SkelAnimation \"{}\"", names.motion), &[]);
+        self.array("uniform token[] joints", joint_paths(bones).iter().map(|p| quoted(p)), &[]);
+        let mut last: Vec<Option<[f64; 4]>> = vec![None; bones.len()];
+        self.samples("quatf[] rotations", turns, |x| {
+            let one = |(i, b): (usize, &Bone)| {
+                let q = quat_mul(euler_quat(value(0, i, x, 0.0)), axes[i]);
+                let q = b.parent.map_or(q, |p| quat_mul([-axes[p][0], -axes[p][1], -axes[p][2], axes[p][3]], q));
+                let q = nearest_quat(last[i], q);
+                last[i] = Some(q);
+                quat(q)
+            };
+            format!("[{}]", bones.iter().enumerate().map(one).collect::<Vec<_>>().join(","))
+        });
+        self.samples("half3[] scales", sizes, |x| format!("[{}]", (0..bones.len()).map(|i| tuple(&value(2, i, x, 1.0), 4)).collect::<Vec<_>>().join(",")));
+        self.samples("float3[] translations", places, |x| {
+            let one = |(i, b): (usize, &Bone)| {
+                let v = b.head - b.parent.map_or(Vec3::ZERO, |p| bones[p].head) + Vec3::from_array(value(1, i, x, 0.0));
+                tuple(&b.parent.map_or(v, |p| Vec3::from_array(frames[p].map(|a| a.dot(v)))).to_array(), 7)
+            };
+            format!("[{}]", bones.iter().enumerate().map(one).collect::<Vec<_>>().join(","))
+        });
+        self.close();
+        self.open(&format!("over \"{}\"", names.skeleton), &[]);
+        self.line(&format!("rel skel:animationSource = <{at}/{}>", names.motion));
+        self.close();
+    }
+
+    /// An attribute with its value at every moment, or one value when it does not change.
+    fn samples(&mut self, name: &str, times: &[f64], mut value: impl FnMut(f64) -> String) {
+        if times.is_empty() {
+            let v = value(0.0);
+            return self.line(&format!("{name} = {v}"));
+        }
+        self.line(&format!("{name}.timeSamples = {{"));
+        for &x in times {
+            let v = value(x);
+            let _ = writeln!(self.out, "{}: {v},", num(x * FRAMES, 5));
+        }
+        self.line("}");
+    }
+
     /// Pick level `k` for the moving parts below a prim, so that one switch changes the whole asset.
     fn lead(&mut self, t: &Tree<'_>, id: usize, k: usize) {
         for (&c, n) in t.prims[id].children.iter().zip(&t.names(id).children) {
@@ -884,14 +1040,13 @@ impl Writer<'_> {
     }
 
     /// The bones, each with its Y axis from head to tail as in Blender.
-    fn skeleton(&mut self, bones: &[Bone], name: &str) {
-        let frames: Vec<[Vec3; 3]> = bones.iter().map(bone_frame).collect();
+    fn skeleton(&mut self, bones: &[Bone], name: &str, frames: &[[Vec3; 3]]) {
         let matrix = |r: [Vec3; 3], t: Vec3| format!("({},{},{},{})", row(r[0], 0.0), row(r[1], 0.0), row(r[2], 0.0), row(t, 1.0));
         self.open(&format!("def Skeleton \"{name}\""), &["prepend apiSchemas = [\"SkelBindingAPI\"]".into()]);
-        self.array("uniform matrix4d[] bindTransforms", bones.iter().zip(&frames).map(|(b, f)| matrix(*f, b.head)), &[]);
+        self.array("uniform matrix4d[] bindTransforms", bones.iter().zip(frames).map(|(b, f)| matrix(*f, b.head)), &[]);
         self.array("uniform token[] jointNames", bones.iter().map(|b| quoted(&b.name)), &[]);
         self.array("uniform token[] joints", joint_paths(bones).iter().map(|p| quoted(p)), &[]);
-        let rest = bones.iter().zip(&frames).map(|(b, f)| match b.parent {
+        let rest = bones.iter().zip(frames).map(|(b, f)| match b.parent {
             Some(p) => {
                 let to = |v: Vec3| Vec3::new(v.dot(frames[p][0]), v.dot(frames[p][1]), v.dot(frames[p][2]));
                 matrix(f.map(to), to(b.head - bones[p].head))
@@ -907,9 +1062,29 @@ fn row(v: Vec3, w: f64) -> String {
     tuple(&[v.x, v.y, v.z, w], 9)
 }
 
-/// The axes of a bone at rest: Y runs from head to tail, turned by the roll.
-fn bone_frame(b: &Bone) -> [Vec3; 3] {
-    crate::armature_blender::vec_roll_to_mat3(b.tail - b.head, b.ext.roll).map(Vec3::from_array)
+/// USD writes the real part first.
+fn quat(q: [f64; 4]) -> String {
+    tuple(&[q[3], q[0], q[1], q[2]], 7)
+}
+
+/// Time codes per second.
+const FRAMES: f64 = 24.0;
+
+/// The seconds at which a layer needs the values of some tracks.
+fn moments(clip: &Clip, tracks: &[&Track]) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::new();
+    for t in tracks {
+        let c = Curve::new(clip, t);
+        let times = c.times(matches!(t.motion, Motion::Joint | Motion::Turn));
+        if c.steps_only() {
+            // USD goes straight from one sample to the next: a jump needs one just before it.
+            out.extend(times.iter().skip(1).map(|x| x - crate::animation::MIN_STEP / 2.0));
+        }
+        out.extend(times);
+    }
+    out.sort_by(f64::total_cmp);
+    out.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    out
 }
 
 /// `hips/spine/neck` for every bone.
@@ -950,27 +1125,57 @@ fn extent(points: &[[f32; 3]]) -> String {
 }
 
 /// Write the parts as one USD layer. `folder` is where the images will be, relative to the layer.
-pub fn write_scene(nodes: &[SceneExportNode<'_>], unit: Unit, rig: &BTreeMap<&str, NodeRig<'_>>, folder: &str) -> Result<UsdFiles, String> {
+pub fn write_scene(nodes: &[SceneExportNode<'_>], unit: Unit, rig: &BTreeMap<&str, NodeRig<'_>>, clips: &[Clip], folder: &str) -> Result<UsdFiles, String> {
     let t = tree(nodes, rig);
     if t.prims.is_empty() {
         return Err("the scene has no geometry to export to USD".into());
     }
-    let mut w = Writer { out: String::new(), depth: 0, folder, textures: Vec::new(), files: BTreeSet::new(), materials: Vec::new(), material_names: BTreeSet::new() };
+    // Clips that move something in this file.
+    let clips: Vec<Clip> = clips.iter().filter(|c| t.roots.iter().any(|&id| t.moves(id, std::slice::from_ref(c)))).cloned().collect();
+    let mut w = Writer { clips: &clips, out: String::new(), depth: 0, folder, textures: Vec::new(), files: BTreeSet::new(), materials: Vec::new(), material_names: BTreeSet::new() };
     w.line("#usda 1.0");
     w.line("(");
     w.depth += 1;
-    w.line("customLayerData = { string creator = \"Marmor\" }");
+    let mut clip_names = BTreeSet::new();
+    let named: Vec<(String, &Clip)> = clips.iter().map(|c| (unique(&mut clip_names, &c.name), c)).collect();
+    if named.is_empty() {
+        w.line("customLayerData = { string creator = \"Marmor\" }");
+    } else {
+        w.line("customLayerData = {");
+        w.depth += 1;
+        w.line("string creator = \"Marmor\"");
+        w.line("dictionary clips = {");
+        w.depth += 1;
+        for (n, c) in &named {
+            w.line(&format!("dictionary {n} = {{ bool loop = {}; double seconds = {} }}", u8::from(c.looped), num(c.seconds(), 6)));
+        }
+        w.close();
+        w.close();
+    }
     w.line("defaultPrim = \"Root\"");
+    if !clips.is_empty() {
+        let end = clips.iter().fold(0.0, |a: f64, c| a.fmax(c.seconds()));
+        w.line(&format!("endTimeCode = {}", num(end * FRAMES, 5)));
+    }
     w.line(&format!("metersPerUnit = {}", unit.meters_per_unit()));
+    if !clips.is_empty() {
+        w.line("startTimeCode = 0");
+        w.line(&format!("timeCodesPerSecond = {FRAMES}"));
+    }
     w.line("upAxis = \"Z\"");
     w.depth -= 1;
     w.line(")");
     w.out.push('\n');
-    w.open("def Xform \"Root\"", &["kind = \"component\"".into()]);
+    let mut meta = vec!["kind = \"component\"".to_string()];
+    if let Some((first, _)) = named.first() {
+        meta.push(format!("variants = {{ string Clip = \"{first}\" }}"));
+        meta.push("prepend variantSets = \"Clip\"".into());
+    }
+    w.open("def Xform \"Root\"", &meta);
     let mut used: BTreeSet<String> = ["Materials", "Prototypes"].map(String::from).into();
-    for &id in &t.roots {
-        let n = unique(&mut used, t.prims[id].name);
-        w.prim(&t, id, ROOT, &n, false)?;
+    let roots: Vec<String> = t.roots.iter().map(|&id| unique(&mut used, t.prims[id].name)).collect();
+    for (&id, n) in t.roots.iter().zip(&roots) {
+        w.prim(&t, id, ROOT, n, false)?;
     }
     if !t.prototypes.is_empty() {
         // Copies refer to these; a class is not shown itself.
@@ -989,6 +1194,9 @@ pub fn write_scene(nodes: &[SceneExportNode<'_>], unit: Unit, rig: &BTreeMap<&st
         materials.iter().for_each(|m| w.write_material(m));
         w.close();
     }
+    if !named.is_empty() {
+        w.write_clips(&t, &roots, &named);
+    }
     w.close();
     Ok(UsdFiles { layer: w.out, textures: w.textures })
 }
@@ -997,7 +1205,7 @@ pub fn write_scene(nodes: &[SceneExportNode<'_>], unit: Unit, rig: &BTreeMap<&st
 pub fn write_mesh(mesh: &PolyMesh, name: &str, unit: Unit, folder: &str) -> Result<UsdFiles, String> {
     let mesh = Arc::new(mesh.clone());
     let node = SceneExportNode { name, group: None, mesh: &mesh, trs: Trs::IDENTITY };
-    write_scene(&[node], unit, &BTreeMap::new(), folder)
+    write_scene(&[node], unit, &BTreeMap::new(), &[], folder)
 }
 
 /// Folder of the images inside a `.usdz`.
@@ -1094,7 +1302,7 @@ pub fn stem(path: &Path) -> String {
 impl Scene {
     /// Every part and instance as a USD layer (see [`write_scene`]).
     pub fn usd_files(&self, folder: &str) -> Result<UsdFiles, String> {
-        self.with_export_nodes(|nodes, rig| write_scene(nodes, self.unit, rig, folder))
+        self.with_export_nodes(|nodes, rig| write_scene(nodes, self.unit, rig, &self.clips, folder))
     }
 
     /// [`Self::usd_files`] as the bytes of a `.usda` or `.usdz`.

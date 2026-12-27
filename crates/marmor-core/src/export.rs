@@ -1013,6 +1013,17 @@ pub fn write_scene_glb_bytes_with_rig(
     opts: crate::instancing::GlbSceneOptions,
     rig: &std::collections::BTreeMap<&str, NodeRig<'_>>,
 ) -> Result<Vec<u8>, String> {
+    write_scene_glb_bytes_with_clips(nodes, unit, opts, rig, &[])
+}
+
+/// [`write_scene_glb_bytes_with_rig`] with animation clips (see [`crate::animation`]).
+pub fn write_scene_glb_bytes_with_clips(
+    nodes: &[crate::instancing::SceneExportNode<'_>],
+    unit: Unit,
+    opts: crate::instancing::GlbSceneOptions,
+    rig: &std::collections::BTreeMap<&str, NodeRig<'_>>,
+    clips: &[crate::animation::Clip],
+) -> Result<Vec<u8>, String> {
     use crate::instancing::{
         choose_scene_pack_strategy, deduplicate_scene_nodes, partition_spatial_cells,
         ClusterPackFeatures, DedupInstance, ScenePackStrategy,
@@ -1328,7 +1339,9 @@ pub fn write_scene_glb_bytes_with_rig(
         rig.iter().filter_map(|(name, r)| r.parent.filter(|p| crate::rig::lower_level(name) == Some(*p))).collect();
     let mut gltf_skins: Vec<serde_json::Value> = Vec::new();
     // Parts with the same bones in the same place (levels of detail, armour over a body) share one skeleton.
-    let mut skeletons: Vec<(Option<&str>, crate::instancing::Trs, &[crate::attributes::Bone])> = Vec::new();
+    // A part on a joint has one of its own, which moves with it.
+    let mut skeletons: Vec<(Option<&str>, NodeRig<'_>, crate::instancing::Trs, &[crate::attributes::Bone])> = Vec::new();
+    let mut moving = crate::animation::GltfTargets::default();
     let mut name_to_node: HashMap<&str, (usize, crate::instancing::Trs)> = HashMap::default();
     let mut pending_children: Vec<(usize, &str, crate::instancing::Trs)> = Vec::new();
 
@@ -1370,6 +1383,7 @@ pub fn write_scene_glb_bytes_with_rig(
                 }
                 let node_idx = gltf_nodes.len();
                 name_to_node.insert(inst.name, (node_idx, inst.trs));
+                moving.parts.entry(inst.name).or_default().push(node_idx);
                 if let Some(parent) = r.parent {
                     gltf_nodes.push(node_obj);
                     pending_children.push((node_idx, parent, inst.trs));
@@ -1389,11 +1403,12 @@ pub fn write_scene_glb_bytes_with_rig(
                     gltf_nodes.push(serde_json::json!({"name": format!("{}_LOD0", inst.name), "mesh": mesh_idx}));
                 }
                 let bones = crate::attributes::bones(prototypes[inst.proto_idx]);
-                let known = skeletons.iter().position(|(g, t, b)| *g == inst.group && *t == gtrs && *b == bones);
+                let known = skeletons.iter().position(|(g, q, t, b)| *g == inst.group && *t == gtrs && *b == bones && q.parent == r.parent && q.joint.is_none() && r.joint.is_none());
                 if let Some(i) = known {
+                    moving.skeletons[i].parts.push(inst.name);
                     gltf_nodes[mesh_node]["skin"] = serde_json::json!(i);
                 } else if !bones.is_empty() {
-                    skeletons.push((inst.group, gtrs, bones));
+                    skeletons.push((inst.group, r, gtrs, bones));
                     let owner = inst.name.strip_suffix("_LOD0").unwrap_or(inst.name);
                     // Skin: an armature node with the part's transform holds the joint hierarchy
                     // (bone heads, parent-relative); the skinned mesh node's own transform is
@@ -1406,9 +1421,16 @@ pub fn write_scene_glb_bytes_with_rig(
                     if let Some(o) = arm.as_object_mut() {
                         o.remove("mesh");
                     }
-                    push_child_node(arm, inst.group, &mut gltf_nodes, &mut root_node_indices, &mut group_node_map, &mut group_children);
+                    if let Some(parent) = r.parent {
+                        pending_children.push((gltf_nodes.len(), parent, inst.trs));
+                        gltf_nodes.push(arm);
+                    } else {
+                        push_child_node(arm, inst.group, &mut gltf_nodes, &mut root_node_indices, &mut group_node_map, &mut group_children);
+                    }
                     let arm_idx = gltf_nodes.len() - 1;
+                    moving.parts.entry(inst.name).or_default().push(arm_idx);
                     let first = gltf_nodes.len();
+                    moving.skeletons.push(crate::animation::GltfSkeleton { parts: vec![inst.name], first, bones });
                     for (bi, b) in bones.iter().enumerate() {
                         let h = conv(b.head);
                         let t = match b.parent {
@@ -1609,6 +1631,8 @@ pub fn write_scene_glb_bytes_with_rig(
     if gltf_nodes.is_empty() || root_node_indices.is_empty() {
         return Err("scene had no non-empty meshes to export".into());
     }
+    let mut data = crate::animation::GltfData { bin: &mut bin, views: &mut bviews, accessors: &mut accessors };
+    let animations = crate::animation::write_gltf(clips, &moving, rig, &gltf_nodes, (opts.yup, k), &mut data);
     while bin.len() % 4 != 0 { bin.push(0); }
     let image_json = images.write(&mut bin, bviews.len()).map(|(views, json)| {
         bviews.extend(views);
@@ -1632,6 +1656,9 @@ pub fn write_scene_glb_bytes_with_rig(
         root["images"] = imgs;
         root["textures"] = texs;
         root["samplers"] = samplers;
+    }
+    if !animations.is_empty() {
+        root["animations"] = serde_json::json!(animations);
     }
     if !gltf_skins.is_empty() {
         root["skins"] = serde_json::json!(gltf_skins);

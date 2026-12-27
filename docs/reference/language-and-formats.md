@@ -1153,8 +1153,51 @@ Add `+wire`, `+tris`, `+clay` or `+density` to any `view`, in the command line's
 | `iso+tris` | The same with the triangles an engine draws |
 | `iso+clay` | The mesh over plain grey, without textures |
 | `iso+density`, `iso+density=512` | Pixels per metre as colours: green on target, orange half, red a quarter or less, blue double, violet four times |
+| `iso@open:0.8`, `iso@open` | A [clip](#animation-clips) at 0.8 s, or four moments of it |
 
 A camera at eye height shows what a player sees: `--eye X,Y,Z --look X,Y,Z --fov 60 --size 1280x720 --mode shaded`, in MCP `camera: {eye: [x,y,z], look: [x,y,z], fov: 60, size: [1280,720], mode: "shaded"}`. `mode` is `shaded`, `wire`, `tris`, `clay`, `density` or `blur`; `blur` colours each pixel by how far its texture is enlarged there, green for sharp and red for blurred, and reports the shares.
+
+## Animation clips
+
+`animate("clip", "target", ...)` moves a part on its [joint](#export-and-import-formats) or a bone of an `armature` over time. The `.glb` and USD files hold the clips; the model itself stays in its rest pose.
+
+```text
+frame = box(1.2, 0.2, 2.2)
+door = box(0.9, 0.05, 2, at=(0, -0.13, 0)) | joint("frame", "revolute", axis="z", limits=(-110, 0), pivot=(0.45, -0.13, 0))
+bolt = box(0.1, 0.03, 0.04, at=(-0.35, -0.17, 0)) | joint("door", "prismatic", axis="x", limits=(0, 0.08), pivot="center")
+fan = box(0.5, 0.02, 0.08, at=(0, 0.12, 0.6)) | joint("frame", "revolute", axis="y", pivot="center")
+animate("open", "bolt", [(0, 0), (0.3, 0.08)])
+animate("open", "door", [(0.3, 0), (1.5, -100)])
+animate("spin", "fan", [(0, 0), (1, 360)], ease="linear", loop=true)
+```
+
+One line per moving thing. Lines with the same clip name play together; a second line for the same thing replaces the first.
+
+| Argument | Meaning |
+|---|---|
+| `[(seconds, value), ...]` | A part on its joint: degrees about the axis (`revolute`), or a distance along it in model units (`prismatic`). A key outside the joint's `limits` is an error. |
+| `turn=[(s, (rx, ry, rz)), ...]` | A bone: degrees about x, then y, then z of the model, about the bone's head and on top of its parent, as `pose` writes them. |
+| `move=[(s, (x, y, z)), ...]` | A bone: distance from its rest place. |
+| `scale=[(s, 1.2), ...]` | A bone: size, one number or `(sx, sy, sz)`. |
+| `ease="smooth"` | `"smooth"` speeds up and slows down, and rests where the movement turns back; it never passes the value of a key. `"linear"` keeps a constant speed, `"step"` jumps. |
+| `loop=true` | For the whole clip. A loop must end on its start value; for a turn without limits, full turns count as the same value. |
+| `length=1.2` | For the whole clip, in seconds; the last key by default. A loop returns by itself in the time after the last key. |
+| `part="body"` | Only the skeleton of this part, when several have a bone of that name. |
+
+```text
+def rig(p) = p | armature(bones=[("hip", (0,0,0), (0,0,1)), ("chest", (0,0,1), (0,0,2), "hip")])
+body = cyl(0.3, 2, at=(0,0,1)) | subdivide(3) | rig()
+animate("nod", "chest", turn=[(0, (0,0,0)), (0.4, (0,35,0))], length=1, loop=true)
+animate("nod", "hip", move=[(0, (0,0,0)), (0.4, (0.1,0,0))])
+```
+
+- **Look at it:** `@` after a view shows a clip. `iso@open:0.8` is the pose at 0.8 s, `front@open` four moments of the clip in one picture (left to right, top to bottom; a loop leaves out its last pose, which equals the first). The frame stays the same for the whole clip. It works with overlays (`iso+wire@open:0.8`), in `--view` and in MCP's `view`.
+- `game_ready()` keeps the clips: moving parts and bones keep their names, and all levels of detail follow. Clips can also be written after it.
+- `del("open")` removes a clip.
+- `.glb`: one animation per clip. Smooth movement is written as up to 24 straight steps between two keys (more in a long turn), because programs differ in how they read curves. `extras.marmor_loop` says whether it loops; glTF has no such setting, so set it in the engine too.
+- USD: a variant set `Clip` on the root prim, with the first clip chosen, at 24 time codes per second. `customLayerData` lists each clip's length and loop.
+- `.blend` has them as actions. `.obj`, `.stl`, `.3mf` and `.step` hold no movement.
+- Without `--scene` a file holds one part: its bones are animated, joints are not.
 
 ## Normals tools
 
@@ -1548,6 +1591,7 @@ marmor eval --scene --out drum.usdz --out drum.usda drum.marmor
 | Levels of detail | A variant set `LOD` on the asset, with `LOD0` chosen. Switching it switches the moving parts too. |
 | Collision shape | A guide mesh, hidden in renders, with the physics collision schema. |
 | Bones | A `SkelRoot` with a `Skeleton` (bind and rest pose) and joint weights. |
+| [Clips](#animation-clips) | A variant set `Clip` on `/Root`: time samples on the joints, a `SkelAnimation` for bones. |
 
 A bone or part whose name has characters that USD does not allow (`arm.L`) is written as `arm_L`; the full name is kept as the display name. Shape keys, and a colour layer under a colour image, are not written.
 

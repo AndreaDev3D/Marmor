@@ -10,6 +10,7 @@
 //! - Native binary GLB (glTF 2.0 Y-up), faceted STEP AP214, 3MF, OBJ, and binary STL export
 //! - A scene-level model length unit (default metre) that unit-aware exporters (3MF, STEP, GLB) honour
 
+pub mod animation;
 pub mod armature;
 pub mod armature_blender;
 pub mod attr_tools;

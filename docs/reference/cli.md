@@ -33,7 +33,7 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 | `--scene` | Disabled | Yes | Yes | Export/render/draw ALL named parts together (`.glb`/`.usdz`/`.usda`/`.blend` nodes, multi-object `.obj`/`.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg`). Without `--scene`, only the last-modified part exports (a stderr `NOTE:` warns when `parts > 1`). |
 | `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.usdz`, `.usda`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge). |
 | `--render <path.png>` | None | Yes | Yes | Render PNG preview alongside `eval`. |
-| `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. Add `+wire` (mesh over the picture), `+tris`, `+clay` or `+density[=512]`, for example `iso+wire`. |
+| `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. Add `+wire` (mesh over the picture), `+tris`, `+clay` or `+density[=512]`, for example `iso+wire`. Add `@clip:seconds` for the pose of an animation clip, or `@clip` for four moments of it, for example `iso@open:0.8`. |
 | `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). |
 | `--eye X,Y,Z`, `--look X,Y,Z`, `--fov <deg>` | None, None, `60` | Yes | No | First-person camera for `render`, with `--size WxH` and `--mode shaded\|wire\|tris\|clay\|density\|blur`. See [Wireframe, density and first-person pictures](language-and-formats.md#wireframe-density-and-first-person-pictures). |
 | `--draw <path.svg>` | None | Yes | Yes | Emit 3-view orthographic SVG engineering drawing. |
