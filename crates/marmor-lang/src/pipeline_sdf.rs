@@ -294,7 +294,9 @@ fn eval_at(p: &mut Parser, toks: &[(Tok, usize)], src: &str, q: Vec3, ctx: &str)
     }
     let (mc, cs) = (p.macro_calls, p.comp_steps);
     p.pos = start;
+    let outer = std::mem::replace(&mut p.in_formula, true);
     let res = p.parse_pipe();
+    p.in_formula = outer;
     let trailing = !matches!(p.peek(), Tok::Eof);
     p.toks.truncate(start);
     p.pos = saved_pos;

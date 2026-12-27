@@ -1409,7 +1409,7 @@ cells = scatter_volume(box(2, 2, 2), spacing=0.5)
 | `dist_to(part[, p], signed=false)` | Geometry Proximity distance | Distance from `p` to the surface (negative inside with `signed=true`). Inside a per-vertex expression (`displace(expr=)`, `set_position`, `density_expr`) it measures from the vertex. |
 | `bbox(part, get=)`, `volume(part)`, `area(part)`, `centroid(part)` | Bounding Box, Mesh Info | `((min), (max))` or one of `"min"`, `"max"`, `"size"`, `"center"`; enclosed volume; surface area; centre of the volume (of the area for an open surface). |
 
-`get="point"`, `"normal"`, `"dist"`, `"hit"` or `"face"` returns one item; `pick(list, i)` reads items of a result. A part named directly as the first argument is passed by reference and its search tree is cached, so `dist_to(other)` in an expression over thousands of vertices stays fast. Maths helpers: `exp`, `log`, `pow`, `min`, `max` (numbers or one list), `clamp(x, lo, hi)`, `floor`, `ceil`, `len`, `sum`.
+`get="point"`, `"normal"`, `"dist"`, `"hit"` or `"face"` returns one item; `pick(list, i)` reads items of a result. A part named directly as the first argument is passed by reference and its search tree is cached, so `dist_to(other)` in an expression over thousands of vertices stays fast. Maths helpers: `exp`, `log`, `pow`, `min`, `max` (numbers or one list), `clamp(x, lo, hi)`, `floor`, `ceil`, `round` (half away from zero), `sign` (-1, 0 or 1), `len`, `sum`.
 
 ```text
 ground = box(10, 10, 0.2, at=(0, 0, -0.1))

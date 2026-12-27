@@ -1369,6 +1369,8 @@ struct Parser<'a> {
     toks: Vec<(Tok, usize)>,
     /// Some token is `if`: expressions look for `a if condition else b`.
     has_if: bool,
+    /// A formula in quotes is being evaluated, where only functions that give a value can stand.
+    in_formula: bool,
     pos: usize,
     depth: usize,
     stmts: usize,
@@ -3004,6 +3006,12 @@ impl<'a> Parser<'a> {
             "plane" | "circle" | "grid" => surface_ops::primitive(name, &pos, &kw, &ctx, op_id)?,
             "screw" | "skin" | "polyhedron" => mods_ops::primitive(self, name, &pos, &kw, &ctx, op_id)?,
             _ => {
+                if self.in_formula {
+                    let mut own: Vec<&str> = self.macros.keys().map(String::as_str).collect();
+                    own.sort_unstable();
+                    own.extend_from_slice(proc_ops::IN_FORMULA);
+                    return Err(format!("{ctx}: unknown function '{name}' in a formula{}", unknown_name_hint(name, &own)));
+                }
                 let mut known: Vec<&str> = CALL_NAMES.to_vec();
                 known.extend_from_slice(curve_ops::CALLS);
                 known.extend_from_slice(PIPE_OP_NAMES);
@@ -4318,6 +4326,7 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
     }
     let mut p = Parser {
         has_if: expr_ops::uses_if(&toks),
+        in_formula: false,
         toks,
         pos: 0,
         depth: 0,
