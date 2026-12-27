@@ -428,7 +428,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `dissolve(\"tag:x\")` / `dissolve(edges=\"sel\")` / `dissolve(verts=\"sel\")` — merge the selected faces, the faces on both sides of each edge, or the faces around each vertex into one face (may be non-planar); edge ends left between two faces go too\n\
              - `make_planar(factor=1, iterations=10)` moves vertices to flatten polygons; `split_nonplanar(angle=5)` splits faces bent more than `angle` into triangles; `split_concave()` splits concave faces into convex pieces (both keep the shape)\n\
              - `delete_loose()` drops unused vertices; `dissolve_degenerate(dist=1e-4)` merges vertices closer than `dist` and removes the faces that collapse. All of these report counts and refuse any result that is not a valid closed solid (on an open surface part: a valid manifold surface)\n\
-             - `load(\"path.glb|obj|stl\")` — import external 3D asset (or uploaded key in marmor-server); vertices in the file's order, welded at 1e-5 (`weld=false` keeps every point of an OBJ/GLB, a number is the distance; STL always welds); `.obj` `vn` on every corner become custom normals\n\
+             - `load(\"path.glb|obj|stl\")` — import external 3D asset (or uploaded key in marmor-server); vertices in the file's order, welded at 1e-5 (`weld=false` keeps every point of an OBJ/GLB, a number is the distance; STL always welds); shades as the file does (its normals are kept, as custom normals where Marmor's own shading differs)\n\
              - `features(part)` — compile & cache compact CAD facts (planes, bores/bosses, symmetry, wall thickness)"
         ),
         "scene" => Ok(

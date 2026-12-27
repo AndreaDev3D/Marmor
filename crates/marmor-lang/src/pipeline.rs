@@ -3882,6 +3882,9 @@ impl<'a> Parser<'a> {
                     },
                     None => kw.get("weighted").or_else(|| pos.get(1)).map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false),
                 };
+                if marmor_core::marks::custom_normals_world(&mesh).is_some() {
+                    self.scene.push_note("smooth(): the part keeps its custom normals (from the file, or from an op that sets them); flat() | smooth() shades it anew".to_string());
+                }
                 mesh.smooth_angle_deg = Some(angle.clamp(0.0, 180.0));
                 mesh.weighted_normals = weighted;
                 Ok(mesh)

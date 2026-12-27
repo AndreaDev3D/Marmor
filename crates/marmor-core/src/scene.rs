@@ -1091,7 +1091,7 @@ impl Scene {
             // Shells that only touch along edges or at points are kept (nothing shared to
             // z-fight); shells that share a wall or overlap in volume are refused.
             let mut touching_shells = false;
-            if overlap == OverlapCheck::Overlap {
+            if overlap == OverlapCheck::Overlap && !mesh.attrs.touching {
                 let r = crate::shell_contact::classify(&mesh);
                 let at = r.at.map(|p| format!(" near ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)).unwrap_or_default();
                 let what = match r.contact {
@@ -2005,7 +2005,7 @@ impl Scene {
                 ));
             }
             let overlap = entry.overlap_check();
-            if overlap == OverlapCheck::Overlap {
+            if overlap == OverlapCheck::Overlap && !entry.mesh.attrs.touching {
                 all_manifold = false;
                 part_has_issue = true;
                 warnings.push(format!(

@@ -1,6 +1,7 @@
 //! Pure-Rust, zero-external-crate 3D asset importers (`.glb`, `.obj`, `.stl`).
 //! Designed for fast, deterministic headless server item processing & CAD round-tripping.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{Material, PolyMesh};
 use crate::texture::{AlphaMode, Finish, MaterialMaps, Texture, UvTransform};
@@ -11,6 +12,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
+/// A `.glb` may be larger: most of it is images, which are counted in pixels (`GlbImages`). Its
+/// description, the part that takes many times its size once read, keeps the limit above.
+const MAX_GLB_BYTES: usize = 256 * 1024 * 1024;
+/// Normals of a file within this angle of Marmor's own shading are that shading.
+const SAME_SHADING_DEG: f64 = 1.0;
 const MAX_IMPORT_FACES: usize = 200_000;
 
 fn ensure_outward_winding_if_closed(mesh: &mut PolyMesh) {
@@ -435,6 +441,17 @@ fn mat4_det3(m: &[[f64; 4]; 4]) -> f64 {
         + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
 }
 
+/// `n` on the surface that `m` moves: turned by the inverse transpose, unit length again.
+fn mat4_transform_normal(m: &[[f64; 4]; 4], n: Vec3) -> Vec3 {
+    let row = |r: usize| Vec3::new(m[r][0], m[r][1], m[r][2]);
+    let (a, b, c) = (row(0), row(1), row(2));
+    let w = Vec3::new(b.cross(c).dot(n), c.cross(a).dot(n), a.cross(b).dot(n));
+    if w.len_sq() <= 1e-300 {
+        return Vec3::ZERO;
+    }
+    w.normalized() * if mat4_det3(m) < 0.0 { -1.0 } else { 1.0 }
+}
+
 fn node_local_matrix(node: &Value) -> [[f64; 4]; 4] {
     if let Some(arr) = node.get("matrix").and_then(|v| v.as_array()) {
         if arr.len() == 16 {
@@ -631,6 +648,44 @@ fn read_glb_uvs(gltf: &Value, bin: &[u8], acc_i: usize) -> Option<Vec<[f32; 2]>>
         .collect()
 }
 
+/// The unit normals of accessor `acc_i` (float, or normalized bytes or shorts); zero where the file
+/// has none that can be used.
+fn read_glb_normals(gltf: &Value, bin: &[u8], acc_i: usize) -> Option<Vec<Vec3>> {
+    let acc = gltf.get("accessors")?.get(acc_i)?;
+    let bv = gltf.get("bufferViews")?.get(acc.get("bufferView")?.as_u64()? as usize)?;
+    let int = |v: &Value, key: &str| v.get(key).and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+    let size = match int(acc, "componentType") {
+        5126 => 4,
+        5122 => 2,
+        5120 => 1,
+        _ => return None,
+    };
+    let stride = match int(bv, "byteStride") {
+        0 => size * 3,
+        s => s,
+    };
+    let start = int(bv, "byteOffset").checked_add(int(acc, "byteOffset"))?;
+    let count = int(acc, "count");
+    if count > MAX_IMPORT_FACES * 3 || acc.get("type")?.as_str() != Some("VEC3") {
+        return None;
+    }
+    let read = |o: usize| -> Option<f64> {
+        let b = bin.get(o..o.checked_add(size)?)?;
+        Some(match size {
+            4 => f64::from(f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+            2 => f64::from(i16::from_le_bytes([b[0], b[1]])) / 32767.0,
+            _ => f64::from(b[0] as i8) / 127.0,
+        })
+    };
+    (0..count)
+        .map(|i| {
+            let o = start.checked_add(i.checked_mul(stride)?)?;
+            let n = Vec3::new(read(o)?, read(o + size)?, read(o + 2 * size)?);
+            Some(if n.is_finite() && n.len_sq() > 1e-12 { n.normalized() } else { Vec3::ZERO })
+        })
+        .collect()
+}
+
 /// Import a glTF 2.0 binary `.glb` mesh from bytes (positions, triangle indices, node transforms,
 /// PBR materials with the PNG / JPEG textures inside the file, and the UVs those textures use).
 /// By default (`yup_override = None`), converts glTF 2.0 Y-up coordinates into Marmor's Z-up convention
@@ -651,8 +706,8 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
     if bytes.len() < 20 {
         return Err("GLB too short".into());
     }
-    if bytes.len() > MAX_IMPORT_BYTES {
-        return Err(format!("GLB exceeds max size ({MAX_IMPORT_BYTES} bytes)"));
+    if bytes.len() > MAX_GLB_BYTES {
+        return Err(format!("GLB exceeds max size ({MAX_GLB_BYTES} bytes)"));
     }
     let magic = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     if magic != 0x4654_6C67 {
@@ -682,12 +737,20 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
         off = end;
     }
     let json_bytes = json_slice.ok_or("GLB missing JSON chunk")?;
+    if json_bytes.len() > MAX_IMPORT_BYTES {
+        return Err(format!("GLB description (JSON chunk) exceeds max size ({MAX_IMPORT_BYTES} bytes)"));
+    }
     let bin = bin_slice.ok_or("GLB missing BIN chunk")?;
     let gltf: Value = serde_json::from_slice(json_bytes).map_err(|e| format!("GLB JSON parse: {e}"))?;
 
     // Determine whether to convert glTF Y-up -> Marmor Z-up: (x, y, z) -> (x, -z, y).
     // Standard glTF 2.0 is strictly Y-up; legacy marmor-core 0.2/0.4 GLBs without `asset.extras.marmor_yup`
     // were emitted Z-up and are preserved transparently for backwards compatibility.
+    let gen = gltf
+        .get("asset")
+        .and_then(|a| a.get("generator"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let convert_yup = if let Some(explicit) = yup_override {
         explicit
     } else if let Some(flag) = gltf
@@ -698,11 +761,6 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
     {
         flag
     } else {
-        let gen = gltf
-            .get("asset")
-            .and_then(|a| a.get("generator"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
         !(gen.starts_with("marmor-core 0.2") || gen.starts_with("marmor-core 0.4"))
     };
 
@@ -798,6 +856,8 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
     let mut uv_sets: HashMap<u16, usize> = HashMap::default();
     // The second UV map per face, for materials whose occlusion image is laid out on it.
     let mut second: Vec<Vec<[f32; 2]>> = Vec::new();
+    // The file's normals per face corner, in the scene; a face without them has an empty list.
+    let mut shading: Vec<Vec<Vec3>> = Vec::new();
 
     for (mesh_idx, world_m) in mesh_instances {
         let Some(mobj) = meshes_arr.get(mesh_idx) else { continue };
@@ -955,6 +1015,16 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                 .and_then(|a| read_glb_uvs(&gltf, bin, a as usize))
                 .filter(|v| v.len() == pos_count);
 
+            let normals: Option<Vec<Vec3>> = prim
+                .get("attributes")
+                .and_then(|a| a.get("NORMAL")?.as_u64())
+                .and_then(|a| read_glb_normals(&gltf, bin, a as usize))
+                .filter(|v| v.len() == pos_count)
+                .map(|v| {
+                    let turned = v.into_iter().map(|n| mat4_transform_normal(&world_m, n));
+                    if convert_yup { turned.map(|n| Vec3::new(n.x, -n.z, n.y)).collect() } else { turned.collect() }
+                });
+
             // Read triangle indices (or non-indexed triples)
             let indices: Vec<usize> = if let Some(idx_acc_i) = prim.get("indices").and_then(|v| v.as_u64()) {
                 let idx_acc = accessors.get(idx_acc_i as usize).ok_or("GLB indices accessor OOB")?;
@@ -1024,6 +1094,11 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                         second.resize(fi, Vec::new());
                         second.push(order.iter().map(|&k| uv[corners[k]]).collect());
                     }
+                    if let Some(n) = &normals {
+                        let order = if flip_winding { [0, 2, 1] } else { [0, 1, 2] };
+                        shading.resize(fi, Vec::new());
+                        shading.push(order.iter().map(|&k| n[corners[k]]).collect());
+                    }
                 }
             }
         }
@@ -1034,14 +1109,66 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
     }
     let first = out.faces[0].verts[0];
     ensure_outward_winding_if_closed(&mut out);
+    let turned = out.faces[0].verts[0] != first;
+    if !shading.is_empty() {
+        shading.resize(out.faces.len(), Vec::new());
+        if turned {
+            shading.iter_mut().for_each(|c| c.reverse());
+        }
+        keep_file_normals(&mut out, shading);
+    }
     if !second.is_empty() {
         second.resize(out.faces.len(), Vec::new());
-        if out.faces[0].verts[0] != first {
+        if turned {
             second.iter_mut().for_each(|c| c.reverse());
         }
         crate::marks::set_second_uvs(&mut out, crate::bake::ao::UV_MAP, second);
     }
+    // Several parts of a scene, or a group of `game_ready`, are one part here, whose shells may lie
+    // in each other: what Marmor has written comes back in.
+    out.attrs.touching = gen.starts_with("marmor") && passes_through_itself(&out);
     Ok(out)
+}
+
+/// The normals of the file (unit, or zero where it gives none) as the part's shading. Where they
+/// are Marmor's own shading by angle, flat or smooth, the part takes that setting, which later
+/// edits follow; else they are kept as custom normals, as Blender keeps them.
+fn keep_file_normals(mesh: &mut PolyMesh, mut file: Vec<Vec<Vec3>>) {
+    // A file made inside out has its normals turned with its faces.
+    let sides: f64 = file.iter().enumerate().map(|(fi, c)| { let n = mesh.face_normal(fi).normalized(); c.iter().map(|w| w.dot(n)).sum::<f64>() }).sum();
+    if sides < 0.0 {
+        file.iter_mut().flatten().for_each(|w| *w = *w * -1.0);
+    }
+    let least = SAME_SHADING_DEG.to_radians().fcos();
+    let given = |w: &Vec3| w.len_sq() > 0.5;
+    let own = mesh.smooth_angle_deg;
+    let mut auto = Vec::new();
+    for setting in [own, None, Some(180.0)] {
+        mesh.smooth_angle_deg = setting;
+        let mine = mesh.compute_corner_normals();
+        if file.iter().zip(&mine).all(|(f, m)| f.iter().zip(m).all(|(w, n)| !given(w) || w.dot(*n) >= least)) {
+            return;
+        }
+        if setting == own {
+            auto = mine;
+        }
+    }
+    mesh.smooth_angle_deg = own;
+    for (corners, mine) in file.iter_mut().zip(auto) {
+        if corners.is_empty() {
+            *corners = mine;
+        } else {
+            corners.iter_mut().zip(mine).filter(|(w, _)| !given(w)).for_each(|(w, n)| *w = n);
+        }
+    }
+    crate::marks::set_custom_normals(mesh, &file);
+}
+
+/// Do faces of the part cross each other, or do its shells lie in each other?
+fn passes_through_itself(m: &PolyMesh) -> bool {
+    use crate::boolean::{check_overlapping_components, check_self_intersections, OverlapCheck, SELF_INTERSECTION_BUDGET};
+    (!m.surface && crate::invariants::MeshInvariants::compute(m).components > 1 && check_overlapping_components(m) == OverlapCheck::Overlap)
+        || check_self_intersections(m, SELF_INTERSECTION_BUDGET) == OverlapCheck::Overlap
 }
 
 /// Import mesh bytes by format extension (`glb`, `obj`, `stl`) with optional `yup` override for `.glb`.

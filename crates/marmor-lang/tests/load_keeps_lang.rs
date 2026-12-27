@@ -1,0 +1,125 @@
+//! `load()` of a `.glb` keeps the shading of the file, reads large files, and takes back what Marmor wrote.
+
+use marmor_core::math::Vec3;
+use marmor_core::scene::Scene;
+use marmor_core::PolyMesh;
+use marmor_lang::{eval_script, Dialect};
+use serde_json::Value;
+
+fn run(s: &mut Scene, code: &str) -> Result<String, String> {
+    match eval_script(s, Dialect::Pipe, code) {
+        Ok(o) if o.ok => Ok(o.text),
+        Ok(o) => Err(o.text),
+        Err(e) => Err(e),
+    }
+}
+
+/// The `.glb` of a scene.
+fn file_of(code: &str) -> (Scene, Vec<u8>) {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    run(&mut s, code).unwrap_or_else(|e| panic!("{e}\n{code}"));
+    let glb = s.export_scene_glb_bytes(true).expect("a .glb");
+    (s, glb)
+}
+
+/// The file with its description changed by `edit` and `more` zero bytes behind its data.
+fn changed(glb: &[u8], more: usize, edit: impl Fn(&mut Value)) -> Vec<u8> {
+    let n = u32::from_le_bytes(glb[12..16].try_into().expect("four bytes")) as usize;
+    let mut j: Value = serde_json::from_slice(&glb[20..20 + n]).expect("JSON");
+    edit(&mut j);
+    let mut json = serde_json::to_vec(&j).expect("JSON");
+    json.resize(json.len().next_multiple_of(4), b' ');
+    let mut bin = glb[20 + n + 8..].to_vec();
+    bin.resize(bin.len() + more, 0);
+    let mut out = Vec::new();
+    for w in [0x4654_6C67, 2, (28 + json.len() + bin.len()) as u32, json.len() as u32, 0x4E4F_534A] {
+        out.extend(u32::to_le_bytes(w));
+    }
+    out.extend(json);
+    for w in [bin.len() as u32, 0x004E_4942] {
+        out.extend(u32::to_le_bytes(w));
+    }
+    out.extend(bin);
+    out
+}
+
+fn loaded(glb: Vec<u8>, code: &str) -> Result<(PolyMesh, String), String> {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    s.insert_asset("x.glb", glb);
+    let text = run(&mut s, code)?;
+    Ok((PolyMesh::clone(s.get_part("p").expect("p")), text))
+}
+
+/// Every corner of `m`: its point and its normal.
+fn corners(m: &PolyMesh) -> Vec<(Vec3, Vec3)> {
+    let n = m.compute_corner_normals();
+    m.faces.iter().zip(n).flat_map(|(f, n)| f.verts.iter().map(|&v| m.verts[v]).zip(n).collect::<Vec<_>>()).collect()
+}
+
+/// Does each corner of `got` have the normal of a corner of `want` at the same point?
+fn same_shading(got: &PolyMesh, want: &[(Vec3, Vec3)]) -> bool {
+    corners(got).iter().all(|(p, n)| want.iter().any(|(q, m)| (*p - *q).len() < 1e-4 && n.dot(*m) > 0.9998))
+}
+
+fn has_custom(m: &PolyMesh) -> bool {
+    marmor_core::marks::custom_normals_world(m).is_some()
+}
+
+#[test]
+fn the_shading_of_the_file_comes_back() {
+    // Marmor's own shadings come back as the setting they were.
+    for (shape, angle) in [("sphere(1, segs=10) | smooth()", Some(180.0)), ("cyl(0.5, 1, 12) | rotate(30, 20, 0)", Some(30.0)), ("sphere(1, segs=10) | flat()", None)] {
+        let (s, glb) = file_of(&format!("a = {shape}"));
+        let (p, _) = loaded(glb, "p = load(\"x.glb\")").expect("a part");
+        assert!(!has_custom(&p), "{shape}");
+        assert_eq!(p.smooth_angle_deg, angle, "{shape}");
+        assert!(same_shading(&p, &corners(s.get_part("a").expect("a"))), "{shape}");
+    }
+    // Others stay as custom normals, until the part is shaded anew.
+    let hard = "a = box(1, 2, 1) | bevel(\"all\", 0.1, 2, harden_normals=true) | rotate(30, 20, 0)";
+    let (s, glb) = file_of(hard);
+    let (p, _) = loaded(glb.clone(), "p = load(\"x.glb\")").expect("a part");
+    assert!(has_custom(&p) && same_shading(&p, &corners(s.get_part("a").expect("a"))));
+    let (p, text) = loaded(glb.clone(), "p = load(\"x.glb\") | smooth()").expect("a part");
+    assert!(has_custom(&p) && text.contains("keeps its custom normals"), "{text}");
+    let (p, text) = loaded(glb, "p = load(\"x.glb\") | flat() | smooth()").expect("a part");
+    assert!(!has_custom(&p) && !text.contains("custom normals"), "{text}");
+}
+
+#[test]
+fn normals_follow_the_node_and_a_file_without_them_shades_as_before() {
+    let (s, glb) = file_of("a = box(1, 2, 1) | bevel(\"all\", 0.1, 2, harden_normals=true) | move(1, 0, 0)");
+    let want = corners(s.get_part("a").expect("a"));
+    // A node that mirrors and stretches: a normal turns by the inverse of the stretch.
+    let node = |j: &mut Value| j["nodes"].as_array_mut().expect("nodes").iter_mut().filter(|n| n.get("mesh").is_some()).for_each(|n| n["scale"] = serde_json::json!([-2.0, 1.0, 1.0]));
+    let (p, _) = loaded(changed(&glb, 0, node), "p = load(\"x.glb\")").expect("a part");
+    let moved: Vec<(Vec3, Vec3)> = want.iter().map(|(q, n)| (Vec3::new(-2.0 * q.x, q.y, q.z), Vec3::new(-0.5 * n.x, n.y, n.z).normalized())).collect();
+    assert!(has_custom(&p) && same_shading(&p, &moved));
+    let none = |j: &mut Value| {
+        for m in j["meshes"].as_array_mut().expect("meshes") {
+            for p in m["primitives"].as_array_mut().expect("primitives") {
+                p["attributes"].as_object_mut().expect("attributes").remove("NORMAL");
+            }
+        }
+    };
+    let (p, _) = loaded(changed(&glb, 0, none), "p = load(\"x.glb\")").expect("a part");
+    assert!(!has_custom(&p) && p.smooth_angle_deg == Some(30.0));
+}
+
+#[test]
+fn a_large_file_and_shells_in_each_other_come_back_in() {
+    let (_, glb) = file_of("a = box(1, 1, 1)\nb = sphere(0.7, segs=12) | move(0.4, 0, 0)");
+    // More than 32 MB of data, as large images make it.
+    let (p, _) = loaded(changed(&glb, 34 << 20, |_| ()), "p = load(\"x.glb\") | move(0, 0, 1)").expect("our own file");
+    assert!(p.signed_volume() > 2.0 && p.attrs.touching);
+    // Still no part to build on, and a file from elsewhere is refused as before.
+    let cut = loaded(glb.clone(), "p = load(\"x.glb\") | cut(box(0.1, 0.1, 9))").map(|r| r.1).expect_err("overlapping shells");
+    assert!(cut.contains("overlap") || cut.contains("self-intersect") || cut.contains("non-manifold"), "{cut}");
+    let other = loaded(changed(&glb, 0, |j| j["asset"]["generator"] = "another tool".into()), "p = load(\"x.glb\", yup=true)").map(|r| r.1).expect_err("overlapping shells");
+    assert!(other.contains("overlap in volume"), "{other}");
+    // A clean file of ours is an ordinary part.
+    let (_, glb) = file_of("a = box(1, 1, 1)");
+    assert!(!loaded(glb, "p = load(\"x.glb\")").expect("a part").0.attrs.touching);
+}
