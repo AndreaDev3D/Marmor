@@ -115,6 +115,30 @@ dome = sphere(0.5) | intersect(box(2, 2, 1, z0=0)) | seam("sharp") | seam("path(
 ball = sphere(0.5, at=(1.5,0,0)) | seam("boundary(y<0)") | unwrap(method="angle", margin=0.01)
   | align_rotation("geometry", axis="z") | pack_islands(margin=0.01, rotate=false) | uv_overlap()
 ```
+**Tailored parts: sleeves, trouser legs, cuffs, straps, boot shafts.** Cut them like a tailor, then straighten every piece into a rectangle. Threads, stitches and folds then run straight, rectangles leave no waste between them, and the cloth gets the pixels that curved islands lose. On a space suit the automatic unwrap made 73 pieces on 35 % of the picture, with patches visible on the thighs; a proper unwrap 14 pieces on 55 %; five rectangles 93 %, with 14 pixels per centimetre instead of 8.6 at the same texture size.
+
+- **One seam for each tube, where nobody looks:** inner leg, underside of the sleeve, middle of the back. One ring where a limb meets the trunk, under a strap or a shoulder piece.
+- **Hidden faces** (turned-in hems, closed ends) go into a small corner or into the hole an armhole leaves.
+- Rows and columns keep their mean real length, so a tapered leg is stretched by a tenth here and there. That does not show on cloth; keep it off parts with lettering.
+
+```marmor
+units("cm")
+n = 16
+_r = [9, 8.6, 7.4, 7, 7.6, 6.8, 6, 5.6]
+_pts = [(r*cos(2*pi*i/n) + 0.12*k*k, r*sin(2*pi*i/n), 6*k) for k, r in enumerate(_r) for i in range(n)]
+m = len(_r)
+sleeve = polyhedron(_pts, [[k*n + i, k*n + (i+1) % n, (k+1)*n + (i+1) % n, (k+1)*n + i] for k in range(m-1) for i in range(n)] + [[n-1-i for i in range(n)], [(m-1)*n + i for i in range(n)]], tags=[("cloth", [i for i in range((m-1)*n)])])
+  | subsurf(1) | seam("boundary(tag:cloth)") | seam("path((9,0,0),(11.48,0,42))") | unwrap(method="minimum_stretch")
+  | uv_reset(faces="nearest((-7,0,20))") | follow_active_quads("nearest((-7,0,20))", mode="length_average", faces="tag:cloth")
+  | uv_transform(scale=(1, 0.48), pivot="bounds", faces="tag:cloth") | uv_transform(scale=(0.02, 0.02), pivot="islands", faces="not tag:cloth")
+  | pack_islands(margin=0.004, margin_method="fraction", rotate=false, udim_source="custom_region", region=((0,0),(1,1))) | uv_overlap() | smooth()
+```
+
+- `uv_reset` first makes the one starting quad an exact square. `follow_active_quads` copies the angles of its start: from a quad that leans a little, the whole sheet becomes a fan.
+- `scale=(1, 0.48)` gives the quads their real proportions: here one is 1.4 cm wide and 3 cm long. Swap the two numbers if the checker shows tall boxes.
+- `custom_region` brings the sheet back into the first square. Without it the pack stays in the tile where the sheet's middle lies, and the texture looks empty.
+- **A whole garment from a script** (Python): lay every face flat at its (column, row) place in a second `polyhedron` with the faces in the same order, `uv_project("view", view="top", orthographic=true)`, then `cage | data_transfer(flat, data=["uvs"], loop_mapping="topology")` before `subsurf`. You decide the place and size of every rectangle, and nothing needs packing.
+
 **Character or other organic form.** Cut it like a soft toy: front and back halves, then head, arms and legs off. This has no flipped faces and stands upright. Opening each limb with a single line looks tidier but is easy to get wrong: in our tests such islands folded over themselves (`flipped=3`). Cut limbs where they are a clean tube; a leg cut above the crotch joins both legs into one island.
 ```marmor
 _joints = [(0,0,0), (0,0,0.45), (0,0,0.65), (0,0,0.85), (0,0,1.1), (0.35,0,0.5), (0.75,0,0.45), (-0.35,0,0.5), (-0.75,0,0.45), (0.14,0,-0.25), (0.16,0,-0.75), (-0.14,0,-0.25), (-0.16,0,-0.75)]
@@ -207,6 +231,7 @@ bottle = revolve([(0,0), (0.4,0), (0.4,0.5), (0.4,0.814), (0.4,1.4), (0.15,1.8),
 
 **Keep the UVs of a loaded model.** `load("chair.glb") | mat("wood", color_map="chair.png")` puts the user's picture where they painted it. UVs come in from `.glb` (first UV set, with or without images inside) and from `.obj`. Do not unwrap again, or the picture no longer fits.
 - An `.obj` from Blender lies on its back, because the format has Y up: `load("chair.obj") | rot(90, 0, 0)`. A `.glb` stands up by itself.
+- **Hard dark triangles on a soft, baked model?** A loaded part is shaded with the 30 degree default. Add `| smooth()` after `load(...)`, as its normal map expects.
 - Models with open edges fail the watertight check. Use `--no-strict` (MCP: `strict=false`): the files are written although the log says `WT=BAD`. `textured faces have no UVs` means the file has none: ask for an export with UVs, or unwrap and repaint.
 
 **Paint on top of a picture.** `edge_wear`, `dirt` and decals go over an image material at `bake()`. Own UVs without overlaps are kept (`own UVs kept`); tiled UVs overlap, so the bake makes new ones and copies the picture over, less sharp. `bake(uv="keep")` refuses overlaps.

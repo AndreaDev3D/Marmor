@@ -212,6 +212,7 @@ hand = _cage | set_position(expr="place(f, r, q, x, y, z)") | subsurf(1) | smoot
 - **Rings either side of a joint need room:** 0.85 cm from the middle for a finger 1.8 cm thick. At 0.55 cm the inside of the joint passed through itself at 60 degrees.
 - **Move the whole cage in one `set_position`.** Fingers first and thumb after fails with *passes through itself*, because half the hand is still in the old place.
 - Fingers that touch share weights and move together.
+- **White slivers at the webs** of a mesh that reports `B=0` are no holes: strongly twisted quads are split along different diagonals. Finish the hand with `triangulate()`.
 
 ## 8. Eyes, Mouth, Expressions
 
