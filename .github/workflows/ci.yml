@@ -23,8 +23,9 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: Run Clippy lints
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features --keep-going -- -D warnings
       - name: Run Rust workspace test suite
+        if: ${{ !cancelled() }}
         run: >
           cargo test --locked --release --no-fail-fast
           -p marmor-core -p marmor-lang -p marmor-cli -p marmor-mcp -p marmor-server

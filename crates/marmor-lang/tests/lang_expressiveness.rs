@@ -118,6 +118,7 @@ fn test_parametric_def_macros() {
     std::thread::Builder::new().stack_size(8 << 20).spawn(parametric_def_macros).unwrap().join().unwrap();
 }
 
+#[allow(clippy::unwrap_used)] // the body of the test above
 fn parametric_def_macros() {
     let (s, _) = eval_strict(
         r#"
