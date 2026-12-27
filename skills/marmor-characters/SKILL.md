@@ -156,6 +156,32 @@ clearance(sleeve, forearm)
 - Rows of the sleeve sit at the heights of the arm's rows, or the sleeve cuts through the arm.
 - Gloves, socks and tight shirts: same mesh, another material, no second layer.
 
+### Folds, seams and patches
+
+Sculpt first, then paint into the same lines: paint without a fold under it reads as a stain. A stretched fold is three strokes on one path, a wide swell and two valleys 1.25 cm beside it:
+
+```marmor
+units("cm")
+# a sleeve along x, radius 7: angle 0 on top, 90 in front. A pull runs slanting, its pressure fades at both ends
+def pt(x, a, r=7) = (x, -r*sin(rad(a)), r*cos(rad(a)))
+def pull(x0, a0, x1, a1, d=0) = [pt(x0 + (x1-x0)*t/12 + d, a0 + (a1-a0)*t/12) + (sin(pi*t/12),) for t in range(13)]
+_runs = [(-13, 150, 5, 55), (-14, 125, -3, 45), (-2, 160, 13, 100)]
+_low = [pull(a, b, c, e, 1.25) for a, b, c, e in _runs]
+_high = loft([(-15 + 30*i/100, circle(7, segs=160)) for i in range(101)]) | rot(0, 90, 0)
+  | sculpt([pull(a, b, c, e) for a, b, c, e in _runs], brush="draw", radius=1.9, strength=0.8)
+  | sculpt(_low, brush="draw", radius=1.3, strength=0.78, direction="subtract")
+  | sculpt(_low, brush="draw_sharp", radius=0.8, strength=0.72, direction="subtract")
+sleeve = _high | smooth(180) | smart_mat("canvas", color="#F0E6D2", dirt=0.15, scale=45)
+  | paint("#8C6A49", stroke=_low, radius=0.55, opacity=0.13, roughness=0.95)
+  | paint("#8A6E52", stroke=[[pt(-15, 90, 6 + k/10), pt(15, 90, 6 + k/10)] for k in range(21)], radius=0.09, opacity=0.75, roughness=0.95)
+bake(resolution=1024)
+```
+
+- **Few, long and slanting.** Nine folds on an upper arm (three from the armpit over the front, two over the back, two at a strap, two at the elbow) read as cloth; sixteen rings cancelled each other out.
+- **A seam crosses the folds in a straight line** when it is a wall: the same stroke at many depths, from under the cloth to above it, no further apart than 1.2 times the radius, as in the last layer. With `snap=true` it wobbles and breaks. Brown, not black, a small ridge beside it and one row of stitches.
+- **A sewn-on patch:** fill it with nested outlines (radius 0.5, 0.6 cm apart), `blend="multiply"` and a light tint such as `#F1E8DB`: the grain stays. A normal layer looks like plastic. Space stitches by real length, so that a whole number fits.
+- **Try one limb alone:** cut cage and sculpt to a box with `mask(sel="in_box(...)")`. A clay view took 6 seconds and a bake half a minute, against 4 to 10 minutes for a whole suit.
+
 ## 7. Hands
 
 People look at a hand right after the face, and spot a wrong one at once. **Four equal straight tubes on a box read as sticks**, however well they are textured. What makes a hand:
