@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (December 2026)
+
+Models move, talk and are photographed: animation clips, faces, 146 materials, path-traced pictures and
+films, USD files, builds about three times as fast, and twenty topic skills.
 
 - **USD export:** `.usdz` and `.usda` work wherever `.glb` does: parts with their pivots and joints, the real
   polygons, all UV maps, materials with their images, levels of detail as a variant set, the
@@ -96,6 +99,13 @@
 
 ### Fixed
 
+- **Every piece keeps its shading in a boolean:** `flat()` and `smooth()` count for a whole part, and in `add`,
+  `cut` and `intersect` the first piece decided for all, so a faceted guard welded to a round tube turned
+  smooth. Edges that only one of the pieces shows as creases are now marked sharp in the result.
+- **`imprint` on lofts and hulls** could stop with "could not cut the part cleanly" where two faces shared a
+  straight run of three points, such as a second outline across an earlier one. It cuts them now.
+- **Joining along nearly straight edges** could leave a sliver that touched the part in one point only, so two good
+  solids gave `WT=BAD`: a chain's link plates on their band, for example. They join cleanly now.
 - **Flat tops after rounding the upright edges:** `bevel(vertical, ...)` on a plate leaned the normals at the corners of its
   top by up to 63 degrees, in every export: gradients in engines, dark patches in photographs. The top is flat now, and a
   bevel no longer leans towards the face where it ends, as in Blender.
@@ -116,6 +126,8 @@
 - **`.glb`: equal parts share a mesh only when they are equal.** Two parts of the same shape with different
   normals or sharp edges got the shading of the first. Copies of another size now keep their own mesh, so
   every node has scale 1, as engines want it for physics.
+- **The npm program on Windows** could end with a crash message and code 127 after a script error; it ends with 1,
+  or 3 for a part that is not closed under `--strict`.
 - **`axis=`** says so when it is not `"x"`, `"y"` or `"z"`; it took anything for `"z"`.
 - **Edge wear on small parts:** a face counted as a narrow, fully worn chamfer when it was narrower than
   the widest paint effect anywhere in the model (often `dirt`), so bolts, rails and grips came out
