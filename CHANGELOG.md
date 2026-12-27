@@ -28,6 +28,9 @@
   scene and in `game_ready()`, where every part used to be unwrapped again. Alone in its group it keeps every texel of
   the texture it already has, and its lower levels wear the same images: the simplifier holds the UV seams. Beside
   other parts the layout is packed as one block. The log says `own UVs kept` or why not; `uv="unwrap"` is the old way.
+- **`uv_rectify(faces=, region=)` for tailored parts:** a sleeve, a trouser leg or a strap that is one grid of quads
+  between its seams becomes a straight rectangle that fills the region you give it. No quad's skew spreads, as it does
+  from the active quad of `follow_active_quads`.
 - **Loose parts leave no black patch:** `ao_alone=["armour_pad_*", "belt_pouch_*"]` in `bake()` and `game_ready()`
   names parts that move against the rest, such as shoulder pads on a sleeve. They shade only themselves.
 - **A loaded `.glb` looks as it does in its file:** `load()` ignored the normals in it and shaded with 30 degrees, so a

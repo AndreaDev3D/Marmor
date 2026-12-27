@@ -32,6 +32,7 @@ pub(super) const OPS: &[&str] = &[
     "uv_warp",
     "lightmap_pack",
     "follow_active_quads",
+    "uv_rectify",
     "smart_project",
     "uv_pin",
     "uv_reset",
@@ -72,7 +73,7 @@ pub(super) const OPS: &[&str] = &[
 pub(super) fn lays_out(op: &str) -> bool {
     matches!(
         op,
-        "unwrap" | "uv" | "pack_islands" | "average_island_scale" | "minimize_stretch" | "uv_project" | "uv_warp" | "lightmap_pack" | "follow_active_quads" | "smart_project" | "uvs_rotate"
+        "unwrap" | "uv" | "pack_islands" | "average_island_scale" | "minimize_stretch" | "uv_project" | "uv_warp" | "lightmap_pack" | "follow_active_quads" | "uv_rectify" | "smart_project" | "uvs_rotate"
             | "align_rotation" | "uv_align" | "uv_weld" | "uv_merge" | "uv_snap" | "copy_mirrored_faces" | "arrange_islands" | "uv_stitch" | "uv_transform" | "uv_rip"
     )
 }
@@ -101,6 +102,7 @@ pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
         "uv_warp" => &["offset", "scale", "rotate", "center", "from", "to", "axis_u", "axis_v", "faces", "vgroup", "invert_vgroup"],
         "lightmap_pack" => &["margin", "quality", "map", "faces"],
         "follow_active_quads" => &["seed", "active", "mode", "faces"],
+        "uv_rectify" => &["region", "up", "margin", "faces"],
         "smart_project" => &["angle", "margin", "area_weight", "aspect", "correct_aspect", "scale_to_bounds", "faces", "margin_method", "rotate_method"],
         "uv_pin" => &["faces", "verts", "clear", "invert"],
         "uv_reset" | "uvs_reverse" | "uv_weld" | "uv_overlap" => &["faces"],
@@ -139,7 +141,7 @@ pub(super) fn max_positional(op: &str) -> Option<usize> {
     Some(match op {
         "seam" | "clear_seam" | "minimize_stretch" | "uv_map" => 1,
         "seams_from_islands" | "average_island_scale" => 0,
-        "pack_islands" | "uv_project" | "follow_active_quads" | "smart_project" => 1,
+        "pack_islands" | "uv_project" | "follow_active_quads" | "smart_project" | "uv_rectify" => 1,
         "uv_warp" | "lightmap_pack" | "clear_custom_normals" => 0,
         "uv_pin" => 1,
         "uv_map_remove" | "align_rotation" | "uv_align" | "uv_merge" => 1,
@@ -168,6 +170,7 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "uv_warp" => "uv_warp(offset=(u,v), scale=(u,v), rotate=deg, center=(0.5,0.5), from=((pos),(rot)), to=((pos),(rot)), axis_u=\"x\", axis_v=\"y\", faces=, vgroup=, invert_vgroup=false)",
         "lightmap_pack" => "lightmap_pack(margin=0.1, quality=12, map=\"name\", faces=)",
         "follow_active_quads" => "follow_active_quads(\"active face selector\", mode=\"length_average\"|\"length\"|\"even\", faces=)",
+        "uv_rectify" => "uv_rectify(region=((u0,v0),(u1,v1)), up=\"z\"|(x,y,z), margin=0.004, faces=)",
         "smart_project" => "smart_project(angle=66, margin=0, margin_method=\"scaled\"|\"add\"|\"fraction\", rotate_method=\"axis_aligned_y\"|\"axis_aligned_x\"|\"axis_aligned\"|\"any\", area_weight=0, aspect=1, scale_to_bounds=false, faces=)",
         "uv_pin" => "uv_pin(\"face sel\" | verts=\"vertex sel\", clear=false, invert=false)",
         "uv_reset" => "uv_reset(faces=)",
@@ -330,6 +333,7 @@ pub(super) fn dispatch(
         "uv_warp" => uv_warp(p, mesh, kw, ctx),
         "lightmap_pack" => lightmap_pack(p, mesh, kw, ctx),
         "follow_active_quads" => follow_active_quads(p, mesh, pos, kw, ctx),
+        "uv_rectify" => uv_rectify(p, mesh, pos, kw, ctx),
         "smart_project" => smart_project(p, mesh, pos, kw, ctx),
         "uv_pin" => uv_pin(p, mesh, pos, kw, ctx),
         "uv_reset" | "uvs_rotate" | "uvs_reverse" | "uv_map_remove" | "align_rotation" | "uv_randomize" | "uv_align" | "uv_weld" | "uv_merge" | "uv_snap" | "copy_mirrored_faces" | "arrange_islands" | "uv_stitch" | "uv_transform" | "uv_overlap" | "uv_rip" => uv_tool(p, mesh, op, pos, kw, ctx),
@@ -730,6 +734,45 @@ fn follow_active_quads(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMa
     let faces = face_sel(mesh, kw.get("faces"), ctx)?;
     let n = up::follow_active_quads(&mut out, seed, mode, faces).map_err(|e| format!("{ctx}: {e}"))?;
     p.scene.push_note(format!("follow_active_quads: {n} quad(s) laid out from face {seed}"));
+    Ok(out)
+}
+
+fn uv_rectify(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<PolyMesh, String> {
+    let mut out = mesh.clone();
+    let region = match arg(pos, kw, 0, &["region"]) {
+        Some(Val::List(l)) if l.len() == 2 => {
+            let (a, b) = (pair(&l[0], ctx, "region")?, pair(&l[1], ctx, "region")?);
+            Some([[a.0, a.1], [b.0, b.1]])
+        }
+        Some(_) => return Err(format!("{ctx}: region= must be ((u0,v0),(u1,v1))")),
+        None => None,
+    };
+    if region.is_some() && kw.contains_key("margin") {
+        return Err(format!("{ctx}: margin= is the gap between packed pieces; with region= the piece fills the region"));
+    }
+    let up = match kw.get("up") {
+        Some(Val::Str(s)) => {
+            let (sign, axis) = s.trim().strip_prefix('-').map_or((1.0, s.trim()), |a| (-1.0, a));
+            match axis.to_ascii_lowercase().as_str() {
+                "x" => Vec3::X * sign,
+                "y" => Vec3::Y * sign,
+                "z" => Vec3::Z * sign,
+                _ => return Err(format!("{ctx}: up= takes \"x\", \"-x\", \"y\", \"-y\", \"z\", \"-z\" or a vector (got \"{s}\")")),
+            }
+        }
+        Some(v) => v.as_vec3(ctx)?,
+        None => Vec3::Z,
+    };
+    if up.len_sq() <= 1e-18 {
+        return Err(format!("{ctx}: up= must not be zero"));
+    }
+    let faces = face_sel(mesh, kw.get("faces"), ctx)?;
+    let r = marmor_core::uv_rectify::uv_rectify(&mut out, faces.as_deref(), region, up, kw_num(kw, "margin", 0.004, ctx)?).map_err(|e| format!("{ctx}: {e}"))?;
+    let how = match r.stretch {
+        Some(s) => format!("filling the region (u stretched {s:.2} times as much as v)"),
+        None => "packed at one scale".to_string(),
+    };
+    p.scene.push_note(format!("uv_rectify: {} piece(s) of {} quads as rectangles, {how}; an edge differs from the mean of its row by up to {:.2} times", r.pieces, r.quads, r.uneven));
     Ok(out)
 }
 

@@ -110,6 +110,7 @@ pub mod uv_lightmap;
 pub mod uv_pack;
 pub mod uv_policy;
 pub mod uv_project;
+pub mod uv_rectify;
 pub mod uv_tools;
 pub mod uv_unwrap;
 pub mod validity;
