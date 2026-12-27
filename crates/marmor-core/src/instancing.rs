@@ -389,6 +389,8 @@ struct MeshSignature {
     topo_uv_hash: u64,
     /// Data layers (colour layers, shape keys, ...): written per mesh, so they must match too.
     attr_hash: u64,
+    /// Sharp marks and custom normals (kept in the frame of their face, so a turned copy has the same).
+    shading_hash: u64,
 }
 
 #[inline]
@@ -461,8 +463,18 @@ fn compute_mesh_signature(mesh: &PolyMesh) -> MeshSignature {
         }
     }
 
+    let mut shading_hash = FNV_OFFSET;
+    for &(a, b) in &mesh.marks.sharp {
+        shading_hash = fnv_mix(fnv_mix(shading_hash, a as u64), b as u64);
+    }
+    for x in mesh.marks.custom_normals.iter().flatten().flatten() {
+        // A turned copy differs in the last digits.
+        shading_hash = fnv_mix(shading_hash, (x * 1e3).round() as i64 as u64);
+    }
+
     MeshSignature {
         attr_hash,
+        shading_hash,
         n_verts: mesh.verts.len(),
         n_faces: mesh.faces.len(),
         smooth_bits: mesh.smooth_angle_deg.map(|d| d.to_bits()).unwrap_or(u64::MAX),
@@ -544,11 +556,11 @@ fn select_canonical_frame(mesh: &PolyMesh) -> Option<([usize; 4], [[f64; 3]; 3],
 enum MatchKind {
     Identical,
     Translation,
-    RigidScale,
+    Rigid,
 }
 
 /// Recover an exact `Trs` mapping `proto` vertices onto `cand` vertices (`cand ≈ trs(proto)`).
-/// Runs in O(V) with strict full-mesh verification (`max_err <= 1e-4 * diag`).
+/// A copy of another size does not match. Runs in O(V) with strict full-mesh verification (`max_err <= 1e-4 * diag`).
 fn solve_trs_between(
     proto: &PolyMesh,
     proto_frame: Option<([usize; 4], [[f64; 3]; 3], f64)>,
@@ -606,7 +618,12 @@ fn solve_trs_between(
     ];
     let l = mat3_mul(&b, &a_inv);
     let t = q0 - p0.mul_mat3(&l);
-    let trs = Trs::from_mat3_translation(l, t)?;
+    let mut trs = Trs::from_mat3_translation(l, t)?;
+    // Another size stays a mesh of its own: engines want nodes of scale 1, for physics and children.
+    if trs.scale.iter().any(|s| (s - 1.0).abs() > 1e-4) {
+        return None;
+    }
+    trs.scale = [1.0; 3];
     let l_clean = trs.linear_mat3();
     let t_clean = Vec3::new(trs.translation[0], trs.translation[1], trs.translation[2]);
 
@@ -617,7 +634,7 @@ fn solve_trs_between(
             return None;
         }
     }
-    Some((trs, MatchKind::RigidScale))
+    Some((trs, MatchKind::Rigid))
 }
 
 /// Input node for scene GLB export (combining baked parts and explicit `inst(...)` instances).
@@ -644,7 +661,7 @@ pub struct DedupStats {
     pub deduplicated_instances: usize,
     pub ptr_hits: usize,
     pub translation_hits: usize,
-    pub rigid_scale_hits: usize,
+    pub rigid_hits: usize,
 }
 
 #[derive(Debug)]
@@ -710,7 +727,7 @@ pub fn deduplicate_scene_nodes<'a>(nodes: &[SceneExportNode<'a>]) -> Deduplicate
                     match kind {
                         MatchKind::Identical => stats.translation_hits += 1,
                         MatchKind::Translation => stats.translation_hits += 1,
-                        MatchKind::RigidScale => stats.rigid_scale_hits += 1,
+                        MatchKind::Rigid => stats.rigid_hits += 1,
                     }
                     stats.deduplicated_instances += 1;
                     matched = Some((entry.proto_idx, combined));
@@ -1020,7 +1037,7 @@ mod tests {
     use crate::primitives::{make_box, make_cylinder};
 
     #[test]
-    fn trs_exact_recovery_for_translation_rotation_and_nonuniform_scale() {
+    fn moved_and_turned_copies_share_a_mesh_and_other_sizes_do_not() {
         let proto = Arc::new(make_box(0.4, 0.2, 1.2, 1));
 
         // Copy 1: pure translation
@@ -1028,22 +1045,32 @@ mod tests {
         c1.translate(Vec3::new(3.5, -1.25, 0.8));
         let c1 = Arc::new(c1);
 
-        // Copy 2: non-uniform scale + arbitrary 3D Euler rotation + translation
+        // Copy 2: arbitrary 3D Euler rotation + translation
         let mut c2 = (*proto).clone();
-        c2.scale(Vec3::new(1.5, 0.75, 2.0));
         c2.rotate_deg(25.0, -40.0, 65.0);
         c2.translate(Vec3::new(-2.0, 4.0, 1.1));
         let c2 = Arc::new(c2);
+
+        // Not copies: another size, and the same shape with other normals.
+        let mut larger = (*proto).clone();
+        larger.scale(Vec3::new(1.5, 1.5, 1.5));
+        let mut shaded = (*proto).clone();
+        let normals: Vec<Vec<Vec3>> = shaded.faces.iter().map(|f| f.verts.iter().map(|&v| shaded.verts[v].normalized()).collect()).collect();
+        crate::marks::set_custom_normals(&mut shaded, &normals);
+        let (larger, shaded) = (Arc::new(larger), Arc::new(shaded));
 
         let nodes = [
             SceneExportNode { name: "bar_0", group: Some("drum"), mesh: &proto, trs: Trs::IDENTITY },
             SceneExportNode { name: "bar_1", group: Some("drum"), mesh: &c1, trs: Trs::IDENTITY },
             SceneExportNode { name: "bar_2", group: Some("drum"), mesh: &c2, trs: Trs::IDENTITY },
+            SceneExportNode { name: "larger", group: None, mesh: &larger, trs: Trs::IDENTITY },
+            SceneExportNode { name: "shaded", group: None, mesh: &shaded, trs: Trs::IDENTITY },
         ];
         let dedup = deduplicate_scene_nodes(&nodes);
-        assert_eq!(dedup.stats.unique_meshes, 1, "all 3 bars must collapse to 1 prototype");
+        assert_eq!(dedup.stats.unique_meshes, 3, "all 3 bars must collapse to 1 prototype");
         assert_eq!(dedup.stats.translation_hits, 1);
-        assert_eq!(dedup.stats.rigid_scale_hits, 1);
+        assert_eq!(dedup.stats.rigid_hits, 1);
+        assert!(dedup.instances.iter().all(|i| i.trs.scale == [1.0; 3]));
 
         // Verify exact vertex reconstruction in both Z-up and glTF Y-up space
         for (inst, orig) in dedup.instances.iter().zip([&proto, &c1, &c2]) {

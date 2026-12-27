@@ -319,16 +319,17 @@ pub fn classify(mesh: &PolyMesh) -> ContactReport {
     }
     for (a, &probe_a) in probe.iter().enumerate() {
         let Some((p, _)) = probe_a else { continue };
+        // How many times the material covers the point: a closed cavity inside its solid, or a
+        // solid standing free in such a cavity, still makes one.
+        let mut around = 0.0;
         for (b, &(lo, hi)) in sb.iter().enumerate() {
-            if a == b {
+            if a == b || p.x < lo.x || p.y < lo.y || p.z < lo.z || p.x > hi.x || p.y > hi.y || p.z > hi.z {
                 continue;
             }
-            if p.x < lo.x || p.y < lo.y || p.z < lo.z || p.x > hi.x || p.y > hi.y || p.z > hi.z {
-                continue;
-            }
-            if winding(&tris, b as u32, p).abs() > 0.5 {
-                return ContactReport { contact: Contact::Overlap, at: Some(p), shells: ns };
-            }
+            around += winding(&tris, b as u32, p);
+        }
+        if around > 0.5 && around + winding(&tris, a as u32, p) > 1.5 {
+            return ContactReport { contact: Contact::Overlap, at: Some(p), shells: ns };
         }
     }
     let _ = touching;

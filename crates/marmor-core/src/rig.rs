@@ -21,6 +21,20 @@ pub fn lower_level(name: &str) -> Option<&str> {
     (k != "0" && !stem.is_empty() && !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())).then_some(stem)
 }
 
+/// The asset a collision shape belongs to, by the names engines read: `crate_collision`,
+/// `UCX_crate_LOD0_01` (Unreal), `crate_convcolonly` and `crate_2_convcolonly` (Godot).
+pub fn collision_of(name: &str) -> Option<&str> {
+    let numbered = |s: &'_ str| -> Option<usize> { s.rsplit_once('_').filter(|(_, k)| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())).map(|(a, _)| a.len()) };
+    if let Some(s) = name.strip_suffix("_collision") {
+        return Some(s);
+    }
+    if let Some(s) = name.strip_prefix("UCX_") {
+        let s = numbered(s).map_or(s, |n| &s[..n]);
+        return Some(s.strip_suffix("_LOD0").unwrap_or(s));
+    }
+    name.strip_suffix("_convcolonly").map(|s| numbered(s).map_or(s, |n| &s[..n]))
+}
+
 /// How a child part moves relative to its parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JointKind {

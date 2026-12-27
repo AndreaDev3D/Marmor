@@ -375,6 +375,82 @@ pub(crate) fn pt_in_poly_2d(p: (f64, f64), poly: &[(f64, f64)]) -> bool {
 
 pub(crate) type HoleLoop2d = (Vec<(f64, f64)>, Vec<usize>);
 
+/// Whether the corner `o` (between `prev` and `next`, solid on the left) opens towards `h`.
+fn corner_opens_to(prev: (f64, f64), o: (f64, f64), next: (f64, f64), h: (f64, f64)) -> bool {
+    let after = cross2d(o, next, h) > 1e-11;
+    let before = cross2d(prev, o, h) > 1e-11;
+    if cross2d(prev, o, next) > 1e-11 {
+        after && before
+    } else {
+        after || before
+    }
+}
+
+/// Whether the corner `p` lies on the way from `a` to `b`, away from both ends.
+fn on_the_way(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> bool {
+    let d = (b.0 - a.0, b.1 - a.1);
+    let len2 = d.0 * d.0 + d.1 * d.1;
+    let t = (p.0 - a.0) * d.0 + (p.1 - a.1) * d.1;
+    let off = cross2d(a, b, p);
+    t > 1e-9 * len2 && t < (1.0 - 1e-9) * len2 && off * off <= 1e-18 * len2 * len2
+}
+
+/// Join clockwise holes to their counter-clockwise outer polygon with one bridge each. `loops[0]` is
+/// the outer polygon; the answer walks the joined outline as `(loop, point)`.
+///
+/// A corner that already carries a bridge stands in the outline twice, once on each side of it: only
+/// the copy that opens towards the new hole may take the next bridge, or the outline crosses itself.
+fn join_holes_2d(loops: &[&[(f64, f64)]]) -> Vec<(usize, usize)> {
+    let at = |(l, i): (usize, usize)| loops[l][i];
+    let mut joined: Vec<(usize, usize)> = (0..loops[0].len()).map(|i| (0, i)).collect();
+    // Holes in order of their rightmost point, so an earlier bridge rarely stands in a later one's way.
+    let mut order: Vec<(usize, usize, f64)> = loops
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter_map(|(l, h)| {
+            let (j, p) = h.iter().enumerate().max_by(|a, b| a.1 .0.total_cmp(&b.1 .0))?;
+            Some((l, j, p.0))
+        })
+        .collect();
+    order.sort_by(|a, b| b.2.total_cmp(&a.2));
+
+    for (nth, &(l, start, _)) in order.iter().enumerate() {
+        let hole = loops[l];
+        let (sn, hn) = (joined.len(), hole.len());
+        let hp = hole[start];
+        let (h_prev, h_next) = (hole[(start + hn - 1) % hn], hole[(start + 1) % hn]);
+        // The closest corner in sight, corners to the right first.
+        let mut near: Vec<(f64, usize)> = (0..sn)
+            .map(|oi| {
+                let op = at(joined[oi]);
+                let (dx, dy) = (op.0 - hp.0, op.1 - hp.1);
+                ((dx * dx + dy * dy) * if dx < -1e-9 { 10.0 } else { 1.0 }, oi)
+            })
+            .collect();
+        near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let in_sight = |oi: usize| -> bool {
+            let op = at(joined[oi]);
+            let hit = |a: (f64, f64), b: (f64, f64)| segs_properly_intersect(hp, op, a, b) || on_the_way(hp, op, a);
+            corner_opens_to(at(joined[(oi + sn - 1) % sn]), op, at(joined[(oi + 1) % sn]), hp)
+                && corner_opens_to(h_prev, hp, h_next, op)
+                && !(0..sn).any(|e| hit(at(joined[e]), at(joined[(e + 1) % sn])))
+                && !(0..hn).any(|e| hit(hole[e], hole[(e + 1) % hn]))
+                && !order[nth + 1..].iter().any(|&(o, ..)| {
+                    let other = loops[o];
+                    (0..other.len()).any(|e| hit(other[e], other[(e + 1) % other.len()]))
+                })
+        };
+        let best = near.iter().find(|&&(_, oi)| in_sight(oi)).or(near.first()).map_or(0, |n| n.1);
+        let mut next = Vec::with_capacity(sn + hn + 2);
+        next.extend_from_slice(&joined[..=best]);
+        next.extend((0..=hn).map(|k| (l, (start + k) % hn)));
+        next.extend_from_slice(&joined[best..]);
+        joined = next;
+    }
+    joined
+}
+
 /// Triangulate a CCW 2D outer polygon with zero or more CW inner holes, returning
 /// triangle index triples using the caller's mesh vertex indices.
 pub(crate) fn triangulate_polygon_with_holes_2d(
@@ -385,89 +461,20 @@ pub(crate) fn triangulate_polygon_with_holes_2d(
     if outer_pts.len() < 3 || outer_pts.len() != outer_idx.len() {
         return Vec::new();
     }
-    let mut stitched_pts: Vec<(f64, f64)> = outer_pts.to_vec();
-    let mut stitched_idx: Vec<usize> = outer_idx.to_vec();
-
-    // Sort holes descending by rightmost X so earlier bridges never obstruct later holes.
-    let mut hole_order: Vec<(usize, usize, f64)> = holes
-        .iter()
-        .enumerate()
-        .filter(|(_, (pts, idx))| pts.len() >= 3 && pts.len() == idx.len())
-        .filter_map(|(hi, (pts, _))| {
-            let (best_j, p) = pts
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1 .0.total_cmp(&b.1 .0))?;
-            Some((hi, best_j, p.0))
-        })
-        .collect();
-    hole_order.sort_by(|a, b| b.2.total_cmp(&a.2));
-
-    for (hi, h_start, _) in hole_order {
-        let (h_pts, h_idx) = &holes[hi];
-        let hp = h_pts[h_start];
-        let mut best_oi = 0usize;
-        let mut best_score = f64::INFINITY;
-        let sn = stitched_pts.len();
-        let hn = h_pts.len();
-        for oi in 0..sn {
-            let op = stitched_pts[oi];
-            let dx = op.0 - hp.0;
-            let dy = op.1 - hp.1;
-            let dist2 = dx * dx + dy * dy;
-            let mut blocked = false;
-            for ei in 0..sn {
-                let en = (ei + 1) % sn;
-                if ei == oi || en == oi {
-                    continue;
-                }
-                if segs_properly_intersect(hp, op, stitched_pts[ei], stitched_pts[en]) {
-                    blocked = true;
-                    break;
-                }
-            }
-            if !blocked {
-                for ei in 0..hn {
-                    let en = (ei + 1) % hn;
-                    if ei == h_start || en == h_start {
-                        continue;
-                    }
-                    if segs_properly_intersect(hp, op, h_pts[ei], h_pts[en]) {
-                        blocked = true;
-                        break;
-                    }
-                }
-            }
-            if !blocked {
-                let penalty = if dx < -1e-9 { 10.0 } else { 1.0 };
-                let score = dist2 * penalty;
-                if score < best_score {
-                    best_score = score;
-                    best_oi = oi;
-                }
-            }
-        }
-        let mut new_pts = Vec::with_capacity(sn + hn + 2);
-        let mut new_idx = Vec::with_capacity(sn + hn + 2);
-        for i in 0..=best_oi {
-            new_pts.push(stitched_pts[i]);
-            new_idx.push(stitched_idx[i]);
-        }
-        for k in 0..=hn {
-            let idx = (h_start + k) % hn;
-            new_pts.push(h_pts[idx]);
-            new_idx.push(h_idx[idx]);
-        }
-        for i in best_oi..sn {
-            new_pts.push(stitched_pts[i]);
-            new_idx.push(stitched_idx[i]);
-        }
-        stitched_pts = new_pts;
-        stitched_idx = new_idx;
+    let mut loops: Vec<&[(f64, f64)]> = vec![outer_pts];
+    let mut index: Vec<&[usize]> = vec![outer_idx];
+    for (pts, idx) in holes.iter().filter(|(p, i)| p.len() >= 3 && p.len() == i.len()) {
+        loops.push(pts);
+        index.push(idx);
     }
-
-    ear_clip_2d(&stitched_pts, &stitched_idx)
+    let joined = join_holes_2d(&loops);
+    let pts: Vec<(f64, f64)> = joined.iter().map(|&(l, i)| loops[l][i]).collect();
+    let idx: Vec<usize> = joined.iter().map(|&(l, i)| index[l][i]).collect();
+    ear_clip_2d(&pts, &idx)
 }
+
+/// Most holes one `extrude2d` takes.
+pub const MAX_EXTRUDE_HOLES: usize = 512;
 
 /// Extrude a 2D polygon with arbitrary inner holes along Z in `[z0, z1]` into a 100% watertight solid!
 /// Uses mutual-visibility hole bridging (sorted by rightmost hole vertex) + ear-clipping triangulation.
@@ -481,8 +488,8 @@ pub fn make_extrude_2d_with_holes(
     if outer_in.len() < 3 {
         return Err("extrude2d requires at least 3 outer polygon points".into());
     }
-    if holes_in.len() > 32 {
-        return Err("extrude2d exceeds maximum of 32 holes".into());
+    if holes_in.len() > MAX_EXTRUDE_HOLES {
+        return Err(format!("extrude2d takes at most {MAX_EXTRUDE_HOLES} holes, not {}", holes_in.len()));
     }
     let (z_lo, z_hi) = if z0 <= z1 { (z0, z1) } else { (z1, z0) };
     if (z_hi - z_lo).abs() < 1e-6 {
@@ -551,96 +558,12 @@ pub fn make_extrude_2d_with_holes(
     }
     let cap_uvs = |f: &[usize]| -> Vec<[f32; 2]> { f.iter().map(|v| crate::gen_uvs::cap(cap_index[v], cap_total)).collect() };
 
-    // Bridge all holes into the outer polygon (sorted descending by max-X vertex of each hole)
-    let mut hole_order: Vec<(usize, usize, f64)> = holes
-        .iter()
-        .enumerate()
-        .filter_map(|(hi, h)| {
-            let (best_j, p) = h
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1 .0.total_cmp(&b.1 .0))?;
-            Some((hi, best_j, p.0))
-        })
-        .collect();
-    hole_order.sort_by(|a, b| b.2.total_cmp(&a.2));
-
-    let mut stitched_pts: Vec<(f64, f64)> = outer.clone();
-    let mut stitched_top: Vec<usize> = top_loops[0].clone();
-    let mut stitched_bot: Vec<usize> = bot_loops[0].clone();
-
-    for (hi, h_start, _) in hole_order {
-        let h_pts = &holes[hi];
-        let h_top = &top_loops[hi + 1];
-        let h_bot = &bot_loops[hi + 1];
-        let hp = h_pts[h_start];
-
-        // Pick closest mutually visible vertex on stitched_pts (preferring x >= hp.0)
-        let mut best_oi = 0usize;
-        let mut best_score = f64::INFINITY;
-        let sn = stitched_pts.len();
-        for oi in 0..sn {
-            let op = stitched_pts[oi];
-            let dx = op.0 - hp.0;
-            let dy = op.1 - hp.1;
-            let dist2 = dx * dx + dy * dy;
-            // Check visibility against all edges of stitched_pts and current hole
-            let mut blocked = false;
-            for ei in 0..sn {
-                let en = (ei + 1) % sn;
-                if ei == oi || en == oi { continue; }
-                if segs_properly_intersect(hp, op, stitched_pts[ei], stitched_pts[en]) {
-                    blocked = true;
-                    break;
-                }
-            }
-            if !blocked {
-                let hn = h_pts.len();
-                for ei in 0..hn {
-                    let en = (ei + 1) % hn;
-                    if ei == h_start || en == h_start { continue; }
-                    if segs_properly_intersect(hp, op, h_pts[ei], h_pts[en]) {
-                        blocked = true;
-                        break;
-                    }
-                }
-            }
-            if !blocked {
-                let penalty = if dx < -1e-9 { 10.0 } else { 1.0 };
-                let score = dist2 * penalty;
-                if score < best_score {
-                    best_score = score;
-                    best_oi = oi;
-                }
-            }
-        }
-
-        // Splice hole loop (starting at h_start) into stitched polygon at best_oi
-        let hn = h_pts.len();
-        let mut new_pts = Vec::with_capacity(sn + hn + 2);
-        let mut new_top = Vec::with_capacity(sn + hn + 2);
-        let mut new_bot = Vec::with_capacity(sn + hn + 2);
-
-        for i in 0..=best_oi {
-            new_pts.push(stitched_pts[i]);
-            new_top.push(stitched_top[i]);
-            new_bot.push(stitched_bot[i]);
-        }
-        for k in 0..=hn {
-            let idx = (h_start + k) % hn;
-            new_pts.push(h_pts[idx]);
-            new_top.push(h_top[idx]);
-            new_bot.push(h_bot[idx]);
-        }
-        for i in best_oi..sn {
-            new_pts.push(stitched_pts[i]);
-            new_top.push(stitched_top[i]);
-            new_bot.push(stitched_bot[i]);
-        }
-        stitched_pts = new_pts;
-        stitched_top = new_top;
-        stitched_bot = new_bot;
-    }
+    let mut loops: Vec<&[(f64, f64)]> = vec![&outer];
+    loops.extend(holes.iter().map(Vec::as_slice));
+    let joined = join_holes_2d(&loops);
+    let stitched_pts: Vec<(f64, f64)> = joined.iter().map(|&(l, i)| loops[l][i]).collect();
+    let stitched_top: Vec<usize> = joined.iter().map(|&(l, i)| top_loops[l][i]).collect();
+    let stitched_bot: Vec<usize> = joined.iter().map(|&(l, i)| bot_loops[l][i]).collect();
 
     // Triangulate top cap (CCW -> +Z) and bottom cap (CW -> -Z)
     let top_tris = ear_clip_2d(&stitched_pts, &stitched_top);

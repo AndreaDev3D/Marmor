@@ -285,6 +285,7 @@ fn compile(src: &str, ctx: &str) -> Result<Vec<(Tok, usize)>, String> {
 fn eval_at(p: &mut Parser, toks: &[(Tok, usize)], src: &str, q: Vec3, ctx: &str) -> Result<f64, String> {
     let start = p.toks.len();
     p.toks.extend(toks.iter().cloned());
+    p.has_if |= super::super::expr_ops::uses_if(toks);
     let saved_pos = p.pos;
     let keys = ["x", "y", "z"];
     let saved: Vec<Option<Val>> = keys.iter().map(|k| p.vars.get(*k).cloned()).collect();

@@ -15,8 +15,8 @@ Exact interface contracts verified against `AndreaDev3D/Marmor` `v0.7.0` (`crate
 
 | Tool | Arguments | Defaults / behavior |
 | --- | --- | --- |
-| `eval` | `{ code: string, strict?: boolean }` | `strict` defaults to `true`. Executes `Marmor-Pipe` transactionally with auto-rollback on error or strict invariant failure. Scalar variables persist across calls (and roll back with `tx`); `_`-prefixed mesh vars stay local. Embeds `SPEC_PIPE` in the tool description. |
-| `inspect` | `{ topic?: "bevel" \| "deform" \| "curves" \| "uv" \| "remesh" \| "scene" \| "surface" \| "fit" \| "edit" \| "modifiers" \| "topo" \| "procedural" \|sculpt" \| "attributes"\| "materials"\| "painting"\| "baking"\| "tiling"|"painting"\| "baking"\| "tiling" }` | With no `topic`, returns compact scene state, invariants, and tags. With `topic`, returns the domain specification for that topic. |
+| `eval` | `{ code: string, strict?: boolean, draft?: boolean }` | `strict` defaults to `true`; `draft` keeps every baked texture at 512 px or less, for trials. Executes `Marmor-Pipe` transactionally with auto-rollback on error or strict invariant failure. Scalar variables persist across calls (and roll back with `tx`); `_`-prefixed mesh vars stay local. Embeds `SPEC_PIPE` in the tool description. |
+| `inspect` | `{ topic?: "bevel" \| "deform" \| "curves" \| "uv" \| "remesh" \| "scene" \| "surface" \| "fit" \| "edit" \| "modifiers" \| "topo" \| "procedural" \| "sculpt" \| "attributes"\| "materials"\| "painting"\| "baking"\| "tiling"\| "materials_list"|"painting"\| "baking"\| "tiling"\| "materials_list" }` | With no `topic`, returns compact scene state, invariants, and tags. With `topic`, returns the domain specification for that topic. |
 | `tx` | `{ action: "checkpoint" \| "rollback" \| "undo" \| "reset", tag?: string }` | `tag` defaults to `"default"`. Mutates or restores O(1) `Arc<PolyMesh>` scene snapshots (including scalar variables and `Scene.unit`). |
 | `export` | `{ path: string, part?: string, scene?: boolean, size?: integer }` | Writes `.glb`, `.usdz`, `.usda`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via local Blender bridge), or `.png` (`size` defaults to `512`). When `scene: true`, exports or renders all named parts together (`.glb`, `.blend`, `.png`, or `.svg`). |
 
@@ -49,7 +49,7 @@ Zero runtime dependencies and zero top-level `node:*` imports.
 
 - `WasmSource`: `WebAssembly.Module | WebAssembly.Instance | MarmorEngine | ArrayBuffer | ArrayBufferView | Response | URL | string` (or a `Promise` resolving to any of those).
 - `LoadMarmorOptions`: `{ fresh?: boolean }` (`fresh: true` creates a new `WebAssembly.Instance` instead of reusing the cached engine).
-- `SessionEvalOptions`: `{ dialect?: MarmorDialect; strict?: boolean; unit?: MarmorUnit | string }` (`strict` defaults to `true`, `dialect` defaults to `"pipe"`).
+- `SessionEvalOptions`: `{ dialect?: MarmorDialect; strict?: boolean; draft?: boolean; unit?: MarmorUnit | string }` (`strict` defaults to `true`, `dialect` defaults to `"pipe"`).
 - `EvalOptions extends SessionEvalOptions`: adds `{ wasm?: WasmSource }`.
 - `ExportOptions extends EvalOptions`: adds `{ part?: string; size?: number }`.
 - `EngineSpecOptions`: `{ dialect?: MarmorDialect; gbnf?: boolean }`; `SpecOptions extends EngineSpecOptions` adds `{ wasm?: WasmSource }`.
@@ -60,7 +60,7 @@ Zero runtime dependencies and zero top-level `node:*` imports.
 ### `MarmorEngine`, `MarmorSession`, and isolate trap recovery
 
 - `engine.spec(opts?: EngineSpecOptions): string`: returns the compiled language specification or GBNF grammar.
-- `engine.specTopic(topic: string): string`: returns the domain specification for `"bevel"`, `"deform"`, `"curves"`, `"uv"`, `"remesh"`, `"scene"`, `"surface"`, `"fit"`, `"edit"`, `"modifiers"`, `"topo"`, `"procedural"`, `"sculpt"`, `"attributes"`, `"materials"`, `"painting"`, `"baking"`, or `"tiling"` (aliases such as `"normals"` for `"uv"` are accepted too).
+- `engine.specTopic(topic: string): string`: returns the domain specification for `"bevel"`, `"deform"`, `"curves"`, `"uv"`, `"remesh"`, `"scene"`, `"surface"`, `"fit"`, `"edit"`, `"modifiers"`, `"topo"`, `"procedural"`, `"sculpt"`, `"attributes"`, `"materials"`, `"painting"`, `"baking"`, `"tiling"`, or `"materials_list"` (aliases such as `"normals"` for `"uv"` are accepted too).
 - `engine.createSession(): MarmorSession`: allocates a stateful WASM scene session.
 - `session.setUnit(unit: MarmorUnit | string): string`: sets the session model unit (`m|cm|mm|um|in|ft`).
 - `session.eval(code: string, opts?: SessionEvalOptions): MarmorObservation`: evaluates code against the persistent scene.

@@ -15,8 +15,11 @@ use std::path::Path;
 
 mod eye;
 mod overlay;
+mod photo;
+mod polish;
 pub use eye::EyeCamera;
 pub use overlay::{ViewStyle, Wire, STYLE_NAMES};
+pub use photo::{Light, Photo};
 
 thread_local! {
     static RENDER_POOL: RefCell<Framebuffer> = const {
@@ -1042,6 +1045,10 @@ pub fn render_view_png_bytes_in(mesh: &PolyMesh, size: usize, view: &str, unit: 
         let rgb = render_views_rgb(mesh, size, size, &named_views(&name, size)?, matches!(name.to_ascii_lowercase().as_str(), "quad" | "all"), None, &style)?;
         return Ok(encode_png_rgb(size as u32, size as u32, &rgb));
     }
+    if let Some(p) = &style.photo {
+        let rgb = photo::named(mesh, size, &named_views(&name, size)?, p, &style)?;
+        return Ok(encode_png_rgb(size as u32, size as u32, &rgb));
+    }
     style.prepare(mesh, unit);
     let big = size * style.over;
     let views = named_views(&name, big)?;
@@ -1518,6 +1525,13 @@ pub fn encode_png_grey(w: u32, h: u32, grey: &[u8]) -> Vec<u8> {
     encode_png_px(w, h, grey, 1)
 }
 
+/// Greyscale with 16 bits, for heights: 65,536 steps instead of 256.
+pub fn encode_png_grey16(w: u32, h: u32, grey: &[u16]) -> Vec<u8> {
+    let bytes: Vec<u8> = grey.iter().flat_map(|g| g.to_be_bytes()).collect();
+    encode_png_px(w, h, &bytes, 2)
+}
+
+/// `bpp` bytes per pixel: 1 grey, 2 grey with 16 bits, 3 RGB, 4 RGBA.
 fn encode_png_px(w: u32, h: u32, rgb: &[u8], bpp: usize) -> Vec<u8> {
     let row_len = (w as usize) * bpp;
     let stride = 1 + row_len;
@@ -1667,8 +1681,8 @@ fn encode_png_px(w: u32, h: u32, rgb: &[u8], bpp: usize) -> Vec<u8> {
     let mut ihdr = [0u8; 13];
     ihdr[0..4].copy_from_slice(&w.to_be_bytes());
     ihdr[4..8].copy_from_slice(&h.to_be_bytes());
-    ihdr[8] = 8; // bit depth
-    ihdr[9] = match bpp { 4 => 6, 1 => 0, _ => 2 }; // 6 = RGBA, 0 = greyscale, 2 = truecolor RGB
+    ihdr[8] = if bpp == 2 { 16 } else { 8 }; // bit depth
+    ihdr[9] = match bpp { 4 => 6, 1 | 2 => 0, _ => 2 }; // 6 = RGBA, 0 = greyscale, 2 = truecolor RGB
     ihdr[10] = 0; // compression
     ihdr[11] = 0; // filter
     ihdr[12] = 0; // interlace
@@ -2201,6 +2215,14 @@ pub fn render_spec_png_bytes(mesh: &PolyMesh, spec: &MeasuredSpec, unit: crate::
         return Err("cannot render empty mesh".into());
     }
     let mut style = spec.style;
+    if let Some(p) = &style.photo {
+        let (w, h, rgba) = photo::measured(mesh, spec, p, unit)?;
+        if spec.transparent {
+            return Ok(encode_png_rgba(w as u32, h as u32, &rgba));
+        }
+        let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        return Ok(encode_png_rgb(w as u32, h as u32, &rgb));
+    }
     if !style.is_plain() {
         style.prepare(mesh, unit);
     }
@@ -2318,7 +2340,7 @@ fn parse_mode(s: &str, eye: bool) -> Result<(MeasuredMode, ViewStyle), String> {
         }
     }
     for w in words.into_iter().filter(|w| !matches!(w.to_ascii_lowercase().as_str(), "shaded" | "shade" | "studio")) {
-        style.add(w).map_err(|_| format!("unknown render mode '{w}' (expected shaded, mask{}, or {STYLE_NAMES})", if eye { ", blur" } else { "" }))?;
+        style.add(w).map_err(|e| if e.starts_with("unknown overlay") { format!("unknown render mode '{w}' (expected shaded, mask{}, or {STYLE_NAMES})", if eye { ", blur" } else { "" }) } else { e })?;
     }
     if style.blur && !eye {
         return Err("mode blur needs an eye camera: {eye:[x,y,z], look:[x,y,z], size:[w,h]}".into());
@@ -2349,12 +2371,12 @@ impl MeasuredSpec {
     /// `size` (number or `[w,h]`) or `width` + `height`; `mode` shaded|mask or overlays (`wire`,
     /// `tris`, `clay`, `density=512`, joined with `+`); `background` studio|white|transparent.
     /// Or a person's view: `{"eye":[x,y,z],"look":[x,y,z],"fov":60,"size":[1280,720]}`, also with
-    /// mode `blur`.
+    /// mode `blur`; with mode `photo` it also takes `fstop` for a shallow focus on `look`.
     pub fn from_json(v: &serde_json::Value) -> Result<Self, String> {
         let obj = v.as_object().ok_or("camera must be a JSON object")?;
-        const KEYS: [&str; 15] = [
+        const KEYS: [&str; 16] = [
             "view", "right", "up", "center", "origin_px", "scale", "px_per_unit", "size", "width", "height", "mode",
-            "background", "eye", "look", "fov",
+            "background", "eye", "look", "fov", "fstop",
         ];
         for k in obj.keys() {
             if !KEYS.contains(&k.as_str()) && k != "transparent" {
@@ -2400,10 +2422,17 @@ impl MeasuredSpec {
                 Ok(Vec3::new(v[0], v[1], v[2]))
             };
             let fov_deg = obj.get("fov").map_or(Ok(crate::texel::SCREEN_FOV_DEG), |v| json_f64(v, "fov"))?;
-            let eye = EyeCamera { eye: point("eye")?, look: point("look")?, fov_deg, width: w, height: h };
+            let fstop = obj.get("fstop").map(|v| json_f64(v, "fstop")).transpose()?;
+            if fstop.is_some() && style.photo.is_none() {
+                return Err("camera fstop blurs what is out of focus in a photo: add mode:\"photo\"".into());
+            }
+            let eye = EyeCamera { eye: point("eye")?, look: point("look")?, fov_deg, width: w, height: h, fstop };
             eye.validate()?;
             let camera = MeasuredCamera { right: Vec3::X, up: Vec3::Z, origin_px: [0.0; 2], px_per_unit: [1.0; 2], width: w, height: h };
             return Ok(Self { camera, mode, transparent, style, eye: Some(eye) });
+        }
+        if obj.contains_key("fstop") {
+            return Err("camera fstop needs an eye camera (eye, look, fov)".into());
         }
         let (right, up) = match (obj.get("right"), obj.get("up"), obj.get("view")) {
             (Some(r), Some(u), _) => (

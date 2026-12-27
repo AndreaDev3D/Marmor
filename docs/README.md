@@ -46,6 +46,7 @@ flowchart LR
 | Model in millimeters/inches or clean up existing meshes | [How to work with units and process existing meshes](how-to/units-and-mesh-processing.md) |
 | Look up CLI flags, exit codes, and native vs WASM parity | [Reference: CLI (marmor and marmor-3d)](reference/cli.md) |
 | Look up `Marmor-Pipe`, `Marmor-DSL`, spec topics, and formats | [Reference: Language, units, and formats](reference/language-and-formats.md) |
+| Choose a material from pictures | [Reference: Materials](reference/materials.md) |
 | Look up MCP tool schemas, JS/TS/Edge API, and HTTP endpoints | [Reference: MCP, JS/TS, and HTTP APIs](reference/apis.md) |
 | See which Blender modelling features Marmor covers and what is planned | [Reference: Blender modelling parity matrix](reference/blender-parity.md) |
 | Understand why Marmor uses polyhedral invariants and strict budgets | [Explanation: Why Marmor exists](explanation/why-marmor.md) |
@@ -57,7 +58,7 @@ These root files are packaged inside the `marmor-3d` npm tarball and tuned for c
 
 - [`docs/agent-setup.md`](agent-setup.md): Self-contained interactive setup runbook for coding agents (with truncation guard and per-step checks).
 - [`SKILL.md`](../SKILL.md): Core agent skill with six smoke-tested `Marmor-Pipe` recipes and an index of the topic skills.
-- [`skills/`](../skills): Topic skills for modeling, working from a reference picture, topology, UVs and custom textures, texturing, environments and game assets. Every recipe in them is tested. Install: [Agent skills](how-to/connect-ai-agents.md#install-the-agent-skills).
+- [`skills/`](../skills): 18 topic skills, from hard surface, vehicles and characters to materials, rendering, engines and budgets. Every recipe in them is tested. Install: [Agent skills](how-to/connect-ai-agents.md#install-the-agent-skills).
 - [`AGENTS.md`](../AGENTS.md): Compact agent workflow rules and CLI/MCP invocation guide.
 - [`llms.txt`](../llms.txt): Self-contained machine-readable language cheat sheet and repository index.
 - [`grammar/marmor_pipe.gbnf`](../grammar/marmor_pipe.gbnf): Formal GBNF grammar for constrained local-LLM decoding.

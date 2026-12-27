@@ -212,6 +212,8 @@ pub struct Scene {
     /// Length unit of model coordinates (default metre); declared/converted by unit-aware exporters.
     pub unit: Unit,
     pub strict_manifold: bool,
+    /// Trial builds: every bake at 512 px or less, one sample per texel and few occlusion rays.
+    pub draft: bool,
     pub allow_fs_import: bool,
     pub fs_import_root: Option<std::path::PathBuf>,
     pub max_faces_per_part: usize,
@@ -259,6 +261,7 @@ impl Scene {
             last_exported_rev: None,
             unit: Unit::default(),
             strict_manifold: false,
+            draft: false,
             allow_fs_import: true,
             fs_import_root: None,
             max_faces_per_part: 200_000,
@@ -1245,7 +1248,7 @@ impl Scene {
     /// Lower levels of detail and the collision shape of a game asset: left out of previews and
     /// single-mesh exports, where they would sit on top of LOD0.
     pub fn is_secondary(&self, name: &str) -> bool {
-        let stem = name.strip_suffix("_collision").or_else(|| crate::rig::lower_level(name));
+        let stem = crate::rig::collision_of(name).or_else(|| crate::rig::lower_level(name));
         stem.is_some_and(|s| self.parts.contains_key(&format!("{s}_LOD0"))) || self.is_level_of_moving_part(name)
     }
 
@@ -1823,8 +1826,26 @@ impl Scene {
         }
         let mut out: Option<PolyMesh> = None;
         let mut joined: Vec<&PolyMesh> = Vec::new();
+        // One mesh has one smoothing angle: parts that shade each in their own way (flat beside
+        // smooth, weighted, edited normals, sharp marks) hand over the normals they have.
+        let own = |m: &PolyMesh| (m.smooth_angle_deg.map(f64::to_bits), m.weighted_normals);
+        let meshes = || self.parts.iter().filter(|(n, _)| !self.is_secondary(n)).map(|(_, p)| &*p.mesh).chain(self.instances.values().flatten().map(|i| &*i.mesh));
+        let first = meshes().next().map(own);
+        let mixed = meshes().any(|m| Some(own(m)) != first || crate::normals::marked_corner_normals(m).is_some());
+        let mut normals: Vec<Vec<Vec3>> = Vec::new();
+        let coloured = meshes().any(|m| crate::shape_keys::active_color(m).is_some());
+        let mut colours: Vec<f32> = Vec::new();
+        let mut paint = |m: &PolyMesh| match crate::shape_keys::corner_colors(m) {
+            _ if !coloured => {}
+            Some(c) => colours.extend(c.as_flattened()),
+            None => colours.resize(colours.len() + 4 * m.faces.iter().map(|f| f.verts.len()).sum::<usize>(), 1.0),
+        };
         for (_, p) in self.parts.iter().filter(|(n, _)| !self.is_secondary(n)) {
             joined.push(&p.mesh);
+            paint(&p.mesh);
+            if mixed {
+                normals.extend(p.mesh.compute_corner_normals());
+            }
             match &mut out {
                 None => out = Some((*p.mesh).clone()),
                 Some(acc) => acc.append_mesh(&p.mesh),
@@ -1833,7 +1854,11 @@ impl Scene {
         for inst_list in self.instances.values() {
             for inst in inst_list {
                 joined.push(&inst.mesh);
+                paint(&inst.mesh);
                 let transformed = inst.trs.transform_mesh(&inst.mesh);
+                if mixed {
+                    normals.extend(transformed.compute_corner_normals());
+                }
                 match &mut out {
                     None => out = Some(transformed),
                     Some(acc) => acc.append_mesh(&transformed),
@@ -1842,6 +1867,15 @@ impl Scene {
         }
         let mut out = out.ok_or(SceneError::EmptyScene)?;
         crate::bake::ao::carry_second_set(&mut out, &joined);
+        if mixed {
+            crate::marks::set_custom_normals(&mut out, &normals);
+        }
+        if coloured {
+            use crate::attributes as at;
+            out.attrs = Default::default();
+            let k = at::ensure_layer(&mut out, "active", at::Domain::Corner, at::AttrType::Color, at::Role::default()).map_err(SceneError::OpFailed)?;
+            out.attrs.layers[k].data = colours;
+        }
         Ok(out)
     }
 

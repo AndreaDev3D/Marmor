@@ -1032,6 +1032,11 @@ fn try_bevel_z_rims(
     let top_avail = existing[k - 1].1 - existing[k - 2].1;
     let bot_is_vert = is_same_xy(&existing[0].0, &existing[1].0);
     let top_is_vert = is_same_xy(&existing[k - 2].0, &existing[k - 1].0);
+    // The walls below the rim lean (a tapered loft, a rim that is already bevelled): this shortcut
+    // only knows upright walls, the general bevel does the rest.
+    if (do_top && !top_is_vert) || (do_bot && !bot_is_vert) {
+        return None;
+    }
     let bot_xy_max = max_safe_poly_inset(&existing[0].0);
     let top_xy_max = max_safe_poly_inset(&existing[k - 1].0);
 

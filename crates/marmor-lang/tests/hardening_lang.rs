@@ -166,6 +166,19 @@ fn every_spec_topic_is_listed_everywhere_topics_are_listed() {
 }
 
 #[test]
+fn the_material_page_shows_every_material() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let page = std::fs::read_to_string(root.join("docs/reference/materials.md")).expect("materials.md");
+    let library = marmor_core::materials::LIBRARY;
+    for m in library {
+        assert!(page.contains(&format!("| `{}` |", m.name)), "{} is missing: run scripts/material_catalogue.py", m.name);
+        let sheet = format!("{}.jpg", m.family.replace(' ', "-"));
+        assert!(page.contains(&sheet) && root.join("assets/materials").join(&sheet).exists(), "{sheet}");
+    }
+    assert_eq!(page.lines().filter(|l| l.starts_with("| `")).count(), library.len(), "the page lists materials that are gone");
+}
+
+#[test]
 fn every_spec_topic_prints_with_clean_line_breaks() {
     for t in marmor_lang::SPEC_TOPICS {
         let text = marmor_lang::spec_topic(t).unwrap();

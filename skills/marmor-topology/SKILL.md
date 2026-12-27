@@ -70,16 +70,17 @@ Order of operations:
 2. `limited_dissolve(angle=1)` joins faces that lie on one plane. **Never leave the angle out on round parts:** the default of 5 degrees merges the facets of any cylinder with more than 72 segments, and a 96-sided one drops to 48.
 3. `dissolve_degenerate(d)` with `d` about 1/1000 of the part, if the tiny-edge check finds any. Cuts across a curved, finely divided surface leave them.
 4. `bevel`. Always on the clean n-gon mesh: bevelling after `triangulate()` gave 25 % more triangles, worse slivers and twice the vertices in the `.glb`.
-5. `average_normals(mode="face_area")`, so that flat faces look flat beside small bevels.
-6. Leave triangulation to the export. `triangulate()` is for looking and measuring.
+5. Leave triangulation to the export. `triangulate()` is for looking and measuring.
 
 ```marmor
 units("mm")
 bracket = box(80, 50, 8, z0=0) | add(box(8, 50, 50, z0=0) | move(-36, 0, 0))
   | add(cyl(12, 10, segs=24, z0=6) | move(16, 0, 0)) | cut(cyl(7, 40, segs=24), at=[(16,0,0)])
   | cut(cyl(3, 40, segs=12), at=[(-22,-17,0), (-22,17,0), (32,-17,0), (32,17,0)])
-  | limited_dissolve(angle=1) | bevel(all, 0.6, 2) | average_normals(mode="face_area")
+  | limited_dissolve(angle=1) | bevel(all, 0.6, 2)
 ```
+
+Flat faces stay flat beside these bevels. Only an imported mesh, whose bevels are shaded round, needs `average_normals(mode="face_area")`.
 
 **Imported triangle soup** (`.stl`, `.glb`): `limited_dissolve(angle=0.5)` brings the flat faces back, and then `bevel` works again. `tris_to_quads()` is the wrong tool here: it left 48 slivers in place on the same file.
 

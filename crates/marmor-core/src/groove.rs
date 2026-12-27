@@ -781,6 +781,16 @@ pub fn groove_paths(
             nrm.push(n);
             corner.push(true);
         }
+        if !closed {
+            for _end in 0..2 {
+                run_straight_out(&mut pts, &mut nrm, &mut corner, o, &|p| ray(p.dot(right), p.dot(up)), &|p, p0, n0| {
+                    plane_at(p.dot(right), p.dot(up), p0, n0)
+                });
+                pts.reverse();
+                nrm.reverse();
+                corner.reverse();
+            }
+        }
         // Points on an edge between faces take the blended normal of the faces there.
         for i in 0..pts.len() {
             if let Some(n) = blended_normal(&bvh, pts[i], 1e-7 * scale) {
@@ -792,6 +802,66 @@ pub fn groove_paths(
         paths.push(path);
     }
     cut(mesh, &paths, o, op_id)
+}
+
+/// Where a path starts off the part and comes in over a rounded rim no larger than the groove, the
+/// groove runs straight through the rim, as a saw would cut it. Following the rounding down would
+/// fold the cutter over itself, or leave a skin of the rim standing over the groove.
+fn run_straight_out(
+    pts: &mut Vec<Vec3>,
+    nrm: &mut Vec<Vec3>,
+    corner: &mut Vec<bool>,
+    o: &GrooveOptions,
+    ray: &dyn Fn(Vec3) -> Option<(Vec3, Vec3)>,
+    plane_at: &dyn Fn(Vec3, Vec3, Vec3) -> Option<Vec3>,
+) {
+    const SAME_FACE: f64 = 0.985; // cos 10 deg
+    if pts.len() < 2 || ray(pts[0]).is_some() {
+        return;
+    }
+    let mut along = vec![0.0f64];
+    for w in pts.windows(2) {
+        along.push(along[along.len() - 1] + (w[1] - w[0]).len());
+    }
+    let total = along[along.len() - 1];
+    let step = (0.05 * o.width).fmax(total / 4096.0);
+    let hit = |s: f64| -> Option<(Vec3, Vec3)> {
+        let i = along.partition_point(|&a| a <= s).clamp(1, along.len() - 1);
+        let t = (s - along[i - 1]) / (along[i] - along[i - 1]).fmax(1e-300);
+        ray(pts[i - 1].lerp(pts[i], t))
+    };
+    let Some(edge) = (1..).map(|k| k as f64 * step).take_while(|&s| s < total).find(|&s| hit(s).is_some()) else { return };
+    let reach = 2.0 * o.width.fmax(o.depth);
+    // The face behind the rim: flat for as long again, or the whole surface bends and is followed.
+    let (Some((p0, n0)), Some((_, n1))) = (hit(edge + reach), hit((edge + 2.0 * reach).fmin(total))) else { return };
+    if edge + reach >= total || n0.dot(n1) < SAME_FACE {
+        return;
+    }
+    let mut rim = None;
+    let mut s = edge;
+    while s < edge + reach {
+        if hit(s).is_none_or(|(_, n)| n.dot(n0) < SAME_FACE) {
+            rim = Some(s);
+        }
+        s += step;
+    }
+    let Some(rim) = rim else { return };
+    let mut keep = vec![true; pts.len()];
+    for i in 0..pts.len() {
+        if along[i] > rim + step {
+            break;
+        }
+        let Some(q) = plane_at(pts[i], p0, n0) else { return };
+        pts[i] = q;
+        nrm[i] = n0;
+        keep[i] = i == 0 || corner[i];
+    }
+    let mut k = keep.iter();
+    pts.retain(|_| *k.next().unwrap_or(&true));
+    let mut k = keep.iter();
+    nrm.retain(|_| *k.next().unwrap_or(&true));
+    let mut k = keep.iter();
+    corner.retain(|_| *k.next().unwrap_or(&true));
 }
 
 fn blended_normal(bvh: &TriBvh, p: Vec3, tol: f64) -> Option<Vec3> {

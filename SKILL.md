@@ -1,6 +1,6 @@
 ---
 name: marmor
-description: Create, inspect, render and export watertight 3D models from short scripts with Marmor, a headless 3D engine. Use when a task involves 3D models or CAD - mechanical parts, gears, enclosures, props, vehicles, buildings, trees, plants, rocks, creatures, booleans, lofts, pipes, threads, textured or weathered PBR materials, texture baking, UV unwrapping, topology, game-ready assets with LODs and collision for Unity, Unreal, Godot or three.js - or needs .glb, .step, .3mf, .stl, .obj or .blend files, .png previews, wireframe pictures or dimensioned .svg blueprints. This is the core - the interface, the language and an index of the topic skills (marmor-modeling, marmor-organic, marmor-reference, marmor-topology, marmor-uv, marmor-texturing, marmor-environments, marmor-game-assets).
+description: Create, inspect, render and export watertight 3D models from short scripts with Marmor, a headless 3D engine. Use when a task involves 3D models or CAD - mechanical parts, gears, enclosures, props, vehicles, buildings, trees, plants, rocks, creatures, booleans, lofts, pipes, threads, textured or weathered PBR materials, texture baking, UV unwrapping, topology, game-ready assets with LODs and collision for Unity, Unreal, Godot or three.js - or needs .glb, .step, .3mf, .stl, .obj or .blend files, .png previews, wireframe pictures or dimensioned .svg blueprints. This is the core - the interface, the language and an index of the 18 topic skills (modeling, hard surface, vehicles, weapons, characters, organic, materials, rendering, engines, budgets and more).
 ---
 
 # Marmor: Headless 3D Modeling
@@ -11,14 +11,24 @@ This file is the core: how to run it, the language, and the rules for every mode
 
 | The task | Skill |
 |---|---|
-| A machine part, device, housing, furniture, vehicle body; a boolean fails; a script is slow | `marmor-modeling` |
+| A machine part, device, housing, furniture; a boolean fails; a script is slow | `marmor-modeling` |
+| Bevels, panel lines, vents, screws, sci-fi surfaces; smudged shading | `marmor-hard-surface` |
+| Car, truck, motorbike, tank, aircraft | `marmor-vehicles` |
+| Weapon, tool, lamp, anything held in the hand | `marmor-weapons-props` |
+| Person, robot, clothes, hands, faces, skeletons | `marmor-characters` |
 | **Anything that grew or eroded:** trees, bark, plants, fruit, creatures (also rigged ones), bones, rocks, ore; a shape looks too smooth or regular; the user asks to sculpt | `marmor-organic`: follow its steps in order |
 | The user gave a picture, turnaround sheet or blueprint | `marmor-reference` |
 | Good topology, quads, retopology, low poly, subdivision, bending parts | `marmor-topology` |
 | The user gave a texture, label or logo; unwrapping; stretched or mirrored pictures | `marmor-uv` |
 | Realistic paint, rust, wear, lettering, decals, baking | `marmor-texturing` |
+| Which material, PBR values, glass, car paint, cloth, "looks like plastic" | `marmor-materials` |
+| A beautiful picture, light, camera, turntable, portfolio | `marmor-rendering` |
 | Buildings, halls, streets, terrain, trim sheets; big surfaces look blurred up close | `marmor-environments` |
-| Game-ready export, LODs, collision, moving parts, vehicles, engine import | `marmor-game-assets` |
+| Wall, floor, stair and pipe pieces that snap together | `marmor-modular-kits` |
+| Game-ready export, LODs, collision, moving parts | `marmor-game-assets` |
+| Import into Unity, Unreal, Godot, three.js or Roblox; wrong axis or size | `marmor-engines` |
+| How many triangles, how large a texture; frame rate, phones, headsets | `marmor-performance` |
+| Film, still pictures, subdivision, UDIM tiles | `marmor-film-assets` |
 
 If a skill is not installed, print it: `marmor skills uv` or `npx -y marmor-3d skills uv`. `marmor skills --install` puts all of them where the agent looks for skills. Most assets need two or three: a car from a drawing is `reference`, `modeling`, `texturing` and `game-assets`; a tree in a metal planter is `reference`, `organic` for the tree, `modeling` for the planter, and `game-assets`.
 
@@ -38,17 +48,20 @@ Connect `marmor-mcp` (native binary) or `npx -y -p marmor-3d marmor-3d-mcp` (zer
 ```
 Exposed tools (4 tools, ~1,700 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
 - `eval` — Run transactional `Marmor-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
-- `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "bevel"|"deform"|"curves"|"uv"|"remesh"|"scene"|"surface"|"fit"|"edit"|"modifiers"|"topo"|"procedural"|"sculpt"|"attributes"|"materials"|"painting"|"baking"|"tiling"`).
+- `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "bevel"|"deform"|"curves"|"uv"|"remesh"|"scene"|"surface"|"fit"|"edit"|"modifiers"|"topo"|"procedural"|"sculpt"|"attributes"|"materials"|"painting"|"baking"|"tiling"|"materials_list"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
-- `export` — Export to `.glb`, `.usdz`, `.usda`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (studio render), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`, with `+wire` for the mesh over the picture (`"iso+wire"`), `+tris`, `+clay` or `+density`, and `camera: {eye, look, fov, size}` for a first-person picture.
+- `export` — Export to `.glb`, `.usdz`, `.usda`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (studio render), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`, with `+wire` for the mesh over the picture (`"iso+wire"`), `+tris`, `+clay`, `+density` or `+photo` (a photograph with real light, reflections and glass, in seconds), and `camera: {eye, look, fov, size}` for a first-person picture.
 
 ### Option B — CLI (single-shot Unix pipes)
 Use either the compiled native binary (`marmor`) or the cross-platform npm CLI (`npx -y marmor-3d`):
 ```bash
 marmor spec                                       # Print ~1,150-token core language reference
-marmor spec --topic deform                        # Load advanced topic: bevel | deform | curves | uv | remesh | scene | surface | fit | edit | modifiers | topo | procedural | sculpt | attributes, materials, painting, baking, tiling
+marmor spec --topic deform                        # Load advanced topic: bevel | deform | curves | uv | remesh | scene | surface | fit | edit | modifiers | topo | procedural | sculpt | attributes, materials, painting, baking, tiling, materials_list
 marmor spec --gbnf                                # Print GBNF grammar for constrained decoding
 marmor lint --json script.marmor                   # Deterministic Layer A lint + contact graph
+marmor render script.marmor --scene --view iso+photo --size 1000 --out photo.png   # A photograph; bake() the paint first
+marmor eval --draft --scene --render p.png script.marmor   # Trial run: baked textures at most 512 px, seconds instead of minutes
+marmor eval --timings --scene script.marmor        # Slow script? The slowest lines and operations
 marmor skills                                     # List the topic skills; `marmor skills uv` prints one, `--install` copies all
 
 # Multi-part export/render: ALWAYS pass --scene to include ALL named parts!
@@ -77,7 +90,8 @@ Minimize round-trips and output tokens by treating `Marmor-Pipe` as a parametric
 - **Parametric helpers:**
   - Persistent scalars across MCP `eval` calls (`m = 2.0`, `h = 8.0`; rolled back by `tx`).
   - Macros: `def name(p1, p2=default) = expr`; with a part as first parameter also as `part | name(p2)`
-  - List comprehensions: `[expr for i in range(n)]` (`range(stop)`, `range(start, stop)`, `range(start, stop, step)`).
+  - Lists as in Python: `[expr for i in range(n)]` (`range(stop)`, `range(start, stop)`, `range(start, stop, step)`), `for x, y in points`, `for i, (x, y) in enumerate(points)`, `for a, b in zip(l, m)`, several `for` in one list, `if i % 2 == 0` at the end, `points[i]`, `points + [(1, 0)]`.
+  - A choice: `0.4 if i % 2 == 0 else 0.6`, also between whole parts and inside `expr="..."`. Comparisons work only after `if`; everywhere else they are selectors and stand in quotes.
   - Local mesh helpers: `_tmp = ...` stays local to the script and is excluded from `scene.parts` and `scene: true` exports.
   - Delete named part: `del("name")`.
 - **Math:** `+ - * / sqrt sin cos tan asin acos atan atan2 abs pi`.

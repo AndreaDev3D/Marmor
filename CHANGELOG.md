@@ -14,6 +14,39 @@
   next, edge wear and dirt look up only the edges near them, booleans and checks skip what a step
   did not change, and more of the work runs on every core.
 - **Where the time goes:** `marmor eval --timings` lists the slowest lines and operations of a script.
+- **146 smart materials instead of 24:** metals from gunmetal to damascus steel, stone, ground, walls and
+  floors, wood, cloth, plastics, paper, glass and liquids, skin and scales, science fiction, lamps and
+  screens. All of them with a picture: [`docs/reference/materials.md`](docs/reference/materials.md); as text:
+  `marmor spec --topic materials_list`.
+- **New settings for all of them:** `age=0..1` moves all weathering at once, `color2=` changes the second
+  colour, `scale="real"` keeps bricks, grain and weave at the size they have in life, `grain="x"` turns
+  wood and brushing, `detail=` and `variation=` set the strength of relief and blotches, `wet=` soaks it.
+- **Twelve effects for any material:** `wet`, `snow`, `frost`, `moss`, `mud`, `stains`, `oil`, `soot`, `peel`,
+  `sun_fade`, `smudges` and `cracks`.
+- **Photographs:** `--view iso+photo` takes a path-traced picture without a graphics card: real
+  reflections, glass that bends and tints, soft shadows, lamps that light the scene. Six lights
+  (`+light=studio|soft|dark|sun|sunset|overcast`), `+exposure=`, `+photo=256` for finer ones, `--fstop` for
+  a shallow focus, transparent backgrounds, and `+wire` or `+clay` on top. The same script gives the same
+  picture on every computer.
+- **Light effects of materials:** `mat()` takes `sheen`, `anisotropy`, `iridescence`, `thickness` with
+  `attenuation_color`, `specular` and `dispersion`. They go into the `.glb` as Khronos extensions, survive a
+  bake, and are read back.
+- **More to paint with:** layers can `blend=` (multiply, screen, overlay, add), `flatten=` the relief below and
+  carry a `clearcoat=`. New masks `stones`, `pebbles`, `rings` and `bands`, fourteen new patterns (herringbone,
+  scales, shingles, twill, knit, knurl, rubble, leaves and more), and `pick=` for single tiles.
+- **Ten new skills:** hard surface, vehicles, weapons and props, characters, materials, rendering, modular
+  kits, film assets, engines and performance, with sizes and budgets from published sources and tested
+  recipes.
+- **Lists and conditions as in Python:** `for x, y in points`, `enumerate`, `zip`, `reversed`, several `for`
+  and `if` in one list, `points[i]`, `a if x > 0 else b`, `%`, `//` and `**`; and `+` joins lists, so
+  `[(0,0), (1,0)] + [(cos(pi*i/8), sin(pi*i/8)) for i in range(9)]` makes one outline.
+- **`game_ready(engine="unreal")`**, `"godot"`, `"unity"`, `"three"` or `"roblox"`: collision shapes get the names
+  that engine reads on import (`UCX_..._01`, `..._convcolonly`), one mesh per hull where it wants that.
+- **`--draft`** (`draft: true` over MCP and in JavaScript) bakes every texture at 512 px or less with quick shadows,
+  so a trial run of a finished script takes seconds. The script stays as it is.
+- **Displacement maps:** `bake(from=high, maps=["height"])` writes 16 bits and holds what the high model adds, not
+  only painted relief. Middle grey is the surface; the log gives the distance from black to white for the
+  renderer's scale. It was 8 bits, stretched to its own range.
 - **Hand-laid cages:** `polyhedron(points, faces, tags=, weights=)` builds a mesh from its points and
   faces, with named faces and bone weights, for characters whose edge loops are planned.
 - **Rigged game assets:** `game_ready()` keeps the bones and weights of a character on every level of
@@ -27,10 +60,29 @@
 - **Faster bakes with many strokes:** strokes far from a texel are ruled out at once. A creature's skin with
   18 stroke layers took 67 s where it took 111 s, with the same bytes.
 
+### Changed
+
+- The pattern `tread` has shorter bars that no longer touch, as on real tread plate.
+- Cuts with many tools in one list: 256 holes in a plate take 0.6 s, a sixth of the time; 64 round holes a third.
+
 ### Fixed
 
 - **Bones of a part with a pivot:** the `.glb` placed the skeleton off by the pivot, so the part bent about
   the wrong points.
+- **Two holes above each other:** `extrude2d(holes=)` could join a hole to the wrong side of an earlier
+  bridge and leave crossed triangles. It now takes 512 holes instead of 32.
+- **`game_ready` on parts with holes and bevels:** neighbouring faces could cut the same diagonal, which
+  doubled an edge. Lower levels that would pass through themselves get a few more triangles.
+- **Previews of several parts** gave every part the smoothing of the first and lost edited normals and vertex
+  colours; each part now looks as it does alone and in the `.glb`.
+- **`bevel(top_rim)` on leaning walls** (a tapered loft, a rim already bevelled) did nothing, silently.
+- **Grooves that leave the part over a small rounded rim** run straight out. They followed the rounding, which
+  folded the cutter or left a skin over the groove.
+- **`join` beside a closed cavity** was refused as an overlap.
+- **`.glb`: equal parts share a mesh only when they are equal.** Two parts of the same shape with different
+  normals or sharp edges got the shading of the first. Copies of another size now keep their own mesh, so
+  every node has scale 1, as engines want it for physics.
+- **`axis=`** says so when it is not `"x"`, `"y"` or `"z"`; it took anything for `"z"`.
 - **Edge wear on small parts:** a face counted as a narrow, fully worn chamfer when it was narrower than
   the widest paint effect anywhere in the model (often `dirt`), so bolts, rails and grips came out
   covered in pale chips. Each layer now measures faces against its own width.

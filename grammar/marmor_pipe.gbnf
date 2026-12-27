@@ -6,12 +6,18 @@ stmt       ::= def-stmt | ident ws "=" ws expr | expr
 def-stmt   ::= "def" [ \t]+ ident ws "(" ws-nl param-list? ws-nl ")" ws "=" ws expr
 param-list ::= param (ws-nl "," ws-nl param)* (ws-nl ",")?
 param      ::= ident (ws "=" ws expr)?
-expr       ::= add-expr (ws-nl "|" ws pipe-call)*
+expr       ::= piped (sp "if" sp cond sp "else" sp expr)?
+piped      ::= add-expr (ws-nl "|" ws pipe-call)*
 pipe-call  ::= pipe-op "(" ws-nl arg-list? ws-nl ")"
 
 add-expr   ::= mul-expr (ws ("+" | "-") ws mul-expr)*
-mul-expr   ::= unary-expr (ws ("*" | "/") ws unary-expr)*
-unary-expr ::= ("+" | "-") ws unary-expr | atom
+mul-expr   ::= unary-expr (ws ("*" | "//" | "/" | "%") ws unary-expr)*
+unary-expr ::= ("+" | "-") ws unary-expr | atom (ws "[" ws-nl expr ws-nl "]")* (ws "**" ws unary-expr)?
+
+cond       ::= cond-and (sp "or" sp cond-and)*
+cond-and   ::= cond-test (sp "and" sp cond-test)*
+cond-test  ::= "not" sp cond-test | "(" ws-nl cond ws-nl ")" | add-expr (ws ("<=" | "<" | ">=" | ">" | "==" | "!=") ws add-expr)*
+sp         ::= [ \t\r\n]+
 
 atom       ::= call
              | tuple-or-paren
@@ -26,7 +32,13 @@ arg        ::= (ident ws "=" ws)? expr
 
 tuple-or-paren ::= "(" ws-nl (expr (ws-nl "," ws-nl expr)* (ws-nl ",")?)? ws-nl ")"
 list-lit       ::= "[" ws-nl (list-comp | expr (ws-nl "," ws-nl expr)* (ws-nl ",")?)? ws-nl "]"
-list-comp      ::= expr [ \t\r\n]+ "for" [ \t\r\n]+ ident [ \t\r\n]+ "in" [ \t\r\n]+ "range" "(" ws-nl range-args ws-nl ")"
+list-comp      ::= expr (sp "for" sp targets sp "in" sp source (sp "if" sp cond)?)+
+targets        ::= target (ws "," ws target)*
+target         ::= ident | "(" ws targets ws ")"
+source         ::= "range" "(" ws-nl range-args ws-nl ")"
+                 | ("zip" | "reversed") "(" ws-nl source (ws-nl "," ws-nl source)* ws-nl ")"
+                 | "enumerate" "(" ws-nl source (ws-nl "," ws-nl expr)? ws-nl ")"
+                 | add-expr
 range-args     ::= expr (ws-nl "," ws-nl expr (ws-nl "," ws-nl expr)?)?
 
 pipe-op    ::= "add" | "union" | "cut" | "sub" | "diff" | "intersect"
@@ -35,7 +47,7 @@ pipe-op    ::= "add" | "union" | "cut" | "sub" | "diff" | "intersect"
              | "align_z0" | "align" | "on" | "place_on" | "shrinkwrap" | "conform" | "weld" | "mirror"
              | "pattern_linear" | "pattern_radial" | "array" | "radial"
              | "mat" | "material" | "color"
-             | "smart_mat" | "paint" | "edge_wear" | "dirt" | "dust" | "rust" | "scratches" | "decal" | "text_decal" | "serial" | "mesh_maps" | "bake"
+             | "smart_mat" | "paint" | "edge_wear" | "dirt" | "dust" | "rust" | "scratches" | "wet" | "snow" | "moss" | "stains" | "peel" | "sun_fade" | "soot" | "smudges" | "frost" | "oil" | "mud" | "cracks" | "decal" | "text_decal" | "serial" | "mesh_maps" | "bake"
              | "uv_tile" | "uv_trim" | "uv_fit" | "texel_density"
              | "decimate" | "lod" | "smooth" | "flat" | "solidify" | "deform"
              | "unwrap" | "uv" | "remesh" | "bisect" | "group" | "pivot" | "joint"

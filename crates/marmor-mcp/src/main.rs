@@ -82,11 +82,12 @@ fn tools_schema() -> Value {
                 "properties": {
                     "code": { "type": "string" },
                     "strict": { "type": "boolean" },
+                    "draft": { "type": "boolean", "description": "Textures at most 512 px, for trials." },
                     "out": { "type": "array", "items": { "type": "string" }, "description": "Export/render paths (.png returns inline)." },
                     "part": { "type": "string" },
                     "scene": { "type": "boolean", "description": "All parts." },
                     "size": { "type": "integer" },
-                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso, plus +wire|+tris|+clay|+density, @clip[:seconds]" },
+                    "view": { "type": "string", "description": "quad|front|back|right|left|top|iso, plus +photo[=samples][+light=studio|soft|dark|sun|sunset|overcast][+exposure=stops] (path traced) |+wire|+tris|+clay|+density, @clip[:seconds]" },
                     "camera": { "type": "object", "description": "Measured ortho PNG: {view|right+up, center:[x,y,z]|origin_px, scale:px/unit, size:[w,h], mode:shaded|mask, background:transparent}; first person: {eye,look,fov,size,mode} (topic tiling)" }
                 },
                 "required": ["code"]
@@ -420,6 +421,7 @@ fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResu
                 Err(e) => return ToolCallResult::err(e),
             };
             scene.strict_manifold = args.get("strict").and_then(|v| v.as_bool()).unwrap_or(true);
+            scene.draft = args.get("draft").and_then(|v| v.as_bool()).unwrap_or(false);
             let obs = match eval_script(scene, Dialect::Pipe, code) {
                 Ok(obs) => obs,
                 Err(e) => return ToolCallResult::err(format!("ERR: {e}")),
@@ -809,7 +811,7 @@ mod tests {
         let topic_prop = &inspect["inputSchema"]["properties"]["topic"];
         assert_eq!(
             topic_prop["enum"],
-            json!(["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking", "tiling"])
+            json!(["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking", "tiling", "materials_list"])
         );
         // Every topic the schema offers resolves.
         for t in marmor_lang::SPEC_TOPICS {
@@ -1155,7 +1157,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         std::fs::create_dir_all(&tmp_dir).unwrap();
         let log_file = tmp_dir.join("fuzz_session.jsonl");
         let views = ["quad", "front", "back", "right", "left", "top", "iso"];
-        let topics = ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking", "tiling"];
+        let topics = ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking", "tiling", "materials_list"];
 
         let mut rng: u64 = 0x5A6E_4721_CAFE_BEEF;
         let mut next_u64 = || -> u64 {
@@ -1417,7 +1419,7 @@ p4 = cyl(0.5, 1, at=(12, 0, 0))";
         assert!(eval_tool["inputSchema"]["properties"]["out"]["description"].as_str().is_some());
         // Views take an overlay after a plus, so they are described, not enumerated.
         let views = eval_tool["inputSchema"]["properties"]["view"]["description"].as_str().unwrap();
-        for v in ["quad", "front", "back", "right", "left", "top", "iso", "+wire", "+tris", "+clay", "+density"] {
+        for v in ["quad", "front", "back", "right", "left", "top", "iso", "+photo", "+light", "+wire", "+tris", "+clay", "+density"] {
             assert!(views.contains(v), "{v} missing from: {views}");
         }
 

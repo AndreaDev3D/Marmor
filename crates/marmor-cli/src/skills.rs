@@ -19,6 +19,16 @@ pub const SKILLS: &[(&str, &str)] = &[
     skill!("marmor-texturing"),
     skill!("marmor-environments"),
     skill!("marmor-game-assets"),
+    skill!("marmor-hard-surface"),
+    skill!("marmor-vehicles"),
+    skill!("marmor-weapons-props"),
+    skill!("marmor-characters"),
+    skill!("marmor-materials"),
+    skill!("marmor-rendering"),
+    skill!("marmor-modular-kits"),
+    skill!("marmor-film-assets"),
+    skill!("marmor-engines"),
+    skill!("marmor-performance"),
 ];
 
 pub const USAGE: &str = "marmor skills [NAME] | marmor skills --install [DIR]";

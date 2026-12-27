@@ -560,7 +560,11 @@ impl PolyMesh {
             .unwrap_or_else(|_| (0..self.faces.len()).map(|fi| self.triangulate_face_corners_out(fi).into_iter().collect()).collect())
     }
 
+    /// The part in triangles: [`Self::triangulate_face_corners`] of every face, made to agree
+    /// across faces as in [`Self::kernel_triangles`], so a valid solid stays one.
     pub fn triangulated(&self) -> PolyMesh {
+        let tris: Vec<SmallVec<[[usize; 3]; 2]>> = crate::triangulate::mesh_triangles(self, false)
+            .unwrap_or_else(|_| (0..self.faces.len()).map(|fi| self.triangulate_face_corners(fi).into_iter().collect()).collect());
         let mut out = PolyMesh::new();
         out.verts = self.verts.clone();
         out.materials = self.materials.clone();
@@ -568,24 +572,16 @@ impl PolyMesh {
         out.weighted_normals = self.weighted_normals;
         out.surface = self.surface;
         out.next_lineage = self.next_lineage;
-        for (fi, f) in self.faces.iter().enumerate() {
+        for (f, ts) in self.faces.iter().zip(tris) {
             let has_uvs = f.uvs.len() == f.verts.len();
-            if has_uvs {
-                for [ca, cb, cc] in self.triangulate_face_corners(fi) {
-                    let tri = [f.verts[ca], f.verts[cb], f.verts[cc]];
-                    let mut nf = Face::new(SmallVec::from_slice(&tri), f.lineage, f.op_id);
-                    nf.tags = f.tags.clone();
-                    nf.mat_id = f.mat_id;
-                    nf.uvs = vec![f.uvs[ca], f.uvs[cb], f.uvs[cc]];
-                    out.faces.push(nf);
+            for t in ts {
+                let mut nf = Face::new(SmallVec::from_slice(&t.map(|c| f.verts[c])), f.lineage, f.op_id);
+                nf.tags = f.tags.clone();
+                nf.mat_id = f.mat_id;
+                if has_uvs {
+                    nf.uvs = t.iter().map(|&c| f.uvs[c]).collect();
                 }
-            } else {
-                for tri in self.triangulate_face(fi) {
-                    let mut nf = Face::new(SmallVec::from_slice(&tri), f.lineage, f.op_id);
-                    nf.tags = f.tags.clone();
-                    nf.mat_id = f.mat_id;
-                    out.faces.push(nf);
-                }
+                out.faces.push(nf);
             }
         }
         out

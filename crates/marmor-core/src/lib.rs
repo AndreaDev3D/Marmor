@@ -154,6 +154,7 @@ mod par;
 pub mod texture;
 pub mod paint;
 pub mod paint_presets;
+pub mod materials;
 pub mod decal;
 pub mod geomask;
 pub mod bake;

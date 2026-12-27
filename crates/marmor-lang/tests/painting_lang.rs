@@ -5,7 +5,7 @@ use marmor_core::bvh::closest_pt_on_tri;
 use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::mesh::PolyMesh;
-use marmor_core::paint_presets::PRESET_NAMES;
+use marmor_core::materials::{self, LIBRARY, OTHER_NAMES};
 use marmor_core::scene::Scene;
 use marmor_core::texture::{MaterialMaps, Texture};
 use marmor_core::Observation;
@@ -80,19 +80,176 @@ const TOP: [f64; 3] = [0.0, 0.0, 1.0];
 
 #[test]
 fn every_smart_material_bakes_and_differs_from_the_others() {
-    let mut seen: Vec<(String, Vec<u8>)> = Vec::new();
-    for name in PRESET_NAMES {
-        let code = format!("a = box(1,1,1) | bevel(all,0.05,2) | smart_mat(\"{name}\") | bake(resolution=64, ao_rays=4)");
-        if name == "glass" {
-            assert!(fails(&code).contains("see-through"), "glass keeps its own material");
-            continue;
-        }
+    let look = |name: &str| -> Vec<u8> {
+        let code = format!("a = box(1,1,1) | bevel(all,0.05,2) | smart_mat(\"{name}\")");
+        let bake = format!("{code} | bake(resolution=64, ao_rays=4)");
         let s = run(&code);
-        let m = s.get_part("a").expect("a");
-        let t = maps(m).base_color.as_ref().unwrap_or_else(|| panic!("{name}: no colour image"));
-        assert!(seen.iter().all(|(_, b)| *b != t.bytes), "{name} looks like another material");
-        seen.push((name.to_string(), t.bytes.clone()));
+        let plain = &s.get_part("a").expect("a").materials[0];
+        if marmor_core::bake::is_see_through(plain) {
+            assert!(fails(&bake).contains("see-through"), "{name} keeps its own material");
+            return format!("{plain:?}").into_bytes();
+        }
+        let s = run(&bake);
+        let m = maps(s.get_part("a").expect("a"));
+        // Lamps differ in their light, the rest in colour, shine or relief.
+        [&m.base_color, &m.metallic_roughness, &m.normal, &m.emissive].into_iter().flatten().flat_map(|t| t.bytes.clone()).collect()
+    };
+    let looks: Vec<Vec<u8>> = std::thread::scope(|s| {
+        let jobs: Vec<_> = LIBRARY.chunks(LIBRARY.len().div_ceil(6)).map(|part| s.spawn(move || part.iter().map(|m| look(m.name)).collect::<Vec<_>>())).collect();
+        jobs.into_iter().flat_map(|j| j.join().expect("a finished thread")).collect()
+    });
+    for (i, a) in looks.iter().enumerate() {
+        for (j, b) in looks.iter().enumerate().take(i) {
+            assert!(a != b, "{} looks like {}", LIBRARY[i].name, LIBRARY[j].name);
+        }
     }
+}
+
+#[test]
+fn other_names_of_materials_lead_to_one_that_exists() {
+    for (other, name) in OTHER_NAMES {
+        assert!(LIBRARY.iter().all(|m| m.name != *other), "{other} is a material itself");
+        assert_eq!(materials::find(other).map(|m| m.name), Some(*name), "{other}");
+    }
+    assert_eq!(materials::find(" Car-Paint ").map(|m| m.name), Some("car_paint"));
+}
+
+#[test]
+fn every_effect_changes_what_it_is_laid_on() {
+    let bytes = |op: &str| {
+        let s = run(&format!("a = box(1,1,1) | bevel(all,0.05,2) | mat(\"m\", color=\"#7f6f5f\", roughness=0.6){op} | paint(\"#7f6f5f\", opacity=0) | bake(resolution=128, ao_rays=0)"));
+        let m = maps(s.get_part("a").expect("a")).clone();
+        [m.base_color, m.metallic_roughness, m.normal].into_iter().flatten().flat_map(|t| t.bytes.clone()).collect::<Vec<u8>>()
+    };
+    let plain = bytes("");
+    let mut seen = vec![plain.clone()];
+    for op in ["edge_wear", "dirt", "dust", "rust", "scratches", "wet", "snow", "moss", "stains", "peel", "sun_fade", "soot", "smudges", "frost", "oil", "mud", "cracks"] {
+        let b = bytes(&format!(" | {op}({})", if op == "scratches" { "40" } else { "0.8" }));
+        assert!(!seen.contains(&b), "{op} shows nothing of its own");
+        assert_eq!(bytes(&format!(" | {op}(0)")), plain, "{op}(0) still shows");
+        seen.push(b);
+    }
+}
+
+#[test]
+fn snow_falls_from_above_and_mud_splashes_from_below() {
+    let s = run("a = box(1,1,1) | mat(\"m\", color=\"#202020\") | snow(0.6) | bake(resolution=256, ao_rays=0)");
+    let m = s.get_part("a").expect("a");
+    assert!(color(m, [0.0, 0.0, 0.5], TOP)[1] > 200, "snow on top");
+    assert!(color(m, [0.0, -0.5, 0.0], FRONT)[1] < 60, "none on a wall");
+    let s = run("a = box(1,1,1) | mat(\"m\", color=\"#ffffff\") | mud(1, height=0.4, color=\"#000000\") | bake(resolution=256, ao_rays=0)");
+    let m = s.get_part("a").expect("a");
+    let mean = |z: f64| (0..20).map(|i| f64::from(color(m, [-0.45 + 0.9 * f64::from(i) / 19.0, -0.5, z], FRONT)[1])).sum::<f64>() / 20.0;
+    assert!(mean(-0.45) < 90.0 && mean(0.3) > 240.0, "bottom {} and top {}", mean(-0.45), mean(0.3));
+}
+
+#[test]
+fn stains_and_soot_run_from_their_source() {
+    let dark = |op: &str| {
+        let s = run(&format!("a = box(1,0.2,1) | mat(\"m\", color=\"#ffffff\") | {op}(1, source=[(0,-0.1,0)], length=0.4, radius=0.05) | bake(resolution=256, ao_rays=0)"));
+        let m = std::sync::Arc::clone(s.get_part("a").expect("a"));
+        [0.15, -0.15].map(|z| color(&m, [0.0, -0.1, z], FRONT)[1])
+    };
+    let [up, down] = dark("stains");
+    assert!(up > 240 && down < 225, "stains run down: {up} above, {down} below");
+    let [up, down] = dark("oil");
+    assert!(up > 240 && down < 200, "oil runs down: {up} above, {down} below");
+    let [up, down] = dark("soot");
+    assert!(up < 200 && down > 240, "soot rises: {up} above, {down} below");
+}
+
+#[test]
+fn age_moves_all_the_weathering_and_one_setting_still_overrules_it() {
+    let look = |set: &str| {
+        let s = run(&format!("a = box(1,1,1) | bevel(all,0.05,2) | smart_mat(\"painted_steel\", color=\"#ffffff\", {set}) | bake(resolution=128, ao_rays=0)"));
+        let t = maps(s.get_part("a").expect("a")).base_color.clone().expect("a colour image");
+        let i = t.image().expect("decoded");
+        let mut dark = 0;
+        for y in 0..i.height {
+            for x in 0..i.width {
+                dark += usize::from(i.get(x, y)[1] < 150);
+            }
+        }
+        dark
+    };
+    let [new, usual, old] = ["age=0", "age=0.5", "age=1"].map(look);
+    assert!(new * 4 < usual && usual * 2 < old, "dark texels: new {new}, usual {usual}, old {old}");
+    let clean = look("age=1, wear=0, rust=0, dirt=0, scratches=0, dust=0");
+    assert!(clean <= new, "every setting off leaves {clean} dark texels, new has {new}");
+}
+
+#[test]
+fn layers_blend_flatten_and_varnish() {
+    let mid = |ops: &str| {
+        let s = run(&format!("a = box(1,1,1) | paint(\"#bcbcbc\"){ops} | bake(resolution=64, ao_rays=0)"));
+        color(s.get_part("a").expect("a"), [0.0, -0.5, 0.0], FRONT)
+    };
+    // #bcbcbc is half the light; red half the light again in green and blue: none.
+    assert!(near(mid(" | paint(\"#ff0000\", blend=\"multiply\")"), [188, 0, 0, 255], 2));
+    assert!(near(mid(" | paint(\"#bcbcbc\", blend=\"multiply\")"), [137, 137, 137, 255], 2));
+    assert!(near(mid(" | paint(\"#bcbcbc\", blend=\"add\")"), [255, 255, 255, 255], 2));
+    assert!(near(mid(" | paint(\"#bcbcbc\", blend=\"screen\")"), [235, 235, 235, 255], 2));
+    let bent = |ops: &str| {
+        let s = run(&format!("a = box(1,1,1) | mat(\"m\", color=\"#808080\") | paint(height=0.02, mask=\"noise\", scale=0.2){ops} | bake(resolution=128, ao_rays=0)"));
+        let t = maps(s.get_part("a").expect("a")).normal.clone();
+        t.map_or(0, |t| {
+            let i = t.image().expect("decoded");
+            (0..i.width).filter(|&x| i32::from(i.get(x, i.height / 3)[0]).abs_diff(128) > 6).count()
+        })
+    };
+    assert!(bent("") > 20, "the relief is there");
+    assert_eq!(bent(" | paint(\"#ffffff\", flatten=1)"), 0, "thick paint fills it");
+    let s = run("a = box(1,1,1) | paint(\"#802020\") | paint(\"#802020\", clearcoat=1, clearcoat_roughness=0.1, faces=\"top\") | bake(resolution=64, ao_rays=0)");
+    let m = maps(s.get_part("a").expect("a"));
+    assert!(m.clearcoat > 0.99 && m.clearcoat_map.is_some(), "varnish on top only needs an image");
+}
+
+#[test]
+fn a_pattern_can_pick_some_of_its_pieces() {
+    let black = |extra: &str| {
+        let s = run(&format!("a = box(1,0.1,1) | mat(\"m\", color=\"#ffffff\") | paint(\"#000000\", pattern=\"checker\", scale=0.1{extra}) | bake(resolution=512, ao_rays=0)"));
+        let m = std::sync::Arc::clone(s.get_part("a").expect("a"));
+        let mut n = 0;
+        for i in 0..19 {
+            for j in 0..19 {
+                n += usize::from(color(&m, [-0.45 + 0.05 * f64::from(i), -0.05, -0.45 + 0.05 * f64::from(j)], FRONT)[1] < 128);
+            }
+        }
+        n
+    };
+    let [all, some] = [black(""), black(", pick=0.3")];
+    assert!((170..=190).contains(&all), "half the squares are black: {all} of 361");
+    assert!((25..=110).contains(&some), "about a third of them stay: {some} of {all}");
+}
+
+#[test]
+fn real_size_does_not_grow_with_the_part() {
+    // Count the joints a line across a brick wall meets.
+    let joints = |wide: f64, scale: &str| {
+        let s = run(&format!("a = box({wide},0.2,{wide}) | smart_mat(\"brick_wall\", color=\"#000000\", color2=\"#ffffff\", age=0{scale}) | bake(resolution=1024, ao_rays=0)"));
+        let m = std::sync::Arc::clone(s.get_part("a").expect("a"));
+        let line: Vec<bool> = (0..400).map(|i| color(&m, [0.05, -0.1, -0.45 * wide + 0.9 * wide * f64::from(i) / 399.0], FRONT)[1] > 128).collect();
+        line.windows(2).filter(|w| !w[0] && w[1]).count()
+    };
+    let [small, large] = [joints(1.0, ", scale=\"real\""), joints(2.0, ", scale=\"real\"")];
+    assert!(large >= 2 * small - 2 && large <= 2 * small + 2 && small > 5, "{small} joints in one metre, {large} in two");
+    let [small, large] = [joints(1.0, ""), joints(2.0, "")];
+    assert!(small.abs_diff(large) <= 1, "without it the bricks grow with the wall: {small} and {large}");
+}
+
+#[test]
+fn light_effects_survive_a_glb_and_a_bake() {
+    let s = run("a = box(1,1,1) | mat(\"m\", color=\"#802020\", sheen=\"#ffffff\", sheen_roughness=0.3, anisotropy=0.5, anisotropy_rotation=30, iridescence=0.7, iridescence_thickness=300, specular=0.4) | dirt(0.4) | bake(resolution=64, ao_rays=4)");
+    let part = s.get_part("a").expect("a");
+    let f = maps(part).finish;
+    assert!(f.anisotropy > 0.49 && f.iridescence > 0.69 && f.sheen[0] > 0.9 && f.specular < 0.41, "{f:?}");
+    let glb = marmor_core::export::write_glb_bytes(part, true).expect("a .glb");
+    let text = String::from_utf8_lossy(&glb);
+    for ext in ["KHR_materials_sheen", "KHR_materials_anisotropy", "KHR_materials_iridescence", "KHR_materials_specular"] {
+        assert!(text.contains(ext), "{ext} is missing from the .glb");
+    }
+    let e = fails("a = box(1,1,1) | mat(\"m\", attenuation_color=\"#ff0000\")");
+    assert!(e.contains("thickness"), "{e}");
 }
 
 #[test]
@@ -277,6 +434,69 @@ fn game_ready_builds_lods_and_collision_within_budget() {
 }
 
 #[test]
+fn height_maps_measure_what_the_high_part_adds() {
+    // A plate with a raised boss of 4 mm and a pocket of 2 mm, read onto the plain plate.
+    let code = "units(\"mm\")\n\
+        high = box(100,100,10) | add(box(20,20,8, at=(-25,0,5))) | cut(box(20,20,4, at=(25,0,5)))\n\
+        low = box(100,100,10) | bake(from=high, resolution=256, cage=6, ao_rays=0, maps=[\"height\"], uv=\"unwrap\")";
+    let s = run(code);
+    let t = extra(s.get_part("low").expect("low"), "Height");
+    assert_eq!((t.bytes[24], t.bytes[25]), (16, 0), "16 bits, greyscale");
+    let img = t.image().expect("decoded");
+    let decoded = marmor_core::image::decode_image(&t.bytes).expect("a sound PNG");
+    assert_eq!(decoded.rgba, img.rgba);
+    let count = |v: u8| img.rgba.chunks_exact(4).filter(|p| p[0].abs_diff(v) <= 1).count();
+    // Black to white is 8 mm: +4 is white, 0 the middle, -2 a quarter.
+    assert!(count(255) > 100 && count(128) > 2000 && count(64) > 100, "{} {} {}", count(255), count(128), count(64));
+    assert!(notes(code).contains("black to white 8 mm"), "{}", notes(code));
+}
+
+#[test]
+fn a_draft_keeps_the_script_and_shrinks_its_textures() {
+    let code = "a = box(1,1,1) | smart_mat(\"steel\")\nb = box(1,1,1,at=(3,0,0)) | smart_mat(\"oak\")\ngame_ready(target_tris=200, texture_size=1024, name=\"crate\")";
+    let mut s = Scene::new();
+    s.draft = true;
+    let o = eval_pipe(&mut s, code).expect("a draft");
+    assert!(o.text.contains("LOD0 24 tris, 512x512 px") && o.text.contains("draft: "), "{}", o.text);
+    assert_eq!(s.part_names(), ["crate_LOD0", "crate_LOD1", "crate_LOD2", "crate_collision"]);
+}
+
+#[test]
+fn collision_shapes_have_the_names_their_engine_reads() {
+    let parts = "a = box(1,1,1) | smart_mat(\"steel\")\nb = box(1,1,1,at=(3,0,0)) | smart_mat(\"steel\")\n";
+    let names = |args: &str| run(&format!("{parts}game_ready(target_tris=200, texture_size=64, name=\"crate\", ao_rays=4, {args})")).part_names();
+    assert_eq!(names("engine=\"unreal\""), ["UCX_crate_LOD0_01", "crate_LOD0"]);
+    assert_eq!(names("engine=\"unreal\", collision=\"convex_parts\""), ["UCX_crate_LOD0_01", "UCX_crate_LOD0_02", "crate_LOD0"]);
+    assert_eq!(names("engine=\"godot\""), ["crate_LOD0", "crate_convcolonly"]);
+    assert_eq!(names("engine=\"godot\", collision=\"convex_parts\", lods=[1.0, 0.5]"), ["crate_1_convcolonly", "crate_2_convcolonly", "crate_LOD0", "crate_LOD1"]);
+    assert_eq!(names("engine=\"roblox\""), ["crate_LOD0"]);
+    assert_eq!(names("engine=\"unity\""), ["crate_LOD0", "crate_LOD1", "crate_LOD2", "crate_collision"]);
+    // None of them is drawn over the model.
+    let s = run(&format!("{parts}game_ready(target_tris=200, texture_size=64, name=\"crate\", ao_rays=4, engine=\"unreal\", collision=\"convex_parts\")"));
+    assert_eq!(s.merged_scene_mesh().expect("scene").faces.len(), s.get_part("crate_LOD0").expect("LOD0").faces.len());
+}
+
+#[test]
+fn every_part_of_a_preview_keeps_its_own_shading_and_colours() {
+    let s = run("a = box(1,1,1)\nb = sphere(1, at=(3,0,0)) | smooth(180) | vcolor(\"c\", (1,0,0))\nc = box(1,1,1,at=(6,0,0)) | bevel(all,0.1,2) | smooth(35) | average_normals()");
+    let all = s.merged_scene_mesh().expect("scene");
+    let normals = all.compute_corner_normals();
+    let colours = marmor_core::shape_keys::corner_colors(&all).expect("colours");
+    let (mut face, mut corner) = (0, 0);
+    for name in ["a", "b", "c"] {
+        let m = s.get_part(name).expect(name);
+        for (k, own) in m.compute_corner_normals().iter().enumerate() {
+            for (i, n) in own.iter().enumerate() {
+                assert!((*n - normals[face + k][i]).len() < 1e-5, "{name} face {k}");
+                assert_eq!(colours[corner], if name == "b" { [1.0, 0.0, 0.0, 1.0] } else { [1.0; 4] }, "{name}");
+                corner += 1;
+            }
+        }
+        face += m.faces.len();
+    }
+}
+
+#[test]
 fn a_game_asset_keeps_flat_plates_flat_beside_their_bevels() {
     let s = run("a = box(2,1,0.4) | bevel(all,0.03,2) | smart_mat(\"painted_steel\")\ngame_ready(target_tris=1000, texture_size=256, lods=[1.0,0.5], name=\"plate\", collision=\"none\", ao_rays=4)");
     for level in ["plate_LOD0", "plate_LOD1"] {
@@ -444,6 +664,14 @@ fn mistakes_are_explained() {
         ("a = box(1,1,1) | rust(length=2)", "source="),
         ("a = box(1,1,1)\ngame_ready(lods=[0.5,1.0])", "falling"),
         ("a = box(1,1,1) | edge_wear(width=-1)", "width"),
+        ("a = box(1,1,1) | smart_mat(\"oak wood\")", "no material 'oak wood'"),
+        ("a = box(1,1,1) | smart_mat(\"chrome\", grain=\"x\")", "no grain"),
+        ("a = box(1,1,1) | smart_mat(\"steel\", color2=\"#ff0000\")", "color2="),
+        ("a = box(1,1,1) | smart_mat(\"brick_wall\", scale=\"tiny\")", "\"real\""),
+        ("a = box(1,1,1) | smart_mat(\"glass\", wet=0.5)", "see-through"),
+        ("a = box(1,1,1) | paint(height=0.1, blend=\"multiply\")", "color="),
+        ("a = box(1,1,1) | paint(\"#ffffff\", clearcoat_roughness=0.1)", "clearcoat="),
+        ("a = box(1,1,1) | stains(0.4, length=1)", "source="),
     ] {
         let e = fails(code);
         assert!(e.contains(want), "{code}\n  gave: {e}\n  want: {want}");

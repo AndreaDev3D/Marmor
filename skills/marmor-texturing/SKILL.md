@@ -45,12 +45,18 @@ bake(resolution=512)
 
 ## 3. The Materials
 
+There are about 150: `marmor spec --topic materials_list`, with pictures in `docs/reference/materials.md`. Which one is right, and real colours and sizes: `marmor-materials` skill. The ones you need most, and what surprises people:
+
 | Group | Names | Note |
 |---|---|---|
-| Painted, coated | `painted_steel`, `hard_plastic`, `soft_plastic`, `rubber`, `ceramic` | Take any `color=` |
-| Bare metal | `brushed_aluminium`, `galvanized_steel`, `blackened_steel`, `chrome`, `worn_brass`, `rusted_iron`, `oxidized_copper` | `rusted_iron` and `oxidized_copper` are mostly corroded by default |
-| Stone, ground | `concrete`, `brick`, `granite`, `sandstone`, `cracked_stone`, `mossy_rock`, `copper_ore` | `brick` courses follow `scale` |
-| Other | `weathered_wood`, `leather`, `fabric`, `carbon_fiber`, `glass` | Wood grain runs upwards on a part; turn the part after painting if it should not |
+| Painted, coated | `painted_steel`, `powder_coat`, `car_paint`, `hard_plastic`, `soft_plastic`, `rubber`, `ceramic` | Take any `color=` |
+| Bare metal | `steel`, `brushed_aluminium`, `galvanized_steel`, `blackened_steel`, `chrome`, `worn_brass`, `rusted_iron`, `oxidized_copper` | `rusted_iron` and `oxidized_copper` are mostly corroded by default |
+| Stone, ground | `concrete`, `brick`, `granite`, `sandstone`, `cracked_stone`, `mossy_rock`, `soil`, `gravel` | `brick` courses follow `scale` |
+| Wood, cloth, other | `oak`, `weathered_wood`, `plywood`, `leather`, `fabric`, `carbon_fiber`, `glass` | `grain="x"` turns grain, brushing and threads |
+
+- **`age=`** sets wear, rust, dirt and scratches together: 0 new, 0.5 usual, 1 a ruin. One value for the whole object, then single strengths where a part differs.
+- **`scale="real"`** keeps grain, bricks and threads at the size they have in life, whatever the size of the part.
+- **What happened to it** is an op of its own, on any material: `wet(0.6, puddles=0.4)`, `snow`, `frost`, `moss`, `mud(0.5, height=0.3)`, `stains`, `oil`, `soot`, `peel(0.3, reveal="steel")`, `sun_fade`, `smudges`, `cracks`. One or two tell a story; five are noise.
 
 A plain `mat("name", color=, roughness=, metallic=)` also takes every weathering op. That is better than a smart material for flat plastic, screens and light covers.
 
@@ -128,7 +134,7 @@ The gap of 0.03 mm behind `key_print` cannot be seen and avoids a failed boolean
 
 Either one is the **last** statement. Until then previews show plain colours and the log says `paint on ... is not baked yet`. An edit to the shape after the bake keeps the old picture.
 
-- **Work small, finish large.** Judge the look at 512 or 1024. The final 2048 or 4096 px bake runs once.
+- **Work small, finish large.** `--draft` (MCP: `draft: true`) keeps every texture at 512 px without touching the script. The final 2048 or 4096 px bake runs once.
 - **How large?** Look at `px per unit` in the `bake:` line. In a game sharpness starts at `935 / (pixels per metre)` metres: 300 px per m is fine for a car seen from 3 m, not for a radio in the player's hands.
 - **`ao_distance=`** is how far one surface shades another. Set about 0.25 m for car interiors, or they turn black.
 - **`cage=`** is how far the bake looks for a surface. With layers close behind each other (lettering, panels over a shell) use 0.004 m, or a part shows the colour of what lies behind it.

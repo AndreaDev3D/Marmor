@@ -15,7 +15,7 @@ Authoritative specification for Marmor's two modeling dialects, semantic selecto
 
 | Dialect | CLI `--dialect` values | Structure | Formal grammar |
 | --- | --- | --- | --- |
-| `Marmor-Pipe` (default) | `pipe`, `marmor-pipe`, `a`, `default` | Expression pipeline: `name = prim \| op \| op` with multi-line `\|`, macros (`def name(p1, p2=default) = expr`, called as `name(a, b)` or `a \| name(b)`), list comprehensions (`[expr for i in range(n)]`, 1/2/3-arg `range`), arithmetic (`+ - * / sqrt sin cos tan asin acos atan atan2 abs deg rad pi`), deterministic `random`, `rand`, `noise`, `voronoi` (see [Random numbers and noise](#random-numbers-and-noise)), keyword arguments, and coordinate lists `at=[(x,y,z), ...]`. | `grammar/marmor_pipe.gbnf` (`spec --gbnf`) |
+| `Marmor-Pipe` (default) | `pipe`, `marmor-pipe`, `a`, `default` | Expression pipeline: `name = prim \| op \| op` with multi-line `\|`, macros (`def name(p1, p2=default) = expr`, called as `name(a, b)` or `a \| name(b)`), [list comprehensions and conditions](#lists-and-conditions) (`[expr for i in range(n)]`), lists of points joined with `+` (`[(0,0)] + [(cos(pi*i/8), sin(pi*i/8)) for i in range(9)]`), arithmetic (`+ - * / sqrt sin cos tan asin acos atan atan2 abs deg rad pi`), deterministic `random`, `rand`, `noise`, `voronoi` (see [Random numbers and noise](#random-numbers-and-noise)), keyword arguments, and coordinate lists `at=[(x,y,z), ...]`. | `grammar/marmor_pipe.gbnf` (`spec --gbnf`) |
 | `Marmor-DSL` (compact) | `compact`, `dsl`, `marmor-dsl`, `b` | Line-oriented imperative statements (`new`, `add`, `sub`, `int`, `bev`, `shl`, `ext`, `ins`, `subdiv`, `mov`, `rot`, `scl`, `z0`, `mir`, `del`, `ckpt`, `rb`, `undo`, `units`). | Built-in EBNF (`spec --dialect compact`) |
 
 ## Core `Marmor-Pipe` primitives
@@ -200,6 +200,7 @@ Query via `marmor spec --topic <name>`, `npx marmor-3d spec --topic <name>`, `GE
 | `materials` | `materials`, `material`, `mat`, `textures`, `texture`, `pbr` | Image textures of `mat`: colour, opacity, normal, roughness, metallic, AO / ORM, emissive and clearcoat maps, alpha modes, UV placement (see [Image textures](#image-textures)). |
 | `painting` | `painting`, `paint`, `smart_mat`, `weathering`, `decal`, `decals` | Procedural materials, weathering, custom layers and decals, painted in 3D without UVs (see [Painting](#painting)). |
 | `baking` | `baking`, `bake`, `game_ready`, `mesh_maps` | Turning paint into images, high to low baking, LODs and collision shapes, texture files per engine (see [Baking and game-ready assets](#baking-and-game-ready-assets)). |
+| `materials_list` | `materials_list`, `material_list`, `smart_materials`, `presets` | Every smart material with what it is, what its colours change and its size in life (see [Materials](materials.md)). |
 | `tiling` | `tiling`, `sheets`, `trim`, `texel` | Sharp textures at real size: `texel_density`, `tile_sheet`, `trim_sheet`, `uv_tile`, `uv_trim`, `uv_fit`, wireframe and density pictures, the first-person camera (see [Tiles, trim sheets and texel density](#tiles-trim-sheets-and-texel-density)). |
 | `modifiers` | `modifiers`, `modifier`, `generate` | Blender's Generate modifiers: `merge`, `mirror` options, `symmetrize`, `array` options, `wireframe`, `screw`, `skin`, `poke`, `tris_to_quads`, `beautify`, `decimate` modes, `edge_split`, `remesh` modes (see [Generate modifiers](#generate-modifiers)). |
 | `topo` | `topo`, `topology`, `loops` | Edit-mode topology: `loop_cut`, `subdivide_edge_ring`, `offset_edge_loops`, `edge_slide`, `vert_slide`, `spin`, paths as loose edges, bridge options, `face_from`, `rip_edge`, trim tools, open `imprint` lines, `connect`, `groove` (see [Edit-mode topology](#edit-mode-topology)). |
@@ -728,6 +729,23 @@ half = box(2, 2, 2) | line_project((-1, -1), (1, 1))
 
 ## Deformers and procedural textures
 
+### Lists and conditions
+
+As in Python, wherever a value is expected:
+
+| Form | Example |
+| --- | --- |
+| `range` with 1 to 3 whole numbers | `[(i, 0) for i in range(0, 10, 2)]` |
+| Over a list, taking its entries apart | `[(2*x, y) for x, y in points]` |
+| Counted; two lists side by side; backwards | `for i, (x, y) in enumerate(points)`, `for p, r in zip(points, radii)`, `for p in reversed(points)` |
+| Several loops, the last the fastest | `[(x, y) for x in range(4) for y in range(3)]` |
+| Only some | `[(i, 0) for i in range(12) if i % 3 != 0]` |
+| An entry, from the end when negative | `points[0]`, `points[-1]` |
+| Joined | `[(0,0), (1,0)] + arc`, `radii + [0.5]` |
+| One of two | `0.4 if i % 2 == 0 else 0.6`, `bolt if n > 4 else rivet`, `displace(1, expr="0.05 if z > 0 else 0")` |
+
+Comparisons (`<`, `<=`, `>`, `>=`, `==`, `!=`, `and`, `or`, `not`) exist only after `if`. Everywhere else they are [selectors](#extended-selectors-faces-edges-and-vertices) and stand in quotes: `delete("z > 5")`. The branch that is not taken is not computed. `%` takes the sign of its second number, `//` rounds down, `**` is a power. A list comprehension makes at most 8,192 steps per script, one `range` at most 512.
+
 ### Random numbers and noise
 
 Scalar functions usable anywhere a number is (sizes, `at=` lists, comprehensions, and the per-vertex expressions of `displace` / `set_position`). They are deterministic: the same arguments give the same bits on every platform, native and WASM (integer hashing; only `+ - * /`, `floor` and `sqrt` in floating point).
@@ -991,13 +1009,26 @@ crate = box(1, 1, 1)
 
 - **Scalars multiply images**, as in glTF. A scalar you leave out does not change its image: `color`, `metallic`, `roughness` and `emissive` then default to 1 instead of their usual values.
 - **Strength:** `normal_strength=1`, `ao_strength=1`, `clearcoat=0` (1 with a `clearcoat_map`), `clearcoat_roughness=0`.
+- **Light effects**, each a glTF extension that engines read and the [photo preview](#photographs) draws; images reach the file with a `bake()`:
+
+| Argument | What it is for |
+|---|---|
+| `clearcoat=0..1`, `clearcoat_roughness=0` | Varnish, car paint, wet stone |
+| `sheen=colour`, `sheen_roughness=0.4` | The soft light rim of velvet, wool and dusty things |
+| `anisotropy=0..1`, `anisotropy_rotation=degrees` | Stretched highlights: brushed metal, hair, records |
+| `iridescence=0..1`, `iridescence_ior=1.3`, `iridescence_thickness=400` | Colours of a thin film (thickness in nanometres): soap, oil, beetles, tempered steel |
+| `transmission=0..1`, `ior=1.5` | Glass and liquids |
+| `thickness=`, `attenuation_color=`, `attenuation_distance=` | How see-through matter colours the light that passes through that length; needs `transmission` |
+| `specular=0..1` or a colour | Strength of the plain reflection of non-metals |
+| `dispersion=` | Rainbows in glass; 0.2 is strong for glass, diamonds look right at about 0.8 |
+
 - **Opacity:** `alpha_mode="opaque"|"mask"|"blend"`. The default is blend when the colour or an image has transparency, else opaque. `alpha_cutoff=0.5` is the mask's threshold; giving it alone selects mask.
 - **Placement:** `uv' = uv_offset + rotate(uv_scale * uv)`, as Blender's Mapping node: `uv_scale=n` or `(u, v)`, `uv_offset=(u, v)`, `uv_rotate=` degrees counter-clockwise. One placement covers all images of the material. Images repeat.
 - **UVs:** primitives have them. Give other parts UVs with `unwrap()`, `smart_project()` or `uv_project()`, before or after `mat`. `mat` warns when the faces it paints have none.
 - **Files:** a path is read like `load()` reads a mesh. The server and WASM have no file access and use attached assets (at most 32); the npm commands attach the images a script names. Decoded images may take 512 MB in a scene, or 128 MB without file access.
 - **Output:** `.glb`, `.usdz` and `.blend` embed the images, each once per file. Images reach the file unchanged unless they had to be packed: separate metallic and roughness images (with AO, if given) become one PNG, and so do colour and opacity. `.obj`, `.stl`, `.3mf` and `.step` carry no images.
 - **Import:** `load("x.glb")` reads PNG and JPEG images stored in the file and the UVs they use. It leaves out images in other formats, images linked by URI, and an image on a different UV set from the material's first one, except an occlusion map on the second set. All images take the first one's placement, and samplers are read as repeating.
-- **Preview:** the PNG preview shows colour, opacity, normal, AO and emissive images, and gives textured parts highlights and reflections from their metallic and roughness values. It does not show clearcoat. Parts without images look as they always did.
+- **Preview:** the quick PNG preview shows colour, opacity, normal, AO and emissive images, and gives textured parts highlights and reflections from their metallic and roughness values. It does not show clearcoat and the light effects above; a [photograph](#photographs) does. Parts without images look as they always did.
 
 ## Painting
 
@@ -1013,21 +1044,30 @@ can = box(1, 0.6, 1.4) | bevel(all, 0.04, 2)
 
 | Operation | What it does |
 |---|---|
-| `smart_mat("painted_steel", color=, wear=, rust=, dirt=, scratches=, dust=, seed=0, scale=, faces=)` | A finished material. The strengths run from 0 to 1 and default to the material's own. |
+| `smart_mat("painted_steel", color=, color2=, age=, wear=, rust=, dirt=, scratches=, dust=, wet=, detail=1, variation=1, grain=, seed=0, scale=, faces=)` | A finished material, one of the [catalogue](materials.md). The strengths run from 0 to 1 and default to the material's own; `age` moves them all together. |
 | `edge_wear(amount=0.4, width=, irregularity=0.7, reveal="steel", primer=true, depth=)` | Bare metal along outward edges, with chips and a primer line. `reveal` is a metal's name or a colour. |
 | `dirt(amount=0.4, cavities=0.85, bottom=0.45, radius=, color=)` | Grime in recesses, inner corners and near the bottom. |
 | `dust(amount=0.4, direction=(0,0,1), scale=, color=)` | A light film on faces that look up. |
 | `rust(amount=0.35, scale=)` | Patches of rust. With `source=` (a tag, a part or points) it runs down from there instead: `length=`, `radius=`, `direction=(0,0,-1)`, `streaks=true`. |
 | `scratches(density=20, length=, width=, depth=, reveal="steel")` | Fine scratches. |
+| `wet(0.6, puddles=0.4)`, `snow(0.5)`, `frost(0.5)`, `moss(0.4)` | Weather. Snow and moss take `direction=(0,0,1)`. |
+| `mud(0.5, height=0.3)` | Splashes from below, up to that share of the part's height. |
+| `stains(0.4)`, `oil(0.4)`, `soot(0.5)` | Marks in patches, or with `source=` (as for `rust`) running down from there; soot rises. |
+| `peel(0.3, reveal="steel")` | Paint flaking off in patches, down to `"steel"`, `"wood"` or a colour. |
+| `sun_fade(0.5)`, `smudges(0.4)`, `cracks(0.5, scale=, width=, depth=)` | Bleaching on the sunny side, finger marks in the shine, fine cracks. |
 | `paint(color, metallic=, roughness=, emissive=, height=, opacity=1, ...)` | One layer of your own, limited by `faces=`, `mask=`, `pattern=` and `stroke=`; all given limits must hold. |
 | `decal(name, face="front", position=, size=, rotation=0, wear=0, color=, color2=)` | A sign or an image file, projected onto the surface. |
 | `text_decal(text, face="front", size=, font="stencil", color=)`, `serial(text)` | Lettering; `font` is `"stencil"`, `"plain"` or a font file. `serial` is small and sits at the lower right. |
 
-- **Materials:** `painted_steel`, `brushed_aluminium`, `galvanized_steel`, `rusted_iron`, `blackened_steel`, `oxidized_copper`, `worn_brass`, `chrome`, `granite`, `sandstone`, `concrete`, `brick`, `mossy_rock`, `cracked_stone`, `copper_ore`, `weathered_wood`, `rubber`, `hard_plastic`, `soft_plastic`, `leather`, `fabric`, `glass`, `ceramic`, `carbon_fiber`.
-- **Masks:** `noise`, `cells`, `veins`, `cracks`, `edges`, `cavities`, `crevices`, `ridges`, `occlusion`, `up`, `down`, `top`, `bottom`; `"not up"` inverts one, and a list combines them. `amount=0.5` says how much is covered, `scale=` how large the features are. `softness=` (0 to 1, default 0.15) sets how gradually `noise` fades: chipped paint needs a hard edge, colour changes on skin, shell and rock about 0.5.
+- **Materials:** about 150, with pictures in the [catalogue](materials.md) and as text in `marmor spec --topic materials_list`.
+- **Size of the features:** they grow with the part by default, so a crate and a ship both look right in a picture of their own. `scale="real"` keeps them at the size they have in life (bricks 21.5 cm long, threads of a millimetre), for parts that stand next to each other; it reads `units()`. A number is the diagonal the features are proportioned to.
+- **Age:** `age=0` is new, 0.5 the material's usual state, 1 a ruin. `wear=`, `rust=` and the others still set one kind of damage by itself.
+- **Relief and blotches:** `detail=` multiplies the relief (0 to 10), `variation=` the uneven colour and shine (0 to 3).
+- **Blending:** `blend="multiply"` (stains, varnish), `"screen"`, `"overlay"` or `"add"` tint what lies below instead of covering it. `flatten=1` takes the relief below away, as thick paint fills a wood grain. `clearcoat=1, clearcoat_roughness=0.05` varnishes the painted area.
+- **Masks:** `noise`, `cells`, `stones` (cells with gaps between), `pebbles`, `rings` (tree rings, agate), `bands` (strata), `veins`, `cracks`, `edges`, `cavities`, `crevices`, `ridges`, `occlusion`, `up`, `down`, `top`, `bottom`; `"not up"` inverts one, and a list combines them. `amount=0.5` says how much is covered, `scale=` how large the features are. `softness=` (0 to 1, default 0.15) sets how gradually `noise` fades: chipped paint needs a hard edge, colour changes on skin, shell and rock about 0.5.
 - **Sculpted surfaces:** `edges` and `cavities` look at hard edges only. `crevices` finds the grooves and `ridges` the raised lines of a smooth, dense surface such as a sculpt; `width=` is the size of the relief they look for (default 1.1 % of the part's diagonal). The roundness of the part itself does not count.
 - **Grain:** `stretch=(x, y, z)` draws the `noise` mask out along that direction, as many times as the vector is long (1 to 100). `stretch=(0, 0, 6)` gives streaks six times as long as wide. Use one layer per limb, limited with `faces=`, when the limbs point different ways.
-- **Patterns:** `stripes`, `checker`, `grid`, `dots`, `bricks`, `hex`, `weave`, `planks`, `tread`, with `scale=` (one repeat), `width=` (0 to 1) and `angle=`.
+- **Patterns:** `stripes`, `checker`, `grid`, `dots`, `bricks`, `hex`, `weave`, `planks`, `tread`, `herringbone`, `scales`, `shingles`, `twill`, `knit`, `waves`, `knurl`, `panels`, `circuit`, `rubble` (the joints of irregular stones), `cobbles` (their domes), `crackle` (winding cracks), `strands` (strewn chips) and `leaves`, with `scale=` (one repeat), `width=` (0 to 1) and `angle=`. `pick=0.3` keeps 30 % of the pattern's pieces at random, `pick="vary"` gives each its own strength: tiles in slightly different shades.
 - **Mapping:** `mapping="box"` (the default for patterns), `"triplanar"` (the default for `image=`), `"cylindrical"` (patterns round a pipe or drum), `"world"` (does not move with the part) or `"uv"`. `"uv"` uses the UVs the part already has, for example from `sheet(..., uv=true)` or `uv_fit`; an `image=` fills the 0..1 square once unless you give `scale=`. A part without UVs is refused, because the bake makes its own later.
 - **Strokes:** `stroke=[(x,y,z), ...]` paints along a path with `radius=` and `falloff=`; `stroke=[[...], [...]]` takes several paths in one layer. A fourth number per point scales the radius. The distance counts in space, so a thin line needs points on the surface: `snap=true` moves them there and fills in long stretches, for cracks, stripes and seams on rounded or subdivided parts.
 - **Decals:** `position=(right, up)` counts from the middle of `face`. On a round part leave out `face` and give a point `(x, y, z)` on the surface. Built in: `hazard_stripes`, `warning`, `high_voltage`, `radiation`, `arrow`, `chevrons`, `circle`, `ring`, `cross`, `panel`, `frame`, `barcode`, `gauge`, `vent`.
@@ -1053,7 +1093,7 @@ bake(resolution=512)
 | `uv="auto"` | Baking one part keeps its own UVs when they fit inside the square without overlaps, else makes new ones, as a scene bake always does. `"keep"` insists, `"unwrap"` always makes new ones. |
 | `samples=4`, `padding=` | Samples per texel (1, 4, 9 or 16) and texels between islands (1/256 of the side by default, less when a model has thousands of small islands). |
 | `ao_rays=24`, `ao_distance=` | Occlusion quality, and how far away a surface still shades. |
-| `maps=[...]` | Further images: `height`, `ao`, `curvature`, `thickness`, `position`, `world_normal`, `id`. They come out as [texture files](#texture-files), not in the `.glb`. |
+| `maps=[...]` | Further images: `height`, `ao`, `curvature`, `thickness`, `position`, `world_normal`, `id`. They come out as [texture files](#texture-files), not in the `.glb`. `height` is a displacement map with 16 bits: painted relief and, with `from=`, what the high part adds along the normal. Middle grey (0.5) is the surface; the log gives the distance from black to white, which is the renderer's scale (Blender's Displacement node: *Midlevel* 0.5, *Scale* that distance). |
 | `focus=["screen"]`, `focus_scale=3` | Parts that get more texels than the rest, 1 to 16 times as many per unit of length: small screens, gauges and labels in a large scene. |
 | `from=`, `cage=` | Read a detailed model onto this one (operation only). `cage` is the search distance, measured from the two models by default. Parts of this model that hang closer over it than that (a cuff over a hand) are kept out. |
 
@@ -1079,6 +1119,14 @@ game_ready(target_tris=600, texture_size=512, lods=[1.0, 0.4], name="drum")
 
 - Each LOD has its own, smaller textures. Previews and merged exports show LOD0 only; `.glb` with `--scene` holds every LOD and the collision shape as separate nodes.
 - `collision` is `"convex"`, `"convex_parts"` (one hull per part), `"box"` or `"none"`.
+- `engine=` names the collision shapes as that engine reads them on import, and leaves the lower levels to engines that make their own. What you write out in `lods=` and `collision=` comes first.
+
+  | `engine=` | Collision shapes | Usual `lods` |
+  | --- | --- | --- |
+  | none, `"unity"`, `"three"` | `asset_collision`, one mesh | `[1.0, 0.5, 0.2]` |
+  | `"unreal"` | `UCX_asset_LOD0_01`, `_02`, ...: one mesh per hull | `[1.0]` |
+  | `"godot"` | `asset_convcolonly`, or `asset_1_convcolonly`, ... for several | `[1.0]` |
+  | `"roblox"` | none: Roblox makes its own | `[1.0]` |
 - `target_tris` and each share in `lods` count the whole asset, moving parts included. For a model already under `target_tris`, the lower levels are shares of its own triangle count.
 - Parts on a `joint` stay separate so they can move, with their origin on the pivot. The collision shape leaves them out: a wheel or a door needs a collider of its own.
 - Moving parts have LODs too. In the script a moving part `wheel` keeps its name as the full level, and `wheel_LOD1`, `wheel_LOD2`, ... hang on it. In the `.glb` the node `wheel` has the pivot and the joint but no mesh, and holds `wheel_LOD0`, `wheel_LOD1`, ...: move `wheel`, and show one of the levels under it.
@@ -1153,9 +1201,35 @@ Add `+wire`, `+tris`, `+clay` or `+density` to any `view`, in the command line's
 | `iso+tris` | The same with the triangles an engine draws |
 | `iso+clay` | The mesh over plain grey, without textures |
 | `iso+density`, `iso+density=512` | Pixels per metre as colours: green on target, orange half, red a quarter or less, blue double, violet four times |
+| `iso+photo` | A path-traced photograph, see below |
 | `iso@open:0.8`, `iso@open` | A [clip](#animation-clips) at 0.8 s, or four moments of it |
 
 A camera at eye height shows what a player sees: `--eye X,Y,Z --look X,Y,Z --fov 60 --size 1280x720 --mode shaded`, in MCP `camera: {eye: [x,y,z], look: [x,y,z], fov: 60, size: [1280,720], mode: "shaded"}`. `mode` is `shaded`, `wire`, `tris`, `clay`, `density` or `blur`; `blur` colours each pixel by how far its texture is enlarged there, green for sharp and red for blurred, and reports the shares.
+
+### Photographs
+
+`iso+photo` follows the light itself: reflections of one part in another, glass that bends and tints, soft shadows, light bounced between walls, lamps that light the room. It needs no graphics card and takes seconds instead of milliseconds. The same script gives the same picture on every computer.
+
+```bash
+marmor render lamp.marmor --scene --out lamp.png --view iso+photo --size 1024
+marmor render car.marmor --scene --out car.png --view iso+photo=256+light=sunset+exposure=0.3 --size 1600
+marmor render room.marmor --scene --out room.png --eye 2,-3,1.6 --look 0,0,1 --fov 50 --size 1280x720 --mode photo --fstop 2.8
+```
+
+| Part of the view | Meaning |
+|---|---|
+| `+photo`, `+photo=256` | Samples per pixel, 48 by default, at most 4096. A noise filter cleans the rest. Twice as fine takes four times as many. |
+| `+light=studio` | Two soft boxes on a light backdrop (default). `soft`: even product light. `dark`: a black studio with rim lights, for glowing and shiny things. `sun`, `sunset`, `overcast`: outdoors. |
+| `+exposure=0.5` | Stops brighter or darker, on top of the automatic exposure. |
+| `+clay`, `+wire`, `+tris` | Join them: `iso+photo+clay+wire` shows the topology over a clay picture. |
+| `fstop` (`--fstop`) | With an eye camera only: a lens opening. 2.8 blurs what is nearer or farther than the point looked at, 16 hardly anything. |
+
+- Emissive materials light the scene. A lamp needs `emissive_strength` of about 5 to 50 to do so.
+- Inside a closed room the lamps in the script give the light, and the exposure adapts to them.
+- Glass needs a real thickness: a solid pane or a vessel with walls (`shell`), not a single sheet.
+- Edges want a bevel. A perfectly sharp edge catches no light, in life and here.
+- Texture resolution shows. Bake at 2048 for a picture of 1000 pixels and up.
+- Tone mapping is Khronos PBR Neutral, so a colour you ask for is the colour you see in soft light.
 
 ## Animation clips
 

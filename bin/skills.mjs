@@ -3,7 +3,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const TOPICS = ["modeling", "organic", "reference", "topology", "uv", "texturing", "environments", "game-assets"];
+const TOPICS = ["modeling", "organic", "reference", "topology", "uv", "texturing", "environments", "game-assets",
+  "hard-surface", "vehicles", "weapons-props", "characters", "materials",
+  "rendering", "modular-kits", "film-assets", "engines", "performance"];
 
 /** The core skill lives at the root of the package, the others in `skills/`. */
 export const SKILLS = ["marmor", ...TOPICS.map((t) => `marmor-${t}`)];

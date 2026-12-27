@@ -576,3 +576,71 @@ inst(_stud,
     assert!(marmor_lang::SPEC_PIPE.contains("group(path)"));
     assert!(marmor_lang::SPEC_PIPE.contains("inst(p,at=,rot=,group=)"));
 }
+
+#[test]
+fn lists_and_conditions_read_like_python() {
+    // Each expression as the height of a box, and what it must come to.
+    for (expr, want) in [
+        ("sum([x*y for x, y in [(1,2), (3,4)]])", 14.0),
+        ("sum([i*x for i, (x, y) in enumerate([(1,2), (3,4), (5,6)])])", 13.0),
+        ("sum([i for i, x in enumerate([7,8], 5)])", 11.0),
+        ("sum([i for i, x in enumerate([7,8], start=5)])", 11.0),
+        ("sum([a*b for a, b in zip([1,2,3], [4,5])])", 14.0),
+        ("sum([10*i+j for i in range(1,3) for j in range(2)])", 62.0),
+        ("sum([i for i in range(10) if i % 3 == 0])", 18.0),
+        ("sum([i for i in range(10) if i > 2 and not (i == 5 or i >= 8)])", 20.0),
+        ("sum([i for i in range(10) if 2 < i <= 4])", 7.0),
+        ("sum([(i if i % 2 == 0 else -i) for i in range(6)])", -3.0),
+        ("sum([i if i > 3 else 1 for i in range(6)])", 13.0),
+        ("sum([x for x in reversed([3,4])])", 7.0),
+        ("len([1,2] + [3])", 3.0),
+        ("len([1] * 1 if 1 > 2 else [1,2])", 2.0),
+        ("[4,5,6][1] + [4,5,6][-1]", 11.0),
+        ("[(1,2),(3,4)][1][0]", 3.0),
+        ("7 // 2 + 2 ** 3 + 7 % 4", 14.0),
+        ("10 + -2 ** 2", 6.0),
+        ("(-1) % 5", 4.0),
+        ("1 if 2 > 1 else 1/0", 1.0),
+        ("1/0 if 2 < 1 else 5 if 1 > 2 else 6", 6.0),
+        ("2 if 0 > 1 and 1/0 > 1 else 3", 3.0),
+        ("2 if 0 < 1 or 1/0 > 1 else 3", 2.0),
+        ("2 if (1 + 1) * 2 == 4 else 3", 2.0),
+        ("2 if true else 3", 2.0),
+    ] {
+        let mut s = Scene::new();
+        let o = eval_script(&mut s, Dialect::Pipe, &format!("h = {expr}\na = box(1, 1, h + 100)"));
+        o.unwrap_or_else(|e| panic!("{expr}: {e}"));
+        let h = MeshInvariants::compute(s.get_part("a").expect("a")).volume - 100.0;
+        assert!((h - want).abs() < 1e-9, "{expr} came to {h}, not {want}");
+    }
+    // A loop variable does not leak, and one from outside comes back.
+    let (s, _) = eval_strict("i = 3\n_l = [i for i in range(2)]\na = box(i, 1, 1)");
+    assert!((MeshInvariants::compute(s.get_part("a").expect("a")).volume - 3.0).abs() < 1e-9);
+    // Whole parts, and per-vertex expressions.
+    eval_strict("big = 1\na = box(1,1,1) if big > 2 else box(2,2,2) | bevel(all, 0.1, 1)");
+    eval_strict("a = grid(1, 1, 8, 8) | thicken(0.1) | displace(1, expr=\"0.05 if x > 0 else 0\")");
+    for (script, want) in [
+        ("a = box(1, 1, [1,2][2])", "entry 2 of a list of 2"),
+        ("a = box(1, 1, 1 if 2 > 1)", "expected 'else'"),
+        ("l = [a for a, b in [(1,2,3)]]", "names 2 values, but an entry is a list of 3"),
+        ("l = [a for a in 3]", "range(...) or a list"),
+        ("l = [a for a in range(3) if \"x\" < 2]", "cannot compare a string with a number"),
+        ("a = box(1,1,1) | delete(z > 5)", "coordinate selectors are strings"),
+        ("a = extrude2d([(0,0),(1,0)] + (1,1), 0, 1)", "to add one point put it in a list"),
+    ] {
+        let e = eval_script(&mut Scene::new(), Dialect::Pipe, script).err().unwrap_or_else(|| panic!("no error: {script}"));
+        assert!(e.contains(want), "{script}: {e}");
+    }
+}
+
+#[test]
+fn plus_joins_lists_of_points() {
+    let mut s = Scene::new();
+    // A half disc on a bar: two corners, then the arc.
+    let o = eval_script(&mut s, Dialect::Pipe, "def arc(r, n=16) = [(r*cos(pi*i/n), r*sin(pi*i/n)) for i in range(n+1)]\na = extrude2d([(-1,-0.5), (1,-0.5)] + arc(1), 0, 1)").expect("lists join");
+    assert!(o.ok, "{}", o.text);
+    let v = MeshInvariants::compute(s.get_part("a").expect("a")).volume;
+    assert!((v - (1.0 + std::f64::consts::FRAC_PI_2)).abs() < 0.02, "volume {v}");
+    let e = eval_script(&mut Scene::new(), Dialect::Pipe, "a = box(1,1,1) | move((1,0,0) + (0,1,0))").expect_err("two vectors");
+    assert!(e.contains("one by one"), "{e}");
+}

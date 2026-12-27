@@ -23,7 +23,7 @@ function printHelp() {
       `  marmor-3d lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  marmor-3d render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n` +
       `  marmor-3d draw [--scene] --out blueprint.svg [file|-]\n` +
-      `  marmor-3d spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling] [--gbnf]\n` +
+      `  marmor-3d spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling|materials_list] [--gbnf]\n` +
       `  marmor-3d skills [NAME] | skills --install [DIR]   (guides for AI agents: modeling, topology, uv, texturing, ...)\n` +
       `  marmor-3d mcp\n` +
       `  marmor-3d version | --version | -V\n\n` +
@@ -33,17 +33,19 @@ function printHelp() {
       `  --out, -o FILE        Export mesh (.glb, .usdz, .usda, .obj, .stl, .3mf, .step, .blend)\n` +
       `  --render PNG          Render studio preview PNG (combine with --scene for full assembly)\n` +
       `  --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad), plus\n` +
-      `                        +wire (mesh over the picture), +tris, +clay, +density, e.g. iso+wire;\n` +
+      `                        +photo (photograph; slow here, start with +photo=16), +wire (mesh over the\n` +
+      `                        picture), +tris, +clay, +density, e.g. iso+wire;\n` +
       `                        iso@open:0.8 shows clip "open" at 0.8 s, iso@open four moments\n` +
       `  --size PX             Preview PNG size in pixels (default: 512)\n` +
       `  --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n` +
       `  --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n` +
       `  --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n` +
+      `  --draft               Trial build: every texture at most 512 px, quick shadows\n` +
       `  --critique            Run deterministic craftsmanship lint & assembly contact checks\n` +
       `  --json                Emit machine-readable JSON observation to stdout\n\n` +
       `EXAMPLES:\n` +
       `  marmor-3d eval --scene --out scene.glb --render preview.png scene.marmor\n` +
-      `  marmor-3d spec --topic deform   # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes, materials, painting, baking, tiling\n\n` +
+      `  marmor-3d spec --topic deform   # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes, materials, painting, baking, tiling, materials_list\n\n` +
       `EXIT CODES:\n` +
       `  0  Success\n` +
       `  1  Script, I/O, or export error\n` +
@@ -112,7 +114,7 @@ async function main() {
       if (a === "--dialect" || a === "-d") {
         dialect = requireVal(args, i++, a, "value (pipe|compact)");
       } else if (a === "--topic" || a === "-t") {
-        topic = requireVal(args, i++, a, "value (bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling)");
+        topic = requireVal(args, i++, a, "value (bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling|materials_list)");
       } else if (a === "--gbnf") {
         gbnf = true;
       } else if (a.startsWith("-")) {
@@ -140,6 +142,7 @@ async function main() {
   let dialect = "pipe";
   let unit = null;
   let strict = true;
+  let draft = false;
   let critique = isLintCmd;
   let includeRawBox = false;
   let asJson = false;
@@ -179,6 +182,8 @@ async function main() {
       strict = true;
     } else if (a === "--no-strict") {
       strict = false;
+    } else if (a === "--draft") {
+      draft = true;
     } else if (a === "--critique") {
       critique = true;
     } else if (a === "--raw-box") {
@@ -229,7 +234,7 @@ async function main() {
       }
     }
     await preloadLocalAssets(session, src);
-    const obs = session.eval(src, { dialect, strict });
+    const obs = session.eval(src, { dialect, strict, draft });
 
     const partCount = Object.keys(obs.parts ?? {}).length;
     const instMatch = /\binsts=(\d+)/.exec(obs.text ?? "");
