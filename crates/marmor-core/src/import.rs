@@ -3,7 +3,7 @@
 
 use crate::math::Vec3;
 use crate::mesh::{Material, PolyMesh};
-use crate::texture::{AlphaMode, MaterialMaps, Texture, UvTransform};
+use crate::texture::{AlphaMode, Finish, MaterialMaps, Texture, UvTransform};
 use serde_json::Value;
 use smallvec::SmallVec;
 use crate::hash::HashMap;
@@ -549,6 +549,12 @@ fn glb_material_maps(mval: &Value, images: &mut GlbImages<'_>) -> Option<(Materi
     }
     maps.emissive = slot(mval.get("emissiveTexture"));
     maps.clearcoat_map = slot(cc.and_then(|c| c.get("clearcoatTexture")));
+    maps.clearcoat_roughness_map = slot(cc.and_then(|c| c.get("clearcoatRoughnessTexture")));
+    let ext = |name: &str| mval.get("extensions").and_then(|e| e.get(name));
+    let (sheen, film) = (ext("KHR_materials_sheen"), ext("KHR_materials_iridescence"));
+    // Colour and roughness of the sheen are one image here.
+    maps.sheen_map = slot(sheen.and_then(|c| c.get("sheenColorTexture")));
+    maps.iridescence_map = slot(film.and_then(|c| c.get("iridescenceTexture")));
     maps.normal_strength = num(mval.get("normalTexture"), "scale", 1.0);
     maps.ao_strength = num(mval.get("occlusionTexture"), "strength", 1.0);
     maps.clearcoat = num(cc, "clearcoatFactor", 0.0);
@@ -564,7 +570,27 @@ fn glb_material_maps(mval: &Value, images: &mut GlbImages<'_>) -> Option<(Materi
         maps.occlusion = mval.get("occlusionTexture").and_then(|t| t.get("index")?.as_u64()).and_then(|i| images.get(i as usize));
         maps.occlusion_uv2 = maps.occlusion.is_some();
     }
-    let plain = !maps.has_textures() && maps.clearcoat == 0.0 && !matches!(maps.alpha, AlphaMode::Mask(_));
+    let rgb = |v: Option<&Value>, key: &str, d: [f32; 3]| -> [f32; 3] {
+        let a = v.and_then(|v| v.get(key)).and_then(|x| x.as_array());
+        std::array::from_fn(|k| a.and_then(|a| a.get(k)).and_then(|x| x.as_f64()).map_or(d[k], |x| x as f32))
+    };
+    let (aniso, volume, spec) = (ext("KHR_materials_anisotropy"), ext("KHR_materials_volume"), ext("KHR_materials_specular"));
+    maps.finish = Finish {
+        sheen: rgb(sheen, "sheenColorFactor", [0.0; 3]),
+        sheen_roughness: num(sheen, "sheenRoughnessFactor", 0.0),
+        anisotropy: num(aniso, "anisotropyStrength", 0.0),
+        anisotropy_turn: num(aniso, "anisotropyRotation", 0.0).to_degrees(),
+        iridescence: num(film, "iridescenceFactor", 0.0),
+        iridescence_ior: num(film, "iridescenceIor", 1.3),
+        iridescence_thickness: num(film, "iridescenceThicknessMaximum", 400.0),
+        thickness: num(volume, "thicknessFactor", 0.0),
+        tint: rgb(volume, "attenuationColor", [1.0; 3]),
+        tint_distance: num(volume, "attenuationDistance", 0.0),
+        specular: num(spec, "specularFactor", 1.0),
+        specular_color: rgb(spec, "specularColorFactor", [1.0; 3]),
+        dispersion: num(ext("KHR_materials_dispersion"), "dispersion", 0.0),
+    };
+    let plain = !maps.has_textures() && maps.clearcoat == 0.0 && maps.finish.is_plain() && !matches!(maps.alpha, AlphaMode::Mask(_));
     (!plain).then_some((maps, set))
 }
 

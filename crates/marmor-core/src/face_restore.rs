@@ -497,19 +497,14 @@ fn piece_polygons(w: &PolyMesh, tris: &[[u32; 3]], n: Vec3, tol: f64) -> Option<
         let to_q = rel([pq[0] - pp[0], pq[1] - pp[1]]);
         to_q > 1e-9 && to_q < to_a - 1e-9
     };
+    let rim = SegmentGrid::new(edges.iter().map(|&(x, y)| ((x, y), p2(x), p2(y))).collect());
     let crosses = |p: u32, q: u32, bridges: &[(u32, u32)]| -> bool {
         let (a, b) = (p2(p), p2(q));
-        edges.iter().chain(bridges.iter()).any(|&(x, y)| {
-            if x == p || x == q || y == p || y == q {
-                return false;
-            }
-            // Touching counts as crossing (a cut may not graze another point).
-            segments_touch(a, b, p2(x), p2(y))
-        })
-    };
-    let dist2 = |p: u32, q: u32| {
-        let (a, b) = (p2(p), p2(q));
-        (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)
+        // Touching counts as crossing (a cut may not graze another point).
+        let hits = |(x, y): (u32, u32), c: [f64; 2], d: [f64; 2]| {
+            !(x == p || x == q || y == p || y == q) && !apart(a, b, c, d, rim.pad) && segments_touch(a, b, c, d)
+        };
+        rim.any_near(a, b, |&(id, c, d)| hits(id, c, d)) || bridges.iter().any(|&(x, y)| hits((x, y), p2(x), p2(y)))
     };
     // The cuts depend on distances only, never on vertex order: candidate cuts (corner to corner
     // between two loops) are taken in order of length, and cuts of equal length (within a tie
@@ -536,19 +531,19 @@ fn piece_polygons(w: &PolyMesh, tris: &[[u32; 3]], n: Vec3, tol: f64) -> Option<
     }
     // Candidates: from each corner to its nearest corners on other loops (all within a tie of the
     // `k_near`-th nearest), each pair once.
+    let places: Vec<(u32, usize, [f64; 2])> = flat.iter().map(|&x| (x, loop_of[&x], p2(x))).collect();
     let candidates = |k_near: usize| -> Vec<(f64, u32, u32)> {
         let mut set: Vec<(f64, u32, u32)> = Vec::new();
-        for &x in &flat {
-            let lx = loop_of[&x];
-            let mut ds: Vec<(f64, u32)> = flat.iter().filter(|y| loop_of[*y] != lx).map(|&y| (dist2(x, y).sqrt(), y)).collect();
+        let mut ds: Vec<(f64, u32)> = Vec::with_capacity(places.len());
+        for &(x, lx, p) in &places {
+            ds.clear();
+            ds.extend(places.iter().filter(|q| q.1 != lx).map(|&(y, _, q)| (((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt(), y)));
             if ds.is_empty() {
                 continue;
             }
-            ds.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let lim = ds[k_near.min(ds.len()) - 1].0 + tie;
-            for &(d, y) in ds.iter().take_while(|e| e.0 <= lim) {
-                set.push((d, x.min(y), x.max(y)));
-            }
+            let k = k_near.min(ds.len()) - 1;
+            let lim = ds.select_nth_unstable_by(k, |a, b| a.0.total_cmp(&b.0)).1 .0 + tie;
+            set.extend(ds.iter().filter(|e| e.0 <= lim).map(|&(d, y)| (d, x.min(y), x.max(y))));
         }
         set.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
         set.dedup_by(|a, b| a.1 == b.1 && a.2 == b.2);
@@ -558,7 +553,8 @@ fn piece_polygons(w: &PolyMesh, tris: &[[u32; 3]], n: Vec3, tol: f64) -> Option<
         if c.0 == d.0 || c.0 == d.1 || c.1 == d.0 || c.1 == d.1 {
             return false;
         }
-        segments_touch(p2(c.0), p2(c.1), p2(d.0), p2(d.1))
+        let (a, b, x, y) = (p2(c.0), p2(c.1), p2(d.0), p2(d.1));
+        !apart(a, b, x, y, rim.pad) && segments_touch(a, b, x, y)
     };
     // Two cuts between the same two loops from one point would leave a face that passes through
     // that point twice (a hole hung from one rim corner by two cuts); such a cut is not taken.
@@ -685,6 +681,64 @@ fn piece_polygons(w: &PolyMesh, tris: &[[u32; 3]], n: Vec3, tol: f64) -> Option<
         polys.push(poly);
     }
     Some(polys)
+}
+
+/// Whether the boxes around segments `a-b` and `c-d` are more than `pad` apart.
+fn apart(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2], pad: f64) -> bool {
+    (0..2).any(|k| a[k].fmax(b[k]) + pad < c[k].fmin(d[k]) || c[k].fmax(d[k]) + pad < a[k].fmin(b[k]))
+}
+
+/// A loop edge: its corners and their places in the plane.
+type RimEdge = ((u32, u32), [f64; 2], [f64; 2]);
+
+/// The loop edges of a piece in square cells, so that a cut is held against the edges around it
+/// only.
+struct SegmentGrid {
+    edges: Vec<RimEdge>,
+    cells: Vec<Vec<u32>>,
+    lo: [f64; 2],
+    /// Cells per unit of length, and cells along each side.
+    per: f64,
+    side: [usize; 2],
+    /// Round-off allowance.
+    pad: f64,
+}
+
+impl SegmentGrid {
+    fn new(edges: Vec<RimEdge>) -> Self {
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for p in edges.iter().flat_map(|e| [e.1, e.2]) {
+            for k in 0..2 {
+                lo[k] = lo[k].fmin(p[k]);
+                hi[k] = hi[k].fmax(p[k]);
+            }
+        }
+        let size = (hi[0] - lo[0]).fmax(hi[1] - lo[1]).fmax(1e-300);
+        let along = (edges.len() as f64).sqrt().ceil().clamp(1.0, 256.0);
+        let per = along / size;
+        let side = [0, 1].map(|k| ((hi[k] - lo[k]) * per).floor() as usize + 1);
+        let mut g = Self { edges, cells: vec![Vec::new(); side[0] * side[1]], lo, per, side, pad: 1e-9 * size };
+        for i in 0..g.edges.len() {
+            let ([x0, y0], [x1, y1]) = g.span(g.edges[i].1, g.edges[i].2);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    g.cells[y * g.side[0] + x].push(i as u32);
+                }
+            }
+        }
+        g
+    }
+
+    /// First and last cell of the box around `a-b`, a little widened.
+    fn span(&self, a: [f64; 2], b: [f64; 2]) -> ([usize; 2], [usize; 2]) {
+        let at = |v: f64, k: usize| (((v - self.lo[k]) * self.per).fmax(0.0) as usize).min(self.side[k] - 1);
+        ([0, 1].map(|k| at(a[k].fmin(b[k]) - self.pad, k)), [0, 1].map(|k| at(a[k].fmax(b[k]) + self.pad, k)))
+    }
+
+    fn any_near(&self, a: [f64; 2], b: [f64; 2], mut f: impl FnMut(&RimEdge) -> bool) -> bool {
+        let ([x0, y0], [x1, y1]) = self.span(a, b);
+        (y0..=y1).any(|y| (x0..=x1).any(|x| self.cells[y * self.side[0] + x].iter().any(|&i| f(&self.edges[i as usize]))))
+    }
 }
 
 /// Whether segments `a-b` and `c-d` cross or touch. Segments on one line touch only where they

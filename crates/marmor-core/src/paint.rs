@@ -46,8 +46,14 @@ pub struct Layer {
     pub roughness: Option<f32>,
     /// Linear RGB, already multiplied by its strength.
     pub emissive: Option<[f32; 3]>,
+    /// How `color` (or the image) meets the colour below.
+    pub blend: Blend,
+    /// Clear coat over this layer: strength and roughness.
+    pub coat: Option<(f32, f32)>,
     /// Raises (or with a negative value lowers) the surface, in model units.
     pub height: f64,
+    /// Share of the relief below that the layer fills in, 0..1: water, thick paint and mortar are 1.
+    pub flatten: f32,
     /// Wear and dirt: a decal added later with `weathered=true` goes below these.
     pub weathering: bool,
     /// Made by a preset: a later explicit op of the same effect replaces it.
@@ -66,9 +72,61 @@ impl Default for Layer {
             metallic: None,
             roughness: None,
             emissive: None,
+            blend: Blend::Mix,
+            coat: None,
             height: 0.0,
+            flatten: 0.0,
             weathering: false,
             preset: false,
+        }
+    }
+}
+
+/// How a layer's colour meets the one below. The names and results are those of image editors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Blend {
+    #[default]
+    Mix,
+    /// Darkens: glazes, stains, shadows.
+    Multiply,
+    /// Lightens: bleaching, haze.
+    Screen,
+    /// More contrast: dark gets darker, light lighter.
+    Overlay,
+    Add,
+}
+
+pub const BLEND_NAMES: [&str; 5] = ["mix", "multiply", "screen", "overlay", "add"];
+
+impl Blend {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        Ok(match s.trim().to_ascii_lowercase().as_str() {
+            "mix" | "normal" => Self::Mix,
+            "multiply" => Self::Multiply,
+            "screen" => Self::Screen,
+            "overlay" => Self::Overlay,
+            "add" => Self::Add,
+            o => return Err(format!("unknown blend '{o}' (use {})", BLEND_NAMES.join(", "))),
+        })
+    }
+
+    /// The colour a full layer of `c` leaves over `b` (both linear).
+    fn over(self, b: f32, c: f32) -> f32 {
+        // Screen and overlay weigh light as the eye does, as they do on a painter's screen.
+        let eye = |v: f32| v.fmax(0.0).sqrt();
+        match self {
+            Self::Mix => c,
+            Self::Multiply => b * c,
+            Self::Add => b + c,
+            Self::Screen => {
+                let v = 1.0 - (1.0 - eye(b)) * (1.0 - eye(c));
+                v * v
+            }
+            Self::Overlay => {
+                let (b, c) = (eye(b), eye(c));
+                let v = if b < 0.5 { 2.0 * b * c } else { 1.0 - 2.0 * (1.0 - b) * (1.0 - c) };
+                v * v
+            }
         }
     }
 }
@@ -113,9 +171,40 @@ pub enum PatternKind {
     Weave,
     Planks,
     TreadPlate,
+    /// Blocks five times as long as wide, laid at right angles.
+    Herringbone,
+    /// Overlapping round-ended scales or tiles; the value is their height.
+    Scales,
+    /// Overlapping square shingles; the value is their height.
+    Shingles,
+    /// Threads in diagonal ribs; the value is their height.
+    Twill,
+    /// Knitted stitches; the value is their height.
+    Knit,
+    /// Round ribs side by side; the value is their height.
+    Waves,
+    /// Small pyramids; the value is their height.
+    Knurl,
+    /// Plates of several sizes; the mask is the seam.
+    Panels,
+    /// Tracks of a printed circuit.
+    Circuit,
+    /// Irregular stones fitted together; the mask is the joint, equally wide everywhere.
+    Rubble,
+    /// The stones of `Rubble`, rounded; the value is their height.
+    Cobbles,
+    /// Winding cracks between plates of `Rubble`.
+    Crackle,
+    /// Chips strewn at random, one over the other; the value is their height.
+    Strands,
+    /// Fallen leaves, one over the other; the value is their height.
+    Leaves,
 }
 
-pub const PATTERN_NAMES: [&str; 9] = ["stripes", "checker", "grid", "dots", "bricks", "hex", "weave", "planks", "tread"];
+pub const PATTERN_NAMES: [&str; 23] = [
+    "stripes", "checker", "grid", "dots", "bricks", "hex", "weave", "planks", "tread", "herringbone", "scales", "shingles", "twill", "knit", "waves", "knurl",
+    "panels", "circuit", "rubble", "cobbles", "crackle", "strands", "leaves",
+];
 
 impl PatternKind {
     pub fn parse(s: &str) -> Result<Self, String> {
@@ -129,6 +218,20 @@ impl PatternKind {
             "weave" => Self::Weave,
             "planks" => Self::Planks,
             "tread" | "tread_plate" => Self::TreadPlate,
+            "herringbone" => Self::Herringbone,
+            "scales" | "roof_tiles" => Self::Scales,
+            "shingles" => Self::Shingles,
+            "twill" => Self::Twill,
+            "knit" => Self::Knit,
+            "waves" | "corrugated" => Self::Waves,
+            "knurl" | "knurling" => Self::Knurl,
+            "panels" => Self::Panels,
+            "circuit" => Self::Circuit,
+            "rubble" => Self::Rubble,
+            "cobbles" => Self::Cobbles,
+            "crackle" => Self::Crackle,
+            "strands" | "chips" => Self::Strands,
+            "leaves" => Self::Leaves,
             o => return Err(format!("unknown pattern '{o}' (use {})", PATTERN_NAMES.join(", "))),
         })
     }
@@ -142,8 +245,16 @@ pub enum NoiseKind {
     Ridged,
     /// Voronoi cells, each a flat random value.
     Cells,
-    /// Borders between Voronoi cells.
+    /// Borders between Voronoi cells, bent.
     Cracks,
+    /// Borders of the very cells that `Cells` fills, straight.
+    Stones,
+    /// A round bump in each of the cells that `Cells` fills.
+    Pebbles,
+    /// Growth rings round the `grain`, as in a sawn log.
+    Rings,
+    /// Even bands across the `grain`: 1 in the middle of each, 0 halfway between.
+    Bands,
 }
 
 /// Where a layer shows, 0..1.
@@ -154,6 +265,9 @@ pub enum Mask {
     Noise { kind: NoiseKind, scale: f64, stretch: [f64; 3], grain: Option<(Vec3, f64)>, octaves: u8, lo: f64, hi: f64, world: bool, seed: u64 },
     /// A repeating 2D pattern of period `scale`, turned by `angle` degrees; `width` is its filled share.
     Pattern { kind: PatternKind, scale: f64, angle: f64, width: f64, mapping: Mapping },
+    /// Whole pieces of a pattern (bricks, planks, plates): each has a random value of its own, and
+    /// `smoothstep(lo, hi, value)` says how much of it shows.
+    Pick { kind: PatternKind, scale: f64, angle: f64, mapping: Mapping, lo: f64, hi: f64, seed: u64 },
     /// Chips along outward (convex) edges, at most `width` wide.
     EdgeWear { width: f64, amount: f64, irregularity: f64, seed: u64 },
     /// Inward (concave) edges and occluded areas within `radius`, plus the lowest part of the item.
@@ -401,14 +515,315 @@ fn pattern_repeat(kind: PatternKind) -> [f64; 2] {
         PatternKind::Hex => [1.0, 3f64.sqrt()],
         PatternKind::Weave | PatternKind::TreadPlate => [2.0, 2.0],
         PatternKind::Planks => [1.0, 5.0],
+        PatternKind::Twill => [4.0, 4.0],
+        PatternKind::Herringbone => [2.0 * BLOCK as f64; 2],
         _ => [1.0, 1.0],
     }
 }
 
-/// A pattern of period 1 at `(x, y)`; `foot` is the sample size in the same units. `columns`:
-/// planks across the repeat of a texture that tiles (0: no repeat).
-fn pattern(kind: PatternKind, x: f64, y: f64, width: f64, foot: f64, columns: i64) -> f64 {
+/// Length of a herringbone block in widths.
+const BLOCK: i64 = 5;
+
+/// What a pattern averages to where a sample spans whole repeats of it.
+fn pattern_mean(kind: PatternKind, width: f64) -> f64 {
     match kind {
+        PatternKind::Stripes => width,
+        PatternKind::Checker | PatternKind::Waves => 0.5,
+        PatternKind::Grid => 1.0 - (1.0 - width) * (1.0 - width),
+        PatternKind::Dots => std::f64::consts::FRAC_PI_4 * width * width,
+        PatternKind::Bricks | PatternKind::Hex | PatternKind::Panels => width * 1.5,
+        PatternKind::Planks => width * 0.6,
+        PatternKind::TreadPlate => 0.45 * width,
+        PatternKind::Herringbone => width * 1.2,
+        PatternKind::Weave => 0.62,
+        PatternKind::Knit => 0.45,
+        PatternKind::Twill | PatternKind::Scales | PatternKind::Shingles => 0.6,
+        PatternKind::Knurl => 0.33,
+        PatternKind::Circuit => width * 1.4,
+        PatternKind::Rubble | PatternKind::Crackle => width * 2.0,
+        PatternKind::Cobbles | PatternKind::Strands | PatternKind::Leaves => 0.6,
+    }
+    .clamp(0.0, 1.0)
+}
+
+/// `v`, or the average `mean` once a sample is about as wide as the features: drawing them any
+/// longer would only make noise.
+fn faded(v: f64, mean: f64, foot: f64) -> f64 {
+    let k = smoothstep(0.4, 1.0, foot);
+    v + (mean - v) * k
+}
+
+/// `v` within `0..n` for patterns that repeat after `n` (0: they don't).
+fn around(v: i64, n: i64) -> i64 {
+    if n > 0 { v.rem_euclid(n) } else { v }
+}
+
+/// The herringbone block at `(x, y)`: its first cell, whether it stands, and the distance to its rim.
+fn herringbone(x: f64, y: f64) -> ([i64; 3], f64) {
+    let (i, j) = (x.floor() as i64, y.floor() as i64);
+    let (fx, fy) = (x - i as f64, y - j as f64);
+    let t = (i - j).rem_euclid(2 * BLOCK);
+    let (id, along, across) = if t < BLOCK {
+        ([i - t, j, 0], t as f64 + fx, fy)
+    } else {
+        let t = 2 * BLOCK - 1 - t;
+        ([i, j - t, 1], t as f64 + fy, fx)
+    };
+    (id, across.fmin(1.0 - across).fmin(along).fmin(BLOCK as f64 - along))
+}
+
+/// The scale that lies on top at `(x, y)`: column, row, and its height there.
+fn scales(x: f64, y: f64) -> (i64, i64, f64) {
+    let of = |row: i64| {
+        let off = if row.rem_euclid(2) == 1 { 0.5 } else { 0.0 };
+        let col = (x - off).round();
+        (col as i64, x - off - col, y - row as f64 * 0.5)
+    };
+    // The upper row lies over the lower one as far as its round end reaches.
+    let top = (y * 2.0).floor() as i64 + 1;
+    let (mut row, (mut col, mut u, mut v)) = (top, of(top));
+    let mut rim = 0.5 - u.fhypot(v);
+    if rim < 0.0 {
+        row = top - 1;
+        (col, u, v) = of(row);
+        rim = 0.5 - u.abs();
+    }
+    // Highest at the free end, which rests on the scales below.
+    let rise = 1.0 - 0.7 * (v + 0.5).clamp(0.0, 1.0);
+    (col, row, rise * (1.0 - 1.1 * u * u) * smoothstep(0.0, 0.10, rim + 0.04))
+}
+
+/// Shift of a course of shingles, so that the joints never line up.
+fn shingle_shift(row: i64) -> f64 {
+    0.5 * (row.rem_euclid(2)) as f64 + 0.36 * cell_rand(row, 0, 3, 11)
+}
+
+/// The plate at `(x, y)` of a wall of plates in several sizes, and the distance to its rim.
+fn panels(x: f64, y: f64, nx: i64, ny: i64) -> ([i64; 3], f64) {
+    let (i, j) = (x.floor() as i64, y.floor() as i64);
+    let (wi, wj) = (around(i, nx), around(j, ny));
+    let r = |k: u64| cell_rand(wi, wj, 40 + k, 23);
+    let (fx, fy) = (x - x.floor(), y - y.floor());
+    let mut d = fx.fmin(1.0 - fx).fmin(fy).fmin(1.0 - fy);
+    let mut part = 0;
+    let cut = |f: f64, at: f64, d: &mut f64| {
+        *d = d.fmin((f - at).abs());
+        i64::from(f > at)
+    };
+    let kind = r(0);
+    if kind > 0.22 {
+        // Halves of unequal width, one of them often divided once more.
+        let tall = r(1) < 0.5;
+        let (a, b) = if tall { (fx, fy) } else { (fy, fx) };
+        part = 1 + cut(a, 0.3 + 0.4 * r(2), &mut d);
+        if kind > 0.55 && part == 1 + i64::from(r(3) < 0.5) {
+            part += 2 + 2 * cut(b, 0.25 + 0.5 * r(4), &mut d);
+        }
+    }
+    ([wi, wj, part], d)
+}
+
+/// The stone at `(x, y)` of a wall of irregular stones, and the distance to its rim.
+fn rubble(x: f64, y: f64, nx: i64, ny: i64) -> ([i64; 3], f64) {
+    let (i, j) = (x.floor() as i64, y.floor() as i64);
+    let middle = |i: i64, j: i64| {
+        let (a, b) = (around(i, nx), around(j, ny));
+        (i as f64 + 0.12 + 0.76 * cell_rand(a, b, 80, 37), j as f64 + 0.12 + 0.76 * cell_rand(a, b, 81, 37))
+    };
+    let mut near = (f64::INFINITY, (i, j), (x, y));
+    for b in j - 1..=j + 1 {
+        for a in i - 1..=i + 1 {
+            let (u, v) = middle(a, b);
+            let d = (u - x) * (u - x) + (v - y) * (v - y);
+            if d < near.0 {
+                near = (d, (a, b), (u, v));
+            }
+        }
+    }
+    let (_, (i, j), (u, v)) = near;
+    let mut rim = f64::INFINITY;
+    for b in j - 2..=j + 2 {
+        for a in i - 2..=i + 2 {
+            if (a, b) != (i, j) {
+                // The border runs half way between the middles.
+                let (s, t) = middle(a, b);
+                let (ex, ey) = (s - u, t - v);
+                rim = rim.fmin((((u + s) * 0.5 - x) * ex + ((v + t) * 0.5 - y) * ey) / ex.fhypot(ey));
+            }
+        }
+    }
+    ([around(i, nx), around(j, ny), 0], rim)
+}
+
+/// As [`rubble`], with borders that wind.
+fn crackle(x: f64, y: f64, nx: i64, ny: i64) -> ([i64; 3], f64) {
+    let bend = |n: u64| {
+        let at = |k: f64| Vec3::new(x * k, y * k, 0.5);
+        0.16 * perlin3_tiled(at(2.0), n, [nx * 2, ny * 2, 0]) + 0.06 * perlin3_tiled(at(6.0), n ^ 9, [nx * 6, ny * 6, 0])
+    };
+    rubble(x + bend(51), y + bend(52), nx, ny)
+}
+
+/// The chip or leaf that lies on top at `(x, y)`, and its height there (0 where the ground shows).
+fn strewn(x: f64, y: f64, nx: i64, ny: i64, leaves: bool) -> ([i64; 3], f64) {
+    const REACH: f64 = 1.0;
+    let (i, j) = (x.floor() as i64, y.floor() as i64);
+    let (mut id, mut top, mut height) = ([around(i, nx), around(j, ny), 9], -1.0, 0.0);
+    for b in j - 1..=j + 1 {
+        for a in i - 1..=i + 1 {
+            let (wa, wb) = (around(a, nx), around(b, ny));
+            for k in 0..4 {
+                let r = |n: u64| cell_rand(wa, wb, 90 + 8 * k + n, 41);
+                let (u, v) = (x - a as f64 - r(0), y - b as f64 - r(1));
+                if u * u + v * v > REACH * REACH {
+                    continue;
+                }
+                let order = r(3);
+                if order <= top {
+                    continue;
+                }
+                let (sin, cos) = (r(2) * std::f64::consts::TAU).fsin_cos();
+                let (along, across) = (u * cos + v * sin, (v * cos - u * sin).abs());
+                let half = REACH * (0.6 + 0.4 * r(4));
+                let t = along / half;
+                if t.abs() >= 1.0 {
+                    continue;
+                }
+                let wide = if leaves { 0.42 * half * (1.0 - t * t) * (1.0 - 0.35 * t) } else { 0.12 + 0.12 * r(5) };
+                if across >= wide {
+                    continue;
+                }
+                let body = if leaves {
+                    // Folded along the midrib, curled at the rim.
+                    0.55 + 0.45 * smoothstep(0.0, 0.10, across / wide) * (1.0 - 0.6 * (across / wide) * (across / wide))
+                } else {
+                    1.0
+                };
+                (id, top) = ([wa, wb, k as i64], order);
+                height = 0.25 + 0.45 * order + 0.30 * body;
+            }
+        }
+    }
+    (id, height)
+}
+
+/// The piece of a pattern that `(x, y)` lies in, for patterns laid of pieces. `nx`, `ny`: repeats
+/// after which the pieces come round again (0: never).
+fn piece(kind: PatternKind, x: f64, y: f64, nx: i64, ny: i64) -> [i64; 3] {
+    let at = |a: f64, b: f64, nx: i64, ny: i64| [around(a as i64, nx), around(b as i64, ny), 0];
+    match kind {
+        PatternKind::Stripes | PatternKind::Waves => at((x + 0.5).floor(), 0.0, nx, 0),
+        PatternKind::Checker => at((x * 2.0 + 0.5).floor(), (y * 2.0 + 0.5).floor(), nx * 2, ny * 2),
+        PatternKind::Grid | PatternKind::Dots => at((x + 0.5).floor(), (y + 0.5).floor(), nx, ny),
+        PatternKind::Bricks => {
+            let row = (y * 2.0).floor();
+            at((x + if row.rem_euclid(2.0) == 1.0 { 1.0 } else { 0.5 }).floor(), row, nx, ny * 2)
+        }
+        PatternKind::Hex => {
+            let h = 3f64.sqrt();
+            let (a, b) = ((x.round(), (y / h).round()), ((x - 0.5).round(), (y / h - 0.5).round()));
+            let far = |dx: f64, dy: f64| dx * dx + dy * dy;
+            if far(x - a.0, y - a.1 * h) < far(x - 0.5 - b.0, y - (b.1 + 0.5) * h) {
+                at(a.0, a.1, nx, ny)
+            } else {
+                let q = at(b.0, b.1, nx, ny);
+                [q[0], q[1], 1]
+            }
+        }
+        PatternKind::Weave | PatternKind::TreadPlate | PatternKind::Twill | PatternKind::Knit | PatternKind::Knurl | PatternKind::Circuit => {
+            let k = pattern_repeat(kind);
+            at(x.floor(), y.floor(), nx * k[0] as i64, ny * k[1] as i64)
+        }
+        PatternKind::Planks => {
+            let col = around(x.floor() as i64, nx);
+            [col, around((y * 0.2 + cell_rand(col, 0, 1, 7)).round() as i64, ny), 0]
+        }
+        PatternKind::Herringbone => {
+            let (id, _) = herringbone(x, y);
+            [around(id[0], nx * 2 * BLOCK), around(id[1], ny * 2 * BLOCK), id[2]]
+        }
+        PatternKind::Scales => {
+            let (col, row, _) = scales(x, y);
+            [around(col, nx), around(row, ny * 2), 0]
+        }
+        PatternKind::Shingles => {
+            let row = (y * 2.0).floor() as i64;
+            let row = around(row, ny * 2);
+            [around((x + shingle_shift(row)).floor() as i64, nx), row, 0]
+        }
+        PatternKind::Panels => panels(x, y, nx, ny).0,
+        PatternKind::Rubble | PatternKind::Cobbles => rubble(x, y, nx, ny).0,
+        PatternKind::Crackle => crackle(x, y, nx, ny).0,
+        PatternKind::Strands => strewn(x, y, nx, ny, false).0,
+        PatternKind::Leaves => strewn(x, y, nx, ny, true).0,
+    }
+}
+
+/// A pattern of period 1 at `(x, y)`; `foot` is the sample size in the same units. `nx`, `ny`:
+/// repeats across a texture that tiles (0: no repeat).
+fn pattern(kind: PatternKind, x: f64, y: f64, width: f64, foot: f64, nx: i64, ny: i64) -> f64 {
+    let columns = nx;
+    match kind {
+        PatternKind::Herringbone => line(herringbone(x, y).1, width * 0.5, foot),
+        PatternKind::Scales => scales(x, y).2,
+        PatternKind::Shingles => {
+            let up = y * 2.0;
+            let row = around(up.floor() as i64, ny * 2);
+            let joint = 0.5 - wrap(x + shingle_shift(row) - 0.5).abs();
+            (1.0 - 0.7 * (up - up.floor())) * (1.0 - line(joint, width * 0.5, foot))
+        }
+        PatternKind::Twill => {
+            // Each thread passes over three (or two) and under one (or two), a step further each time.
+            let over = if width > 0.55 { 3.0 } else { 2.0 };
+            let s = (x.floor() - y).rem_euclid(4.0);
+            let round = |v: f64| (1.0 - 4.0 * v * v).fmax(0.0);
+            if s < over {
+                let end = 2.0 * s / over - 1.0;
+                (0.45 + 0.55 * round(wrap(x - 0.5))) * (1.0 - 0.55 * end * end * end * end)
+            } else {
+                0.30 * round(wrap(y - 0.5))
+            }
+        }
+        PatternKind::Knit => {
+            // Two slanting loops make the V of a stitch.
+            let u = wrap(x).abs();
+            let v = wrap(y - u * 1.2);
+            let across = (u - 0.25) * 4.0;
+            (1.0 - across * across).fmax(0.0).sqrt() * (1.0 - 2.6 * v * v).fmax(0.0)
+        }
+        PatternKind::Waves => 0.5 + 0.5 * (x * std::f64::consts::TAU).fcos(),
+        PatternKind::Knurl => (1.0 - 2.0 * wrap(x + y).abs()).fmin(1.0 - 2.0 * wrap(x - y).abs()),
+        PatternKind::Panels => line(panels(x, y, nx, ny).1, width * 0.5, foot),
+        PatternKind::Circuit => {
+            let (i, j) = (x.floor(), y.floor());
+            let (u, v) = (x - i - 0.5, y - j - 0.5);
+            let r = cell_rand(around(i as i64, nx), around(j as i64, ny), 60, 29);
+            let slant = |u: f64, v: f64| {
+                // From the middle of one side to the middle of the next, cutting the corner.
+                let d = (u + v - 0.5).abs() * std::f64::consts::FRAC_1_SQRT_2;
+                if u >= 0.0 && v >= 0.0 { d } else { u.fmin(v).abs().fmax(d) }
+            };
+            let d = if r < 0.30 {
+                v.abs()
+            } else if r < 0.52 {
+                u.abs()
+            } else if r < 0.72 {
+                slant(u, v).fmin(slant(-u, -v))
+            } else if r < 0.92 {
+                slant(-u, v).fmin(slant(u, -v))
+            } else {
+                1.0
+            };
+            line(d, width * 0.5, foot)
+        }
+        PatternKind::Rubble => line(rubble(x, y, nx, ny).1, width * 0.5, foot),
+        PatternKind::Crackle => line(crackle(x, y, nx, ny).1, width * 0.5, foot),
+        PatternKind::Cobbles => {
+            let t = 1.0 - ((rubble(x, y, nx, ny).1 - width * 0.5) / 0.30).clamp(0.0, 1.0);
+            1.0 - t * t
+        }
+        PatternKind::Strands => strewn(x, y, nx, ny, false).1,
+        PatternKind::Leaves => strewn(x, y, nx, ny, true).1,
         PatternKind::Stripes => line(wrap(x).abs(), width * 0.5, foot),
         PatternKind::Checker => {
             let a = line(wrap(x).abs(), 0.25, foot);
@@ -452,7 +867,7 @@ fn pattern(kind: PatternKind, x: f64, y: f64, width: f64, foot: f64, columns: i6
             let (u, v) = (wrap(x - 0.5), wrap(y - 0.5));
             let s = std::f64::consts::FRAC_1_SQRT_2;
             let (a, b) = if odd { ((u + v) * s, (u - v) * s) } else { ((u - v) * s, (u + v) * s) };
-            line((a / 0.46).fhypot(b / (0.46 * width.fmax(0.05))), 1.0, foot / (0.46 * width.fmax(0.05)))
+            line((a / 0.38).fhypot(b / (0.38 * width.fmax(0.05))), 1.0, foot / (0.38 * width.fmax(0.05)))
         }
     }
 }
@@ -487,6 +902,12 @@ impl Mask {
     fn eval(&self, s: &Site<'_>) -> (f64, Option<[f32; 3]>) {
         let plain = |v: f64| (v.clamp(0.0, 1.0), None);
         match self {
+            Mask::Noise { kind: kind @ (NoiseKind::Rings | NoiseKind::Bands), scale, grain, lo, hi, world, seed, .. } => {
+                let p = if *world { s.p } else { s.rest };
+                let (d, k) = grain.unwrap_or((Vec3::Z, 10.0));
+                let v = if *kind == NoiseKind::Bands { faded(1.0 - 2.0 * wrap(p.dot(d) / scale).abs(), 0.5, s.foot / scale) } else { rings(p, d, k, *scale, *seed, s) };
+                plain(if lo <= hi { smoothstep(*lo, *hi, v) } else { 1.0 - smoothstep(*hi, *lo, v) })
+            }
             Mask::Noise { kind, scale, stretch, grain, octaves, lo, hi, world, seed } => {
                 let mut p = if *world { s.p } else { s.rest };
                 let mut stretch = *stretch;
@@ -502,6 +923,8 @@ impl Mask {
                 // Whole factors between octaves are what lets them repeat together.
                 let step = |k: f64| if period == [0; 3] { k } else { 2.0 };
                 let twice = period.map(|c| c * 2);
+                // Cells smaller than a sample show as their average.
+                let small = s.foot / (scale * stretch.iter().fold(f64::INFINITY, |a, b| a.fmin(*b)));
                 let v = match kind {
                     // Octaves finer than a sample only add noise to the bake.
                     NoiseKind::Fbm => {
@@ -512,8 +935,16 @@ impl Mask {
                     NoiseKind::Ridged => 1.0 - (perlin3_tiled(q, *seed, period) + 0.4 * perlin3_tiled(q * step(2.1), seed ^ 5, twice)).abs() * 1.6,
                     NoiseKind::Cells => voronoi_tiled(q, VoronoiFeature::Cell, *seed, period),
                     NoiseKind::Cracks => 1.0 - voronoi_tiled(q + warp(q * step(1.7), *seed, twice) * 0.35, VoronoiFeature::Edge, *seed, period),
+                    NoiseKind::Stones => 1.0 - voronoi_tiled(q, VoronoiFeature::Edge, *seed, period),
+                    NoiseKind::Pebbles => 1.0 - voronoi_tiled(q, VoronoiFeature::F1, *seed, period),
+                    NoiseKind::Rings | NoiseKind::Bands => 0.0,
                 };
-                plain(if lo <= hi { smoothstep(*lo, *hi, v) } else { 1.0 - smoothstep(*hi, *lo, v) })
+                let v = if lo <= hi { smoothstep(*lo, *hi, v) } else { 1.0 - smoothstep(*hi, *lo, v) };
+                plain(match kind {
+                    NoiseKind::Cells => faded(v, (1.0 - 0.5 * (lo + hi)).clamp(0.0, 1.0), small),
+                    NoiseKind::Stones | NoiseKind::Pebbles => faded(v, smoothstep(lo.fmin(*hi) - 0.2, lo.fmax(*hi) + 0.2, 0.6), small),
+                    _ => v,
+                })
             }
             Mask::Pattern { kind, scale, angle, width, mapping } => {
                 let (sin, cos) = if *angle == 0.0 { (0.0, 1.0) } else { angle.to_radians().fsin_cos() };
@@ -524,10 +955,24 @@ impl Mask {
                 let [v] = s.mapped(*mapping, |[x, y], tile| {
                     let tile = if !square { [0.0; 2] } else if quarter.rem_euclid(2.0) == 1.0 { [tile[1], tile[0]] } else { tile };
                     let unit = pattern_repeat(*kind);
-                    let ((sx, columns), (sy, _)) = (fitted(*scale, tile[0], unit[0]), fitted(*scale, tile[1], unit[1]));
-                    [pattern(*kind, (x * cos + y * sin) / sx, (y * cos - x * sin) / sy, *width, foot, columns)]
+                    let ((sx, nx), (sy, ny)) = (fitted(*scale, tile[0], unit[0]), fitted(*scale, tile[1], unit[1]));
+                    [pattern(*kind, (x * cos + y * sin) / sx, (y * cos - x * sin) / sy, *width, foot, nx, ny)]
                 });
-                plain(v)
+                plain(faded(v, pattern_mean(*kind, *width), foot))
+            }
+            Mask::Pick { kind, scale, angle, mapping, lo, hi, seed } => {
+                let (sin, cos) = if *angle == 0.0 { (0.0, 1.0) } else { angle.to_radians().fsin_cos() };
+                let quarter = (angle / 90.0).round();
+                let square = (angle - quarter * 90.0).abs() < 1e-6;
+                let [v] = s.mapped(*mapping, |[x, y], tile| {
+                    let tile = if !square { [0.0; 2] } else if quarter.rem_euclid(2.0) == 1.0 { [tile[1], tile[0]] } else { tile };
+                    let unit = pattern_repeat(*kind);
+                    let ((sx, nx), (sy, ny)) = (fitted(*scale, tile[0], unit[0]), fitted(*scale, tile[1], unit[1]));
+                    let [i, j, k] = piece(*kind, (x * cos + y * sin) / sx, (y * cos - x * sin) / sy, nx, ny);
+                    [smoothstep(*lo, *hi, cell_rand(i, j, 20 + k as u64, *seed))]
+                });
+                let foot = if *mapping == Mapping::Uv { 0.0 } else { s.foot / scale };
+                plain(faded(v, (1.0 - 0.5 * (lo + hi)).clamp(0.0, 1.0), foot))
             }
             Mask::EdgeWear { width, amount, irregularity, seed } => {
                 if *amount <= 0.0 {
@@ -714,7 +1159,7 @@ impl Mask {
     fn effort(&self) -> u8 {
         match self {
             Mask::Stroke { .. } | Mask::Gradient { .. } | Mask::Facing { .. } | Mask::Occlusion { .. } | Mask::Relief { .. } => 0,
-            Mask::Pattern { .. } | Mask::EdgeWear { .. } | Mask::Dust { .. } | Mask::Decal(_) => 1,
+            Mask::Pattern { .. } | Mask::Pick { .. } | Mask::EdgeWear { .. } | Mask::Dust { .. } | Mask::Decal(_) => 1,
             Mask::Noise { .. } | Mask::Dirt { .. } | Mask::Streaks { .. } | Mask::Scratches { .. } => 2,
             Mask::Not(m) => m.effort(),
         }
@@ -747,6 +1192,27 @@ impl Mask {
     }
 }
 
+/// Growth rings `scale` wide round an axis along `d` that lies beside the part, `k` times straighter
+/// along the grain than across: pale early wood turning dark, then a sharp step.
+fn rings(p: Vec3, d: Vec3, k: f64, scale: f64, seed: u64, s: &Site<'_>) -> f64 {
+    let slow = (p + d * (p.dot(d) * (1.0 / k - 1.0))) / (scale * 9.0);
+    // A texture that repeats cannot hold a round log: there the rings are contour lines of a noise.
+    let r = if s.tile == [0.0; 3] {
+        let (x, y) = crate::geomask::basis(d);
+        let bend = |n: u64| perlin3_tiled(slow, seed ^ n, [0; 3]);
+        let (u, v) = (p.dot(x) / scale + 11.0 + 5.0 * bend(21), p.dot(y) / scale + 4.0 + 5.0 * bend(22));
+        u.fhypot(v)
+    } else {
+        let mut size = [scale * 9.0; 3];
+        size[dominant(d)] *= k;
+        let (q, period) = s.cells(p, size);
+        9.0 * perlin3_tiled(q, seed, period)
+    };
+    let t = r - r.floor();
+    let v = t * t * smoothstep(1.0, 0.94, t);
+    faded(v, 0.3, s.foot / scale)
+}
+
 fn warp(p: Vec3, seed: u64, period: Period) -> Vec3 {
     Vec3::new(perlin3_tiled(p, seed ^ 11, period), perlin3_tiled(p, seed ^ 12, period), perlin3_tiled(p, seed ^ 13, period))
 }
@@ -772,9 +1238,21 @@ pub struct Look {
     pub roughness: f32,
     pub emissive: [f32; 3],
     pub height: f64,
+    /// Clear coat: strength and roughness.
+    pub coat: [f32; 2],
 }
 
 impl Layer {
+    /// Does it change the relief?
+    fn shapes(&self) -> bool {
+        self.height != 0.0 || self.flatten > 0.0
+    }
+
+    /// The relief `h` with this layer on it at coverage `a`.
+    fn raise(&self, h: f64, a: f64) -> f64 {
+        h * (1.0 - self.flatten as f64 * a) + self.height * a
+    }
+
     /// Coverage and colour override of the layer at a site.
     fn cover(&self, s: &Site<'_>) -> (f64, Option<[f32; 3]>) {
         let mut a = self.opacity as f64;
@@ -822,7 +1300,7 @@ impl Paint {
             let k = a as f32;
             let mix = |x: f32, y: f32| x + (y - x) * k;
             if let Some(c) = tint.filter(|_| l.color.is_none()).or(l.color) {
-                look.color = std::array::from_fn(|i| mix(look.color[i], c[i]));
+                look.color = std::array::from_fn(|i| mix(look.color[i], l.blend.over(look.color[i], c[i])));
             }
             if let Some(m) = l.metallic {
                 look.metallic = mix(look.metallic, m);
@@ -833,7 +1311,11 @@ impl Paint {
             if let Some(e) = l.emissive {
                 look.emissive = std::array::from_fn(|i| mix(look.emissive[i], e[i]));
             }
-            look.height += l.height * a;
+            // Dirt, rust and bare metal lie on (or go through) a clear coat.
+            if let Some((c, r)) = l.coat.or((l.weathering && l.roughness.is_some()).then_some((0.0, look.coat[1]))) {
+                look.coat = [mix(look.coat[0], c), mix(look.coat[1], r)];
+            }
+            look.height = l.raise(look.height, a);
         }
     }
 
@@ -841,12 +1323,12 @@ impl Paint {
     pub fn height<'a>(&self, mut site: impl FnMut(u8) -> Site<'a>) -> f64 {
         let mut cur: Option<(u8, Site<'a>)> = None;
         let mut sum = 0.0;
-        for l in self.layers.iter().filter(|l| l.height != 0.0) {
+        for l in self.layers.iter().filter(|l| l.shapes()) {
             let s = match cur.take() {
                 Some((k, s)) if k == l.space => s,
                 _ => site(l.space),
             };
-            sum += l.height * l.cover(&s).0;
+            sum = l.raise(sum, l.cover(&s).0);
             cur = Some((l.space, s));
         }
         sum
@@ -854,6 +1336,11 @@ impl Paint {
 
     pub fn has_height(&self) -> bool {
         self.layers.iter().any(|l| l.height != 0.0)
+    }
+
+    /// Does a layer lay a clear coat?
+    pub fn has_coat(&self) -> bool {
+        self.layers.iter().any(|l| l.coat.is_some_and(|c| c.0 > 0.0))
     }
 
     /// Every `(reach, outward)` with which a mask looks for edges.

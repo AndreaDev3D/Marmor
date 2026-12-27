@@ -2,6 +2,7 @@
 //! the materials, or colours for texel density. Written after the view's name (`iso+wire`,
 //! `front+clay+tris`, `quad+density=512`) or in a camera's `mode`.
 
+use super::photo::{Light, Photo, MAX_SAMPLES};
 use super::{covers, edge_fn, Framebuffer, RenderTri};
 use crate::fmath::Fmath;
 use crate::mesh::PolyMesh;
@@ -27,6 +28,8 @@ pub struct ViewStyle {
     pub density: Option<f64>,
     /// Colour the surface by how far its image is magnified on the screen (eye camera only).
     pub blur: bool,
+    /// A photo with real light instead of the quick preview.
+    pub photo: Option<Photo>,
     /// Rendered this many times larger and averaged down.
     pub(super) over: usize,
     /// Side of a checker square, in image pixels.
@@ -37,11 +40,11 @@ pub struct ViewStyle {
 
 impl Default for ViewStyle {
     fn default() -> Self {
-        Self { wire: Wire::None, clay: false, density: None, blur: false, over: 1, square: 64.0, per_metre: 1.0, assumed: false }
+        Self { wire: Wire::None, clay: false, density: None, blur: false, photo: None, over: 1, square: 64.0, per_metre: 1.0, assumed: false }
     }
 }
 
-pub const STYLE_NAMES: &str = "wire, tris, clay, density, density=PX_PER_METRE";
+pub const STYLE_NAMES: &str = "photo, photo=SAMPLES, light=studio|soft|dark|sun|sunset|overcast, exposure=STOPS, wire, tris, clay, density, density=PX_PER_METRE";
 
 impl ViewStyle {
     /// Split `iso+wire` into the view's name and its style.
@@ -71,20 +74,35 @@ impl ViewStyle {
             ("density" | "texels", Some(v)) => {
                 self.density = Some(v.parse::<f64>().ok().filter(|v| v.is_finite() && *v > 0.0).ok_or_else(|| format!("overlay density={v}: expected pixels per metre, e.g. density=512"))?);
             }
+            ("photo" | "render" | "beauty", None) => {
+                self.photo.get_or_insert_with(Photo::default);
+            }
+            ("photo" | "samples", Some(v)) => {
+                let n = v.parse::<usize>().ok().filter(|n| (1..=MAX_SAMPLES).contains(n)).ok_or_else(|| format!("overlay {key}={v}: expected 1 to {MAX_SAMPLES} light paths per pixel, e.g. photo=256"))?;
+                self.photo.get_or_insert_with(Photo::default).samples = n;
+            }
+            ("light", Some(v)) => self.photo.get_or_insert_with(Photo::default).light = Light::parse(v)?,
+            ("exposure", Some(v)) => {
+                let stops = v.parse::<f64>().ok().filter(|v| (-10.0..=10.0).contains(v)).ok_or_else(|| format!("overlay exposure={v}: expected -10 to 10 stops, e.g. exposure=0.5"))?;
+                self.photo.get_or_insert_with(Photo::default).exposure = stops;
+            }
             _ => return Err(format!("unknown overlay '{word}' (use {STYLE_NAMES}, e.g. \"iso+wire\")")),
         }
         if self.clay && (self.density.is_some() || self.blur) {
             return Err("clay hides the images that density and blur show; use one of them".into());
         }
+        if self.photo.is_some() && (self.density.is_some() || self.blur) {
+            return Err("density and blur are measured in the quick preview; leave out photo, light and exposure".into());
+        }
         Ok(())
     }
 
     pub fn is_plain(&self) -> bool {
-        self.wire == Wire::None && !self.clay && self.density.is_none() && !self.blur
+        self.wire == Wire::None && !self.clay && self.density.is_none() && !self.blur && self.photo.is_none()
     }
 
     pub fn describe(&self) -> String {
-        let mut out = String::from("shaded");
+        let mut out = self.photo.map_or_else(|| String::from("shaded"), |p| p.describe());
         match self.wire {
             Wire::None => {}
             Wire::Edges => out.push_str("+wire"),

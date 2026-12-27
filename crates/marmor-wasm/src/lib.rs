@@ -140,7 +140,7 @@ pub extern "C" fn marmor_spec(dialect: u32, gbnf: u32) -> u32 {
     STATE.with(|st| st.borrow_mut().set_ok_str(text))
 }
 
-/// Return progressive on-demand domain spec for `topic` (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling`).
+/// Return progressive on-demand domain spec for `topic` (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling|materials_list`).
 ///
 /// # Safety
 ///
@@ -274,7 +274,9 @@ pub unsafe extern "C" fn marmor_session_eval(
         let Some(scene) = s.sessions.get_mut(&id) else {
             return s.set_err(format!("invalid session id {id}"));
         };
-        scene.strict_manifold = strict != 0;
+        // Bit 0: strict; bit 1: a trial build with small textures.
+        scene.strict_manifold = strict & 1 != 0;
+        scene.draft = strict & 2 != 0;
         match eval_script(scene, d, &code) {
             Ok(obs) => {
                 let payload = serde_json::to_string(&obs).unwrap_or_else(|e| {

@@ -187,6 +187,8 @@ crawler
 
 ## 7. Into the Engine
 
+`game_ready(engine="unreal")`, `"godot"`, `"unity"`, `"three"` or `"roblox"` names the collision shapes as that engine reads them, and leaves out the levels where the engine makes its own. Axes, test card, import scripts, what gets lost: `marmor-engines` skill.
+
 | Engine | Model | Texture files, if wanted | Know |
 |---|---|---|---|
 | Unity | `.glb`, with the glTFast package | `out/unity.textures`, `out/unity_hdrp.textures` | Tested. The importer mirrors x: the car's left is -X there, and the y and z parts of a rotation axis change sign. A joint that turns by `a` about the script's +X, +Y or +Z is `Quaternion.Euler(a,0,0)`, `(0,0,a)` or `(0,-a,0)` there; open one door and look before you trust it. Build the `LODGroup` from the `_LODn` names |

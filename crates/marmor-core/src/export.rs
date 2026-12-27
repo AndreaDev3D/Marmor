@@ -35,7 +35,7 @@ pub(crate) fn linear_to_srgb(c: f32) -> f32 {
 
 /// Convert sRGB `[r, g, b, a]` (alpha stays linear per glTF 2.0) to linear `[r, g, b, a]`.
 #[inline]
-pub(crate) fn srgb_rgba_to_linear(rgba: [f32; 4]) -> [f32; 4] {
+pub fn srgb_rgba_to_linear(rgba: [f32; 4]) -> [f32; 4] {
     [
         srgb_to_linear(rgba[0]),
         srgb_to_linear(rgba[1]),
@@ -64,6 +64,7 @@ fn build_gltf_material(
     mat: &Material,
     used_extensions: &mut BTreeSet<&'static str>,
     images: &mut GltfImages,
+    unit: f64,
 ) -> serde_json::Value {
     let base_color = srgb_rgba_to_linear(mat.color);
     let mut obj = serde_json::json!({
@@ -110,7 +111,7 @@ fn build_gltf_material(
         mat_exts.insert("KHR_materials_ior".into(), serde_json::json!({ "ior": ior }));
     }
     if let Some(maps) = &mat.maps {
-        apply_gltf_maps(maps, &mut obj, &mut mat_exts, used_extensions, images);
+        apply_gltf_maps(maps, &mut obj, &mut mat_exts, used_extensions, images, unit);
     }
     if !mat_exts.is_empty() {
         obj["extensions"] = serde_json::Value::Object(mat_exts);
@@ -165,6 +166,7 @@ fn apply_gltf_maps(
     mat_exts: &mut serde_json::Map<String, serde_json::Value>,
     used_extensions: &mut BTreeSet<&'static str>,
     images: &mut GltfImages,
+    unit: f64,
 ) {
     let mut info = |t: &std::sync::Arc<Texture>, images: &mut GltfImages| {
         let mut v = serde_json::json!({ "index": images.index(t) });
@@ -198,10 +200,53 @@ fn apply_gltf_maps(
         if let Some(t) = &maps.clearcoat_map {
             cc["clearcoatTexture"] = info(t, images);
         }
+        if let Some(t) = &maps.clearcoat_roughness_map {
+            cc["clearcoatRoughnessTexture"] = info(t, images);
+        }
         mat_exts.insert("KHR_materials_clearcoat".into(), cc);
     }
-    if mat_exts.contains_key("KHR_materials_clearcoat") {
-        used_extensions.insert("KHR_materials_clearcoat");
+    let f = &maps.finish;
+    if f.has_sheen() {
+        let mut v = serde_json::json!({"sheenColorFactor": f.sheen, "sheenRoughnessFactor": f.sheen_roughness});
+        if let Some(t) = &maps.sheen_map {
+            v["sheenColorTexture"] = info(t, images);
+            v["sheenRoughnessTexture"] = info(t, images);
+        }
+        mat_exts.insert("KHR_materials_sheen".into(), v);
+    }
+    if f.anisotropy > 0.0 {
+        mat_exts.insert("KHR_materials_anisotropy".into(), serde_json::json!({"anisotropyStrength": f.anisotropy, "anisotropyRotation": f.anisotropy_turn.to_radians()}));
+    }
+    if f.iridescence > 0.0 {
+        let mut v = serde_json::json!({
+            "iridescenceFactor": f.iridescence, "iridescenceIor": f.iridescence_ior,
+            "iridescenceThicknessMinimum": f.iridescence_thickness, "iridescenceThicknessMaximum": f.iridescence_thickness
+        });
+        if let Some(t) = &maps.iridescence_map {
+            v["iridescenceTexture"] = info(t, images);
+        }
+        mat_exts.insert("KHR_materials_iridescence".into(), v);
+    }
+    if f.thickness > 0.0 {
+        let mut v = serde_json::json!({"thicknessFactor": f.thickness as f64 * unit, "attenuationColor": f.tint});
+        if f.tint_distance > 0.0 {
+            v["attenuationDistance"] = serde_json::json!(f.tint_distance as f64 * unit);
+        }
+        mat_exts.insert("KHR_materials_volume".into(), v);
+    }
+    if f.specular != 1.0 || f.specular_color != [1.0; 3] {
+        mat_exts.insert("KHR_materials_specular".into(), serde_json::json!({"specularFactor": f.specular, "specularColorFactor": f.specular_color}));
+    }
+    if f.dispersion > 0.0 {
+        mat_exts.insert("KHR_materials_dispersion".into(), serde_json::json!({"dispersion": f.dispersion}));
+    }
+    for name in [
+        "KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_anisotropy", "KHR_materials_iridescence", "KHR_materials_volume", "KHR_materials_specular",
+        "KHR_materials_dispersion",
+    ] {
+        if mat_exts.contains_key(name) {
+            used_extensions.insert(name);
+        }
     }
     match maps.alpha {
         AlphaMode::Opaque => {
@@ -840,7 +885,7 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
         let mats: Vec<serde_json::Value> = mesh
             .materials
             .iter()
-            .map(|mat| build_gltf_material(mat, &mut used_extensions, &mut images))
+            .map(|mat| build_gltf_material(mat, &mut used_extensions, &mut images, unit.meters_per_unit()))
             .collect();
         format!(r#","materials":{}"#, serde_json::Value::Array(mats))
     } else {
@@ -966,7 +1011,7 @@ pub fn write_scene_glb_bytes(
 
 /// Multi-node glTF export with positions and node translations scaled from `unit` to metres.
 /// Automatically runs O(V) structural/geometric deduplication (`deduplicate_scene_nodes`) so
-/// translated, rotated, or scaled copies share a single glTF mesh buffer.
+/// moved or turned copies share a single glTF mesh buffer (other sizes keep their own: nodes have scale 1).
 pub fn write_scene_glb_bytes_with_unit(
     nodes: &[(&str, &std::sync::Arc<PolyMesh>, [f64; 3])],
     yup: bool,
@@ -1164,7 +1209,7 @@ pub fn write_scene_glb_bytes_with_rig(
                 let key = gltf_material_dedup_key(mat);
                 let mslot = *mat_dedup.entry(key).or_insert_with(|| {
                     let idx = gltf_materials.len();
-                    gltf_materials.push(build_gltf_material(mat, &mut used_extensions, &mut images));
+                    gltf_materials.push(build_gltf_material(mat, &mut used_extensions, &mut images, k));
                     idx
                 });
                 prim["material"] = serde_json::json!(mslot);

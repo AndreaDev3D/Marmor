@@ -28,14 +28,15 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 | `--strict` | Enabled | Yes | Yes | Enforce watertightness, zero non-manifold edges, finite vertices, and non-degenerate volume. |
 | `--no-strict` | Disabled | Yes | Yes | Disable strict invariant rejection and exit code `3`. |
 | `--critique` | Disabled | Yes | Yes | Append deterministic craftsmanship lint & assembly contact diagnostics. |
+| `--draft` | Disabled | Yes | Yes | Trial build: every baked texture at most 512 px, one sample per pixel, few shadow rays. The script stays as it is; leave the flag out for the files you deliver. |
 | `--timings` | Disabled | Yes | No | Print the slowest lines and operations of the script to stderr. |
 | `--json` | Disabled | Yes | Yes | Print full `Observation` JSON to stdout instead of compact text. |
 | `--scene` | Disabled | Yes | Yes | Export/render/draw ALL named parts together (`.glb`/`.blend` nodes, multi-object `.obj`/`.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.svg`). Without `--scene`, only the last-modified part exports (a stderr `NOTE:` warns when `parts > 1`). |
 | `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge). |
 | `--render <path.png>` | None | Yes | Yes | Render PNG preview alongside `eval`. |
-| `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. Add `+wire` (mesh over the picture), `+tris`, `+clay` or `+density[=512]`, for example `iso+wire`. |
+| `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. Add `+wire` (mesh over the picture), `+tris`, `+clay` or `+density[=512]`, for example `iso+wire`; or `+photo[=samples]` with `+light=` and `+exposure=` for a [photograph](language-and-formats.md#photographs). |
 | `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). |
-| `--eye X,Y,Z`, `--look X,Y,Z`, `--fov <deg>` | None, None, `60` | Yes | No | First-person camera for `render`, with `--size WxH` and `--mode shaded\|wire\|tris\|clay\|density\|blur`. See [Wireframe, density and first-person pictures](language-and-formats.md#wireframe-density-and-first-person-pictures). |
+| `--eye X,Y,Z`, `--look X,Y,Z`, `--fov <deg>` | None, None, `60` | Yes | No | First-person camera for `render`, with `--size WxH` and `--mode shaded\|photo\|wire\|tris\|clay\|density\|blur`; `--fstop 2.8` gives a photo a shallow focus on the point looked at. See [Wireframe, density and first-person pictures](language-and-formats.md#wireframe-density-and-first-person-pictures). |
 | `--draw <path.svg>` | None | Yes | Yes | Emit 3-view orthographic SVG engineering drawing. |
 | `[file\|-]` | stdin | Yes | Yes | Script file path; reads stdin when omitted or `-`. |
 
@@ -53,7 +54,7 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 
 ### `spec`
 
-- Both CLIs: `spec [--dialect pipe|compact] [--topic <bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling>] [--gbnf]` (also accepts topic as a positional argument, e.g. `marmor spec deform`).
+- Both CLIs: `spec [--dialect pipe|compact] [--topic <bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling|materials_list>] [--gbnf]` (also accepts topic as a positional argument, e.g. `marmor spec deform`).
 
 ## Exit codes
 

@@ -16,6 +16,8 @@ pub struct EyeCamera {
     pub fov_deg: f64,
     pub width: usize,
     pub height: usize,
+    /// f-number of the lens; `None` keeps everything sharp. Photos only: `look` is in focus.
+    pub fstop: Option<f64>,
 }
 
 /// Largest picture side.
@@ -29,6 +31,9 @@ impl EyeCamera {
         if !(5.0..=150.0).contains(&self.fov_deg) {
             return Err(format!("camera fov must be from 5 to 150 degrees, top to bottom (got {})", self.fov_deg));
         }
+        if self.fstop.is_some_and(|f| !(0.5..=64.0).contains(&f)) {
+            return Err("camera fstop must be from 0.5 to 64".into());
+        }
         if self.width.max(self.height) > MAX_SIDE || self.width.min(self.height) == 0 {
             return Err(format!("an eye camera's picture has 1 to {MAX_SIDE} px a side"));
         }
@@ -37,7 +42,8 @@ impl EyeCamera {
 
     pub fn describe(&self) -> String {
         let p = |v: Vec3| [v.x, v.y, v.z].map(super::fmt_num).join(",");
-        format!("eye=({}) look=({}) fov={} size={}x{}", p(self.eye), p(self.look), super::fmt_num(self.fov_deg), self.width, self.height)
+        let lens = self.fstop.map_or_else(String::new, |f| format!(" f/{}", super::fmt_num(f)));
+        format!("eye=({}) look=({}) fov={}{lens} size={}x{}", p(self.eye), p(self.look), super::fmt_num(self.fov_deg), self.width, self.height)
     }
 }
 

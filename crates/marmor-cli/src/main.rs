@@ -37,7 +37,7 @@ fn print_help() {
            marmor fit --ref calibration.json [--tol PX] [--parts a,b] [--out fit.png] [--overlay-scale 2] [--no-overlay] [--json] [--validate] [file|-]\n\
            marmor draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            marmor inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
-           marmor spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling] [--gbnf]\n\
+           marmor spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling|materials_list] [--gbnf]\n\
            marmor skills [NAME] | marmor skills --install [DIR]   guides for AI agents: list, print, install\n\
            marmor version | --version | -V\n\
            marmor --help\n\
@@ -51,6 +51,8 @@ fn print_help() {
            --view VIEW           Preview angle: quad|front|back|right|left|top|iso (default: quad); overlays follow\n\
                                  with +: iso+wire (mesh lines), +tris (triangles), +clay (no materials),\n\
                                  +density or +density=512 (texture pixels per metre)\n\
+                                 iso+photo = path-traced photograph (seconds); +photo=256 finer,\n\
+                                 +light=studio|soft|dark|sun|sunset|overcast, +exposure=0.5 (stops)\n\
            --size PX             Preview PNG size in pixels (default: 512)\n\
            --scale PX_PER_UNIT   Measured, pixel-registered ortho camera (render / eval --render): needs --view\n\
                                  front|back|right|left|top|bottom (or --right/--up axes) and --size WxH;\n\
@@ -64,13 +66,14 @@ fn print_help() {
            --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n\
            --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n\
            --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n\
+           --draft               Trial build: every texture at most 512 px, quick shadows; for looking, not for delivery\n\
            --timings             Print where the time went: slowest statements, operations and bake stages (stderr)\n\
            --critique            Run deterministic craftsmanship lint & assembly contact checks\n\
            --json                Emit machine-readable JSON observation to stdout\n\
          \n\
          EXAMPLES:\n\
            marmor eval --scene --out scene.glb --render preview.png scene.marmor\n\
-           marmor spec --topic deform     # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes, materials, painting, baking, tiling\n\
+           marmor spec --topic deform     # also: bevel, curves, uv, remesh, scene, surface, fit, edit, modifiers, topo, procedural, sculpt, attributes, materials, painting, baking, tiling, materials_list\n\
            marmor fit --ref ref.json --out fit.png --tol 2 model.marmor\n\
          \n\
          EXIT CODES:\n\
@@ -125,7 +128,7 @@ fn main() {
                     }
                     "--topic" | "-t" => {
                         if i + 1 >= args.len() {
-                            eprintln!("ERR: --topic requires value (bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling)");
+                            eprintln!("ERR: --topic requires value (bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling|materials_list)");
                             process::exit(2);
                         }
                         topic = Some(args[i + 1].clone());
@@ -280,6 +283,7 @@ fn main() {
     let mut fs_import_root: Option<PathBuf> = None;
     let mut critique = is_lint_cmd;
     let mut timings = false;
+    let mut draft = false;
     let mut include_raw_box = false;
     let mut as_json = false;
     let mut export_scene = false;
@@ -357,8 +361,13 @@ fn main() {
                 cam_json.insert("fov".into(), serde_json::json!(nums(&args[i + 1], 1, "--fov")[0]));
                 i += 2;
             }
+            "--fstop" => {
+                need(i, "the lens opening of a photo, for example 2.8 (smaller = less in focus)");
+                cam_json.insert("fstop".into(), serde_json::json!(nums(&args[i + 1], 1, "--fstop")[0]));
+                i += 2;
+            }
             "--mode" => {
-                need(i, "shaded|mask|wire|tris|clay|density=PX_PER_METRE");
+                need(i, "shaded|mask|photo|wire|tris|clay|density=PX_PER_METRE");
                 cam_json.insert("mode".into(), serde_json::json!(args[i + 1]));
                 i += 2;
             }
@@ -513,6 +522,10 @@ fn main() {
                 fs_import_root = Some(PathBuf::from(&args[i + 1]));
                 i += 2;
             }
+            "--draft" => {
+                draft = true;
+                i += 1;
+            }
             "--timings" => {
                 timings = true;
                 i += 1;
@@ -658,6 +671,7 @@ fn main() {
 
     let mut scene = Scene::new();
     scene.strict_manifold = strict;
+    scene.draft = draft;
     scene.allow_fs_import = allow_fs_import;
     scene.fs_import_root = fs_import_root;
     if let Some(u) = unit {

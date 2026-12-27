@@ -1875,18 +1875,24 @@ impl<'a> SrcPlanes<'a> {
     }
 
     /// The plane of the source triangle a result face with these corners was cut from: of its
-    /// source face's triangles, the one the corners lie closest to. `None` for a face without a
-    /// source stamp.
+    /// source face's triangles, the one the corners lie closest to (or the first one they lie on, to
+    /// within rounding: a flat face cut by many tools has thousands of triangles in one plane).
+    /// `None` for a face without a source stamp.
     fn plane(&self, lineage: LineageId, corners: [Vec3; 3]) -> Option<Plane> {
         if !crate::face_restore::is_source_stamp(lineage) {
             return None;
         }
+        /// A hundredth of the deviation the callers let pass, in the kernel's unit-sized frame.
+        const ON_PLANE: f64 = 1e-14;
         let dev = |t: &Tri| corners.iter().map(|p| (t.normal.dot(*p) - t.w).abs()).fold(0.0, f64::fmax);
         let mut best: Option<(&Tri, f64)> = None;
         for side in self.sides {
             let lo = side.partition_point(|t| t.lineage < lineage);
             for t in side[lo..].iter().take_while(|t| t.lineage == lineage) {
                 let d = dev(t);
+                if d <= ON_PLANE {
+                    return Some((t.normal, t.w));
+                }
                 if best.is_none_or(|(_, bd)| d < bd) {
                     best = Some((t, d));
                 }
@@ -4038,6 +4044,25 @@ fn apply_disjoint_group(
     apply_disjoint_group(&left, &group[mid..], op, b_name, op_id)
 }
 
+/// `0..n` as it stands up to `keep` entries; a longer list in golden-ratio steps, so that any run of
+/// neighbours in the answer lies spread over the whole list.
+fn scattered_order(n: usize, keep: usize) -> Vec<usize> {
+    if n <= keep {
+        return (0..n).collect();
+    }
+    let gcd = |mut a: usize, mut b: usize| {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    };
+    let mut step = n * 618 / 1000;
+    while gcd(step, n) != 1 {
+        step += 1;
+    }
+    (0..n).map(|k| k * step % n).collect()
+}
+
 /// Batch boolean of `a` with multiple tool meshes.
 /// Pairwise-disjoint tools are chunked (up to 4 tools / 256 faces per pass) into fast BVH boolean
 /// passes with automatic binary-split fallback on any grazing seam, while overlapping tools run sequentially.
@@ -4063,28 +4088,34 @@ pub fn boolean_batch(
     }
     // Partition tools into bounded pairwise-disjoint batches (keeps 4-hole flanges in 1 pass
     // while preventing 8-20+ hole rows from shattering 2 giant plate triangles with 500+ planes).
+    // Every pass walks the whole part, so a long list takes bigger passes once the first ones have
+    // cut the plate small: its tools are taken in a scattered order, which makes them meet
+    // different faces. Lists of up to 64 tools keep the passes of four.
     const MAX_BATCH_TOOLS: usize = 4;
     const MAX_BATCH_FACES: usize = 256;
+    const SMALL_PASSES: usize = 16;
+    let visit: Vec<usize> = scattered_order(tools.len(), SMALL_PASSES * MAX_BATCH_TOOLS);
     let target_scale = a.aabb().size().len().fmax(1e-6);
     let disj_eps = (1e-4_f64).fmin(1e-4 * target_scale);
     let bbs: Vec<Aabb> = tools.iter().map(|t| t.aabb()).collect();
     let mut used = vec![false; tools.len()];
     let mut groups: Vec<Vec<usize>> = Vec::new();
-    for i in 0..tools.len() {
+    for (k, &i) in visit.iter().enumerate() {
         if used[i] {
             continue;
         }
         used[i] = true;
+        let grow = if groups.len() < SMALL_PASSES { 1 } else { 4 };
         let mut group: Vec<usize> = vec![i];
         let mut group_faces = tools[i].faces.len();
         let mut batch_bbs = vec![bbs[i]];
         let mut group_bb = bbs[i];
         let mut min_tool_dim = bbs[i].size().len();
-        for j in (i + 1)..tools.len() {
-            if used[j] || group.len() >= MAX_BATCH_TOOLS {
+        for &j in &visit[k + 1..] {
+            if used[j] || group.len() >= MAX_BATCH_TOOLS * grow {
                 continue;
             }
-            if group_faces + tools[j].faces.len() > MAX_BATCH_FACES {
+            if group_faces + tools[j].faces.len() > MAX_BATCH_FACES * grow {
                 continue;
             }
             if !batch_bbs.iter().any(|bb| bb.overlaps(&bbs[j], disj_eps)) {
@@ -4124,6 +4155,7 @@ pub fn boolean_batch(
         let group: Vec<&PolyMesh> = group.iter().map(|&i| &stamped[i].0).collect();
         acc = apply_disjoint_group_stamped(&acc, &group, op, b_name, op_id)?;
     }
+    let _timed = crate::timing::stage("boolean: lay out the cut faces");
     let mut sides: Vec<(&PolyMesh, &[u64])> = vec![(a, la.as_slice())];
     sides.extend(tools.iter().zip(&stamped).map(|(t, (_, l))| (t, l.as_slice())));
     Ok(crate::face_restore::finish_sources(acc, &sides))

@@ -107,6 +107,13 @@ impl Texture {
         Self { name: name.into(), mime: "image/png", key: fnv(&bytes), bytes, image: Some(img), mips: OnceLock::new() }
     }
 
+    /// The same with 16 bits per pixel; pictures are drawn from the upper 8.
+    pub fn from_grey16(name: &str, width: usize, height: usize, grey: &[u16]) -> Self {
+        let bytes = crate::render::encode_png_grey16(width as u32, height as u32, grey);
+        let img = RgbaImage { width, height, rgba: grey.iter().flat_map(|&g| { let v = (g >> 8) as u8; [v, v, v, 255] }).collect() };
+        Self { name: name.into(), mime: "image/png", key: fnv(&bytes), bytes, image: Some(img), mips: OnceLock::new() }
+    }
+
     /// Content hash.
     pub fn key(&self) -> u64 {
         self.key
@@ -260,6 +267,65 @@ impl UvTransform {
     }
 }
 
+/// What light does on a surface beyond colour, metal and roughness. The names and units are those of
+/// the glTF material extensions (`KHR_materials_sheen`, `_anisotropy`, `_iridescence`, `_volume`,
+/// `_specular`, `_dispersion`); the defaults switch each of them off.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Finish {
+    /// Linear RGB of the soft rim that cloth and dust show.
+    pub sheen: [f32; 3],
+    pub sheen_roughness: f32,
+    /// Highlights drawn out along the brushing, 0..1.
+    pub anisotropy: f32,
+    /// Direction of the brushing in degrees from the U axis.
+    pub anisotropy_turn: f32,
+    /// Colour that shifts with the angle, as on beetles, oil and soap, 0..1.
+    pub iridescence: f32,
+    pub iridescence_ior: f32,
+    /// Thickness of the film in nanometres.
+    pub iridescence_thickness: f32,
+    /// How deep a see-through body is, in model units (0: a thin wall).
+    pub thickness: f32,
+    /// Linear RGB of white light after `tint_distance` inside the body (0: never tinted).
+    pub tint: [f32; 3],
+    pub tint_distance: f32,
+    /// Strength and colour of the plain reflection of a non-metal.
+    pub specular: f32,
+    pub specular_color: [f32; 3],
+    /// Rainbow edges in clear bodies; diamond 0.36.
+    pub dispersion: f32,
+}
+
+impl Default for Finish {
+    fn default() -> Self {
+        Self {
+            sheen: [0.0; 3],
+            sheen_roughness: 0.0,
+            anisotropy: 0.0,
+            anisotropy_turn: 0.0,
+            iridescence: 0.0,
+            iridescence_ior: 1.3,
+            iridescence_thickness: 400.0,
+            thickness: 0.0,
+            tint: [1.0; 3],
+            tint_distance: 0.0,
+            specular: 1.0,
+            specular_color: [1.0; 3],
+            dispersion: 0.0,
+        }
+    }
+}
+
+impl Finish {
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn has_sheen(&self) -> bool {
+        self.sheen.iter().any(|v| *v > 1e-4)
+    }
+}
+
 /// Textures and the properties that only matter with them (plus clearcoat). See the module docs
 /// for the channel layout. The material's scalar values multiply the images, as in glTF.
 #[derive(Debug, Clone, PartialEq)]
@@ -273,6 +339,13 @@ pub struct MaterialMaps {
     pub normal: Option<Arc<Texture>>,
     pub emissive: Option<Arc<Texture>>,
     pub clearcoat_map: Option<Arc<Texture>>,
+    /// Green channel: roughness of the clear coat.
+    pub clearcoat_roughness_map: Option<Arc<Texture>>,
+    /// Colour (sRGB) and, in alpha, roughness of the sheen.
+    pub sheen_map: Option<Arc<Texture>>,
+    /// Red channel: strength of the iridescence.
+    pub iridescence_map: Option<Arc<Texture>>,
+    pub finish: Finish,
     pub normal_strength: f32,
     pub ao_strength: f32,
     pub clearcoat: f32,
@@ -297,6 +370,10 @@ impl Default for MaterialMaps {
             normal: None,
             emissive: None,
             clearcoat_map: None,
+            clearcoat_roughness_map: None,
+            sheen_map: None,
+            iridescence_map: None,
+            finish: Finish::default(),
             normal_strength: 1.0,
             ao_strength: 1.0,
             clearcoat: 0.0,
@@ -311,9 +388,12 @@ impl Default for MaterialMaps {
 
 impl MaterialMaps {
     pub fn textures(&self) -> impl Iterator<Item = &Arc<Texture>> {
-        [&self.base_color, &self.metallic_roughness, &self.occlusion, &self.normal, &self.emissive, &self.clearcoat_map]
-            .into_iter()
-            .flatten()
+        [
+            &self.base_color, &self.metallic_roughness, &self.occlusion, &self.normal, &self.emissive, &self.clearcoat_map, &self.clearcoat_roughness_map, &self.sheen_map,
+            &self.iridescence_map,
+        ]
+        .into_iter()
+        .flatten()
     }
 
     /// True when any image is set, so the faces need UVs.
@@ -573,6 +653,12 @@ pub fn profile_files(name: &str, m: &MaterialMaps, profile: Profile) -> Vec<(Str
     }
     if let Some(t) = &m.clearcoat_map {
         raw("Clearcoat", t);
+    }
+    if let Some(t) = &m.sheen_map {
+        raw("Sheen", t);
+    }
+    if let Some(t) = &m.iridescence_map {
+        raw("Iridescence", t);
     }
     for (kind, t) in &m.extra {
         raw(kind, t);

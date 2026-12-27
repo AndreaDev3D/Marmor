@@ -342,6 +342,7 @@ impl Parser<'_> {
         // The expression's tokens go after the script's own (whose positions `def` macros keep).
         let start = self.toks.len();
         self.toks.extend(expr.toks.iter().cloned());
+        self.has_if |= super::expr_ops::uses_if(&expr.toks);
         let saved_pos = self.pos;
         let saved_vars: Vec<Option<Val>> = EXPR_VARS.iter().map(|k| self.vars.get(*k).cloned()).collect();
         let saved_binds: Vec<Option<Val>> = expr.binds.iter().map(|(k, _)| self.vars.get(k).cloned()).collect();

@@ -21,6 +21,8 @@ mod surface_ops;
 mod mods_ops;
 #[path = "pipeline_dissolve.rs"]
 mod dissolve_ops;
+#[path = "pipeline_expr.rs"]
+mod expr_ops;
 #[path = "pipeline_deform.rs"]
 mod deform_ops;
 #[path = "pipeline_topo.rs"]
@@ -70,6 +72,13 @@ enum Tok {
     Minus,
     Star,
     Slash,
+    Percent,
+    /// `//`: division rounded down.
+    Floor,
+    /// `**`
+    Power,
+    /// A comparison of an `if`.
+    Cmp(&'static str),
     Newline,
     Eof,
 }
@@ -91,6 +100,10 @@ impl Tok {
             Tok::Minus => "'-'".into(),
             Tok::Star => "'*'".into(),
             Tok::Slash => "'/'".into(),
+            Tok::Percent => "'%'".into(),
+            Tok::Floor => "'//'".into(),
+            Tok::Power => "'**'".into(),
+            Tok::Cmp(c) => format!("'{c}'"),
             Tok::Newline => "end of line".into(),
             Tok::Eof => "end of input".into(),
         }
@@ -194,6 +207,24 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             }
             continue;
         }
+        let doubled = chars.get(i + 1) == Some(&c);
+        if matches!(c, '<' | '>' | '=' | '!') {
+            let two = chars.get(i + 1) == Some(&'=');
+            let op = match (c, two) {
+                ('<', false) => "<",
+                ('<', true) => "<=",
+                ('>', false) => ">",
+                ('>', true) => ">=",
+                ('=', true) => "==",
+                ('!', true) => "!=",
+                _ => "",
+            };
+            if !op.is_empty() && expr_ops::in_condition(&out) {
+                out.push((Tok::Cmp(op), line));
+                i += op.len();
+                continue;
+            }
+        }
         match c {
             '(' => { depth += 1; out.push((Tok::LParen, line)); i += 1; }
             ')' => { depth -= 1; out.push((Tok::RParen, line)); i += 1; }
@@ -204,8 +235,11 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             '|' => { out.push((Tok::Pipe, line)); i += 1; }
             '+' => { out.push((Tok::Plus, line)); i += 1; }
             '-' => { out.push((Tok::Minus, line)); i += 1; }
+            '*' if doubled => { out.push((Tok::Power, line)); i += 2; }
+            '/' if doubled => { out.push((Tok::Floor, line)); i += 2; }
             '*' => { out.push((Tok::Star, line)); i += 1; }
             '/' => { out.push((Tok::Slash, line)); i += 1; }
+            '%' => { out.push((Tok::Percent, line)); i += 1; }
             ';' => { out.push((Tok::Newline, line)); i += 1; }
             '"' | '\'' => {
                 let q = c;
@@ -388,6 +422,26 @@ fn whole_int(v: f64, ctx: &str) -> Result<i64, String> {
     } else {
         Err(format!("{ctx}: range bounds/step must be finite whole integers (got {v})"))
     }
+}
+
+/// `axis="x"|"y"|"z"`.
+fn axis_arg(v: Option<&Val>, usual: char, ctx: &str) -> Result<char, String> {
+    let Some(v) = v else { return Ok(usual) };
+    match v {
+        Val::Str(s) if matches!(s.trim().to_ascii_lowercase().as_str(), "x" | "y" | "z") => Ok(s.trim().to_ascii_lowercase().chars().next().unwrap_or(usual)),
+        Val::Str(s) => Err(format!("{ctx}: axis must be \"x\", \"y\" or \"z\", not \"{s}\"")),
+        _ => Err(format!("{ctx}: axis must be \"x\", \"y\" or \"z\" in quotes")),
+    }
+}
+
+/// Turn a solid standing on Z to lie along `axis=`.
+fn turn_to_axis(m: &mut PolyMesh, v: Option<&Val>, ctx: &str) -> Result<(), String> {
+    match axis_arg(v, 'z', ctx)? {
+        'x' => m.rotate_deg(0.0, 90.0, 0.0),
+        'y' => m.rotate_deg(90.0, 0.0, 0.0),
+        _ => {}
+    }
+    Ok(())
 }
 
 fn check_finite(v: f64, ctx: &str) -> Result<f64, String> {
@@ -691,9 +745,11 @@ fn material_maps(
     ctx: &str,
 ) -> Result<Option<std::sync::Arc<marmor_core::texture::MaterialMaps>>, String> {
     use marmor_core::texture::{AlphaMode, MapSources};
-    const KEYS: [&str; 18] = [
+    const KEYS: [&str; 30] = [
         "color_map", "opacity_map", "metallic_map", "roughness_map", "ao_map", "orm_map", "normal_map", "normal", "emissive_map",
         "normal_strength", "ao_strength", "alpha_mode", "alpha_cutoff", "uv_scale", "uv_offset", "uv_rotate", "clearcoat", "clearcoat_map",
+        "sheen", "sheen_roughness", "anisotropy", "anisotropy_rotation", "iridescence", "iridescence_ior", "iridescence_thickness", "thickness", "attenuation_color",
+        "attenuation_distance", "specular", "dispersion",
     ];
     if !KEYS.iter().any(|k| kw.contains_key(*k)) {
         return match ["normal_format", "clearcoat_roughness"].iter().find(|k| kw.contains_key(**k)) {
@@ -744,6 +800,7 @@ fn material_maps(
     maps.ao_strength = num("ao_strength", 1.0, 0.0, 1.0)?;
     maps.clearcoat = num("clearcoat", if maps.clearcoat_map.is_some() { 1.0 } else { 0.0 }, 0.0, 1.0)?;
     maps.clearcoat_roughness = num("clearcoat_roughness", 0.0, 0.0, 1.0)?;
+    maps.finish = finish(kw, ctx)?;
     maps.uv.scale = pair("uv_scale", [1.0, 1.0])?;
     maps.uv.offset = pair("uv_offset", [0.0, 0.0])?;
     maps.uv.rotate_deg = num("uv_rotate", 0.0, -36000.0, 36000.0)?;
@@ -769,6 +826,58 @@ fn material_maps(
         }
     }
     Ok(Some(std::sync::Arc::new(maps)))
+}
+
+/// Sheen, brushing, iridescence, depth and reflection of a `mat()` call.
+fn finish(kw: &HashMap<String, Val>, ctx: &str) -> Result<marmor_core::texture::Finish, String> {
+    let d = marmor_core::texture::Finish::default();
+    let num = |key: &str, d: f32, lo: f64, hi: f64| -> Result<f32, String> {
+        let Some(v) = kw.get(key) else { return Ok(d) };
+        let v = v.as_num(ctx)?;
+        if !(lo..=hi).contains(&v) {
+            return Err(format!("{ctx}: {key} must be between {lo} and {hi} (got {v})"));
+        }
+        Ok(v as f32)
+    };
+    // A colour, or one number for grey.
+    let rgb = |key: &str, d: [f32; 3]| -> Result<[f32; 3], String> {
+        match kw.get(key) {
+            None => Ok(d),
+            Some(Val::Num(v)) => Ok([v.clamp(0.0, 1.0) as f32; 3]),
+            Some(v) => {
+                let c = marmor_core::export::srgb_rgba_to_linear(v.as_rgba(ctx)?);
+                Ok([c[0], c[1], c[2]])
+            }
+        }
+    };
+    for (key, needs) in [
+        ("sheen_roughness", "sheen"), ("anisotropy_rotation", "anisotropy"), ("iridescence_ior", "iridescence"), ("iridescence_thickness", "iridescence"),
+        ("attenuation_color", "thickness"), ("attenuation_distance", "thickness"),
+    ] {
+        if kw.contains_key(key) && !kw.contains_key(needs) {
+            return Err(format!("{ctx}: {key}= needs {needs}="));
+        }
+    }
+    let (specular, specular_color) = match kw.get("specular") {
+        None => (d.specular, d.specular_color),
+        Some(Val::Num(_)) => (num("specular", 1.0, 0.0, 1.0)?, d.specular_color),
+        Some(_) => (1.0, rgb("specular", d.specular_color)?),
+    };
+    Ok(marmor_core::texture::Finish {
+        sheen: rgb("sheen", d.sheen)?,
+        sheen_roughness: num("sheen_roughness", 0.4, 0.0, 1.0)?,
+        anisotropy: num("anisotropy", 0.0, 0.0, 1.0)?,
+        anisotropy_turn: num("anisotropy_rotation", 0.0, -36000.0, 36000.0)?,
+        iridescence: num("iridescence", 0.0, 0.0, 1.0)?,
+        iridescence_ior: num("iridescence_ior", d.iridescence_ior, 1.0, 3.0)?,
+        iridescence_thickness: num("iridescence_thickness", d.iridescence_thickness, 0.0, 2000.0)?,
+        thickness: num("thickness", 0.0, 0.0, 1e6)?,
+        tint: rgb("attenuation_color", d.tint)?,
+        tint_distance: num("attenuation_distance", if kw.contains_key("attenuation_color") { kw.get("thickness").map_or(Ok(0.0), |v| v.as_num(ctx))? as f32 } else { 0.0 }, 0.0, 1e9)?,
+        specular,
+        specular_color,
+        dispersion: num("dispersion", 0.0, 0.0, 10.0)?,
+    })
 }
 
 /// The material a `mat(...)` call describes (also the images of a sheet).
@@ -992,7 +1101,7 @@ fn is_builtin_name(name: &str) -> bool {
         || paint_ops::CALLS.contains(&name)
         || sheet_ops::OPS.contains(&name)
         || sheet_ops::CALLS.contains(&name)
-        || matches!(name, "def" | "for" | "in" | "range")
+        || matches!(name, "def" | "for" | "in" | "range" | "if" | "else")
         || is_reserved_constant(name)
 }
 
@@ -1151,6 +1260,18 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
             "clearcoat",
             "clearcoat_roughness",
             "clearcoat_map",
+            "sheen",
+            "sheen_roughness",
+            "anisotropy",
+            "anisotropy_rotation",
+            "iridescence",
+            "iridescence_ior",
+            "iridescence_thickness",
+            "thickness",
+            "attenuation_color",
+            "attenuation_distance",
+            "specular",
+            "dispersion",
         ],
         "mirror" => &["axis", "union", "bisect", "flip", "point", "normal", "merge", "mirror_vgroups"],
         "merge" => &["distance", "dist", "d", "mode", "faces", "edges", "verts", "at", "vgroup", "invert_vgroup"],
@@ -1231,6 +1352,8 @@ struct MacroDef {
 
 struct Parser<'a> {
     toks: Vec<(Tok, usize)>,
+    /// Some token is `if`: expressions look for `a if condition else b`.
+    has_if: bool,
     pos: usize,
     depth: usize,
     stmts: usize,
@@ -1582,6 +1705,13 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_pipe(&mut self) -> Result<Val, String> {
+        match if self.has_if { self.parse_choice() } else { None } {
+            Some(v) => v,
+            None => self.parse_piped(),
+        }
+    }
+
+    fn parse_piped(&mut self) -> Result<Val, String> {
         self.enter()?;
         let res = (|| {
             let mut cur = self.parse_add()?;
@@ -1639,6 +1769,21 @@ impl<'a> Parser<'a> {
                 lhs = Val::Str(format!("{}{}", sel_text(&lhs, &ctx)?, sel_text(&rhs, &ctx)?));
                 continue;
             }
+            // `[(0,0), (1,0)] + [(x(i), y(i)) for i in range(9)]`: an outline from several runs.
+            if let (Tok::Plus, Val::List(a), Val::List(b)) = (&op, &mut lhs, &rhs) {
+                let numbers = |l: &[Val]| !l.is_empty() && l.iter().all(|v| matches!(v, Val::Num(_)));
+                if numbers(a) && numbers(b) && a.len() == b.len() && matches!(a.len(), 2 | 3) {
+                    return Err(format!("{ctx}: '+' joins lists; add the numbers of two points one by one: (ax+bx, ay+by, az+bz)"));
+                }
+                if numbers(a) != numbers(b) && !a.is_empty() && !b.is_empty() {
+                    return Err(format!("{ctx}: '+' joins two lists of the same kind; to add one point put it in a list: points + [(x, y)]"));
+                }
+                if a.len() + b.len() > MAX_TOTAL_COMP_STEPS {
+                    return Err(format!("{ctx}: the joined list is longer than {MAX_TOTAL_COMP_STEPS}"));
+                }
+                a.extend(b.iter().cloned());
+                continue;
+            }
             let a = lhs.as_num(&ctx)?;
             let b = rhs.as_num(&ctx)?;
             let r = if op == Tok::Plus { a + b } else { a - b };
@@ -1649,14 +1794,23 @@ impl<'a> Parser<'a> {
 
     fn parse_mul(&mut self) -> Result<Val, String> {
         let mut lhs = self.parse_unary()?;
-        while matches!(self.peek(), Tok::Star | Tok::Slash) {
+        while matches!(self.peek(), Tok::Star | Tok::Slash | Tok::Percent | Tok::Floor) {
             let line = self.line();
             let op = self.bump();
             let rhs = self.parse_unary()?;
             let ctx = format!("line {line}: arithmetic");
             let a = lhs.as_num(&ctx)?;
             let b = rhs.as_num(&ctx)?;
-            let r = if op == Tok::Star { a * b } else { a / b };
+            let r = match op {
+                Tok::Star => a * b,
+                Tok::Slash => a / b,
+                Tok::Floor => (a / b).floor(),
+                // As in Python: the result has the sign of the divisor.
+                _ => {
+                    let r = a % b;
+                    if r != 0.0 && (r < 0.0) != (b < 0.0) { r + b } else { r }
+                }
+            };
             lhs = Val::Num(check_finite(r, &ctx)?);
         }
         Ok(lhs)
@@ -1673,7 +1827,18 @@ impl<'a> Parser<'a> {
             self.bump();
             self.parse_unary()
         } else {
-            self.parse_atom()
+            self.parse_atom().and_then(|mut v| {
+                while matches!(self.peek(), Tok::LBracket) {
+                    v = self.parse_index(v)?;
+                }
+                if matches!(self.peek(), Tok::Power) {
+                    let ctx = format!("line {}: arithmetic", self.line());
+                    self.bump();
+                    let e = self.parse_unary()?.as_num(&ctx)?;
+                    v = Val::Num(check_finite(v.as_num(&ctx)?.fpowf(e), &ctx)?);
+                }
+                Ok(v)
+            })
         };
         self.leave();
         res
@@ -1798,109 +1963,6 @@ impl<'a> Parser<'a> {
             k += 1;
         }
         None
-    }
-
-    fn parse_list_comp(&mut self, body_start: usize, for_pos: usize, line: usize) -> Result<Val, String> {
-        let ctx = format!("line {line}: list comprehension");
-        if body_start == for_pos {
-            return Err(format!("{ctx}: missing expression before 'for'"));
-        }
-        self.pos = for_pos + 1; // past 'for'
-        let var_name = match self.bump() {
-            Tok::Ident(s) if !matches!(s.as_str(), "for" | "in" | "def") => s,
-            other => {
-                return Err(format!(
-                    "{ctx}: expected loop variable name after 'for', got {}",
-                    other.describe()
-                ))
-            }
-        };
-        match self.bump() {
-            Tok::Ident(ref s) if s == "in" => {}
-            other => return Err(format!("{ctx}: expected 'in' after '{var_name}', got {}", other.describe())),
-        }
-        match self.bump() {
-            Tok::Ident(ref s) if s == "range" => {}
-            other => return Err(format!("{ctx}: expected 'range(...)' after 'in', got {}", other.describe())),
-        }
-        let (r_pos, r_kw) = self.parse_call_args()?;
-        if !r_kw.is_empty() {
-            return Err(format!("{ctx}: range() accepts positional arguments only"));
-        }
-        let (start, stop, step) = match r_pos.len() {
-            1 => (0i64, whole_int(r_pos[0].as_num(&ctx)?, &ctx)?, 1i64),
-            2 => (
-                whole_int(r_pos[0].as_num(&ctx)?, &ctx)?,
-                whole_int(r_pos[1].as_num(&ctx)?, &ctx)?,
-                1i64,
-            ),
-            3 => (
-                whole_int(r_pos[0].as_num(&ctx)?, &ctx)?,
-                whole_int(r_pos[1].as_num(&ctx)?, &ctx)?,
-                whole_int(r_pos[2].as_num(&ctx)?, &ctx)?,
-            ),
-            n => return Err(format!("{ctx}: range() takes 1 to 3 arguments, got {n}")),
-        };
-        if step == 0 {
-            return Err(format!("{ctx}: range() step must not be 0"));
-        }
-        self.expect(&Tok::RBracket)?;
-        let after_bracket = self.pos;
-
-        let count_i64: i64 = if step > 0 {
-            if stop <= start {
-                0
-            } else {
-                (stop - start + step - 1) / step
-            }
-        } else if stop >= start {
-            0
-        } else {
-            (start - stop + (-step) - 1) / (-step)
-        };
-        if count_i64 as usize > MAX_COMP_ITERS {
-            return Err(format!(
-                "{ctx}: range count ({count_i64}) exceeds limit ({MAX_COMP_ITERS})"
-            ));
-        }
-        let count = count_i64 as usize;
-
-        let prev_var = self.vars.get(&var_name).cloned();
-        let eval_res: Result<Vec<Val>, String> = (|| {
-            let mut out = Vec::with_capacity(count);
-            for idx in 0..count {
-                self.comp_steps += 1;
-                if self.comp_steps > MAX_TOTAL_COMP_STEPS {
-                    return Err(format!(
-                        "{ctx}: total list comprehension iterations exceed limit ({MAX_TOTAL_COMP_STEPS})"
-                    ));
-                }
-                let cur_val = start + (idx as i64) * step;
-                self.vars.insert(var_name.clone(), Val::Num(cur_val as f64));
-                self.pos = body_start;
-                let item = self.parse_pipe()?;
-                if self.pos != for_pos {
-                    return Err(format!(
-                        "line {}: unexpected {} before 'for' in list comprehension",
-                        self.line(),
-                        self.peek().describe()
-                    ));
-                }
-                out.push(item);
-            }
-            Ok(out)
-        })();
-
-        match prev_var {
-            Some(v) => {
-                self.vars.insert(var_name, v);
-            }
-            None => {
-                self.vars.remove(&var_name);
-            }
-        }
-        self.pos = after_bracket;
-        Ok(Val::List(eval_res?))
     }
 
     fn eval_macro_call(
@@ -2593,16 +2655,7 @@ impl<'a> Parser<'a> {
                 let segs = whole_count(get_num_any(2, &["segs", "segments", "sides"], Some(32.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "cyl", "segs", segs, 3, 128);
                 let mut m = build_cone(r, r, h, segs, false, kw.get("fill"), calc_uvs, &ctx, op_id)?;
-                let axis = kw
-                    .get("axis")
-                    .or_else(|| pos.get(3))
-                    .and_then(|v| v.as_str(&ctx).ok())
-                    .unwrap_or("z");
-                match axis.to_lowercase().as_str() {
-                    "x" => m.rotate_deg(0.0, 90.0, 0.0),
-                    "y" => m.rotate_deg(90.0, 0.0, 0.0),
-                    _ => {}
-                }
+                turn_to_axis(&mut m, kw.get("axis").or_else(|| pos.get(3)), &ctx)?;
                 m
             }
             "cone" | "frustum" => {
@@ -2616,13 +2669,7 @@ impl<'a> Parser<'a> {
                 let segs = whole_count(get_num_any(3, &["segs", "segments"], Some(32.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "cone", "segs", segs, 3, 128);
                 let mut m = build_cone(r0, r1, h, segs, true, kw.get("fill"), calc_uvs, &ctx, op_id)?;
-                if let Some(ax) = kw.get("axis").and_then(|v| v.as_str(&ctx).ok()) {
-                    match ax.to_lowercase().as_str() {
-                        "x" => m.rotate_deg(0.0, 90.0, 0.0),
-                        "y" => m.rotate_deg(90.0, 0.0, 0.0),
-                        _ => {}
-                    }
-                }
+                turn_to_axis(&mut m, kw.get("axis"), &ctx)?;
                 m
             }
             "sphere" => {
@@ -2765,16 +2812,7 @@ impl<'a> Parser<'a> {
                 warn_if_clamped(self.scene, "pipe", "segs", segs, 6, 128);
                 let mut m = marmor_core::primitives::make_pipe(r_out, r_in, h, segs, op_id)
                     .map_err(|e| format!("{ctx}: {e}"))?;
-                let axis = kw
-                    .get("axis")
-                    .or_else(|| pos.get(4))
-                    .and_then(|v| v.as_str(&ctx).ok())
-                    .unwrap_or("z");
-                match axis.to_lowercase().as_str() {
-                    "x" => m.rotate_deg(0.0, 90.0, 0.0),
-                    "y" => m.rotate_deg(90.0, 0.0, 0.0),
-                    _ => {}
-                }
+                turn_to_axis(&mut m, kw.get("axis").or_else(|| pos.get(4)), &ctx)?;
                 m
             }
             "loft" => {
@@ -3818,8 +3856,7 @@ impl<'a> Parser<'a> {
                     "curve" => {
                         let path = kw.get("path").or_else(|| pos.get(1))
                             .ok_or(format!("{ctx}: deform('curve') missing path=[(x,y,z),...]"))?.as_vec3_list(&ctx)?;
-                        let axis = kw.get("axis").or_else(|| pos.get(2))
-                            .and_then(|v| v.as_str(&ctx).ok()).and_then(|s| s.chars().next()).unwrap_or('z');
+                        let axis = axis_arg(kw.get("axis").or_else(|| pos.get(2)), 'z', &ctx)?;
                         marmor_core::deform::deform_curve(&mesh, &path, axis, op_id).map_err(|e| format!("{ctx}: {e}"))
                     }
                     "lattice" => {
@@ -3834,8 +3871,7 @@ impl<'a> Parser<'a> {
                         marmor_core::deform::deform_lattice(&mesh, &corners, op_id).map_err(|e| format!("{ctx}: {e}"))
                     }
                     _ => {
-                        let axis = kw.get("axis").or_else(|| pos.get(1))
-                            .and_then(|v| v.as_str(&ctx).ok()).and_then(|s| s.chars().next()).unwrap_or('z');
+                        let axis = axis_arg(kw.get("axis").or_else(|| pos.get(1)), 'z', &ctx)?;
                         let angle = kw.get("angle").or_else(|| pos.get(2)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(45.0);
                         let factor = kw.get("factor").or_else(|| pos.get(2)).map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(std::f64::consts::FRAC_PI_4);
                         let subdivs = whole_count(kw.get("subdivs").map(|v| v.as_num(&ctx)).transpose()?.unwrap_or(0.0), &ctx)?;
@@ -4224,6 +4260,7 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
         vars.insert(k.clone(), Val::Num(v));
     }
     let mut p = Parser {
+        has_if: expr_ops::uses_if(&toks),
         toks,
         pos: 0,
         depth: 0,

@@ -13,7 +13,7 @@ use crate::image::RgbaImage;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Material, PolyMesh};
 use crate::paint::{self, Look, Paint, Site};
-use crate::texture::{MaterialMaps, Texture};
+use crate::texture::{Finish, MaterialMaps, Texture};
 use crate::timing;
 use crate::hash::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -24,6 +24,8 @@ mod unfold;
 
 /// Smallest and largest texture side.
 pub const MIN_SIDE: usize = 16;
+/// Largest texture of a trial build ([`crate::scene::Scene::draft`]).
+pub const DRAFT_SIDE: usize = 512;
 pub const MAX_SIDE: usize = 8192;
 /// Occlusion and thickness are computed up to this fine, above it at a quarter of the texture, and
 /// interpolated.
@@ -157,6 +159,25 @@ pub struct BakeReport {
     pub texels: usize,
     /// Parts left as they are (glass and other see-through materials).
     pub skipped_faces: usize,
+    /// Height map: the distance from black to white, in model units. Middle grey is the surface.
+    pub height: Option<f64>,
+}
+
+impl BakeReport {
+    /// What the height map measures, for the log; empty without one. `metres`: one model unit.
+    pub fn height_note(&self, metres: f64) -> String {
+        match self.height {
+            None => String::new(),
+            Some(h) if h <= 1e-9 => ", the height map is flat: only from= and paint with height= give it relief".into(),
+            Some(h) => format!(", height map 16 bit: middle grey is the surface, black to white {} mm", crate::render::fmt_num(h * metres * 1000.0)),
+        }
+    }
+}
+
+/// A finished map before it is compressed.
+enum Pixels {
+    Color(RgbaImage),
+    Grey16(Vec<u16>),
 }
 
 /// Occlusion and thickness maps of a finished bake, reusable while the shapes stay the same.
@@ -313,6 +334,42 @@ fn bare_look(m: &Material) -> Look {
         roughness: m.roughness,
         emissive: [e[0], e[1], e[2]].map(|v| v * m.emissive_strength),
         height: 0.0,
+        coat: m.maps.as_ref().map_or([0.0; 2], |x| [x.clearcoat, x.clearcoat_roughness]),
+    }
+}
+
+/// What a texel carries besides colour, metal, roughness and relief, when a source material needs
+/// it: clear coat (strength, roughness), sheen (colour, roughness), iridescence.
+type Extra = [f32; 7];
+
+/// The light effects of a bake's source materials, as far as one material can hold them.
+struct Effects {
+    coat: bool,
+    sheen: bool,
+    film: bool,
+    /// Factors the images are multiplied by.
+    finish: Finish,
+}
+
+impl Effects {
+    /// `None` when no source material has any.
+    fn of(mats: &[Material]) -> Option<Self> {
+        let of = |m: &Material| m.maps.as_ref().map(|x| x.finish).unwrap_or_default();
+        let coat = mats.iter().any(|m| m.maps.as_ref().is_some_and(|x| x.clearcoat > 0.0) || m.paint.as_ref().is_some_and(|p| p.has_coat()));
+        let first = of(mats.first()?);
+        // What all of them share goes into the material's own values.
+        let mut finish = if mats.iter().all(|m| of(m) == first) { first } else { Finish::default() };
+        finish.thickness = 0.0;
+        let sheen = mats.iter().any(|m| of(m).has_sheen());
+        if sheen {
+            (finish.sheen, finish.sheen_roughness) = ([1.0; 3], 1.0);
+        }
+        let strongest = mats.iter().map(of).fold(Finish::default(), |a, b| if b.iridescence > a.iridescence { b } else { a });
+        let film = strongest.iridescence > 0.0;
+        if film {
+            (finish.iridescence, finish.iridescence_ior, finish.iridescence_thickness) = (1.0, strongest.iridescence_ior, strongest.iridescence_thickness);
+        }
+        (coat || sheen || film || !finish.is_plain()).then_some(Self { coat, sheen, film, finish })
     }
 }
 
@@ -1252,10 +1309,12 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     let rows = 16;
     let bins = band_cells(&cells, side, rows);
     let misses = AtomicUsize::new(0);
-    let accs: Vec<Vec<Acc>> = parallel(bins.len(), |bi| {
+    let effects = Effects::of(&src.mats);
+    let bands: Vec<(Vec<Acc>, Vec<Extra>)> = parallel(bins.len(), |bi| {
         let y0 = bi * rows;
         let y1 = (y0 + rows).min(side);
         let mut out = vec![Acc { cell: u32::MAX, ..Acc::default() }; side * (y1 - y0)];
+        let mut more: Vec<Extra> = vec![[0.0; 7]; if effects.is_some() { out.len() } else { 0 }];
         let mut missed = 0;
         // Triangles thinner than the gaps between samples. The free texels they touch are theirs
         // too: left empty, those would be filled with the colour of whatever is packed nearby.
@@ -1312,10 +1371,19 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                             a.emissive[k] += look.emissive[k];
                             a.normal[k] += local[k] as f32;
                         });
+                        if let Some(m) = more.get_mut((y - y0) * side + x) {
+                            let f = src.mats[t.mat as usize].maps.as_ref().map(|m| m.finish).unwrap_or_default();
+                            let v = [look.coat[0], look.coat[1], f.sheen[0], f.sheen[1], f.sheen[2], f.sheen_roughness, f.iridescence];
+                            m.iter_mut().zip(v).for_each(|(m, v)| *m += v);
+                        }
                         a.mr[0] += look.metallic;
                         a.mr[1] += look.roughness;
                         a.occlusion += occ as f32;
                         a.height += look.height as f32;
+                        if c.same.is_none() {
+                            // What the other model adds to this one: a displacement map.
+                            a.height += (lerp3(&t.p, sb) - lerp3(&c.p, b)).dot(n) as f32;
+                        }
                         if let Some(f) = &curve {
                             let q = lerp3(&t.p, sb);
                             let e = |(d, s): (f64, f64)| s * (1.0 - d / curve_reach).fmax(0.0);
@@ -1334,9 +1402,10 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
             }
         }
         misses.fetch_add(missed, Ordering::Relaxed);
-        out
+        (out, more)
     });
-    let accs: Vec<Acc> = accs.into_iter().flatten().collect();
+    let (accs, more): (Vec<Vec<Acc>>, Vec<Vec<Extra>>) = bands.into_iter().unzip();
+    let (accs, more): (Vec<Acc>, Vec<Extra>) = (accs.into_iter().flatten().collect(), more.into_iter().flatten().collect());
     let covered: Vec<bool> = accs.iter().map(|a| a.n > 0).collect();
     let texels = covered.iter().filter(|c| **c).count();
     if texels == 0 {
@@ -1361,7 +1430,8 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     let base_name = o.name.as_str();
     // The finished images; compressing them takes long, so it waits until all can go at once.
-    let mut made: Vec<(&'static str, RgbaImage)> = Vec::new();
+    let mut made: Vec<(&'static str, Pixels)> = Vec::new();
+    let mut height = None;
     let mean = |a: &Acc, v: f32| v / a.n.max(1) as f32;
     let mut maps = MaterialMaps { ..Default::default() };
     let mut color = image(&|a| a.color.map(|v| byte(linear_to_srgb(mean(a, v)))));
@@ -1369,21 +1439,54 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         color.rgba.chunks_exact_mut(4).zip(&covered).filter(|(_, c)| !**c).for_each(|(p, _)| p[3] = 0);
         maps.alpha = crate::texture::AlphaMode::Mask(0.5);
     }
-    made.push(("BaseColor", color));
-    made.push(("ORM", image(&|a| [byte(1.0 - mean(a, a.occlusion)), byte(mean(a, a.mr[1])), byte(mean(a, a.mr[0]))])));
+    made.push(("BaseColor", Pixels::Color(color)));
+    made.push(("ORM", Pixels::Color(image(&|a| [byte(1.0 - mean(a, a.occlusion)), byte(mean(a, a.mr[1])), byte(mean(a, a.mr[0]))]))));
     let bent = accs.iter().any(|a| a.n > 0 && (a.normal[0].abs() + a.normal[1].abs()) / a.n as f32 > 0.004);
     if bent || o.maps.contains(&MapKind::Normal) {
-        made.push(("Normal", image(&|a| {
+        made.push(("Normal", Pixels::Color(image(&|a| {
             let n = Vec3::new(a.normal[0] as f64, a.normal[1] as f64, a.normal[2] as f64).normalized();
             let n = if n.len_sq() > 0.5 { n } else { Vec3::Z };
             n.to_f32_array().map(|v| byte(v * 0.5 + 0.5))
-        })));
+        }))));
     }
     let brightest = accs.iter().filter(|a| a.n > 0).flat_map(|a| a.emissive.map(|v| v / a.n as f32)).fold(0.0f32, |m, v| m.fmax(v));
     let glow = brightest > 1e-4;
     let strength = brightest.fmax(1.0);
     if glow {
-        made.push(("Emissive", image(&|a| a.emissive.map(|v| byte(linear_to_srgb(mean(a, v) / strength))))));
+        made.push(("Emissive", Pixels::Color(image(&|a| a.emissive.map(|v| byte(linear_to_srgb(mean(a, v) / strength)))))));
+    }
+    if let Some(fx) = &effects {
+        // One value all over needs no image.
+        let of = |i: usize, k: usize| more[i][k] / accs[i].n.max(1) as f32;
+        let span = |k: usize| (0..accs.len()).filter(|&i| covered[i]).map(|i| of(i, k)).fold((f32::INFINITY, f32::NEG_INFINITY), |r, v| (r.0.fmin(v), r.1.fmax(v)));
+        let even = |ks: std::ops::Range<usize>| -> Option<Vec<f32>> { ks.map(span).map(|(lo, hi)| (hi - lo < 0.004).then_some(hi)).collect() };
+        let draw = |f: &(dyn Fn(usize) -> [u8; 4] + Sync)| -> Pixels {
+            let rgba: Vec<Vec<u8>> = parallel(near.len().div_ceil(side), |y| near[y * side..((y + 1) * side).min(near.len())].iter().flat_map(|&i| f((i as usize).min(accs.len() - 1))).collect());
+            Pixels::Color(RgbaImage { width: side, height: side, rgba: rgba.concat() })
+        };
+        maps.finish = fx.finish;
+        if fx.coat {
+            (maps.clearcoat, maps.clearcoat_roughness) = (1.0, 1.0);
+            match even(0..2) {
+                Some(v) => (maps.clearcoat, maps.clearcoat_roughness) = (v[0], v[1]),
+                None => made.push(("Clearcoat", draw(&|i| [byte(of(i, 0)), byte(of(i, 1)), 0, 255]))),
+            }
+        }
+        if fx.sheen {
+            match even(2..6) {
+                Some(v) => (maps.finish.sheen, maps.finish.sheen_roughness) = ([v[0], v[1], v[2]], v[3]),
+                None => made.push(("Sheen", draw(&|i| {
+                    let c = |k| byte(linear_to_srgb(of(i, k)));
+                    [c(2), c(3), c(4), byte(of(i, 5))]
+                }))),
+            }
+        }
+        if fx.film {
+            match even(6..7) {
+                Some(v) => maps.finish.iridescence = v[0],
+                None => made.push(("Iridescence", draw(&|i| { let v = byte(of(i, 6)); [v, v, v, 255] }))),
+            }
+        }
     }
     // Data maps.
     let bb = src.bounds.iter().fold(Aabb::empty(), |mut b, x| {
@@ -1396,9 +1499,15 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
             MapKind::BaseColor | MapKind::Normal | MapKind::Orm | MapKind::Emissive => continue,
             MapKind::Ao => image(&|a| [byte(1.0 - mean(a, a.occlusion)); 3]),
             MapKind::Height => {
-                let (lo, hi) = accs.iter().filter(|a| a.n > 0).map(|a| a.height / a.n as f32).fold((f32::INFINITY, f32::NEG_INFINITY), |r, h| (r.0.fmin(h), r.1.fmax(h)));
-                let span = (hi - lo).fmax(1e-12);
-                image(&|a| [byte((mean(a, a.height) - lo) / span); 3])
+                // Middle grey is the surface itself, as displacement in Blender, Maya and Unreal expects it.
+                let most = accs.iter().filter(|a| a.n > 0).map(|a| (a.height / a.n as f32).abs()).fold(0.0, f32::fmax);
+                height = Some(2.0 * most as f64);
+                let grey = near.iter().map(|&i| {
+                    let a = &accs[(i as usize).min(accs.len() - 1)];
+                    ((0.5 + 0.5 * mean(a, a.height) / most.fmax(1e-12)).clamp(0.0, 1.0) * 65535.0).round() as u16
+                });
+                made.push((kind.name(), Pixels::Grey16(grey.collect())));
+                continue;
             }
             MapKind::Curvature => image(&|a| [byte(0.5 + 0.5 * mean(a, a.curvature)); 3]),
             MapKind::Thickness => {
@@ -1434,13 +1543,17 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                 std::array::from_fn(|k| (60.0 + 190.0 * paint::cell_rand(t.mat as i64, t.item as i64, k as u64, 77)) as u8)
             }),
         };
-        made.push((kind.name(), img));
+        made.push((kind.name(), Pixels::Color(img)));
     }
-    let made: Vec<(&'static str, Mutex<Option<RgbaImage>>)> = made.into_iter().map(|(n, i)| (n, Mutex::new(Some(i)))).collect();
+    let made: Vec<(&'static str, Mutex<Option<Pixels>>)> = made.into_iter().map(|(n, i)| (n, Mutex::new(Some(i)))).collect();
     at.next("bake: compress the images");
     let packed = parallel(made.len(), |i| {
         let img = made[i].1.lock().unwrap_or_else(|e| e.into_inner()).take();
-        img.map(|img| Arc::new(Texture::from_image(&format!("{base_name}_{}", made[i].0), img)))
+        let name = format!("{base_name}_{}", made[i].0);
+        img.map(|img| Arc::new(match img {
+            Pixels::Color(img) => Texture::from_image(&name, img),
+            Pixels::Grey16(g) => Texture::from_grey16(&name, side, side, &g),
+        }))
     });
     for (i, t) in packed.into_iter().enumerate() {
         // The first ones fill the material's own slots, in the order they were made above.
@@ -1453,6 +1566,9 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
             }
             "Normal" => maps.normal = Some(t),
             "Emissive" => maps.emissive = Some(t),
+            "Clearcoat" => (maps.clearcoat_map, maps.clearcoat_roughness_map) = (Some(Arc::clone(&t)), Some(t)),
+            "Sheen" => maps.sheen_map = Some(t),
+            "Iridescence" => maps.iridescence_map = Some(t),
             n => maps.extra.push((n.to_string(), t)),
         }
     }
@@ -1496,6 +1612,7 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         misses: misses.into_inner(),
         texels,
         skipped_faces: targets.iter().zip(&faces).map(|(m, f)| m.faces.len() - f.len()).sum(),
+        height,
     };
     Ok(Baked { meshes: out_meshes, material, report })
 }

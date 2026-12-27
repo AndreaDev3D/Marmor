@@ -28,6 +28,7 @@ function buildToolsSchema(specPipe) {
         properties: {
           code: { type: "string" },
           strict: { type: "boolean" },
+          draft: { type: "boolean", description: "Textures at most 512 px, for trials." },
           out: {
             type: "array",
             items: { type: "string" },
@@ -38,7 +39,7 @@ function buildToolsSchema(specPipe) {
           size: { type: "integer" },
           view: {
             type: "string",
-            description: "quad|front|back|right|left|top|iso, plus +wire|+tris|+clay|+density",
+            description: "quad|front|back|right|left|top|iso, plus +photo[=samples][+light=studio|soft|dark|sun|sunset|overcast] (path traced, slow) |+wire|+tris|+clay|+density",
           },
           camera: {
             type: "object",
@@ -57,7 +58,7 @@ function buildToolsSchema(specPipe) {
         properties: {
           topic: {
             type: "string",
-            enum: ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking", "tiling"],
+            enum: ["bevel", "deform", "curves", "uv", "remesh", "scene", "surface", "fit", "edit", "modifiers", "topo", "procedural", "sculpt", "attributes", "materials", "painting", "baking", "tiling", "materials_list"],
             description: "Spec topic.",
           },
           part: { type: "string" },
@@ -311,7 +312,7 @@ async function handleToolCall(engine, session, name, args) {
       const camera = parseCamera(args);
       const strict = args.strict == null ? true : Boolean(args.strict);
       await preloadLocalAssets(session, args.code);
-      const obs = session.eval(args.code, { strict });
+      const obs = session.eval(args.code, { strict, draft: Boolean(args.draft) });
       const lines = [obs.text];
       const critique = session.lint().critique;
       if (typeof critique === "string" && critique.length > 0) {

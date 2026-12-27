@@ -33,9 +33,64 @@ impl Collision {
     }
 }
 
+/// The engine an asset is for: it decides the names of the collision shapes, and what the usual
+/// levels and shapes are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Engine {
+    #[default]
+    Any,
+    Unity,
+    Unreal,
+    Godot,
+    Three,
+    Roblox,
+}
+
+impl Engine {
+    pub fn parse(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "any" => Ok(Self::Any),
+            "unity" => Ok(Self::Unity),
+            "unreal" | "ue" | "ue5" => Ok(Self::Unreal),
+            "godot" => Ok(Self::Godot),
+            "three" | "threejs" | "three.js" | "web" => Ok(Self::Three),
+            "roblox" => Ok(Self::Roblox),
+            o => Err(format!("unknown engine '{o}' (use \"unity\", \"unreal\", \"godot\", \"three\" or \"roblox\")")),
+        }
+    }
+
+    /// Unreal (LOD groups, Nanite), Godot and Roblox make the lower levels themselves on import.
+    pub fn usual_lods(self) -> Vec<f64> {
+        match self {
+            Self::Any | Self::Unity | Self::Three => vec![1.0, 0.5, 0.2],
+            Self::Unreal | Self::Godot | Self::Roblox => vec![1.0],
+        }
+    }
+
+    pub fn usual_collision(self) -> Collision {
+        if self == Self::Roblox { Collision::None } else { Collision::Convex }
+    }
+
+    /// Does the engine want one mesh per hull, found by its name?
+    fn names_hulls(self) -> bool {
+        matches!(self, Self::Unreal | Self::Godot)
+    }
+
+    /// The name of hull `k` of `n`.
+    fn hull_name(self, asset: &str, k: usize, n: usize) -> String {
+        match self {
+            Self::Unreal => format!("UCX_{asset}_LOD0_{:02}", k + 1),
+            Self::Godot if n == 1 => format!("{asset}_convcolonly"),
+            Self::Godot => format!("{asset}_{}_convcolonly", k + 1),
+            _ => format!("{asset}_collision"),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct GameOptions {
     pub name: String,
+    pub engine: Engine,
     pub target_tris: usize,
     /// Share of the budget per level; the first is LOD0.
     pub lods: Vec<f64>,
@@ -89,16 +144,19 @@ fn keeps_shape(volume: f64, new_volume: f64, m: &PolyMesh, out: &PolyMesh) -> bo
 }
 
 /// Simplify to about `target` triangles; a collapse that would open the part or lose its shape is
-/// tried again with more triangles, and the original is kept when none works.
-fn simplify(m: &PolyMesh, target: usize, op: u32) -> PolyMesh {
+/// tried again with more triangles, and the original is kept when none works. One that makes the part
+/// pass through itself is tried again up to two and a half times the target, then taken as it is
+/// (second answer: true).
+fn simplify(m: &PolyMesh, target: usize, op: u32) -> (PolyMesh, bool) {
     let tri = m.triangulated();
     let n = tri.faces.len();
     if target >= n {
-        return tri;
+        return (tri, false);
     }
     let mut want = target.max(4);
     let volume = tri.signed_volume();
-    while want < n {
+    let mut crossing: Option<PolyMesh> = None;
+    while want < n && (crossing.is_none() || want <= target * 5 / 2) {
         if let Ok(mut out) = crate::decimate_qem::decimate(&tri, (want as f64 / n as f64).fmax(0.05), Some(want), None, None, op) {
             out.surface = m.surface;
             let sound = {
@@ -106,12 +164,16 @@ fn simplify(m: &PolyMesh, target: usize, op: u32) -> PolyMesh {
                 i.nan_verts == 0 && i.non_manifold_edges == 0 && (m.surface || (i.watertight && i.signed_volume > 0.0 && keeps_shape(volume, i.signed_volume, m, &out)))
             };
             if sound && out.faces.len() >= 4 {
-                return out;
+                let clean = |p: &PolyMesh| !crate::boolean::has_self_intersections(p);
+                if m.surface || clean(&out) || (crossing.is_none() && !clean(&tri)) {
+                    return (out, false);
+                }
+                crossing.get_or_insert(out);
             }
         }
         want = want * 3 / 2 + 2;
     }
-    tri
+    crossing.map_or((tri, false), |c| (c, true))
 }
 
 /// Can any of the part be seen from outside? Rays start on the surface and must leave the scene.
@@ -244,8 +306,8 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         let full = if li == 0 { o.target_tris } else { o.target_tris.min(before) };
         let budget = share_budget(&sizes, (full as f64 * share).round() as usize);
         let timed = timing::stage("game_ready: simplify the parts");
-        let low: Vec<PolyMesh> = bake::parallel(parts.len(), |i| {
-            let mut m = simplify(source[i], budget[i], op);
+        let (low, crossing): (Vec<PolyMesh>, Vec<bool>) = bake::parallel(parts.len(), |i| {
+            let (mut m, crosses) = simplify(source[i], budget[i], op);
             if m.faces.len() < sizes[i].0 {
                 crate::sheet::carry_uvs(&mut m, source[i]);
             }
@@ -255,8 +317,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             m.smooth_angle_deg = Some(m.smooth_angle_deg.unwrap_or(40.0).fmax(40.0));
             // Large faces lead, so a plate stays flat beside its small bevel instead of leaning into it.
             m.weighted_normals = true;
-            m
-        });
+            (m, crosses)
+        })
+        .into_iter()
+        .unzip();
         drop(timed);
         let mut b = o.bake.clone();
         b.name = if li == 0 { o.name.clone() } else { format!("{}_LOD{li}", o.name) };
@@ -347,46 +411,60 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         if !joined.faces.is_empty() {
             made.push((format!("{}_LOD{li}", o.name), joined));
         }
-        lines.push(match baked {
+        let mut line = match baked {
             Some(r) => format!(
-                "LOD{li} {tris} tris, {0}x{0} px, {1} islands covering {2:.0} %{3}",
+                "LOD{li} {tris} tris, {0}x{0} px, {1} islands covering {2:.0} %{3}{4}",
                 b.resolution,
                 r.islands,
                 r.coverage * 100.0,
-                if r.misses > 0 { format!(", {:.1} % of texels found no source", r.misses as f64 * 100.0 / (r.misses + r.texels) as f64) } else { String::new() }
+                if r.misses > 0 { format!(", {:.1} % of texels found no source", r.misses as f64 * 100.0 / (r.misses + r.texels) as f64) } else { String::new() },
+                r.height_note(metres)
             ),
             None => format!("LOD{li} {tris} tris, all on shared sheets"),
-        });
+        };
+        let crossed: Vec<&str> = names_of_parts.iter().zip(&crossing).filter(|(_, c)| **c).map(|(n, _)| *n).collect();
+        if !crossed.is_empty() {
+            line.push_str(&format!(", passes through itself in places ({}): fine from far away, else give this level a larger share", crossed.join(", ")));
+        }
+        lines.push(line);
     }
     let mut at = timing::stage("game_ready: collision shape");
     // What moves needs a collider of its own (a wheel, a door): the shape covers what stands still.
     let still: Vec<&PolyMesh> = if fixed.is_empty() { source.clone() } else { source[..fixed.len()].to_vec() };
     let points = |ms: &mut dyn Iterator<Item = &PolyMesh>| -> Vec<Vec3> { ms.flat_map(|m| m.verts.iter().copied()).collect() };
     let mut flat: Vec<&str> = Vec::new();
+    let mut hulls: Vec<PolyMesh> = Vec::new();
     match o.collision {
         Collision::None => {}
         Collision::Box => {
             let mut b = Aabb::empty();
             points(&mut still.iter().copied()).into_iter().for_each(|p| b.include(p));
-            made.push((format!("{}_collision", o.name), box_mesh(&b, op)?));
+            hulls.push(box_mesh(&b, op)?);
         }
-        Collision::Convex => made.push((format!("{}_collision", o.name), small_hull(&points(&mut still.iter().copied()), 64, op)?)),
+        Collision::Convex => hulls.push(small_hull(&points(&mut still.iter().copied()), 64, op)?),
         Collision::ConvexParts => {
-            let mut all = PolyMesh::new();
             for (m, n) in still.iter().zip(&names_of_parts) {
                 match small_hull(&m.verts, 32, op) {
-                    Ok(h) => all.append_mesh(&h),
+                    Ok(h) => hulls.push(h),
                     // Floor markings and signs without thickness: nothing to bump into.
                     Err(_) if m.surface => flat.push(*n),
                     Err(e) => return Err(format!("part '{n}': {e}")),
                 }
             }
-            if all.faces.is_empty() {
+            if hulls.is_empty() {
                 return Err("collision=\"convex_parts\": every part is flat, so there is no solid to collide with; use collision=\"none\"".into());
             }
-            made.push((format!("{}_collision", o.name), all));
+            if !o.engine.names_hulls() {
+                let mut all = PolyMesh::new();
+                hulls.iter().for_each(|h| all.append_mesh(h));
+                hulls = vec![all];
+            }
         }
     }
+    let (hull_count, hull_tris) = (hulls.len(), hulls.iter().map(tri_count).sum::<usize>());
+    let first_hull = made.len();
+    made.extend(hulls.into_iter().enumerate().map(|(k, h)| (o.engine.hull_name(&o.name, k, hull_count), h)));
+    let hull_name = made.get(first_hull).map(|m| m.0.clone());
     at.next("game_ready: compare the outlines");
     let agree = silhouette_match(&whole, &shape)?;
     drop(at);
@@ -428,7 +506,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         let merged: Vec<&str> = fixed.iter().map(|p| p.0.as_str()).collect();
         scene.gather_under(&o.name, out_names.iter().chain(&clear), &merged)?;
     }
-    let collision = out_names.iter().find(|n| n.ends_with("_collision")).and_then(|n| scene.get_part(n).ok()).map_or(String::new(), |m| format!(", collision {} tris", tri_count(m)));
+    let collision = hull_name.map_or(String::new(), |n| {
+        let named = if o.engine.names_hulls() { format!(" in {hull_count} hull(s) named {n}{}", if hull_count > 1 { " and so on" } else { "" }) } else { String::new() };
+        format!(", collision {hull_tris} tris{named}")
+    });
     let mut report = format!(
         "game_ready '{}': {before} -> {lod0_tris} tris, {} draw call(s){collision}, textures {:.1} MB uncompressed, silhouette match {:.1} % (worst of front/right/top/iso)",
         o.name,

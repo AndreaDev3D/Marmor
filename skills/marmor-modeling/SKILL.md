@@ -11,7 +11,7 @@ The language itself is in the core `marmor` skill. This one is about how to buil
 
 | Shape | Use | Not |
 |---|---|---|
-| Anything with a constant outline (plate, bracket, side of a frame, gasket) | `extrude2d(outline, z0, z1, holes=)`, up to 32 holes. A pegboard or a perforated pipe: drill them all with one `cut(cyl(...), at=[...])` | A box with many cuts |
+| Anything with a constant outline (plate, bracket, side of a frame, gasket) | `extrude2d(outline, z0, z1, holes=)`, up to 512 holes. A pegboard or a perforated pipe: drill them all with one `cut(cyl(...), at=[...])` | A box with many cuts |
 | Anything turned (knob, bottle, wheel, lens, nozzle) | `revolve([(r, z), ...], segs=)` with the whole profile, steps and grooves included. For a ring, repeat the first point at the end, or the profile closes on the axis | A stack of cylinders joined by `add` |
 | Body or housing whose section changes (car body, grip, hull, helmet) | `loft` with sections of the same point count, so corners run through as lines | Many boxes |
 | Cable, hose, rail, handle, frame of tubes | `tube(fillet_path(points, r), r=)` | One `cyl` per straight |
@@ -26,8 +26,9 @@ The language itself is in the core `marmor` skill. This one is about how to buil
 4. **Openings and pockets**, all cuts of one kind in one call.
 5. **Bosses, ribs, small add-ons.**
 6. **Small edge bevel over everything**, last: `bevel(sharp, 0.4, 2)`. Real objects have no sharp edges, and light needs them to draw a highlight.
-7. `average_normals(mode="face_area")`: keeps big faces flat beside small bevels. `game_ready()` does this by itself.
-8. Materials or paint.
+7. Materials or paint.
+
+Shading needs no step of its own: beside a bevel, big faces stay exactly flat. `average_normals(mode="face_area")` is for imported meshes and for shapes that were smoothed; on Marmor's own bevels it tilts flat faces by 1 to 4 degrees.
 
 A bevel before the cuts leaves the new edges sharp; a large one after the cuts runs into the holes. If a bevel is too wide for a corner, the log says `clamped to ...`: make it smaller, or bevel fewer edges, `bevel("sharp and z>0.1", ...)`.
 

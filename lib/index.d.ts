@@ -159,14 +159,17 @@ export interface MarmorMeasuredCamera {
   width?: number;
   height?: number;
   /**
-   * `shaded` (default) or `mask` (flat silhouette). Overlays, joined with `+`: `wire`, `tris`,
-   * `clay`, `density`, `density=512`; and with `eye` also `blur` (how blurred textures look).
+   * `shaded` (default) or `mask` (flat silhouette). Joined with `+`: `photo` (path traced;
+   * `photo=256`, `light=sun`, `exposure=0.5`), and the overlays `wire`, `tris`, `clay`, `density`,
+   * `density=512`; with `eye` also `blur` (how blurred textures look).
    */
   mode?: "shaded" | "mask" | string;
   /** First-person camera instead of the measured one: where the viewer's eye is (model units). */
   eye?: [number, number, number];
   /** What the eye looks at. */
   look?: [number, number, number];
+  /** Lens opening of a `photo` taken with `eye`: 2.8 blurs what is nearer or farther than `look`. */
+  fstop?: number;
   /** Vertical field of view in degrees (default 60). */
   fov?: number;
   /** `studio` (default), `white`, or `transparent`. */
@@ -245,6 +248,8 @@ export interface SessionEvalOptions {
   dialect?: MarmorDialect;
   /** Roll back automatically if strict manifold/invariant checks fail (default `true`). */
   strict?: boolean;
+  /** Trial build: every texture at most 512 px, quick shadows (default `false`). */
+  draft?: boolean;
   /** Model unit (`m|cm|mm|um|in|ft`; defaults to current scene unit / `"m"`). */
   unit?: MarmorUnit | string;
 }
@@ -261,7 +266,7 @@ export interface ExportOptions extends EvalOptions {
   scene?: boolean;
   /** Render resolution in pixels for PNG exports (default `512`). */
   size?: number;
-  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`, plus overlays: `iso+wire`, `+tris`, `+clay`, `+density`). */
+  /** Camera view for PNG renders (`quad|front|back|right|left|top|iso`, default `"quad"`, plus `iso+photo`, `+light=sun`, `+exposure=0.5`, and overlays: `iso+wire`, `+tris`, `+clay`, `+density`). */
   view?: MarmorRenderView | string;
 }
 
@@ -326,7 +331,7 @@ export class MarmorEngine {
   constructor(instance: WebAssembly.Instance);
   /** Return the compact language reference or formal GBNF grammar. */
   spec(opts?: EngineSpecOptions): string;
-  /** Return an on-demand domain spec (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling`). */
+  /** Return an on-demand domain spec (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling|materials_list`). */
   specTopic(topic: string): string;
   /** Create a new stateful modeling session. */
   createSession(): MarmorSession;
@@ -348,5 +353,5 @@ export function renderPng(code: string, size?: number, opts?: ExportOptions): Pr
 export function drawSvg(code: string, opts?: ExportOptions): Promise<string>;
 /** Return the compact language reference or formal GBNF grammar. */
 export function getSpec(opts?: SpecOptions): Promise<string>;
-/** Return an on-demand domain spec (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling`). */
+/** Return an on-demand domain spec (`bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling|materials_list`). */
 export function getSpecTopic(topic: string, opts?: TopicOptions): Promise<string>;
