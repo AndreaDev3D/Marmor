@@ -451,6 +451,17 @@ fn height_maps_measure_what_the_high_part_adds() {
     assert!(notes(code).contains("black to white 8 mm"), "{}", notes(code));
 }
 
+/// Colour and normal are the same on a step and beside it: only the height tells that a texel on its
+/// edge needs all four samples.
+#[test]
+fn a_height_map_has_soft_steps() {
+    let s = run("high = box(100,100,10) | add(box(20,20,8, rot=(0,0,20), at=(0,0,5)))\n\
+        low = box(100,100,10) | bake(from=high, resolution=256, cage=6, ao_rays=0, maps=[\"height\"], uv=\"unwrap\")");
+    let img = extra(s.get_part("low").expect("low"), "Height").image().expect("decoded");
+    let count = |v: u8| img.rgba.chunks_exact(4).filter(|p| p[0].abs_diff(v) <= 1).count();
+    assert!(count(160) > 4 && count(223) > 4, "{} {} {}", count(160), count(191), count(223));
+}
+
 #[test]
 fn a_draft_keeps_the_script_and_shrinks_its_textures() {
     let code = "a = box(1,1,1) | smart_mat(\"steel\")\nb = box(1,1,1,at=(3,0,0)) | smart_mat(\"oak\")\ngame_ready(target_tris=200, texture_size=1024, name=\"crate\")";
@@ -1000,7 +1011,7 @@ fn a_pattern_along_a_tube_has_one_size_round_and_along() {
     assert_eq!(img(&part("mapping=\"uv\", scale=0.05")), img(&part("mapping=\"uv\", scale=(0.05, 0.05)")));
     for (code, say) in [
         ("a = box(1,1,1) | paint(\"#000000\", pattern=\"dots\", scale=(0.1, 0.2))", "mapping=\"uv\""),
-        ("a = box(1,1,1,calc_uvs=false) | paint(\"#000000\", pattern=\"dots\", scale=0.1, mapping=\"along\")", "follows the part's UVs"),
+        ("a = box(1,1,1,calc_uvs=false) | paint(\"#000000\", pattern=\"dots\", scale=0.1, mapping=\"along\")", "sheet(uv=true) bring some"),
         ("a = box(1,1,1) | paint(\"#000000\", pattern=\"dots\", scale=0.1, mapping=\"round\")", "\"along\""),
     ] {
         let e = fails(code);

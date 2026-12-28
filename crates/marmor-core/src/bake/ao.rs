@@ -69,9 +69,9 @@ pub type Folded = HashMap<(u64, u64), Arc<Texture>>;
 
 /// Bake the occlusion of `meshes` into one map and make their materials read it. Meshes with the
 /// same number in `sets` shade each other; one that moves has a number of its own and shades only
-/// itself. Faces that already have occlusion of their own from a bake keep it. `None`: no material
-/// would use the map.
-pub fn bake(meshes: &mut [PolyMesh], sets: &[usize], o: &AoOptions, folded: &mut Folded) -> Result<Option<AoReport>, String> {
+/// itself. `around`: what else shades them, each with the set it shades. Faces that already have
+/// occlusion of their own from a bake keep it. `None`: no material would use the map.
+pub fn bake(meshes: &mut [PolyMesh], sets: &[usize], around: &[(&PolyMesh, usize)], o: &AoOptions, folded: &mut Folded) -> Result<Option<AoReport>, String> {
     let wants = |m: &crate::mesh::Material| !is_see_through(m) && m.maps.as_ref().is_none_or(|x| x.occlusion.is_none() || x.shared);
     if o.rays == 0 || !meshes.iter().any(|m| m.faces.iter().any(|f| m.materials.get(f.mat_id as usize).is_some_and(wants))) {
         return Ok(None);
@@ -91,9 +91,10 @@ pub fn bake(meshes: &mut [PolyMesh], sets: &[usize], o: &AoOptions, folded: &mut
     if side < MIN_SIDE {
         return Err(format!("the occlusion map must be at least {MIN_SIDE} px wide (got {side})"));
     }
-    // What casts the shadow: everything that stands still, and for a moving part the part itself.
+    // What casts the shadow: everything of the same set, which for a moving part is the part itself.
     let worlds = parallel(sets.iter().max().map_or(1, |m| m + 1), |s| {
-        let own: Vec<&PolyMesh> = targets.iter().zip(sets).filter(|(_, k)| **k == s).map(|(m, _)| *m).collect();
+        let all = targets.iter().zip(sets).map(|(m, k)| (*m, *k)).chain(around.iter().copied());
+        let own: Vec<&PolyMesh> = all.filter(|x| x.1 == s).map(|x| x.0).collect();
         occluders(&own, distance)
     });
     let world = |k: usize| &worlds[sets[k]];
@@ -431,7 +432,7 @@ mod tests {
         let mut side = wall();
         side.verts.iter_mut().for_each(|v| *v = Vec3::new(2.1 + v.z, v.y, v.x + 2.0));
         let mut ms = [wall(), side];
-        let r = bake(&mut ms, &[0, 0], &options(), &mut Folded::default()).expect("bake").expect("map");
+        let r = bake(&mut ms, &[0, 0], &[], &options(), &mut Folded::default()).expect("bake").expect("map");
         assert!(r.density > 10.0 && (2..12).contains(&r.islands), "{r:?}");
         let (open, corner) = (at(&ms[0], Vec3::new(-1.0, 0.0, 0.1), Vec3::Z), at(&ms[0], Vec3::new(1.93, 0.0, 0.1), Vec3::Z));
         assert!(open > 0.97, "open floor {open}");
@@ -439,7 +440,7 @@ mod tests {
         // As a moving part the wall leaves no shadow behind.
         let mut ms = [wall(), ms[1].clone()];
         ms[1].materials = vec![Material::default()];
-        bake(&mut ms, &[0, 1], &options(), &mut Folded::default()).expect("bake").expect("map");
+        bake(&mut ms, &[0, 1], &[], &options(), &mut Folded::default()).expect("bake").expect("map");
         assert!(at(&ms[0], Vec3::new(1.93, 0.0, 0.1), Vec3::Z) > 0.97);
     }
 
@@ -449,7 +450,7 @@ mod tests {
         plate.verts.iter_mut().for_each(|v| v.z += 0.1 + 0.005);
         plate.materials = vec![Material::default()];
         let mut ms = [wall(), plate];
-        bake(&mut ms, &[0, 0], &options(), &mut Folded::default()).expect("bake").expect("map");
+        bake(&mut ms, &[0, 0], &[], &options(), &mut Folded::default()).expect("bake").expect("map");
         for x in [0.5, 0.51, 0.55, 0.7] {
             let v = at(&ms[0], Vec3::new(x, 0.1, 0.1), Vec3::Z);
             // Close by, the plate does take some light.
@@ -461,7 +462,7 @@ mod tests {
     fn second_uvs_cover_every_face_once_and_survive_joining() {
         let mut ms = [wall(), wall()];
         ms[1].verts.iter_mut().for_each(|v| v.z += 3.0);
-        bake(&mut ms, &[0, 0], &options(), &mut Folded::default()).expect("bake").expect("map");
+        bake(&mut ms, &[0, 0], &[], &options(), &mut Folded::default()).expect("bake").expect("map");
         let mut all = PolyMesh::new();
         ms.iter().for_each(|m| all.append_mesh(m));
         carry_second_set(&mut all, &[&ms[0], &ms[1]]);

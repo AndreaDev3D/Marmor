@@ -396,35 +396,59 @@ fn small_hull(points: &[Vec3], corners: usize, op: u32) -> Result<PolyMesh, Stri
 fn fewer_hulls(hulls: Vec<PolyMesh>, most: usize, op: u32) -> Result<Vec<PolyMesh>, String> {
     // With many parts the first joins go by their boxes, which is quick.
     const FEW: usize = 80;
+    let most = most.max(1);
     let mut sets: Vec<Vec<Vec3>> = hulls.into_iter().map(|h| h.verts).collect();
-    while sets.len() > most.max(1) {
-        let exact = sets.len() <= FEW;
-        let room = |p: &[Vec3]| -> f64 {
-            if exact {
-                return small_hull(p, 32, op).map_or(0.0, |h| h.signed_volume().abs());
-            }
-            let mut b = Aabb::empty();
-            p.iter().for_each(|v| b.include(*v));
-            let s = b.size();
-            s.x * s.y * s.z
+    let both = |sets: &[Vec<Vec3>], i: usize, j: usize| [&sets[i][..], &sets[j][..]].concat();
+    let joined = |sets: &[Vec<Vec3>], i: usize, j: usize| small_hull(&both(sets, i, j), 32, op).map_or_else(|_| both(sets, i, j), |h| h.verts);
+    // Of each set the cheapest one before it: `cost(i, j)` for `j < i`, and `j`.
+    let cheapest = |left: &[usize], i: usize, cost: &dyn Fn(usize, usize) -> f64| left.iter().take_while(|&&j| j < i).map(|&j| (cost(i, j), j)).min_by(|a, b| a.0.total_cmp(&b.0));
+    let first = |left: &[usize], best: &[Option<(f64, usize)>]| left.iter().filter_map(|&i| best[i].map(|b| (b.0, i, b.1))).min_by(|a, b| a.0.total_cmp(&b.0));
+    if sets.len() > most.max(FEW) {
+        let boxed = |p: &[Vec3]| p.iter().fold(Aabb::empty(), |mut b, v| { b.include(*v); b });
+        let room = |b: &Aabb| { let s = b.size(); s.x * s.y * s.z };
+        let mut boxes: Vec<Aabb> = sets.iter().map(|p| boxed(p)).collect();
+        let cost = |boxes: &[Aabb], i: usize, j: usize| {
+            let (a, b) = (&boxes[i], &boxes[j]);
+            let mut c = *a;
+            c.include(b.min);
+            c.include(b.max);
+            room(&c) - room(a) - room(b)
         };
-        let until = if exact { most.max(1) } else { most.max(FEW) };
-        let mut own: Vec<f64> = sets.iter().map(|p| room(p)).collect();
-        let both = |sets: &[Vec<Vec3>], i: usize, j: usize| [&sets[i][..], &sets[j][..]].concat();
+        let mut left: Vec<usize> = (0..sets.len()).collect();
+        let mut best: Vec<Option<(f64, usize)>> = left.iter().map(|&i| cheapest(&left, i, &|i, j| cost(&boxes, i, j))).collect();
+        while left.len() > most.max(FEW) {
+            let Some((_, i, j)) = first(&left, &best) else { break };
+            sets[j] = joined(&sets, i, j);
+            boxes[j] = boxed(&sets[j]);
+            left.retain(|&k| k != i);
+            for &k in left.iter().filter(|&&k| k >= j) {
+                let old = best[k];
+                let new = if k == j { None } else { Some((cost(&boxes, k, j), j)) };
+                best[k] = match (old, new) {
+                    // The one it had is another now, or gone.
+                    (Some((_, w)), Some(_)) if w == i || w == j => cheapest(&left, k, &|i, j| cost(&boxes, i, j)),
+                    (Some(o), Some(n)) => Some(if n.0.total_cmp(&o.0).then(n.1.cmp(&o.1)).is_lt() { n } else { o }),
+                    _ => cheapest(&left, k, &|i, j| cost(&boxes, i, j)),
+                };
+            }
+        }
+        sets = left.into_iter().map(|i| std::mem::take(&mut sets[i])).collect();
+    }
+    if sets.len() > most {
+        let room = |p: &[Vec3]| small_hull(p, 32, op).map_or(0.0, |h| h.signed_volume().abs());
         let n = sets.len();
+        let mut own: Vec<f64> = bake::parallel(n, |i| room(&sets[i]));
         let mut more: Vec<Vec<f64>> = bake::parallel(n, |i| (0..i).map(|j| room(&both(&sets, i, j)) - own[i] - own[j]).collect());
         let mut left: Vec<usize> = (0..n).collect();
-        while left.len() > until {
-            let pairs = left.iter().flat_map(|&i| left.iter().filter(move |&&j| j < i).map(move |&j| (i, j)));
-            let Some((i, j)) = pairs.min_by(|a, b| more[a.0][a.1].total_cmp(&more[b.0][b.1])) else { break };
-            sets[j] = match small_hull(&both(&sets, i, j), 32, op) {
-                Ok(h) => h.verts,
-                Err(_) => both(&sets, i, j),
-            };
+        while left.len() > most {
+            let best: Vec<Option<(f64, usize)>> = (0..n).map(|i| cheapest(&left, i, &|i, j| more[i][j])).collect();
+            let Some((_, i, j)) = first(&left, &best) else { break };
+            sets[j] = joined(&sets, i, j);
             own[j] = room(&sets[j]);
             left.retain(|&k| k != i);
-            for &k in left.iter().filter(|&&k| k != j) {
-                more[k.max(j)][k.min(j)] = room(&both(&sets, k, j)) - own[k] - own[j];
+            let new = bake::parallel(left.len(), |k| if left[k] == j { 0.0 } else { room(&both(&sets, left[k], j)) - own[left[k]] - own[j] });
+            for (&k, new) in left.iter().zip(new).filter(|x| *x.0 != j) {
+                more[k.max(j)][k.min(j)] = new;
             }
         }
         sets = left.into_iter().map(|i| std::mem::take(&mut sets[i])).collect();
@@ -767,7 +791,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 let _timed = timing::stage("game_ready: occlusion map");
                 // Each part on a joint moves by itself.
                 let sets: Vec<usize> = named.iter().enumerate().map(|(k, n)| if k < still { b.circle(n) } else { b.ao_alone.len() + 1 + k - still }).collect();
-                if let Some(r) = ao::bake(&mut meshes, &sets, &a, &mut folded)? {
+                // What moves on the main mesh shades only itself, there and here.
+                let around: Vec<(&PolyMesh, usize)> = if piece.group.is_some() { pieces.iter().filter(|p| p.group.is_none()).flat_map(|p| &p.parts[..p.still]).map(|&i| (source[i], b.circle(names_of_parts[i]))).collect() } else { Vec::new() };
+                if let Some(r) = ao::bake(&mut meshes, &sets, &around, &a, &mut folded)? {
                     if li == 0 {
                         let whose = if o.groups.is_empty() { String::new() } else { format!(" of {}", piece.name) };
                         ao_line.push_str(&format!("; ambient occlusion map{whose} on the second UV set: {0}x{0} px, {1:.0} px per m, {3} pieces covering {4:.0} %, shadows reach {2:.1} m", r.resolution, r.density / metres, r.distance * metres, r.islands, r.coverage * 100.0));
@@ -1005,7 +1031,28 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
 
 #[cfg(test)]
 mod tests {
-    use super::fits;
+    use super::{fewer_hulls, fits};
+    use crate::math::Vec3;
+    use crate::mesh::PolyMesh;
+
+    /// Three heaps of forty boxes become three hulls, one round each heap.
+    #[test]
+    fn hulls_join_with_their_neighbours() {
+        let boxes: Vec<PolyMesh> = (0..120)
+            .map(|i| {
+                let k = f64::from(i / 3);
+                let mut m = crate::primitives::make_box(0.5, 0.5, 0.5, 1);
+                let to = Vec3::new(f64::from(i % 3) * 20.0 + k % 4.0, (k / 4.0).floor() % 4.0, (k / 16.0).floor());
+                m.verts.iter_mut().for_each(|v| *v += to);
+                m
+            })
+            .collect();
+        for most in [3, 100] {
+            let hulls = fewer_hulls(boxes.clone(), most, 1).expect("hulls");
+            assert!(hulls.len() == most && hulls.iter().all(|h| h.aabb().size().x < 5.0), "{most}");
+            assert!(boxes.iter().flat_map(|b| &b.verts).all(|v| hulls.iter().any(|h| { let b = h.aabb(); let e = Vec3::new(1e-9, 1e-9, 1e-9); (*v - b.min + e).x >= 0.0 && (b.max - *v + e).x >= 0.0 })));
+        }
+    }
 
     #[test]
     fn a_star_stands_for_any_letters() {

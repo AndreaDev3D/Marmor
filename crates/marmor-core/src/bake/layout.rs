@@ -76,6 +76,12 @@ struct Mask {
     runs: Vec<(u16, u16, u16)>,
 }
 
+impl Mask {
+    fn cells(&self) -> usize {
+        self.runs.iter().map(|r| usize::from(r.2)).sum()
+    }
+}
+
 /// Overlapping and touching runs of a row become one. `runs`: (row, first, one past the last).
 fn merged(mut runs: Vec<(u16, u16, u16)>) -> Vec<(u16, u16, u16)> {
     runs.sort_unstable();
@@ -254,19 +260,26 @@ impl Grid {
 
 /// Every island at `scale` cells per unit on a grid of `side` cells, or `None` when one is left over.
 fn try_at(shapes: &[Shape], order: &[usize], side: usize, half: usize, scale: f64) -> Option<Vec<(usize, usize, bool)>> {
+    // What takes more cells than there are does not fit, and need not be tried.
+    let mut flat: Vec<Option<Mask>> = Vec::with_capacity(shapes.len());
+    let mut room = side * side;
+    for s in shapes {
+        if (s.size[0].fmax(s.size[1]) * scale).ceil() as usize + 2 * half > side {
+            return None;
+        }
+        let m = mask(s, scale, false, half);
+        room = room.checked_sub(m.cells())?;
+        flat.push(Some(m));
+    }
     let mut at = vec![(0, 0, false); shapes.len()];
     let mut grid = Grid::new(side);
     // Where the search for a mask ended: nothing below it has become free since.
     let mut from: HashMap<Mask, usize> = HashMap::default();
     for &i in order {
         let s = &shapes[i];
-        let longest = (s.size[0].fmax(s.size[1]) * scale).ceil() as usize;
-        if longest + 2 * half > side {
-            return None;
-        }
         let mut best: Option<(usize, usize, usize, bool, Mask)> = None;
         for turned in [false, true] {
-            let m = mask(s, scale, turned, half);
+            let m = flat[i].take().unwrap_or_else(|| mask(s, scale, turned, half));
             // Below the place found so far, or no better.
             let top = best.as_ref().map_or(side, |b| b.0);
             let start = from.get(&m).copied().unwrap_or(0);
@@ -295,25 +308,42 @@ fn scale_for(shapes: &[Shape], side: usize, half: usize, share: f64) -> f64 {
     (root - b) / (2.0 * area).fmax(1e-300)
 }
 
+/// Cells per unit above which the islands take more cells than there are, but no more than `most`.
+fn roomy(shapes: &[Shape], side: usize, half: usize, most: f64) -> f64 {
+    let (mut lo, mut hi) = (0.0, most);
+    for _ in 0..5 {
+        let mid = (lo + hi) * 0.5;
+        let cells = crate::par::runs(shapes.len(), 256, |r| shapes[r].iter().map(|s| mask(s, mid, false, half).cells()).sum::<usize>());
+        if cells.into_iter().sum::<usize>() <= side * side { lo = mid } else { hi = mid }
+    }
+    hi
+}
+
 /// Lay the islands out at the largest common scale. `gap`: free pixels between them. By default it
-/// is 1/256 of the side, and half of that (but no less than 4) where the gaps would take more room
-/// than the islands.
+/// is 1/256 of the side: the smaller images that a level seen at a third of its size uses keep the
+/// colours of neighbours apart. An image of more than 2048 pixels is laid out in steps of 4.
 pub(super) fn lay_out(islands: &[Island], targets: &[&PolyMesh], side: usize, gap: Option<usize>) -> Result<Placement, String> {
     let shapes: Vec<Shape> = crate::par::runs(islands.len(), 64, |r| islands[r].iter().map(|i| shape(i, targets)).collect::<Vec<_>>()).into_iter().flatten().collect();
     let longest = shapes.iter().fold(0.0f64, |a, i| a.fmax(i.size[0]).fmax(i.size[1]));
     if longest <= 0.0 {
         return Err("the parts have no surface to unwrap".into());
     }
-    let cell = side.div_ceil(FINEST);
-    let grid = side / cell;
-    let half = |gap: usize| gap.div_ceil(2 * cell);
-    let gap = gap.unwrap_or_else(|| {
-        let full = (side / 256).max(4);
-        let s = scale_for(&shapes, grid, half(full), 0.9);
-        let fill = shapes.iter().map(|i| i.area).sum::<f64>() * s * s / (grid * grid) as f64;
-        if fill < 0.45 { (side / 512).max(4) } else { full }
-    });
-    let half = half(gap);
+    // The size of a cell, the cells across, half the gap in cells, and how many islands of a single
+    // cell there is room for: more of them never fit.
+    let on = |side: usize| {
+        let gap = gap.unwrap_or((side / 256).max(4));
+        let cell = side.div_ceil(FINEST);
+        let (grid, half) = (side / cell, gap.div_ceil(2 * cell));
+        (cell, grid, half, (grid / (2 * half + 1)).pow(2), gap)
+    };
+    let (cell, grid, half, room, gap) = on(side);
+    let refused = || {
+        let larger = if on(2 * side).3 > room { "a larger resolution, " } else { "" };
+        Err(format!("{} UV islands with {gap} px padding do not fit in {side} px; use {larger}less padding, or fewer and larger pieces", islands.len()))
+    };
+    if shapes.len() > room {
+        return refused();
+    }
     // Wide ones first, and of those about as wide the long ones.
     let guess = scale_for(&shapes, grid, half, 0.95);
     let mut order: Vec<usize> = (0..shapes.len()).collect();
@@ -341,12 +371,15 @@ pub(super) fn lay_out(islands: &[Island], targets: &[&PolyMesh], side: usize, ga
                 hi = sizes.get(i + 1).copied().unwrap_or(if ends { lo } else { hi });
             }
             None if best.is_some() => hi = sizes[0],
-            None => (lo, hi) = (lo * 0.6, lo),
+            None => {
+                hi = roomy(&shapes, grid, half, lo);
+                lo = hi * 0.6;
+            }
         }
     }
     match best {
         Some((s, at)) => Ok(Placement { scale: s * cell as f64, at: at.into_iter().map(|(x, y, t)| (x * cell, y * cell, t)).collect() }),
-        None => Err(format!("{} UV islands with {gap} px padding do not fit in {side} px; use a larger resolution or less padding", islands.len())),
+        None => refused(),
     }
 }
 
@@ -423,7 +456,7 @@ mod tests {
         for (side, gap, least) in [(256, None, 0.22), (1024, Some(9), 0.3), (3000, None, 0.42), (4096, Some(0), 0.55)] {
             let p = lay_out(&isl, &[&m], side, gap).expect("fits");
             let tris = placed(&m, &isl, &p);
-            let want = gap.unwrap_or((side / 512).max(4)) as f64;
+            let want = gap.unwrap_or((side / 256).max(4)) as f64;
             for (i, a) in tris.iter().enumerate() {
                 assert!(a.iter().flatten().flatten().all(|v| (0.0..=side as f64).contains(v)), "{i} leaves the image");
                 for (j, b) in tris[..i].iter().enumerate() {
@@ -447,5 +480,13 @@ mod tests {
         let (m, isl) = pieces(&vec![bar(1.0, 0.1); 600]);
         let e = lay_out(&isl, &[&m], 64, None).err().expect("no room");
         assert!(e.contains("600 UV islands") && e.contains("larger resolution"), "{e}");
+        // From 1024 px on the gap grows with the image, which is then no way out.
+        let (m, isl) = pieces(&vec![bar(1.0, 0.1); 42_000]);
+        let e = lay_out(&isl, &[&m], 1024, None).err().expect("no room");
+        assert!(!e.contains("larger resolution") && e.contains("less padding"), "{e}");
+        // Close to the last island that fits, they still get their places.
+        let (m, isl) = pieces(&vec![bar(1.0, 0.1); 144]);
+        let p = lay_out(&isl, &[&m], 64, None).expect("fits");
+        assert!(p.at.len() == 144, "{}", p.scale);
     }
 }

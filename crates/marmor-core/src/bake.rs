@@ -800,6 +800,12 @@ fn uvs_usable(m: &PolyMesh, faces: &[usize]) -> Result<(), String> {
     if islands > 64 && islands * 3 > faces.len() {
         return Err(format!("the UV map is in {islands} pieces for {} faces", faces.len()));
     }
+    // More area than the square has must overlap: copies of a part all lie on each other, and to
+    // compare every pair of them takes long.
+    let area: f64 = faces.iter().map(|&f| uv_area(&m.faces[f].uvs)).sum();
+    if area > 1.001 {
+        return Err(format!("the faces overlap in the UV map, whose area is {area:.1} times the square"));
+    }
     let (over, _) = crate::uv_tools::overlaps(m, Some(faces));
     if over.is_empty() { Ok(()) } else { Err(format!("{} faces overlap in the UV map", over.len())) }
 }
@@ -1414,14 +1420,16 @@ struct Shade {
     other: [f32; 3],
     opacity: f32,
     normal: [f32; 3],
-    /// The paint's relief in texels.
+    /// The paint's relief in texels, with the height over the target when a map of it is wanted.
     height: f32,
+    /// 0 unless a map of it is wanted.
+    curvature: f32,
 }
 
 impl Shade {
-    /// `opacity`: 1 unless glass is baked.
-    fn of(look: &Look, n: Vec3, occlusion: f64, foot: f64, opacity: f32) -> Shade {
-        Shade { color: look.color, emissive: look.emissive, other: [look.metallic, look.roughness, occlusion as f32], opacity, normal: [n.x as f32, n.y as f32, n.z as f32], height: (look.height / foot) as f32 }
+    /// `opacity`: 1 unless glass is baked. `rise`: the height over the target.
+    fn of(look: &Look, n: Vec3, occlusion: f64, foot: f64, opacity: f32, rise: f64, curvature: f32) -> Shade {
+        Shade { color: look.color, emissive: look.emissive, other: [look.metallic, look.roughness, occlusion as f32], opacity, normal: [n.x as f32, n.y as f32, n.z as f32], height: ((look.height + rise) / foot) as f32, curvature }
     }
 
     /// Close enough that two more samples would move their mean by a step or two of an 8-bit image.
@@ -1430,7 +1438,7 @@ impl Shade {
         let k = 0.1;
         let light = |a: &[f32; 3], b: &[f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= k * a.fmax(*b).fmax(0.02));
         let plain = |a: &[f32; 3], b: &[f32; 3], most: f32| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= most);
-        light(&self.color, &b.color) && light(&self.emissive, &b.emissive) && plain(&self.other, &b.other, 0.5 * k) && plain(&self.normal, &b.normal, 0.5 * k) && (self.opacity - b.opacity).abs() <= 0.5 * k && (self.height - b.height).abs() <= 2.0 * k
+        light(&self.color, &b.color) && light(&self.emissive, &b.emissive) && plain(&self.other, &b.other, 0.5 * k) && plain(&self.normal, &b.normal, 0.5 * k) && (self.opacity - b.opacity).abs() <= 0.5 * k && (self.height - b.height).abs() <= 2.0 * k && (self.curvature - b.curvature).abs() <= k
     }
 }
 
@@ -1887,6 +1895,7 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     let curve_reach = src.diag * 0.012;
     let curve_items = source.unwrap_or(targets);
     let curve = o.maps.contains(&MapKind::Curvature).then(|| EdgeField::build(curve_items, &[(curve_reach, true), (curve_reach, false)]));
+    let tall = o.maps.contains(&MapKind::Height);
 
     let rows = 16;
     let bins = band_cells(&cells, side, rows);
@@ -1969,7 +1978,14 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                         let local = [bent.dot(tg), bent.dot(bt), bent.dot(n)];
                         // Of two samples the clearer one says less about the colour of their texel.
                         let (opacity, weight) = if o.glass.is_some() { (look.opacity(), look.opacity() + VEIL) } else { (1.0, 1.0) };
-                        let shade = Shade::of(&look, unpainted, occ, c.foot, opacity);
+                        // What the other model adds to this one: a displacement map.
+                        let rise = if c.same.is_none() { (lerp3(&t.p, sb) - lerp3(&c.p, b)).dot(n) } else { 0.0 };
+                        let curvature = curve.as_ref().map_or(0.0, |f| {
+                            let q = lerp3(&t.p, sb);
+                            let e = |(d, s): (f64, f64)| s * (1.0 - d / curve_reach).fmax(0.0);
+                            (e(f.convex(q, sn, t.item, curve_reach)) - e(f.concave(q, sn, t.item, curve_reach))) as f32
+                        });
+                        let shade = Shade::of(&look, unpainted, occ, c.foot, opacity, if tall { rise } else { 0.0 }, curvature);
                         let enough = grid == 2 && pick == 1 && first.as_ref().is_some_and(|f| f.alike(&shade));
                         first.get_or_insert(shade);
                         (0..3).for_each(|k| {
@@ -1989,15 +2005,8 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                         a.mr[1] += look.roughness;
                         a.occlusion += occ as f32;
                         a.height += look.height as f32;
-                        if c.same.is_none() {
-                            // What the other model adds to this one: a displacement map.
-                            a.height += (lerp3(&t.p, sb) - lerp3(&c.p, b)).dot(n) as f32;
-                        }
-                        if let Some(f) = &curve {
-                            let q = lerp3(&t.p, sb);
-                            let e = |(d, s): (f64, f64)| s * (1.0 - d / curve_reach).fmax(0.0);
-                            a.curvature += (e(f.convex(q, sn, t.item, curve_reach)) - e(f.concave(q, sn, t.item, curve_reach))) as f32;
-                        }
+                        a.height += rise as f32;
+                        a.curvature += curvature;
                         a.n += 1;
                         if a.cell == u32::MAX {
                             a.cell = ci;
