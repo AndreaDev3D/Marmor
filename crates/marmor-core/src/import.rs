@@ -1163,7 +1163,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMes
     }
     // Several parts of a scene, or a group of `game_ready`, are one part here, whose shells may lie
     // in each other: what Marmor has written comes back in.
-    let ours = gen.starts_with("marmor");
+    let ours = gen.to_ascii_lowercase().starts_with("marmor");
     // Grip pads and cards are open skins there, and so is the part that holds one.
     if ours {
         let inv = crate::invariants::MeshInvariants::compute(&out);
