@@ -247,7 +247,7 @@ lamp = _foot | add(_neck) | add(_shade) | smooth(35) | mat("enamel", color="#2F6
 A test for skeletons: turn `neck_2` by 30 degrees. The neck bends there, the foot stays, nothing grows.
 
 - **Bones carry scale 1** in the `.glb` and in Unity. Blender's `.fbx` export with its default settings writes 100 on mesh and armature, and a sword in the hand grows with it. Either *Apply Scalings: FBX Unit Scale* (Roblox asks for it), or a scene with `scale_length = 0.01`, everything scaled by 100 and the scale applied: both give 1.
-- **Unity Humanoid** needs `.fbx`: load the `.glb` in Blender and export with the options below. Tried in Unity 6000.7 with a dressed astronaut of 63 bones in a T-pose, named as in `marmor-characters`, section 5: Unity mapped all 55 human bones by itself, height and scale were right, 35 shape keys on each of 4 levels arrived. The extra bones (helmet, pack, plates) stay as ordinary children.
+- **Unity Humanoid** comes with an `.fbx` by itself, or with the `.glb` and a few lines of code (below). For the `.fbx`: load the `.glb` in Blender and export with the options below. Tried in Unity 6000.7 with a dressed astronaut of 63 bones in a T-pose, named as in `marmor-characters`, section 5: Unity mapped all 55 human bones by itself, height and scale were right, 35 shape keys on each of 4 levels arrived. The extra bones (helmet, pack, plates) stay as ordinary children.
 
 ```python
 import bpy, sys
@@ -258,6 +258,22 @@ bpy.ops.export_scene.fbx(filepath=dst, apply_scale_options="FBX_SCALE_UNITS", ad
 ```
 
   Then *Rig > Animation Type: Humanoid* and *Apply*; a tick beside *Configure* means the mapping is complete.
+- **Humanoid straight from the `.glb`.** glTFast brings no avatar. When the bones carry Unity's names, an editor script builds one; tried on the same astronaut, valid and human, all 55 bones:
+
+```csharp
+// go: the instantiated .glb in its T-pose. Save the avatar with AssetDatabase.CreateAsset, give it to the Animator, save go as a prefab.
+var bones = go.GetComponentsInChildren<Transform>(true).Where(t => t.GetComponent<Renderer>() == null).ToArray();
+var names = new HashSet<string>(bones.Select(t => t.name));
+var human = HumanTrait.BoneName.Where(n => n != "Jaw" && names.Contains(n.Replace(" ", "")))
+    .Select(n => new HumanBone { humanName = n, boneName = n.Replace(" ", ""), limit = new HumanLimit { useDefaultValues = true } }).ToArray();
+var skeleton = bones.Select(t => new SkeletonBone { name = t.name, position = t.localPosition, rotation = t.localRotation, scale = t.localScale }).ToArray();
+Avatar avatar = AvatarBuilder.BuildHumanAvatar(go, new HumanDescription { human = human, skeleton = skeleton,
+    upperArmTwist = 0.5f, lowerArmTwist = 0.5f, upperLegTwist = 0.5f, lowerLegTwist = 0.5f, armStretch = 0.05f, legStretch = 0.05f });
+```
+
+- **Leave the jaw out of the Humanoid mapping** when the mouth moves by shape keys: a clip without a jaw curve holds the jaw half way, 10 degrees open on our figure.
+- **Gear needs joint limits.** Unity's lowest arm hangs 97 degrees below the T-pose, straight through hoses and pouches. Set `limit.min` of the upper arm's *Down-Up* from -60 to -25 (`useDefaultValues = false`, all three axes filled in) and it stops at 63.
+- **Hands vanish at the edge of the screen.** The box of a skinned mesh is that of the T-pose; with the arms down the gloves lie 60 cm outside. Give every renderer one box that holds all poses: `s.localBounds = new Bounds(centreInRootBone, Vector3.one * 2.8f)`.
 - **The skinned mesh ignores its own node.** Move or scale the armature, never the mesh.
 - **Unreal 5.8:** an *Import Offset* is applied twice to a skinned `.glb` and once to its bones (reported). Turn the component instead.
 - Four bones for each vertex, names for people: `marmor-characters`.
