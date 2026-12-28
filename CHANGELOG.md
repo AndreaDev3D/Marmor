@@ -66,7 +66,8 @@
   alpha channel: paint hides what lies behind it as far as it covers it. `smart_mat("glass", dirt=0.4)` works too.
   See-through parts without paint come out as before.
 - **A stroke that misses is a warning:** `paint(stroke=...)` that runs under or over the surface, as after sculpting,
-  only looked weak. A warning names the part, the layer, the share of its points and the distance; `snap=true` helps.
+  only looked weak. One warning for each part names the layers where less than half of the paint shows on more than half
+  of the points, and how far away they are; `snap=true` helps. Strokes laid at several depths, one of which hits, are fine.
 - **Many clearances at once:** `clearance("wing_*", "hull")` takes names with `*`, or lists of them, and answers with a
   table. Overlaps show their depth, there and in the lint, which lists the deepest first. `touching("mount_*", "hull")`
   tells the lint that parts sink into each other on purpose. `clearance_sweep("door", "hull_*")` turns or slides a

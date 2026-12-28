@@ -979,7 +979,7 @@ fn a_stroke_that_misses_the_surface_is_a_warning() {
     let told = |code: &str| notes(&format!("head = sphere(1, segs=32) | mat(color=\"#808080\") | paint(\"#AAAAAA\", mask=\"noise\") | {code}"));
     let under = "paint(\"#FF0000\", stroke=[(0.9,0,0.2), (0.8,0.4,0), (0,0.9,0)], radius=0.1";
     let text = told(&format!("{under})"));
-    assert!(text.contains("part 'head', layer 2: 100 % of the stroke's points") && text.contains("radius (0.1)") && text.contains("snap=true"), "{text}");
+    assert!(text.contains("part 'head', layer 2: ") && text.contains("% of the stroke's points") && text.contains("radius 0.1") && text.contains("snap=true"), "{text}");
     let over = told("paint(\"#FF0000\", stroke=[(2,0,0), (2,1,0)], radius=0.1)");
     assert!(over.contains("the stroke does not reach the surface: it passes 1 away"), "{over}");
     // Laid on the surface, wide enough, off it only at one end, or on its way to another part.
@@ -987,6 +987,34 @@ fn a_stroke_that_misses_the_surface_is_a_warning() {
         let text = told(&ok);
         assert!(!text.contains("of the stroke's points"), "{ok}: {text}");
     }
+    // Half of the paint shows up to the middle of the soft edge.
+    for (d, falloff, miss) in [(0.08, 0.2, false), (0.095, 0.2, true), (0.045, 1.0, false), (0.06, 1.0, true)] {
+        let text = notes(&format!("a = box(2) | paint(\"#FF0000\", stroke=[(-0.5, {0}, 0), (0.5, {0}, 0)], radius=0.1, falloff={falloff})", d - 1.0));
+        assert_eq!(text.contains("of the stroke's points"), miss, "{d} deep, falloff {falloff}: {text}");
+    }
+}
+
+#[test]
+fn strokes_at_several_depths_are_judged_together() {
+    // Rows of short strokes along the front of a wall, each so deep in it, and one on its back.
+    let rows = |depths: &[f64], columns: usize| {
+        let stroke = |x: f64, y: f64| format!("[({x},{y},0),({},{y},0)]", x + 0.15);
+        let front = (0..columns).flat_map(|i| depths.iter().map(move |d| stroke(-1.8 + 0.3 * i as f64, d - 0.5)));
+        format!("paint(\"#C00000\", radius=0.05, stroke=[{}])", front.chain([stroke(0.0, 0.5)]).collect::<Vec<_>>().join(","))
+    };
+    let told = |paint: &str| notes(&format!("wall = box(4,1,1) | mat(color=\"#808080\") | {paint}"));
+    for columns in [7, 10, 11, 12] {
+        // One stroke of each column lies on the surface and shows, however deep the others are.
+        let text = told(&rows(&[-0.24, -0.12, 0.0, 0.12, 0.24, 0.36], columns));
+        assert!(!text.contains("stroke's points"), "{columns}: {text}");
+        // Without it nothing shows at the front, whatever the number of strokes.
+        let text = told(&rows(&[-0.24, -0.12, 0.12, 0.2, 0.24, 0.36], columns));
+        assert!(text.contains("% of the stroke's points"), "{columns}: {text}");
+    }
+    // Several layers of one part make one warning.
+    let (deep, shown) = (rows(&[0.2], 12), rows(&[0.0], 12));
+    let text = told(&format!("{deep} | {shown} | {deep}"));
+    assert!(text.contains("layer 1: ") && text.contains("; layer 3: ") && !text.contains("layer 2: ") && text.matches("snap=true").count() == 1, "{text}");
 }
 
 #[test]

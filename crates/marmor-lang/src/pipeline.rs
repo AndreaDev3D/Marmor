@@ -1429,6 +1429,8 @@ struct Parser<'a> {
     uv_unset_stmt: Vec<(usize, String, usize)>,
     /// The name the current statement assigns to.
     stmt_name: Option<String>,
+    /// Strokes of the current statement that miss the surface: (where, layer, what).
+    missed_strokes: Vec<(String, usize, String)>,
     /// The same per part, noted once per part at the end of the script: (part, faces, ops).
     uv_unset_parts: Vec<(String, usize, Vec<String>)>,
     /// How many `inst` sets without `name=` each part has had in this script.
@@ -1487,6 +1489,7 @@ impl<'a> Parser<'a> {
                 _ => format!("line {line}"),
             });
             self.parse_stmt()?;
+            paint_ops::tell_missed_strokes(self);
             drop(timed);
             while matches!(self.peek(), Tok::Newline) {
                 self.bump();
@@ -4552,6 +4555,7 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
         multires_recent: Vec::new(),
         uv_unset_stmt: Vec::new(),
         stmt_name: None,
+        missed_strokes: Vec::new(),
         uv_unset_parts: Vec::new(),
         inst_unnamed: HashMap::default(),
     };
