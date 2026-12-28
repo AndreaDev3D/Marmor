@@ -1,0 +1,114 @@
+# Furnace - metres, front = -Y, Z up. Scale 273 px = 1 m.
+W = 1.17
+D = 1.40
+Z0 = 0.215
+Z1 = 1.42
+HW = W/2
+HD = D/2
+
+# ---------- materials (applied per part) ----------
+# body: cream painted steel
+body = box(W, D, Z1-Z0, z0=Z0) | bevel(all, 0.015, 2) | mat("cream_paint", color=(0.88,0.85,0.78), metallic=0.1, roughness=0.7)
+
+# seam band across the middle of the shell (top + sides)
+seam = box(W+0.006, 0.01, Z1-Z0+0.003, at=(0,0.0,(Z0+Z1)/2)) | mat("seam_dark", color=(0.45,0.43,0.40), metallic=0.5, roughness=0.6)
+
+# ---------- base ----------
+base = box(1.26, 1.46, 0.125, z0=0.09) | bevel(all, 0.02, 2) | mat("base_steel", color=(0.34,0.31,0.28), metallic=0.7, roughness=0.65)
+_foot = box(0.24, 0.24, 0.095, z0=0.0) | bevel(vertical, 0.04, 1)
+feet = _foot | array(2, (1.0,0,0)) | array(2, (0,1.16,0)) | move(-0.5,-0.58,0) | mat("dark_steel", color=(0.36,0.36,0.37), metallic=0.85, roughness=0.5)
+
+# hazard plate on the front of the base
+haz_plate = box(0.66, 0.02, 0.085, at=(0,-0.735,0.152)) | mat("black_paint", color=(0.06,0.06,0.06), metallic=0.2, roughness=0.6)
+_stripe = box(0.035, 0.022, 0.13) | rot(0,-40,0) | move(0,-0.738,0.152)
+_stripes = [_stripe | move(-0.33 + i*0.082, 0, 0) for i in range(9)]
+hazard = _stripes[0] | add(_stripes[1:]) | intersect(box(0.64, 0.05, 0.075, at=(0,-0.74,0.152))) | mat("hazard_orange", color=(0.93,0.55,0.12), metallic=0.1, roughness=0.55)
+
+# ---------- corner caps (8, chamfered dark steel) ----------
+_capT = box(0.21, 0.21, 0.26) | bevel(all, 0.045, 1) | mat("dark_steel")
+caps_top = inst(_capT, at=[(sx*(HW-0.085), sy*(HD-0.085), Z1-0.115) for sx in [-1,1] for sy in [-1,1]], name="cap_top")
+caps_bot = inst(_capT, at=[(sx*(HW-0.085), sy*(HD-0.085), Z0+0.12) for sx in [-1,1] for sy in [-1,1]], name="cap_bot")
+
+# chamfered plate in the XZ plane, front face at y=-t, back at y=0
+def chp(w, h, c, t) = extrude2d([(-w/2+c,-h/2),(w/2-c,-h/2),(w/2,-h/2+c),(w/2,h/2-c),(w/2-c,h/2),(-w/2+c,h/2),(-w/2,h/2-c),(-w/2,-h/2+c)], 0, t) | rot(90,0,0)
+
+FY = -HD
+# ---------- fire door ----------
+door_frame = chp(0.76, 0.64, 0.08, 0.035) | move(0, FY+0.005, 0.855) | bevel(sharp, 0.006, 1) | mat("dark_steel")
+door = chp(0.64, 0.52, 0.06, 0.035) | move(0, FY-0.028, 0.855) | bevel(sharp, 0.008, 1) | mat("door_steel", color=(0.40,0.39,0.38), metallic=0.55, roughness=0.6)
+win_frame = box(0.33, 0.03, 0.2, at=(-0.02, FY-0.07, 0.94)) | bevel(sharp, 0.008, 1) | cut(box(0.27, 0.04, 0.14, at=(-0.02, FY-0.085, 0.94))) | mat("dark_steel")
+glow = box(0.28, 0.02, 0.15, at=(-0.02, FY-0.065, 0.94)) | mat("fire_glow", color=(1.0,0.45,0.1), metallic=0.0, roughness=0.4, emissive=(1.0,0.35,0.05))
+_bar = box(0.018, 0.02, 0.15)
+win_bars = inst(_bar | mat("dark_steel"), at=[(-0.02 + (i-1.5)*0.06, FY-0.075, 0.94) for i in range(4)], name="win_bar")
+_hplate = box(0.09, 0.045, 0.06) | bevel(sharp, 0.006, 1) | mat("dark_steel")
+hinge_plates = inst(_hplate, at=[(-0.37, FY-0.052, 1.03), (-0.37, FY-0.052, 0.70)], name="hinge_plate")
+_hbar = cyl(r=0.022, h=0.1, segs=16) | bevel("top_rim or bottom_rim", 0.005, 1) | smooth(40) | mat("dark_steel")
+hinge_barrels = inst(_hbar, at=[(-0.415, FY-0.08, 1.03), (-0.415, FY-0.08, 0.70)], name="hinge_barrel")
+latch_hub = cyl(r=0.035, h=0.04, axis=y, segs=20, at=(0.275, FY-0.08, 0.83)) | bevel("sharp", 0.006, 1) | smooth(40) | mat("dark_steel")
+latch_lever = tube([(0.275, FY-0.1, 0.83), (0.15, FY-0.1, 0.66)], r=0.017, cap="round") | smooth(40) | mat("dark_steel")
+latch_keep = box(0.06, 0.04, 0.1, at=(0.39, FY-0.03, 0.83)) | bevel(sharp, 0.008, 1) | mat("dark_steel")
+latch_bar = box(0.13, 0.02, 0.025, at=(0.33, FY-0.085, 0.83)) | mat("dark_steel")
+
+# ---------- ash drawer ----------
+drawer = chp(0.67, 0.2, 0.03, 0.03) | move(0, FY+0.002, 0.348) | bevel(sharp, 0.006, 1) | mat("door_steel")
+drawer_handle = tube(fillet_path([(-0.17, FY-0.02, 0.35), (-0.17, FY-0.07, 0.35), (0.17, FY-0.07, 0.35), (0.17, FY-0.02, 0.35)], 0.025), r=0.014) | smooth(40) | mat("bright_steel", color=(0.55,0.55,0.56), metallic=0.9, roughness=0.35)
+
+# ---------- chimney ----------
+CY = 0.30
+chim_collar = cyl(r=0.19, h=0.07, segs=8, z0=Z1-0.01) | rot(0,0,22.5) | move(0,CY,0) | bevel(sharp, 0.01, 1) | mat("dark_steel")
+chim_ring0 = cyl(r=0.15, h=0.02, segs=32, z0=Z1+0.06, at=(0, CY, 0)) | smooth(40) | mat("copper", color=(0.85,0.42,0.16), metallic=0.85, roughness=0.4)
+chim_pipe = pipe(0.135, 0.11, 0.49) | move(0, CY, 1.705) | smooth(40) | mat("pipe_steel", color=(0.27,0.27,0.28), metallic=0.85, roughness=0.5)
+_holes = [cyl(r=0.017, h=0.1, axis=x, segs=10) | move(0.16,0,0) | rot(0,0,k*360/14 + (j%2)*360/28) | move(0, CY, 1.65 + j*0.05) for j in range(5) for k in range(14)]
+chim_sleeve = pipe(0.168, 0.137, 0.27) | move(0, CY, 1.745) | cut(_holes) | smooth(40) | mat("perf_steel", color=(0.42,0.41,0.40), metallic=0.85, roughness=0.5)
+chim_ring1 = pipe(0.172, 0.13, 0.035) | move(0, CY, 1.5975) | smooth(40) | mat("copper")
+chim_ring2 = pipe(0.172, 0.13, 0.035) | move(0, CY, 1.8925) | smooth(40) | mat("copper")
+chim_top = pipe(0.145, 0.118, 0.16) | move(0, CY, 1.99) | bevel("top_rim", 0.006, 1) | smooth(40) | mat("pipe_steel")
+chim_soot = cyl(r=0.112, h=0.02, z0=1.95, at=(0, CY, 0)) | mat("black_paint")
+
+# ---------- feed hopper ----------
+HY = -0.40
+_hout = box(0.46, 0.5, 0.11, z0=Z1-0.01) | transform("bottom", scale=(0.82,0.82,1)) | move(0, HY, 0)
+_hin = box(0.40, 0.44, 0.12, z0=Z1+0.02) | transform("bottom", scale=(0.8,0.8,1)) | move(0, HY, 0)
+hopper = _hout | cut(_hin) | bevel(sharp, 0.006, 1) | mat("cream_paint")
+hopper_dark = box(0.30, 0.34, 0.01, z0=Z1+0.015, at=(0, HY, 0)) | mat("black_paint")
+hopper_lid = box(0.44, 0.30, 0.025) | bevel(sharp, 0.008, 1) | move(0, -0.15, 0) | rot(-6,0,0) | move(0, HY+0.26, Z1+0.112) | mat("door_steel")
+hopper_lid_grip = box(0.14, 0.03, 0.03) | bevel(sharp, 0.006, 1) | move(0, HY-0.035, Z1+0.15) | mat("dark_steel")
+hopper_hinges = inst(cyl(r=0.018, h=0.08, axis=x, segs=12) | smooth(40) | mat("dark_steel"), at=[(-0.12, HY+0.255, Z1+0.105), (0.12, HY+0.255, Z1+0.105)], name="hopper_hinge")
+
+# ---------- right side (+X): control box, vent box, hoses ----------
+RX = HW
+ctrl_box = box(0.12, 0.35, 0.33, at=(RX+0.055, -0.275, 0.755)) | bevel(sharp, 0.02, 2) | mat("door_steel")
+ctrl_screen = box(0.01, 0.13, 0.045, at=(RX+0.117, -0.33, 0.84)) | mat("screen_blue", color=(0.2,0.75,1.0), metallic=0.0, roughness=0.3, emissive=(0.1,0.6,1.0))
+ctrl_led = cyl(r=0.012, h=0.012, axis=x, segs=12, at=(RX+0.118, -0.18, 0.845)) | smooth(40) | mat("led_orange", color=(1.0,0.4,0.05), roughness=0.3, emissive=(1.0,0.35,0.0))
+ctrl_slots = inst(box(0.008, 0.11, 0.008) | mat("black_paint"), at=[(RX+0.116, -0.34, 0.78 - i*0.022) for i in range(2)], name="ctrl_slot")
+ctrl_knob = cyl(r=0.035, h=0.02, axis=x, segs=20, at=(RX+0.12, -0.24, 0.68)) | bevel(sharp, 0.005, 1) | smooth(40) | mat("bright_steel")
+ctrl_toggle = tube([(RX+0.13, -0.24, 0.68), (RX+0.16, -0.24, 0.72)], r=0.009, cap="round") | smooth(40) | mat("black_paint")
+ctrl_leds_front = inst(box(0.014, 0.01, 0.035) | mat("screen_blue"), at=[(RX+0.06, -0.452, 0.88 - i*0.045) for i in range(3)], name="ctrl_led_f")
+gauge = cyl(r=0.04, h=0.02, axis=y, segs=24, at=(RX+0.06, -0.455, 0.66)) | bevel(sharp, 0.006, 1) | smooth(40) | mat("bright_steel")
+gauge_face = cyl(r=0.031, h=0.006, axis=y, segs=24, at=(RX+0.06, -0.466, 0.66)) | mat("gauge_white", color=(0.92,0.92,0.88), roughness=0.3)
+
+vent_box = box(0.135, 0.44, 0.53, at=(RX+0.06, 0.25, 0.745)) | bevel(sharp, 0.03, 2) | cut(box(0.05, 0.32, 0.36, at=(RX+0.13, 0.25, 0.755))) | mat("cream_paint")
+_slat = box(0.03, 0.32, 0.014) | rot(0,-30,0) | mat("dark_steel")
+vent_slats = inst(_slat, at=[(RX+0.11, 0.25, 0.605 + i*0.038) for i in range(8)], name="vent_slat")
+
+_hose_mat = 0
+hose_r1 = tube(fillet_path([(RX+0.04, -0.21, 0.90), (RX+0.04, -0.21, 1.12), (RX+0.04, 0.38, 1.12), (RX-0.01, 0.38, 1.12)], 0.06), r=0.024) | smooth(40) | mat("hose", color=(0.45,0.45,0.46), metallic=0.75, roughness=0.55)
+hose_r2 = tube(fillet_path([(RX+0.04, -0.34, 0.62), (RX+0.04, -0.34, 0.40), (RX+0.04, 0.16, 0.40), (RX+0.04, 0.16, 0.50)], 0.06), r=0.024) | smooth(40) | mat("hose")
+hose_end = cyl(r=0.035, h=0.04, axis=x, segs=20, at=(RX+0.02, 0.38, 1.12)) | smooth(40) | mat("dark_steel")
+_clampX = pipe(0.032, 0.02, 0.035) | rot(0,90,0) | mat("copper")
+clamps_r = inst(pipe(0.032, 0.02, 0.035, at=(0,0,-0.0175)) | rot(90,0,0) | mat("copper"), at=[(RX+0.04, -0.13, 1.12), (RX+0.04, -0.17, 0.40)], name="clamp_r")
+
+# ---------- left side (-X): vent box and hose ----------
+LX = -HW
+lvent_box = box(0.13, 0.40, 0.40, at=(LX-0.055, 0.22, 0.77)) | bevel(sharp, 0.025, 2) | cut(box(0.05, 0.28, 0.28, at=(LX-0.12, 0.22, 0.77))) | mat("cream_paint")
+lvent_slats = inst(box(0.03, 0.28, 0.012) | rot(0,30,0) | mat("dark_steel"), at=[(LX-0.10, 0.22, 0.655 + i*0.038) for i in range(7)], name="lvent_slat")
+hose_l = tube(fillet_path([(LX+0.01, -0.40, 1.12), (LX-0.07, -0.40, 1.12), (LX-0.07, -0.40, 0.42), (LX-0.07, 0.22, 0.42), (LX-0.07, 0.22, 0.58)], 0.06), r=0.024) | smooth(40) | mat("hose")
+clamps_l = inst(pipe(0.032, 0.02, 0.035, at=(0,0,-0.0175)) | mat("copper"), at=[(LX-0.07, -0.40, 0.80)], name="clamp_l")
+
+# ---------- bolts ----------
+_bolt_y = cyl(r=0.016, h=0.02, axis=y, segs=10) | bevel("sharp", 0.005, 1) | mat("bright_steel")
+_bolt_x = cyl(r=0.016, h=0.02, axis=x, segs=10) | bevel("sharp", 0.005, 1) | mat("bright_steel")
+_bolt_z = cyl(r=0.016, h=0.02, segs=10) | bevel("sharp", 0.005, 1) | mat("bright_steel")
+bolts_front = inst(_bolt_y, at=[(x, sy*HD, z) for sy in [-1,1] for x in [-0.33, -0.12, 0.12, 0.33] for z in [1.36, 0.27]] + [(sx*0.43, -HD, z) for sx in [-1,1] for z in [0.55, 1.15]] + [(sx*0.345, FY-0.024, z) for sx in [-1,1] for z in [0.57, 1.14]], name="bolt_y")
+bolts_side = inst(_bolt_x, at=[(sx*HW, y, z) for sx in [-1,1] for y in [-0.42, -0.15, 0.15, 0.42] for z in [1.36, 0.27]] + [(sx*HW, sy*0.53, z) for sx in [-1,1] for sy in [-1,1] for z in [0.55, 1.15]], name="bolt_x")
+bolts_top = inst(_bolt_z, at=[(x, y, Z1) for x in [-0.42, 0.42] for y in [-0.42, -0.15, 0.15, 0.42]] + [(x, y, Z1) for x in [-0.3, 0.3] for y in [-0.6, 0.6]] + [(0.165*cos(a*pi/4+pi/8), CY+0.165*sin(a*pi/4+pi/8), Z1+0.065) for a in range(8)], name="bolt_z")

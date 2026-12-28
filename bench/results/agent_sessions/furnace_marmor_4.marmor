@@ -1,0 +1,101 @@
+# Industrial furnace. Z-up, front = -Y. Units m.
+W = 1.16
+D = 1.30
+ZB = 0.17
+ZT = 1.42
+H = ZT - ZB
+FY = -D / 2
+CY = 0.28
+LX = -W / 2
+RX = W / 2
+
+# ---------- materials (each defined once, reused by function) ----------
+def m_frame(p) = p | mat("frame_metal", color=(0.50, 0.50, 0.51), metallic=0.4, roughness=0.55)
+def m_dark(p) = p | mat("dark_steel", color=(0.26, 0.26, 0.27), metallic=0.4, roughness=0.6)
+def m_door(p) = p | mat("door_steel", color=(0.38, 0.38, 0.39), metallic=0.4, roughness=0.55)
+def m_enamel(p) = p | mat("enamel", color=(0.84, 0.82, 0.77), metallic=0.0, roughness=0.7)
+def m_band(p) = p | mat("band_orange", color=(0.85, 0.42, 0.14), metallic=0.6, roughness=0.45)
+def m_soot(p) = p | mat("soot", color=(0.03, 0.03, 0.03), metallic=0.0, roughness=0.95)
+def m_hose(p) = p | mat("hose", color=(0.42, 0.43, 0.45), metallic=0.7, roughness=0.45)
+def m_panel(p) = p | mat("panel_dark", color=(0.10, 0.10, 0.11), metallic=0.3, roughness=0.5)
+
+# ---------- base ----------
+feet = box(0.24, 0.20, 0.06, z0=0, at=[(-0.5, -0.58, 0), (0.5, -0.58, 0), (-0.5, 0.58, 0), (0.5, 0.58, 0)]) | bevel(all, 0.012, 1) | m_dark()
+base = box(1.26, 1.44, 0.11, z0=0.06) | bevel(all, 0.015, 1) | m_frame()
+hz_plate = box(0.62, 0.012, 0.06, at=(0, -0.722, 0.115)) | mat("hazard_orange", color=(0.95, 0.55, 0.12), metallic=0.0, roughness=0.6)
+_stripe = extrude2d([(-0.02, -0.03), (0.0, -0.03), (0.04, 0.03), (0.02, 0.03)], -0.008, 0.008) | rot(90, 0, 0)
+hz_black = _stripe | array(8, (0.075, 0, 0)) | move(-0.28, -0.725, 0.115) | intersect(box(0.62, 0.05, 0.06, at=(0, -0.725, 0.115))) | mat("hazard_black", color=(0.04, 0.04, 0.04), roughness=0.6)
+
+# ---------- body ----------
+body = box(W, D, H, z0=ZB) | bevel(all, 0.02, 1) | m_enamel()
+seam = box(W + 0.004, 0.006, H - 0.1, at=(0, 0.05, ZB + H / 2)) | m_door()
+# chamfered corner caps, top and bottom
+_cap = box(0.24, 0.24, 0.24, z0=0) | bevel(vertical, 0.07, 1) | bevel(top_rim, 0.06, 1)
+_cx = W / 2 - 0.08
+_cy = D / 2 - 0.08
+cap_t = _cap | move(-_cx, -_cy, ZT - 0.22) | add(_cap | move(_cx, -_cy, ZT - 0.22)) | add(_cap | move(-_cx, _cy, ZT - 0.22)) | add(_cap | move(_cx, _cy, ZT - 0.22)) | m_frame()
+_capb = box(0.22, 0.22, 0.28, z0=0) | bevel(vertical, 0.06, 1) | bevel(top_rim, 0.04, 1)
+cap_b = _capb | move(-_cx, -_cy, ZB) | add(_capb | move(_cx, -_cy, ZB)) | add(_capb | move(-_cx, _cy, ZB)) | add(_capb | move(_cx, _cy, ZB)) | m_frame()
+
+# ---------- front door ----------
+def octp(w, h, c) = [(-w / 2 + c, -h / 2), (w / 2 - c, -h / 2), (w / 2, -h / 2 + c), (w / 2, h / 2 - c), (w / 2 - c, h / 2), (-w / 2 + c, h / 2), (-w / 2, h / 2 - c), (-w / 2, -h / 2 + c)]
+def plate(w, h, c, t, x, y, z) = extrude2d(octp(w, h, c), -t / 2, t / 2) | rot(90, 0, 0) | move(x, y, z)
+door_frame = plate(0.78, 0.64, 0.08, 0.04, 0, FY - 0.01, 0.86) | bevel(all, 0.008, 1) | m_frame()
+door = plate(0.66, 0.53, 0.05, 0.04, 0, FY - 0.035, 0.86) | bevel(all, 0.01, 1) | m_door()
+win_frame = plate(0.26, 0.16, 0.025, 0.03, 0, FY - 0.06, 0.96) | bevel(all, 0.006, 1) | m_dark()
+glow = box(0.20, 0.02, 0.11, at=(0, FY - 0.065, 0.96)) | mat("glow", color=(1.0, 0.45, 0.1), emissive=(3.0, 0.9, 0.15), roughness=0.4)
+bars = box(0.014, 0.03, 0.11, at=[(-0.075 + i * 0.05, FY - 0.07, 0.96) for i in range(4)]) | m_dark()
+hinges = box(0.08, 0.05, 0.07, at=[(-0.36, FY - 0.04, 1.02), (-0.36, FY - 0.04, 0.70)]) | bevel(all, 0.008, 1) | add(cyl(0.022, 0.1, segs=16, at=[(-0.40, FY - 0.045, 1.02), (-0.40, FY - 0.045, 0.70)])) | m_frame()
+latch_hub = cyl(0.035, 0.05, axis=y, segs=20, at=(0.22, FY - 0.075, 0.85)) | m_frame()
+latch = tube([(0.22, FY - 0.10, 0.85), (0.15, FY - 0.10, 0.73)], r=0.016, cap="round") | smooth() | m_frame()
+latch_keep = box(0.05, 0.05, 0.10, at=(0.30, FY - 0.04, 0.86)) | bevel(all, 0.008, 1) | m_frame()
+door_bolts = cyl(0.011, 0.012, axis=y, segs=10, at=[(sx * 0.28, FY - 0.058, 0.86 + sz * 0.22) for sx in [-1, 1] for sz in [-1, 1]]) | bevel(all, 0.003, 1) | m_frame()
+
+# ---------- ash drawer ----------
+drawer = box(0.66, 0.04, 0.15, at=(0, FY - 0.015, 0.42)) | bevel(all, 0.01, 1) | m_door()
+drawer_handle = tube([(-0.14, FY - 0.035, 0.42), (-0.14, FY - 0.07, 0.42), (0.14, FY - 0.07, 0.42), (0.14, FY - 0.035, 0.42)], r=0.013) | smooth() | m_frame()
+
+# ---------- top hopper ----------
+hopper = box(0.44, 0.24, 0.10, at=(0, -0.42, ZT + 0.05)) | bevel(vertical, 0.03, 1) | cut(box(0.38, 0.18, 0.12, at=(0, -0.42, ZT + 0.08))) | m_frame()
+hopper_lid = box(0.36, 0.14, 0.02, at=(0, -0.39, ZT + 0.115), rot=(-25, 0, 0)) | bevel(all, 0.005, 1) | m_door()
+hopper_dark = box(0.38, 0.18, 0.02, at=(0, -0.42, ZT + 0.02)) | m_soot()
+
+# ---------- chimney ----------
+ch_flange = cyl(0.19, 0.04, segs=8, at=(0, CY, ZT + 0.02)) | rot(0, 0, 22.5) | bevel(all, 0.006, 1) | m_dark()
+ch_ring = pipe(0.15, 0.13, 0.012, segs=48) | move(0, CY, ZT + 0.046) | smooth() | m_band()
+ch_low = cyl(0.13, 0.22, segs=40, z0=ZT, at=(0, CY, 0)) | smooth() | m_frame()
+_holes = cyl(0.018, 0.12, axis=x, segs=12) | radial(14, r=0.165)
+_holes2 = _holes | rot(0, 0, 360 / 28)
+perf = pipe(0.165, 0.145, 0.36, segs=56) | cut(_holes | move(0, 0, -0.12)) | cut(_holes2 | move(0, 0, -0.04)) | cut(_holes | move(0, 0, 0.04)) | cut(_holes2 | move(0, 0, 0.12)) | move(0, CY, ZT + 0.40) | smooth() | m_frame()
+ch_core = cyl(0.13, 0.36, segs=24, at=(0, CY, ZT + 0.40)) | m_soot()
+band1 = pipe(0.172, 0.14, 0.035, segs=56) | move(0, CY, ZT + 0.235) | smooth() | m_band()
+band2 = pipe(0.172, 0.14, 0.035, segs=56) | move(0, CY, ZT + 0.565) | smooth() | m_band()
+ch_top = pipe(0.14, 0.115, 0.10, segs=48) | move(0, CY, ZT + 0.63) | smooth() | m_dark()
+ch_inner = cyl(0.116, 0.02, segs=24, at=(0, CY, ZT + 0.60)) | m_soot()
+
+# ---------- left side (-X): vent box and hose ----------
+lvent = box(0.10, 0.36, 0.42, at=(LX - 0.05, 0.12, 0.84)) | bevel(all, 0.03, 1) | m_frame()
+lslats = box(0.03, 0.012, 0.30, at=[(LX - 0.105, 0.12 + (i - 3) * 0.04, 0.84) for i in range(7)]) | m_dark()
+lhose = tube([(LX, -0.25, 1.17), (LX - 0.06, -0.25, 1.17), (LX - 0.06, -0.25, 0.42), (LX, -0.25, 0.42)], r=0.022, cap="round") | smooth() | m_hose()
+lclamp = box(0.06, 0.06, 0.025, at=(LX - 0.06, -0.25, 0.62)) | m_band()
+
+# ---------- right side (+X): control box, vent, hoses ----------
+ctrl = box(0.10, 0.34, 0.30, at=(RX + 0.05, -0.28, 0.78)) | bevel(all, 0.02, 1) | m_door()
+ctrl_face = box(0.012, 0.28, 0.24, at=(RX + 0.103, -0.28, 0.78)) | m_panel()
+leds = box(0.012, 0.025, 0.02, at=[(RX + 0.11, -0.38 + i * 0.035, 0.86) for i in range(3)]) | mat("led_blue", color=(0.3, 0.8, 1.0), emissive=(0.3, 1.6, 2.5))
+led_red = cyl(0.01, 0.012, axis=x, segs=12, at=(RX + 0.11, -0.18, 0.86)) | mat("led_red", color=(1, 0.3, 0.1), emissive=(2.5, 0.6, 0.1))
+knob = cyl(0.03, 0.03, axis=x, segs=20, at=(RX + 0.12, -0.25, 0.72)) | smooth() | add(box(0.02, 0.012, 0.05, at=(RX + 0.14, -0.25, 0.73))) | m_frame()
+gauge = cyl(0.035, 0.02, axis=x, segs=24, at=(RX + 0.115, -0.37, 0.72)) | mat("gauge", color=(0.9, 0.9, 0.85), roughness=0.3)
+rvent = box(0.13, 0.44, 0.52, at=(RX + 0.065, 0.24, 0.76)) | bevel(all, 0.035, 1) | m_frame()
+rvent_in = box(0.02, 0.32, 0.30, at=(RX + 0.13, 0.24, 0.76)) | m_panel()
+rslats = box(0.03, 0.30, 0.016, at=[(RX + 0.135, 0.24, 0.66 + i * 0.033) for i in range(7)]) | m_frame()
+rhose_a = tube([(RX + 0.05, -0.28, 0.93), (RX + 0.05, -0.28, 1.13), (RX + 0.05, 0.36, 1.13), (RX, 0.36, 1.13)], r=0.022, cap="round") | smooth() | m_hose()
+rhose_b = tube([(RX + 0.05, -0.28, 0.63), (RX + 0.05, -0.28, 0.42), (RX + 0.05, 0.24, 0.42), (RX + 0.05, 0.24, 0.50)], r=0.022, cap="round") | smooth() | m_hose()
+clamps = box(0.06, 0.025, 0.06, at=[(RX + 0.05, 0.0, 1.13), (RX + 0.05, -0.05, 0.42)]) | m_band()
+fhose = tube([(RX - 0.02, -0.66, 1.17), (RX + 0.04, -0.66, 1.17), (RX + 0.04, -0.66, 0.45), (RX - 0.02, -0.66, 0.45)], r=0.02, cap="round") | smooth() | m_hose()
+
+# ---------- rivets ----------
+rivets_f = cyl(0.014, 0.012, axis=y, segs=10, at=[(x, FY - 0.004, z) for x in [-0.42, -0.2, 0.0, 0.2, 0.42] for z in [1.30, 0.28]]) | bevel(all, 0.004, 1) | m_frame()
+rivets_s = cyl(0.014, 0.012, axis=x, segs=10, at=[(RX + 0.004, y, z) for y in [-0.42, -0.1, 0.2, 0.45] for z in [1.30, 0.28]]) | bevel(all, 0.004, 1) | m_frame()
+rivets_s2 = cyl(0.014, 0.012, axis=x, segs=10, at=[(LX - 0.004, y, z) for y in [-0.42, -0.1, 0.2, 0.45] for z in [1.30, 0.28]]) | bevel(all, 0.004, 1) | m_frame()
+rivets_t = cyl(0.014, 0.012, segs=10, at=[(x, y, ZT + 0.004) for x in [-0.42, 0.42] for y in [-0.3, 0.0, 0.3]]) | bevel(all, 0.004, 1) | m_frame()

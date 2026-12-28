@@ -1,0 +1,131 @@
+# Furnace - scale 276 px = 1 m, front faces -Y, ground z=0
+cream_m = mat("cream_paint", color=(0.86,0.83,0.76), metallic=0.05, roughness=0.65)
+steel_m = mat("dark_steel", color=(0.45,0.46,0.47), metallic=0.6, roughness=0.5)
+door_m = mat("door_steel", color=(0.42,0.42,0.41), metallic=0.6, roughness=0.6)
+grey_m = mat("light_steel", color=(0.62,0.63,0.63), metallic=0.65, roughness=0.4)
+copper_m = mat("copper_band", color=(0.80,0.42,0.16), metallic=0.85, roughness=0.35)
+hose_m = mat("braided_hose", color=(0.47,0.48,0.49), metallic=0.7, roughness=0.5)
+black_m = mat("black", color=(0.04,0.04,0.04), metallic=0.2, roughness=0.8)
+glow_m = mat("fire_glow", color=(1.0,0.45,0.1), emissive=(1.0,0.35,0.05), roughness=0.4)
+led_m = mat("led_blue", color=(0.3,0.8,1.0), emissive=(0.2,0.7,1.0), roughness=0.3)
+haz_m = mat("hazard_orange", color=(0.92,0.55,0.12), metallic=0.1, roughness=0.6)
+rubber_m = mat("rubber", color=(0.18,0.18,0.19), metallic=0.0, roughness=0.85)
+glass_m = mat("gauge_face", color=(0.9,0.9,0.86), metallic=0.0, roughness=0.2)
+
+def B(x0,x1,y0,y1,z0,z1) = box(x1-x0, y1-y0, z1-z0, at=((x0+x1)/2,(y0+y1)/2,(z0+z1)/2))
+
+HX = 0.58
+HY = 0.66
+ZB = 0.22
+ZT = 1.42
+
+# ---------- base ----------
+feet = [box(0.22, 0.22, 0.08, at=(sx*0.5, sy*0.58, 0.055)) | bevel("vertical", 0.05, segs=3) for sx in [-1,1] for sy in [-1,1]] | steel_m
+foot_pads = [cyl(0.1, 0.03, segs=24, at=(sx*0.5, sy*0.58, 0.015)) for sx in [-1,1] for sy in [-1,1]] | rubber_m
+base = B(-0.62,0.62,-0.71,0.71,0.095,0.22) | bevel("sharp", 0.015, segs=2) | mat("rusty_steel", color=(0.37,0.35,0.33), metallic=0.6, roughness=0.65)
+# hazard stripes on front of base
+_n = 9
+haz_back = B(-0.32,0.32,-0.718,-0.70,0.115,0.20) | haz_m
+_st = [extrude2d([(-0.32+i*0.072,0.115),(-0.32+i*0.072+0.034,0.115),(-0.32+i*0.072+0.064,0.20),(-0.32+i*0.072+0.03,0.20)], 0, 0.006) | rot(90,0,0) | move(0,-0.718,0) for i in range(_n)]
+haz_black = _st | intersect(B(-0.32,0.32,-0.73,-0.70,0.11,0.21)) | black_m
+
+# ---------- body ----------
+body = B(-HX,HX,-HY,HY,ZB,ZT) | bevel("sharp", 0.012, segs=2) | cream_m
+seam = B(-HX-0.004,HX+0.004,-0.004,0.004,ZT-0.004,ZT+0.002) | steel_m
+
+# corner caps, chamfered, top and bottom
+def cap(sx,sy,z0,z1) = B(sx*HX-0.14, sx*HX+0.14, sy*HY-0.14, sy*HY+0.14, z0, z1) | intersect(B(-HX-0.025,HX+0.025,-HY-0.025,HY+0.025,z0-0.03 if z0<0.5 else z0, z1+0.03 if z1>1 else z1)) | bevel("sharp", 0.035, segs=1, profile=0.25)
+caps_top = [cap(sx,sy,1.15,ZT+0.03) for sx in [-1,1] for sy in [-1,1]] | steel_m
+caps_bot = [cap(sx,sy,ZB,0.45) for sx in [-1,1] for sy in [-1,1]] | steel_m
+
+# ---------- front door ----------
+_dy = -HY
+# chamfered plate in the XZ plane, spanning y0..y1
+def oct(x0,x1,z0,z1,c) = [(x0+c,z0),(x1-c,z0),(x1,z0+c),(x1,z1-c),(x1-c,z1),(x0+c,z1),(x0,z1-c),(x0,z0+c)]
+def P(x0,x1,z0,z1,c,y0,y1) = extrude2d(oct(x0,x1,z0,z1,c), -y1, -y0) | rot(90,0,0) | bevel("sharp", 0.006, segs=1)
+door_frame = P(-0.37,0.37,0.53,1.17,0.07,_dy-0.03,_dy+0.01) | steel_m
+door = P(-0.33,0.33,0.57,1.13,0.055,_dy-0.06,_dy-0.02) | door_m
+window_frame = P(-0.17,0.17,0.82,1.05,0.025,_dy-0.075,_dy-0.05) | steel_m
+window = B(-0.14,0.14,_dy-0.08,_dy-0.06,0.85,1.02) | glow_m
+bars = [B(-0.105+i*0.07-0.008,-0.105+i*0.07+0.008,_dy-0.095,_dy-0.07,0.85,1.02) for i in range(4)] | steel_m
+hinges = [B(-0.43,-0.30,_dy-0.085,_dy-0.04,zc-0.045,zc+0.045) | bevel("sharp",0.008) for zc in [0.71,0.99]] | grey_m
+hinge_pins = [cyl(0.018, 0.12, segs=16, at=(-0.40,_dy-0.08,zc)) for zc in [0.71,0.99]] | grey_m
+latch_plate = P(0.22,0.34,0.76,0.92,0.02,_dy-0.075,_dy-0.055) | steel_m
+latch_hub = cyl(0.035, 0.05, segs=20, axis="y", at=(0.28,_dy-0.09,0.84)) | grey_m
+latch_lever = tube([(0.28,_dy-0.11,0.84),(0.17,_dy-0.11,0.70)], r=0.018, cap="round") | grey_m
+latch_catch = B(0.34,0.40,_dy-0.09,_dy-0.02,0.80,0.88) | bevel("sharp",0.008) | steel_m
+
+# drawer (ash pan)
+drawer = P(-0.32,0.32,0.25,0.45,0.03,_dy-0.04,_dy+0.01) | door_m
+drawer_handle = tube([(-0.17,_dy-0.04,0.35),(-0.15,_dy-0.09,0.35),(0.15,_dy-0.09,0.35),(0.17,_dy-0.04,0.35)] | fillet_path(0.02), r=0.014) | grey_m
+
+# front rivets
+_rv = cyl(0.014, 0.012, segs=12, axis="y")
+_fr = [(x, _dy-0.004, z) for x in [-0.5,0.5] for z in [0.6,0.95,1.3]] + [(x,_dy-0.004,1.3) for x in [-0.22,0.22]] + [(x,_dy-0.034,z) for x in [-0.22,0.22] for z in [0.55,1.15]] + [(x,_dy-0.045,z) for x in [-0.3,0.3] for z in [0.27,0.43]]
+rivets_front = inst(_rv, at=_fr) | steel_m
+
+# ---------- hopper (top front) ----------
+_hy = -0.47
+hopper = loft([(ZT-0.01,[(-0.18,_hy-0.09),(0.18,_hy-0.09),(0.18,_hy+0.09),(-0.18,_hy+0.09)]),(ZT+0.10,[(-0.245,_hy-0.14),(0.245,_hy-0.14),(0.245,_hy+0.12),(-0.245,_hy+0.12)])]) | shell(0.02, open_top=true) | grey_m
+hopper_rim = B(-0.26,0.26,_hy-0.155,_hy+0.135,ZT+0.10,ZT+0.125) | cut(B(-0.225,0.225,_hy-0.12,_hy+0.10,ZT,ZT+0.2)) | steel_m
+hopper_dark = B(-0.2,0.2,_hy-0.1,_hy+0.1,ZT+0.02,ZT+0.04) | black_m
+# lid hinged at the back edge, propped open
+lid = B(-0.24,0.24,-0.29,0.0,-0.012,0.012) | inset("top", 0.03, depth=0.008) | rot(-28,0,0) | move(0,_hy+0.14,ZT+0.13) | door_m
+lid_hinges = [cyl(0.018,0.07,segs=16,axis="x",at=(hx,_hy+0.14,ZT+0.13)) for hx in [-0.15,0.15]] | grey_m
+
+# ---------- chimney ----------
+_cy = 0.30
+ch_flange = cyl(0.17, 0.04, segs=8) | rot(0,0,22.5) | move(0,_cy,ZT+0.02) | bevel("sharp",0.008) | steel_m
+ch_flange_ring = pipe(0.15, 0.115, 0.05, at=(0,_cy,ZT+0.06)) | copper_m
+ch_low = cyl(0.115, 0.22, segs=32, at=(0,_cy,ZT+0.15)) | steel_m
+_holes = [cyl(0.018, 0.12, segs=10, axis="x", at=(0.16,0,0)) | rot(0,0,a*30 + (15 if r%2==1 else 0)) | move(0,_cy,1.64+r*0.07) for r in range(4) for a in range(12)]
+ch_perf = pipe(0.162, 0.14, 0.30, at=(0,_cy,1.74)) | cut(_holes) | grey_m
+ch_perf_inner = cyl(0.13, 0.30, segs=24, at=(0,_cy,1.74)) | black_m
+ch_band_lo = pipe(0.168, 0.12, 0.03, at=(0,_cy,1.605)) | copper_m
+ch_band_hi = pipe(0.168, 0.12, 0.03, at=(0,_cy,1.875)) | copper_m
+ch_top = pipe(0.135, 0.11, 0.17, at=(0,_cy,1.965)) | steel_m
+ch_top_dark = cyl(0.111, 0.1, segs=24, at=(0,_cy,1.93)) | black_m
+
+# ---------- right side (+X): control box, vent box, hoses ----------
+_rx = HX
+ctrl = B(_rx-0.01,_rx+0.10,-0.45,-0.10,0.61,0.92) | bevel("sharp", 0.02, segs=2) | steel_m
+ctrl_screen = B(_rx+0.10,_rx+0.108,-0.40,-0.20,0.82,0.88) | black_m
+ctrl_leds = [B(_rx+0.104,_rx+0.112,-0.39+i*0.035,-0.37+i*0.035,0.84,0.86) for i in range(3)] | led_m
+ctrl_led_red = cyl(0.01, 0.012, segs=10, axis="x", at=(_rx+0.104,-0.15,0.85)) | glow_m
+ctrl_knob_base = cyl(0.035, 0.012, segs=20, axis="x", at=(_rx+0.105,-0.25,0.70)) | grey_m
+ctrl_knob = B(_rx+0.10,_rx+0.14,-0.258,-0.242,0.67,0.73) | bevel("sharp",0.006) | black_m
+ctrl_lines = [B(_rx+0.10,_rx+0.106,-0.40,-0.32+i*0.0,0.79-i*0.025,0.80-i*0.025) for i in range(2)] | grey_m
+# gauge on the front face of the control box, as seen in the front view
+gauge_body = cyl(0.045, 0.03, segs=24, axis="y", at=(_rx+0.05,-0.465,0.68)) | grey_m
+gauge_face = cyl(0.036, 0.006, segs=24, axis="y", at=(_rx+0.05,-0.481,0.68)) | glass_m
+gauge_needle = B(_rx+0.048,_rx+0.052,-0.486,-0.484,0.68,0.71) | rot(0,0,0) | black_m
+side_leds = [B(_rx+0.04,_rx+0.06,-0.456,-0.448,0.86+i*0.025,0.875+i*0.025) for i in range(2)] | led_m
+
+vent = B(_rx-0.01,_rx+0.12,0.03,0.48,0.48,1.0) | bevel("vertical or sharp", 0.03, segs=2) | grey_m
+vent_recess = B(_rx+0.10,_rx+0.125,0.10,0.41,0.56,0.92) | steel_m
+louvers = [B(_rx+0.105,_rx+0.135,0.11,0.40,0.575+i*0.04,0.59+i*0.04) | rot(0,0,0) for i in range(9)] | grey_m
+
+def H(pts) = tube(pts | fillet_path(0.07, segs=6), r=0.022)
+hose_r1 = H([(_rx+0.05,-0.27,0.92),(_rx+0.05,-0.27,1.13),(_rx+0.05,0.36,1.13)]) | hose_m
+hose_r1_fit = cyl(0.035, 0.05, segs=20, axis="x", at=(_rx+0.025,0.38,1.13)) | grey_m
+hose_r2 = H([(_rx+0.05,-0.33,0.61),(_rx+0.05,-0.33,0.36),(_rx+0.05,0.25,0.36),(_rx+0.05,0.25,0.48)]) | hose_m
+clamps_r = [cyl(0.03, 0.03, segs=16, axis=ax, at=p) for (ax,p) in [("y",(_rx+0.05,-0.05,1.13)),("y",(_rx+0.05,-0.0,0.36)),("z",(_rx+0.05,-0.27,1.0)),("z",(_rx+0.05,-0.33,0.5))]] | copper_m
+rivets_right = inst(cyl(0.014, 0.012, segs=12, axis="x"), at=[(_rx+0.004,y,z) for y in [-0.45,0.0,0.45] for z in [0.5,1.28]] + [(_rx+0.004,y,0.8) for y in [-0.52,0.52]]) | steel_m
+
+# ---------- left side (-X): vent box and hose ----------
+_lx = -HX
+lvent = B(_lx-0.12,_lx+0.01,-0.15,0.22,0.50,0.98) | bevel("vertical or sharp", 0.03, segs=2) | grey_m
+lvent_recess = B(_lx-0.125,_lx-0.10,-0.09,0.16,0.58,0.90) | steel_m
+llouvers = [B(_lx-0.135,_lx-0.105,-0.08,0.15,0.595+i*0.04,0.61+i*0.04) for i in range(8)] | grey_m
+hose_l = H([(_lx+0.01,-0.35,1.14),(_lx-0.09,-0.35,1.14),(_lx-0.09,-0.35,0.36),(_lx+0.01,-0.35,0.36)]) | hose_m
+hose_l_fit = [cyl(0.035, 0.04, segs=20, axis="x", at=(_lx-0.01,-0.35,zz)) for zz in [1.14,0.36]] | grey_m
+clamps_l = [cyl(0.03, 0.03, segs=16, at=(_lx-0.09,-0.35,zz)) for zz in [0.9,0.55]] | copper_m
+lbox = B(_lx-0.07,_lx+0.01,0.32,0.52,0.62,0.86) | bevel("sharp",0.015,segs=2) | steel_m
+rivets_left = inst(cyl(0.014, 0.012, segs=12, axis="x"), at=[(_lx-0.004,y,z) for y in [-0.45,0.0,0.45] for z in [0.5,1.28]]) | steel_m
+
+# ---------- back (invented, plain): access panel ----------
+back_panel = P(-0.34,0.34,0.5,1.1,0.05,HY-0.01,HY+0.02) | steel_m
+rivets_back = inst(cyl(0.014, 0.012, segs=12, axis="y"), at=[(x,HY+0.024,z) for x in [-0.3,0.3] for z in [0.54,1.06]]) | grey_m
+
+# ---------- top rivets ----------
+rivets_top = inst(cyl(0.014, 0.012, segs=12), at=[(x,y,ZT+0.004) for x in [-0.4,0.4] for y in [-0.2,0.0,0.2]]) | steel_m

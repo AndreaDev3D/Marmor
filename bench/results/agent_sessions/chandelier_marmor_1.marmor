@@ -1,0 +1,49 @@
+# Wrought-iron chandelier, Z-up, metres. Bottom finial on z=0, ceiling plate top at z=1.2
+iron_c = (0.075, 0.07, 0.066)
+
+# ---- ceiling plate with hanging eye
+ceiling_plate = revolve([(0,1.2),(0.09,1.2),(0.09,1.193),(0.082,1.188),(0.06,1.18),(0.03,1.172),(0.016,1.166),(0.008,1.162),(0,1.161)], segs=48) | smooth(angle=40) | mat("iron", color=iron_c, metallic=0.75, roughness=0.45)
+plate_eye = torus(R=0.012, r=0.004) | rot(0,90,0) | move(0,0,1.155) | smooth() | mat("iron", color=iron_c, metallic=0.75, roughness=0.45)
+
+# ---- chain of separate links (alternating 90 deg)
+_lk = [(0.0115*cos(pi*k/10), 0.0185 + 0.0115*sin(pi*k/10), 0) for k in range(11)] + [(0.0115*cos(pi + pi*k/10), -0.0185 + 0.0115*sin(pi + pi*k/10), 0) for k in range(11)]
+_link = tube(_lk + [_lk[0]], r=0.0035) | rot(90,0,0) | smooth() | mat("iron", color=iron_c, metallic=0.75, roughness=0.45)
+chain = inst(_link, at=[(0,0,0.85+i*0.044) for i in range(7)], rot=[(0,0,90*(i%2)) for i in range(7)], name="chain_link")
+
+# ---- turned central column with finial and top eye
+column = revolve([(0,0.0),(0.004,0.006),(0.009,0.02),(0.016,0.04),(0.024,0.062),(0.027,0.08),(0.022,0.1),(0.013,0.115),(0.012,0.13),(0.022,0.142),(0.026,0.152),(0.02,0.162),(0.014,0.17),(0.016,0.19),(0.03,0.21),(0.045,0.23),(0.052,0.25),(0.05,0.27),(0.04,0.28),(0.044,0.29),(0.048,0.3),(0.048,0.33),(0.044,0.34),(0.03,0.355),(0.02,0.37),(0.018,0.4),(0.024,0.43),(0.036,0.455),(0.04,0.47),(0.036,0.485),(0.024,0.505),(0.016,0.53),(0.014,0.6),(0.022,0.62),(0.026,0.635),(0.022,0.65),(0.014,0.665),(0.012,0.7),(0.018,0.72),(0.02,0.735),(0.014,0.75),(0.01,0.77),(0.014,0.785),(0.014,0.795),(0.006,0.8),(0,0.8)], segs=40) | smooth(angle=50) | mat("iron", color=iron_c, metallic=0.75, roughness=0.45)
+column_eye = torus(R=0.012, r=0.004) | rot(0,90,0) | rot(0,0,90) | move(0,0,0.81) | smooth() | mat("iron", color=iron_c, metallic=0.75, roughness=0.45)
+
+# ---- one arm assembly in the XZ plane (+X), instanced eight times
+_arm_path = spline([(0.02,0,0.315),(0.09,0,0.345),(0.17,0,0.32),(0.25,0,0.245),(0.33,0,0.218),(0.4,0,0.245),(0.435,0,0.3),(0.44,0,0.36)], segs=7)
+_arm = tube(_arm_path, r=[0.011, 0.009, 0.008, 0.0085], cap="flat") | smooth() | mat("iron", color=iron_c, metallic=0.75, roughness=0.45)
+
+# upper scroll: from column top hub out and curling down toward the arm
+_n1 = 32
+_up_curl = [(0.135 + (0.042 - 0.03*k/_n1)*cos(pi/2 - k*3.0*pi/_n1), 0, 0.41 + (0.042 - 0.03*k/_n1)*sin(pi/2 - k*3.0*pi/_n1)) for k in range(_n1+1)]
+_up_lead = spline([(0.025,0,0.468),(0.07,0,0.468),(0.11,0,0.46),(0.135,0,0.452)], segs=6)
+_scroll_up = tube(join_paths(_up_lead, _up_curl), r=[0.007, 0.006, 0.005, 0.004], cap="round") | smooth() | mat("iron", color=iron_c, metallic=0.75, roughness=0.45)
+
+# lower scroll hanging under the arm
+_n2 = 28
+_lo_curl = [(0.255 + (0.042 - 0.03*k/_n2)*cos(1.25 + k*2.6*pi/_n2), 0, 0.185 + (0.042 - 0.03*k/_n2)*sin(1.25 + k*2.6*pi/_n2)) for k in range(_n2+1)]
+_scroll_lo = tube(_lo_curl, r=[0.006, 0.005, 0.004], cap="round") | smooth() | mat("iron", color=iron_c, metallic=0.75, roughness=0.45)
+
+# drip pan with candle socket
+_pan = revolve([(0,0.352),(0.012,0.352),(0.02,0.356),(0.045,0.364),(0.054,0.371),(0.058,0.375),(0.0605,0.38),(0.06,0.385),(0.057,0.387),(0.054,0.385),(0.052,0.378),(0.042,0.371),(0.018,0.367),(0.016,0.367),(0.017,0.39),(0.016,0.393),(0.0135,0.393),(0.0135,0.37),(0,0.37)], segs=48) | move(0.44,0,0) | smooth(angle=50) | mat("iron", color=iron_c, metallic=0.75, roughness=0.45)
+_candle = revolve([(0,0.37),(0.0125,0.37),(0.0125,0.488),(0.011,0.493),(0.004,0.495),(0,0.494)], segs=32) | move(0.44,0,0) | smooth(angle=40) | mat("wax", color=(0.93,0.89,0.79), metallic=0, roughness=0.55)
+_wick = cyl(r=0.0012, h=0.01, segs=8, z0=0.492) | move(0.44,0,0) | mat("wick", color=(0.03,0.025,0.02), metallic=0, roughness=0.9)
+_flame = revolve([(0,0.499),(0.004,0.501),(0.0062,0.506),(0.006,0.513),(0.0042,0.522),(0.0018,0.532),(0,0.538)], segs=24) | move(0.44,0,0) | smooth() | mat("flame", color=(1.0,0.72,0.3), emissive=(1.0,0.55,0.15), roughness=0.5)
+
+_rots = [(0,0,45*i) for i in range(8)]
+_zero = [(0,0,0) for i in range(8)]
+arms = inst(_arm, at=_zero, rot=_rots, name="arm")
+scrolls_upper = inst(_scroll_up, at=_zero, rot=_rots, name="scroll_upper")
+scrolls_lower = inst(_scroll_lo, at=_zero, rot=_rots, name="scroll_lower")
+drip_pans = inst(_pan, at=_zero, rot=_rots, name="drip_pan")
+candles = inst(_candle, at=_zero, rot=_rots, name="candle")
+wicks = inst(_wick, at=_zero, rot=_rots, name="wick")
+flames = inst(_flame, at=_zero, rot=_rots, name="flame")
+
+# ---- iron ring tying the arms at their lowest point
+tie_ring = torus(R=0.33, r=0.0065) | move(0,0,0.219) | smooth() | mat("iron", color=iron_c, metallic=0.75, roughness=0.45)

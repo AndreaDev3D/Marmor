@@ -93,7 +93,29 @@ The npm version does the same, with textures up to 2048 px and without separate 
 
 <sub>Measured on 17 December 2026 with Marmor 0.4.5 and Blender 5.1.0 on one Windows 11 PC (Intel i7-8700) that was also compiling other code. Every run is a fresh process on both sides; the two programs ran alternately, 24 runs per part each. Sizes are the release builds of 0.8.0: 12.8 MB (macOS, Apple silicon), 14.7 MB (macOS, Intel), 15.8 MB (Linux x86_64), 19.3 MB (Windows).</sub>
 
-The original author also tested how well 12 language models use each tool, on six tasks with exact dimensions. 79.1% of the tasks passed with `bpy` and 95.5% with the pipe language, which needed 3.49 times fewer completion tokens. Those runs were made on Forma 0.4 and have not been repeated on Marmor. All tables and methods: [benchmark report](docs/EXTENDED_BENCHMARK_REPORT.md), [language comparison](docs/PHASE2_LANGUAGE_ABLATION.md), [verification report](docs/VERIFICATION_REPORT.md).
+### What an agent spends, and what it gets
+
+On 28 December 2026, 18 fresh agents (Claude Opus 5.5 in Claude Code, medium effort) each built one model from the same written brief: a goblet, a wrought-iron chandelier or a gothic throne. Nine used `bpy` in Blender 5.1.0, nine used Marmor 0.8.0. Each could render and correct its work until satisfied. The models were then photographed in the same scene and compared blind.
+
+| Mean of 9 sessions | Blender (`bpy`) | Marmor 0.8.0 |
+|---|---:|---:|
+| Cost at list prices | $0.70 | $0.66 |
+| Weighted tokens (every token by its price, in new input tokens) | 174,000 | 164,000 |
+| Output tokens | 19,300 | 12,900 |
+| Cache reads | 279,000 | 457,000 |
+| Turns | 19 | 25 |
+| Time | 3 min 53 s | 2 min 35 s |
+| Models with open edges | 1 of 9 | 0 of 9 |
+| Models over the limit of 60,000 triangles | 0 of 9 | 1 of 9 |
+| **Preferred in the blind comparison** (2 of 36 equal) | **31 of 36** | **3 of 36** |
+
+**In whole sessions the two cost about the same.** Marmor's scripts are shorter, but its agents take more turns and read the manual first, and that uses up what the shorter scripts save. The difference of 6% is within the spread between runs. **The judges, two language models, clearly preferred the Blender models**, mostly because they have more detail.
+
+**From a reference picture, Marmor 0.8.0 is behind.** Four agents per tool built the same furnace from one drawing. Blender cost $0.64 per model, Marmor $1.06, and the judges preferred Blender 13 to 2, with 1 equal. The logs showed faults in Marmor, mainly colours that got lost. With these corrected, a development build cost $0.66 and lost 9 to 6, with 1 equal, on the same object. The corrections come with 0.9.
+
+Pictures of all models, the scripts, the method and its limits: [benchmark report, section 6](docs/EXTENDED_BENCHMARK_REPORT.md#6-whole-agent-sessions-bpy-and-marmor-080-28-december-2026).
+
+An older test by the original author used short tasks: six parts with exact dimensions, at most three API calls each, 12 language models, Forma 0.4. There 79.1% of the tasks passed with `bpy` and 95.5% with the pipe language, which used 2.3 times fewer tokens in all. It has not been repeated on Marmor. All tables and methods: [benchmark report](docs/EXTENDED_BENCHMARK_REPORT.md), [language comparison](docs/PHASE2_LANGUAGE_ABLATION.md), [verification report](docs/VERIFICATION_REPORT.md).
 
 ## Use it from JavaScript
 

@@ -1,0 +1,98 @@
+# Industrial furnace - Z up, front = -Y
+W = 1.16
+D = 1.34
+Z0 = 0.217
+Z1 = 1.405
+HX = W/2
+HY = D/2
+
+
+# ---------- base ----------
+feet = cyl(r=0.12, h=0.094, segs=8, at=(-0.48,-0.56,0.047)) | bevel(top_rim,0.01) | mirror(x) | mirror(y) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55)
+base = box(1.25,1.43,0.123, at=(0,0,0.155)) | bevel(all,0.012) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5)
+base_lip = box(1.20,1.38,0.02, at=(0,0,0.226)) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55)
+
+# hazard stripes on base front
+_hz = box(0.64,0.02,0.085, at=(0,-0.716,0.155))
+hazard = _hz | mat("hazard_orange", color=(0.95,0.55,0.10), metallic=0.1, roughness=0.6)
+_bars = box(0.035,0.03,0.3, at=(-0.36,-0.72,0.155), rot=(0,35,0)) | array(12,(0.07,0,0))
+hazard_black = _bars | intersect(box(0.64,0.03,0.085, at=(0,-0.72,0.155))) | mat("hazard_black", color=(0.05,0.05,0.05), roughness=0.7)
+
+# ---------- body ----------
+body = box(W,D,Z1-Z0, at=(0,0,(Z0+Z1)/2)) | bevel(all,0.015) | mat("cream_paint", color=(0.88,0.85,0.77), metallic=0.1, roughness=0.65)
+seam = box(W-0.4,0.012,0.008, at=(0,0.02,Z1)) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55)
+
+# corner caps (top and bottom, all 4 vertical edges)
+_ct = box(0.22,0.22,0.27, at=(-HX+0.095,-HY+0.095,Z1-0.125)) | bevel(top_rim,0.06) | bevel(vertical,0.02)
+cap_top = _ct | mirror(x) | mirror(y) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5)
+_cb = box(0.22,0.22,0.23, at=(-HX+0.095,-HY+0.095,Z0+0.115)) | bevel(vertical,0.02)
+cap_bot = _cb | mirror(x) | mirror(y) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5)
+
+# ---------- front door ----------
+FY = -HY
+door_frame = box(0.70,0.05,0.61, at=(-0.01,FY-0.02,0.845)) | bevel(all,0.04) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55)
+door = box(0.60,0.05,0.51, at=(-0.01,FY-0.045,0.845)) | bevel(all,0.03) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5)
+win_frame = box(0.30,0.03,0.20, at=(-0.045,FY-0.075,0.94)) | bevel(all,0.012) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55)
+window = box(0.25,0.01,0.15, at=(-0.045,FY-0.088,0.94)) | mat("glow", color=(1.0,0.45,0.1), emissive=(1.0,0.35,0.05), roughness=0.4)
+win_bars = box(0.016,0.02,0.15, at=(-0.13,FY-0.09,0.94)) | array(5,(0.042,0,0)) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55)
+hinge = cyl(r=0.022,h=0.1,at=(-0.37,FY-0.075,1.02)) | add(cyl(r=0.022,h=0.1,at=(-0.37,FY-0.075,0.68))) | add(box(0.08,0.02,0.07,at=(-0.33,FY-0.075,1.02))) | add(box(0.08,0.02,0.07,at=(-0.33,FY-0.075,0.68))) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5) | smooth()
+latch_hub = cyl(r=0.03,h=0.04,axis=y,at=(0.24,FY-0.09,0.90)) | add(box(0.05,0.03,0.12,at=(0.33,FY-0.08,0.90))) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55) | smooth()
+latch = tube([(0.24,FY-0.1,0.90),(0.12,FY-0.1,0.76)],r=0.016,cap="round") | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5) | smooth()
+
+# drawer
+drawer = box(0.64,0.05,0.20, at=(0,FY-0.02,0.35)) | bevel(all,0.02) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55)
+drawer_plate = box(0.58,0.03,0.15, at=(0,FY-0.04,0.35)) | bevel(all,0.01) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5)
+drawer_handle = tube([(-0.15,FY-0.05,0.34),(-0.15,FY-0.09,0.34),(0.15,FY-0.09,0.34),(0.15,FY-0.05,0.34)],r=0.013,cap="round") | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5) | smooth()
+
+# ---------- chimney ----------
+CY = 0.30
+ch_collar = cyl(r=0.18,h=0.05,segs=8,at=(0,CY,Z1+0.025)) | bevel(top_rim,0.01) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55)
+ch_pipe = cyl(r=0.125,h=0.16,at=(0,CY,Z1+0.13)) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5) | smooth()
+def hrow(z,a) = cyl(r=0.021,h=0.5,segs=10,axis=x,at=(0,0,z)) | radial(7,r=0) | rot(0,0,a)
+_holes = hrow(1.57,0) | add(hrow(1.635,12.86)) | add(hrow(1.70,0)) | add(hrow(1.765,12.86)) | add(hrow(1.83,0)) | move(0,CY,0)
+ch_sleeve = pipe(0.17,0.14,0.36, at=(0,CY,1.70)) | cut(_holes) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5) | smooth(angle=40)
+ch_inner = cyl(r=0.135,h=0.36,at=(0,CY,1.70)) | mat("soot", color=(0.05,0.05,0.05), roughness=0.9)
+band1 = pipe(0.178,0.14,0.035, at=(0,CY,1.535)) | mat("copper_band", color=(0.78,0.40,0.14), metallic=0.9, roughness=0.4) | smooth()
+band2 = pipe(0.178,0.14,0.035, at=(0,CY,1.865)) | mat("copper_band", color=(0.78,0.40,0.14), metallic=0.9, roughness=0.4) | smooth()
+ch_top = pipe(0.14,0.115,0.17, at=(0,CY,1.965)) | bevel(top_rim,0.008) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55) | smooth(angle=40)
+
+# ---------- hopper (top front) ----------
+HYc = -0.40
+hopper = loft([(Z1,[(-0.2,HYc-0.17),(0.2,HYc-0.17),(0.2,HYc+0.17),(-0.2,HYc+0.17)]),(Z1+0.12,[(-0.25,HYc-0.22),(0.25,HYc-0.22),(0.25,HYc+0.2),(-0.25,HYc+0.2)])]) | shell(0.02,open_top=true) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5)
+hopper_lip = box(0.54,0.46,0.025, at=(0,HYc-0.01,Z1+0.125)) | cut(box(0.46,0.38,0.1,at=(0,HYc-0.01,Z1+0.125))) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55)
+hopper_dark = box(0.38,0.32,0.01, at=(0,HYc,Z1+0.03)) | mat("soot_in", color=(0.06,0.05,0.05), roughness=0.9)
+hopper_lid = box(0.48,0.025,0.24, at=(0,HYc+0.29,Z1+0.21), rot=(-55,0,0)) | bevel(all,0.01) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5)
+lid_hinge = cyl(r=0.02,h=0.44,axis=x,at=(0,HYc+0.22,Z1+0.13)) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55) | smooth()
+
+# ---------- right side (+X) ----------
+RX = HX
+ctrl = box(0.08,0.34,0.33, at=(RX+0.04,-0.28,0.755)) | bevel(all,0.02) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55)
+ctrl_face = box(0.01,0.30,0.29, at=(RX+0.083,-0.28,0.755)) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5)
+screen = box(0.01,0.16,0.06, at=(RX+0.09,-0.33,0.84)) | mat("screen_black", color=(0.03,0.04,0.05), roughness=0.3)
+leds = box(0.01,0.025,0.03, at=(RX+0.096,-0.385,0.84)) | array(3,(0,0.035,0)) | mat("led_blue", color=(0.2,0.8,1.0), emissive=(0.2,0.8,1.0))
+led_red = cyl(r=0.012,h=0.01,axis=x,at=(RX+0.096,-0.18,0.85)) | mat("led_red", color=(1,0.25,0.1), emissive=(1,0.2,0.05))
+toggle = cyl(r=0.03,h=0.02,axis=x,at=(RX+0.095,-0.25,0.70)) | add(cyl(r=0.01,h=0.06,axis=x,at=(RX+0.12,-0.25,0.70))) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5) | smooth()
+vent = box(0.12,0.43,0.50, at=(RX+0.06,0.235,0.755)) | bevel(all,0.03) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5)
+vent_in = box(0.02,0.30,0.30, at=(RX+0.12,0.235,0.755)) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55)
+louvers = box(0.03,0.28,0.02, at=(RX+0.13,0.235,0.65), rot=(0,30,0)) | array(7,(0,0,0.035)) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5)
+hose_r = tube(fillet_path([(RX+0.06,-0.28,0.90),(RX+0.06,-0.28,1.15),(RX+0.06,0.40,1.15),(RX-0.01,0.40,1.15)],0.07,segs=6),r=0.022,cap="flat") | add(tube(fillet_path([(RX+0.06,-0.28,0.61),(RX+0.06,-0.28,0.41),(RX+0.06,0.24,0.41),(RX+0.06,0.24,0.52)],0.07,segs=6),r=0.022,cap="flat")) | mat("hose", color=(0.42,0.42,0.44), metallic=0.7, roughness=0.35) | smooth()
+elbow = cyl(r=0.04,h=0.04,axis=x,at=(RX+0.02,0.40,1.15)) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55) | smooth()
+clamps = cyl(r=0.03,h=0.03,axis=y,at=(RX+0.06,0.05,1.15)) | add(cyl(r=0.03,h=0.03,axis=y,at=(RX+0.06,-0.05,0.41))) | mat("copper_band", color=(0.78,0.40,0.14), metallic=0.9, roughness=0.4) | smooth()
+
+# ---------- left side (-X) ----------
+LX = -HX
+lbox = box(0.13,0.38,0.40, at=(LX-0.065,0.10,0.79)) | bevel(all,0.03) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5)
+llouv = box(0.08,0.02,0.02, at=(LX-0.07,-0.095,0.66)) | array(8,(0,0,0.036)) | mat("gunmetal", color=(0.17,0.17,0.18), metallic=0.8, roughness=0.55)
+hose_l = tube(fillet_path([(LX+0.01,-0.42,1.12),(LX-0.07,-0.42,1.12),(LX-0.07,-0.42,0.42),(LX+0.01,-0.42,0.42)],0.06,segs=6),r=0.022,cap="flat") | add(tube(fillet_path([(LX-0.07,0.10,0.98),(LX-0.07,0.10,1.10),(LX+0.01,0.10,1.10)],0.05,segs=6),r=0.02,cap="flat")) | mat("hose") | smooth()
+lclamp = cyl(r=0.03,h=0.03,at=(LX-0.06,-0.42,0.80)) | mat("copper_band", color=(0.78,0.40,0.14), metallic=0.9, roughness=0.4) | smooth()
+
+# ---------- rivets ----------
+_rv = sphere(r=0.014) | scale(1,1,0.6)
+_fr = [(x,FY-0.004,z) for x in [-0.53,-0.42,0.42,0.53] for z in [0.47,1.09,1.20]] + [(x,FY-0.004,1.30) for x in [-0.3,-0.1,0.1,0.3]]
+_dr = [(x,FY-0.071,z) for x in [-0.28,0.26] for z in [0.62,1.07]]
+_sr = [(RX+0.004,y,z) for y in [-0.42,-0.15,0.15,0.42] for z in [0.47,1.30]]
+_sl = [(LX-0.004,y,z) for y in [-0.42,-0.15,0.15,0.42] for z in [0.47,1.30]]
+_tp = [(x,y,Z1+0.004) for x in [-0.42,0.42] for y in [-0.42,-0.15,0.15,0.42]]
+rivets = inst(_rv | rot(90,0,0) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5) | smooth(), at=_fr+_dr, name="rivets_f")
+rivets_s = inst(_rv | rot(0,90,0) | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5) | smooth(), at=_sr+_sl, name="rivets_s")
+rivets_t = inst(_rv | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5) | smooth(), at=_tp, name="rivets_t")
