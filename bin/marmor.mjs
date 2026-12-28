@@ -289,7 +289,10 @@ async function main() {
       const payload = lintRep ? { ...obs, lint: lintRep } : obs;
       process.stdout.write(JSON.stringify(payload) + "\n");
     } else {
-      process.stdout.write(obs.text + "\n");
+      // The picture is the answer of `render` and `draw`; `eval` lists the parts.
+      const picture = (cmd === "render" || cmd === "draw") && obs.ok;
+      const told = (l) => !picture || !["- ", "  tags: ", "  attrs: ", "diff: "].some((k) => l.startsWith(k));
+      process.stdout.write(obs.text.split("\n").filter(told).join("\n") + "\n");
       if (lintRep && lintRep.critique) {
         process.stdout.write(lintRep.critique + "\n");
       } else if (lintRep && lintRep.issues?.length > 0 && lintRep.text) {

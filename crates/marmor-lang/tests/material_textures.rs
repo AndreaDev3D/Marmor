@@ -208,8 +208,8 @@ fn an_untextured_glb_loads_with_its_own_uvs() {
 #[test]
 fn a_scene_embeds_a_shared_image_once() {
     let mut s = scene(&[("q.png", quarters())]);
-    run(&mut s, "a = box(1,1,1) | mat(\"one\", color_map=\"q.png\")\nb = sphere(1) | move(4,0,0) | mat(\"two\", color_map=\"q.png\", roughness=0.1)\nc = box(1,1,1) | move(8,0,0) | mat(\"one\")");
-    let arcs: Vec<_> = ["a", "b", "c"].iter().map(|n| (*n, std::sync::Arc::new(part(&s, n)), [0.0; 3])).collect();
+    run(&mut s, "a = box(1,1,1) | mat(\"one\", color_map=\"q.png\")\nb = sphere(1) | move(4,0,0) | mat(\"two\", color_map=\"q.png\", roughness=0.1)\nc = box(1,1,1) | move(8,0,0) | mat(\"one\", color=\"#CCCCCC\")\nd = box(1,1,1) | move(12,0,0) | mat(\"one\", color_map=\"q.png\")");
+    let arcs: Vec<_> = ["a", "b", "c", "d"].iter().map(|n| (*n, std::sync::Arc::new(part(&s, n)), [0.0; 3])).collect();
     let nodes: Vec<_> = arcs.iter().map(|(n, m, t)| (*n, m, *t)).collect();
     let (j, b) = split(&marmor_core::export::write_scene_glb_bytes_with_unit(&nodes, true, Unit::Meter).unwrap());
     assert_eq!(j["images"].as_array().unwrap().len(), 1);

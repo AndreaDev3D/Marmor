@@ -109,6 +109,15 @@ _n = path_length(_path)
 
 ## 8. Many Parts, Fast Scripts
 
+- **Materials first, one line each,** then use them by name. A colour is then one edit instead of twenty:
+
+  ```marmor
+  steel = mat("steel", color=(0.36, 0.37, 0.38), metallic=0.8, roughness=0.5)
+  cream = mat("cream", color=(0.80, 0.77, 0.69), roughness=0.7)
+  body = box(1.2, 1.3, 1.2) | bevel(all, 0.02, 2) | cream
+  caps = [box(0.2, 0.2, 0.2, at=(x, y, 0.55)) for x in [-0.55, 0.55] for y in [-0.6, 0.6]] | bevel(sharp, 0.04) | steel
+  ```
+
 - **One name per thing** that has its own material, moves, or may be hidden: `case`, `door`, `key_play`. Helpers start with `_`.
 - **Unite small pieces with each other first**, about seven at a time, then add the result to the big body once. Six bolts added one by one to a 20,000-triangle ball took four times as long as one joined group, and the difference grows with every bolt. A machine of 300 pieces: 50 seconds one by one, 7 in groups of 14.
 - **Holes:** all in one `cut(..., at=[...])`. 100 small holes in a plate take under 2 seconds, 300 about 17. For a large grille paint the holes, or use a cut-out strip (`marmor-environments` skill).
@@ -123,7 +132,7 @@ Seams between parts, screws where something is held, a rubber foot under everyth
 **A short script is a first pass, not the result.** In a blind comparison (goblet, chandelier, throne; December 2026) models from Marmor lost to longer Blender scripts mostly because they stopped earlier. When the big shapes stand, look at them close up and add a second pass:
 
 - **Every plain area gets a job:** a moulding, a row of beads, an inlay, carving, studs, a second step in the profile. Rows cost one line with `at=[...]`, `radial` or `inst`.
-- **Round things that fill the picture need `segs=64` to `96`** and `smooth()`. At the default 32 the outline of a bowl or a column shows its corners. `tris=` in the report says what is left of the budget.
+- **Round things that fill the picture need `segs=64` to `96`.** At the default 32 the outline of a bowl or a column shows its corners. Leave `smooth()` off: parts are smooth up to 30 degrees by themselves, and `smooth()` also blends the shading over hard edges, so a perforated pipe looks fluted. `tris=` in the report says what is left of the budget.
 - **Ornaments follow the surface they sit on.** A flat leaf on a round bowl stands off at both ends: bend it, or build it in pieces, and sink it in by a few percent. `FLOATING_PART` in the report names a piece that touches nothing and gives the move that seats it.
 - **Dark is not black.** Iron, oak and leather below about 0.12 in every channel lose their shape in any light. Start at 0.2 to 0.3 and let roughness do the rest.
 

@@ -298,11 +298,12 @@ section(flange, 0.0)
     [cli, "eval", "--strict", "--scene", "--render", scenePng, "--draw", sceneSvg],
     { input: twoPartCode, encoding: "utf-8" }
   );
-  execFileSync(
+  const renderOut = execFileSync(
     process.execPath,
     [cli, "render", "--scene", "--size", "256", "--view", "iso", "--out", sceneIsoPng],
     { input: twoPartCode, encoding: "utf-8" }
   );
+  assert.match(renderOut, /^OK .*parts=2 [^\n]*\n$/, `render answers with its picture and one line, got:\n${renderOut}`);
   const singleSvgText = readFileSync(singleSvg, "utf-8");
   const sceneSvgText = readFileSync(sceneSvg, "utf-8");
   assert.ok(singleSvgText.includes("1.000 m"), "single-part SVG should span only sphere (1.000 m)");

@@ -93,7 +93,7 @@ fn a_wrong_list_says_what_is_wrong() {
         ("_base | intersect([_a, _b])", "takes one part, not a list"),
         ("add([])", "the list is empty"),
         ("_base | add([_a, plane(1, 1)])", "open surface"),
-        ("cut([_base, _a])", "expected mesh"),
+        ("cut([_base, _a])", "cut(part, [a, b])"),
         // A part more in other= was dropped without a word.
         ("add([_base, _a], other=_b)", "several go in a list: add([b, c])"),
         ("_base | add(_a, other=_b)", "several go in a list: add([b, c])"),

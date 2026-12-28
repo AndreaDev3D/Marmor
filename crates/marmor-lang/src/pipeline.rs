@@ -1449,6 +1449,16 @@ struct Parser<'a> {
     inst_unnamed: HashMap<String, usize>,
     /// The set the last `inst` call placed, and the token after the call: a pipe there means its copies.
     last_inst: Option<(String, usize)>,
+    /// The arguments of every full `mat("name", color=...)` of this script, by the name.
+    looks: HashMap<String, (Vec<Val>, HashMap<String, Val>)>,
+}
+
+/// An op of a pipe with its positional and named arguments.
+type PipeCall = (String, Vec<Val>, HashMap<String, Val>);
+
+/// A list with at least one part and nothing else in it.
+fn all_parts(items: &[Val]) -> bool {
+    !items.is_empty() && items.iter().all(|v| matches!(v, Val::Mesh(_)))
 }
 
 impl<'a> Parser<'a> {
@@ -1566,6 +1576,18 @@ impl<'a> Parser<'a> {
                         }
                     }
                 }
+                // `feet = [box(...) for ...]` and no word of feet afterwards: the parts belong in the scene.
+                let val = match val {
+                    Val::List(items) if !name.starts_with('_') && all_parts(&items) && !self.named_later(&name) => {
+                        let n = items.len();
+                        let whole = self.one_part(Val::List(items), &format!("line {stmt_line}: {name}"), stmt_line)?;
+                        if n > 1 {
+                            self.scene.push_note(format!("line {stmt_line}: the {n} parts of the list are one part, {name}; inst(part, at=[...]) is lighter for copies"));
+                        }
+                        Val::Mesh(whole)
+                    }
+                    v => v,
+                };
                 let stored_val = match val {
                     Val::Mesh(m) => {
                         if !name.starts_with('_') {
@@ -1625,6 +1647,11 @@ impl<'a> Parser<'a> {
         }
         self.file_unset_uvs(&format!("the expression on line {stmt_line}"));
         Ok(())
+    }
+
+    /// The rest of the script says `name` again.
+    fn named_later(&self, name: &str) -> bool {
+        self.toks[self.pos..].iter().any(|(t, _)| matches!(t, Tok::Ident(s) if s == name))
     }
 
     /// File the current statement's faces that got (0, 0) UVs under `part` ("part 'name'").
@@ -1795,7 +1822,12 @@ impl<'a> Parser<'a> {
                     Tok::Ident(s) => s,
                     other => return Err(format!("line {line}: expected op name after '|', got {}", other.describe())),
                 };
-                let (pos_args, kw_args) = self.parse_call_args()?;
+                let (op_name, pos_args, kw_args) = if matches!(self.peek(), Tok::LParen) {
+                    let (pos, kw) = self.parse_call_args()?;
+                    (op_name, pos, kw)
+                } else {
+                    self.op_without_brackets(op_name, line)?
+                };
                 if let Some((set, _)) = placed {
                     self.pipe_into_copies(&set, &op_name, pos_args, kw_args, line)?;
                     self.last_inst = Some((set, self.pos));
@@ -1824,7 +1856,7 @@ impl<'a> Parser<'a> {
                     cur = res?;
                     continue;
                 }
-                let base = cur.as_mesh(&format!("line {line}: pipe into '{op_name}'"))?;
+                let base = self.one_part(cur, &format!("line {line}: pipe into '{op_name}'"), line)?;
                 let next_mesh = self.apply_pipe_op(base, &op_name, pos_args, kw_args, line)?;
                 cur = Val::Mesh(next_mesh);
             }
@@ -1832,6 +1864,73 @@ impl<'a> Parser<'a> {
         })();
         self.leave();
         res
+    }
+
+    /// `part | smooth`, `part | cream`: an op or macro without brackets takes its defaults, and a
+    /// material defined as `steel = mat("steel", ...)` is put on the part.
+    fn op_without_brackets(&self, op: String, line: usize) -> Result<PipeCall, String> {
+        if !self.macros.contains_key(&op) && !PIPE_OP_NAMES.contains(&op.as_str()) && allowed_pipe_kwargs(&op).is_none() {
+            match self.vars.get(&op) {
+                Some(Val::Str(look)) if self.looks.contains_key(look) => return Ok(("mat".into(), vec![Val::Str(look.clone())], HashMap::default())),
+                Some(Val::Mesh(_)) => return Err(format!("line {line}: '{op}' is a part, not an op; | add({op}) joins it, | cut({op}) cuts it away")),
+                _ => {}
+            }
+        }
+        Ok((op, Vec::new(), HashMap::default()))
+    }
+
+    /// A part, or the parts of a list joined into one: `[box(...), box(...)] | bevel(...)`.
+    fn one_part(&mut self, v: Val, ctx: &str, line: usize) -> Result<PolyMesh, String> {
+        match v {
+            Val::Mesh(m) => Ok(m),
+            Val::List(mut items) if all_parts(&items) => {
+                let first = items.remove(0).as_mesh(ctx)?;
+                if items.is_empty() {
+                    return Ok(first);
+                }
+                self.listed_from.first = 2;
+                let keep_looks = HashMap::from_iter([("material_mode".to_string(), Val::Str("transfer".into()))]);
+                self.apply_pipe_op(first, "add", vec![Val::List(items)], keep_looks, line)
+            }
+            other => other.as_mesh(ctx),
+        }
+    }
+
+    /// `mat("steel")` and nothing else means the material of that name, as in Blender: the one this
+    /// script has defined, or one that a part of the scene has. The definition is given back.
+    fn known_look(&mut self, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, faces: Option<&[usize]>, ctx: &str) -> Result<Option<marmor_core::Material>, String> {
+        let name = match (pos, kw.get("name")) {
+            ([Val::Str(n)], None) | ([], Some(Val::Str(n))) => n.clone(),
+            _ => return Ok(None),
+        };
+        if kw.keys().any(|k| !matches!(k.as_str(), "name" | "faces" | "tag")) {
+            return Ok(None);
+        }
+        if let Some((pos, kw)) = self.looks.get(&name).cloned() {
+            return material_from(self.scene, mesh, &kw, &pos, faces, ctx).map(Some);
+        }
+        let plain = |m: &marmor_core::Material| m.name == name && m.paint.is_none() && m.maps.is_none();
+        if let Some(m) = mesh.materials.iter().find(|m| plain(m)) {
+            return Ok(Some(m.clone()));
+        }
+        for part in self.scene.part_names() {
+            if let Ok(p) = self.scene.get_part(&part) {
+                if let Some(m) = p.materials.iter().find(|m| plain(m)) {
+                    return Ok(Some(m.clone()));
+                }
+            }
+        }
+        self.scene.push_note(format!("{ctx}: no material \"{name}\" is defined before this line, so it is plain grey; give color= (and metallic=, roughness=) once, then mat(\"{name}\") uses it again"));
+        Ok(None)
+    }
+
+    /// Keep a full `mat("steel", color=...)` for the later `mat("steel")`.
+    fn keep_look(&mut self, pos: &[Val], kw: &HashMap<String, Val>) {
+        let Some(Val::Str(name)) = kw.get("name").or_else(|| pos.first()) else { return };
+        let mut kw = kw.clone();
+        kw.remove("faces");
+        kw.remove("tag");
+        self.looks.insert(name.clone(), (pos.to_vec(), kw));
     }
 
     /// `inst(part, at=[...]) | mat(...)`: the look goes onto the one part that all copies share.
@@ -2518,9 +2617,12 @@ impl<'a> Parser<'a> {
                     .or_else(|| kw.get("tag"))
                     .ok_or(format!("{ctx}: missing part name"))?
                     .as_str(&ctx)?;
-                self.scene.remove_part(target).map_err(|e| format!("{ctx}: {e}"))?;
-                self.vars.remove(target);
-                return Ok(Val::Bool(true));
+                // A helper of the script (`_x`, a list, a macro) can go too.
+                let helper = self.vars.remove(target).is_some() | self.macros.remove(target).is_some();
+                match self.scene.remove_part(target) {
+                    Err(e) if !helper => return Err(format!("{ctx}: {e}")),
+                    _ => return Ok(Val::Bool(true)),
+                }
             }
             "separate" => {
                 // separate("body", by="loose"|"material", prefix="body"): body -> body_1, body_2, ...
@@ -2750,6 +2852,20 @@ impl<'a> Parser<'a> {
                     let out = marmor_core::hull::convex_hull_points_ex(&pts, op_id, planar).map_err(|e| format!("{ctx}: {e}"))?;
                     return Ok(Val::Mesh(out));
                 }
+                // steel = mat("steel", color=...): a definition, for part | mat(steel) or part | steel.
+                if let ("mat" | "material", Some(Val::Str(look))) = (name, pos.first()) {
+                    let look = look.clone();
+                    if let Some(allowed) = allowed_pipe_kwargs(name) {
+                        check_allowed_kwargs(&kw, allowed, &ctx)?;
+                    }
+                    check_positional_count(pos.len(), max_pipe_positional(name), allowed_pipe_kwargs(name), &ctx)?;
+                    if pos.len() > 1 || !kw.is_empty() {
+                        self.keep_look(&pos, &kw);
+                    } else if !self.looks.contains_key(&look) {
+                        return Err(format!("{ctx}: \"{look}\" needs color= (and metallic=, roughness=) to be a definition; on a part it is part | mat(\"{look}\")"));
+                    }
+                    return Ok(Val::Str(look));
+                }
                 let mut rest = pos;
                 // add([a, b, c]): the first part takes the others. add([a, b], c, at=...): c comes last.
                 if let ("add" | "union", [Val::List(items), more @ ..]) = (name, rest.as_mut_slice()) {
@@ -2767,7 +2883,7 @@ impl<'a> Parser<'a> {
                         rest.insert(0, Val::Mesh(first));
                     }
                 }
-                let base = rest.remove(0).as_mesh(&ctx)?;
+                let base = self.one_part(rest.remove(0), &ctx, line)?;
                 let out = self.apply_pipe_op(base, name, rest, kw, line)?;
                 return Ok(Val::Mesh(out));
             }
@@ -3527,7 +3643,10 @@ impl<'a> Parser<'a> {
                     let all = if kind == BoolOp::Intersect { "intersect(add([b, c]))".to_string() } else { format!("{op_name}([b, c])") };
                     return Err(format!("{ctx}: other= names the one part to {op_name}, and one is there already; several go in a list: {all}"));
                 }
-                let operand = pos.first().ok_or(format!("{ctx}: missing operand"))?;
+                let operand = pos.first().ok_or_else(|| {
+                    let several = if kind == BoolOp::Intersect { String::new() } else { format!(", {op_name}(part, [a, b])") };
+                    format!("{ctx}: missing operand: {op_name}(part, other){several} or part | {op_name}(other)")
+                })?;
                 let listed = matches!(operand, Val::List(_));
                 let mut tools: Vec<PolyMesh> = match operand {
                     Val::List(_) if kind == BoolOp::Intersect => {
@@ -4029,7 +4148,13 @@ impl<'a> Parser<'a> {
             }
             "mat" | "material" => {
                 let face_filter = material_faces(&mesh, &kw, &ctx)?;
-                let mat = material_from(self.scene, &mesh, &kw, &pos, face_filter.as_deref(), &ctx)?;
+                let mat = match self.known_look(&mesh, &pos, &kw, face_filter.as_deref(), &ctx)? {
+                    Some(m) => m,
+                    None => {
+                        self.keep_look(&pos, &kw);
+                        material_from(self.scene, &mesh, &kw, &pos, face_filter.as_deref(), &ctx)?
+                    }
+                };
                 assign_material_to(self.scene, &mut mesh, mat, face_filter, &ctx);
                 Ok(mesh)
             }
@@ -4136,7 +4261,7 @@ impl<'a> Parser<'a> {
                     None => {
                         if mesh.marks.sharp.is_empty() && !marmor_core::normals::edges_sharper_than(&mesh, marmor_core::mesh::DEFAULT_SMOOTH_ANGLE_DEG).is_empty() {
                             self.scene.push_note(
-                                "smooth(): Shade Smooth blends every edge; for sharp edges kept sharp use smooth(by_angle=true) or mark_sharp".to_string(),
+                                "smooth(): Shade Smooth blends every edge, the rims of holes too, which looks like flutes and dents. Leave it out (parts are smooth up to 30 degrees by themselves), or smooth(angle=40), or mark_sharp".to_string(),
                             );
                         }
                         180.0
@@ -4634,6 +4759,7 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
         uv_unset_parts: Vec::new(),
         inst_unnamed: HashMap::default(),
         last_inst: None,
+        looks: HashMap::default(),
     };
     p.run()
 }

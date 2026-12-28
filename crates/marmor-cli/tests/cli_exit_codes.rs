@@ -131,3 +131,20 @@ fn every_command_answers_help() {
         assert!(stdout.contains("USAGE:"), "{args:?}: {stdout}");
     }
 }
+
+#[test]
+fn render_answers_with_the_picture_and_what_is_wrong() {
+    let png = std::env::temp_dir().join(format!("marmor-short-report-{}.png", std::process::id()));
+    let to = png.to_str().expect("a path in UTF-8");
+    let two = "a = box(1,1,1)\nb = box(1,1,1, at=(3,0,0))\nsection(a, 0)\n";
+    let (code, out, err) = run_marmor(&["render", "--scene", "--size", "64", "--out", to, "-"], two);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("OK ") && out.contains("parts=2") && out.contains("query: section(a"), "{out}");
+    assert!(!out.contains("- a: ") && !out.contains("tags: ") && !out.contains("diff: "), "{out}");
+    // What is wrong is told.
+    let (_, out, _) = run_marmor(&["render", "--no-strict", "--size", "64", "--out", to, "-"], "a = box(1,1,1) | delete(faces=top) | mat(\"x\", color=(1,0,0))\n");
+    assert!(out.contains("open surface"), "{out}");
+    let (_, out, _) = run_marmor(&["eval", "--scene", "-"], two);
+    assert!(out.contains("- a: ") && out.contains("tags: "), "{out}");
+    std::fs::remove_file(&png).ok();
+}

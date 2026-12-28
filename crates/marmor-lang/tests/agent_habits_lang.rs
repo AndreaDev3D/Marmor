@@ -92,3 +92,78 @@ fn the_name_of_an_op_is_a_topic() {
     }
     assert!(spec_topic("no_such_op").unwrap_err().contains("or the name of an op"));
 }
+
+#[test]
+fn a_material_is_defined_once_and_used_by_its_name() {
+    let steel = |s: &Scene, part: &str| {
+        let m = s.get_part(part).expect("a part of that name").materials[0].clone();
+        (m.name, m.color[0], m.metallic, m.roughness)
+    };
+    let want = ("steel".to_string(), 0.25_f32, 0.9_f32, 0.3_f32);
+    // On a part, on a helper, by an earlier line of its own, and as a macro without brackets.
+    for script in [
+        "a = box(1,1,1) | mat(\"steel\", color=(0.25,0.3,0.3), metallic=0.9, roughness=0.3)\nb = box(1,1,1, at=(3,0,0)) | mat(\"steel\")",
+        "_p = box(1,1,1) | mat(\"steel\", (0.25,0.3,0.3), 0.9, 0.3)\nb = box(1,1,1) | mat(name=\"steel\")",
+        "steel = mat(\"steel\", color=(0.25,0.3,0.3), metallic=0.9, roughness=0.3)\nb = box(1,1,1) | steel",
+        "iron = mat(\"steel\", color=(0.25,0.3,0.3), metallic=0.9, roughness=0.3)\nb = box(1,1,1) | bevel | mat(iron)",
+        "def steel(p) = p | mat(\"steel\", color=(0.25,0.3,0.3), metallic=0.9, roughness=0.3)\nb = box(1,1,1) | steel | smooth",
+    ] {
+        let (s, text) = ok(script);
+        assert_eq!(steel(&s, "b"), want, "{script}");
+        assert!(!text.contains("plain grey"), "{text}");
+    }
+    // The last definition counts, faces= belongs to the one call, and new numbers are a new definition.
+    let (s, _) = ok("a = box(1,1,1) | mat(\"steel\", color=(1,0,0), faces=top)\nb = box(1,1,1) | mat(\"steel\", color=(0.25,0.3,0.3), metallic=0.9, roughness=0.3)\nc = box(1,1,1) | mat(\"steel\")");
+    assert_eq!(steel(&s, "c"), want);
+    assert_eq!(s.get_part("c").expect("c").materials.len(), 1);
+    // The next script of a session knows the materials of the scene.
+    let (mut s, _) = ok("a = box(1,1,1) | mat(\"steel\", color=(0.25,0.3,0.3), metallic=0.9, roughness=0.3)");
+    eval_script(&mut s, Dialect::Pipe, "b = box(1,1,1, at=(3,0,0)) | mat(\"steel\")").expect("a second script");
+    assert_eq!(steel(&s, "b"), want);
+    // A name that nobody has defined is said once.
+    let (_, text) = ok("a = box(1,1,1) | mat(\"stel\")\nb = box(1,1,1, at=(3,0,0)) | mat(\"stel\")");
+    assert_eq!(text.matches("no material \"stel\"").count(), 1, "{text}");
+    assert!(eval("x = mat(\"steel\")\na = box(1,1,1)").unwrap_err().contains("needs color="));
+}
+
+#[test]
+fn a_list_of_parts_is_one_part() {
+    let list = "[box(0.2, 0.2, 0.2, at=(k, 0, 0)) | mat(\"m\" if k > 0 else \"first\", color=(0.1 * k, 0, 0)) for k in range(3)]";
+    let (s, _) = ok(&format!("feet = {list} | move(0, 0, 1)"));
+    let feet = s.get_part("feet").expect("feet");
+    assert_eq!((feet.faces.len(), feet.materials.len()), (18, 3), "each keeps its look");
+    // Without an op: a name that the script does not say again is a part, one that it does is a list.
+    let (s, text) = ok(&format!("feet = {list}\n"));
+    assert!(s.get_part("feet").is_ok() && text.contains("the 3 parts of the list are one part"), "{text}");
+    let (s, _) = ok(&format!("feet = {list}\na = feet[0] | add(feet[1])"));
+    assert_eq!(s.part_names(), ["a"]);
+    assert!(ok(&format!("_feet = {list}\na = box(1,1,1)")).0.get_part("feet").is_err());
+    // cut(list, part) works on the whole of the list; numbers are no parts.
+    let (s, _) = ok("a = cut([box(1,1,1), box(1,1,1, at=(2,0,0))], box(6, 0.5, 0.5))");
+    assert!((marmor_core::sampling::volume(s.get_part("a").expect("a")) - 1.5).abs() < 1e-9);
+    assert!(eval("a = [1, 2] | bevel(0.1)").unwrap_err().contains("expected mesh"));
+    // Helpers that are no parts can be deleted.
+    ok(&format!("_f = {list}\ndef g(p) = p | smooth\na = _f[0] | g\ndel(\"_f\")\ndel(\"g\")"));
+}
+
+#[test]
+fn an_op_without_brackets_takes_its_defaults() {
+    let (s, _) = ok("a = box(1,1,1)\n  | bevel\n  | smooth\nb = box(1,1,1, at=(3,0,0)) | bevel() | smooth()");
+    let of = |n: &str| s.get_part(n).expect("a part").faces.len();
+    assert_eq!(of("a"), of("b"));
+    let e = eval("a = box(1,1,1)\nb = box(1,1,1) | a").unwrap_err();
+    assert!(e.contains("'a' is a part, not an op") && e.contains("add(a)"), "{e}");
+    assert!(eval("b = box(1,1,1) | bevle").unwrap_err().contains("did you mean 'bevel'"));
+}
+
+#[test]
+fn a_report_of_many_parts_is_short() {
+    let parts = |n: usize| (0..n).map(|i| format!("p{i} = box(1, 1, 1, at=({}, 0, 0))\n", 2 * i)).collect::<String>();
+    let (_, few) = ok(&parts(12));
+    assert!(few.contains("  tags: ") && few.contains("diff: +p0"), "{few}");
+    let (mut s, many) = ok(&parts(13));
+    assert!(!many.contains("tags: ") && !many.contains("diff: ") && many.contains("- p12: V=8"), "{many}");
+    // Later builds still say what has changed.
+    let text = eval_script(&mut s, Dialect::Pipe, "p3 = box(1, 1, 2)").expect("a second script").text;
+    assert!(text.contains("unchanged(12)") && text.contains("diff: p3: vol"), "{text}");
+}

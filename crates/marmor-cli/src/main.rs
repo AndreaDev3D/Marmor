@@ -888,7 +888,10 @@ fn main() {
                     );
                 }
             } else {
-                println!("{}", obs.text);
+                // The picture is the answer of `render` and `draw`; `eval` lists the parts.
+                let picture = (is_render_cmd || is_draw_cmd) && obs.ok;
+                let told = |l: &&str| !picture || !["- ", "  tags: ", "  attrs: ", "diff: "].iter().any(|k| l.starts_with(k));
+                println!("{}", obs.text.lines().filter(told).collect::<Vec<_>>().join("\n"));
                 if let Some(rep) = lint_report {
                     if let Some(crit) = rep.critique_text() {
                         println!("{crit}");

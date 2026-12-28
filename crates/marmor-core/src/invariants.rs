@@ -415,12 +415,19 @@ impl MeshInvariants {
     }
 
     pub fn summary_line(&self, name: &str) -> String {
+        let mut s = self.short_line(name);
+        s.push_str(&self.tag_lines());
+        s
+    }
+
+    /// The first line of [`Self::summary_line`]: counts, checks, volume and size, without the tags.
+    pub fn short_line(&self, name: &str) -> String {
         let wt = if self.watertight && self.consistent_winding {
             "ok"
         } else {
             "BAD"
         };
-        let mut s = if self.surface {
+        if self.surface {
             format!(
                 "- {name}: kind=surface V={} F={} S={} NM={} B={} loops={} area={:.3} bbox=[{:.2},{:.2},{:.2}]..[{:.2},{:.2},{:.2}] size=[{:.2},{:.2},{:.2}]",
                 self.verts,
@@ -459,7 +466,11 @@ impl MeshInvariants {
             self.size[1],
             self.size[2],
         )
-        };
+        }
+    }
+
+    fn tag_lines(&self) -> String {
+        let mut s = String::new();
         if !self.tags.is_empty() {
             let mut tag_str: Vec<String> = self
                 .tags

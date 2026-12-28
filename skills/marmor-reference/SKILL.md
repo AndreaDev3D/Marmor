@@ -48,6 +48,8 @@ Write the list while looking at the enlarged pieces: every lamp, hinge, screw ro
 4. **Paint:** `marmor-texturing` skill. Colours and amount of wear from the picture, area by area.
 5. **Moving parts, levels:** `marmor-game-assets` skill.
 
+**What a picture costs you when you hurry:** in a blind comparison of twelve furnaces from one sheet (December 2026) the judges named the same things again and again: metal much darker or paler than on the sheet, square corner caps where the drawing has chamfered ones, a straight hopper instead of a tapered one, a missing gauge, a lid without hinges, a bare back. All of them were on the sheet and none needs more than a line. Read colours from the picture with a colour picker, name every material at the top of the script (`steel = mat("steel", color="#5C5F61", metallic=0.7)`, then `part | steel`), and compare your render with the sheet view by view against your list.
+
 What the sheet does not show (back, underside, inside) you have to invent. Keep it plausible and plain, and **say in the hand-over what you invented**.
 
 ## 4. Compare the Outline in Numbers

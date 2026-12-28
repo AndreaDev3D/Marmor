@@ -99,6 +99,14 @@
   builds. `--help` after a command prints the help, and `marmor spec --topic revolve` explains one operation.
 - **`tris=` in the first line of every report:** the triangles an engine draws, copies included, without lower levels
   and collision shapes.
+- **A material is defined once:** `mat("steel")` uses the `mat("steel", color=...)` from earlier in the script, or the
+  material of that name in the scene. It made a second, pale grey material of the same name before, without a word.
+  `steel = mat("steel", color=...)` defines one on a line of its own, for `part | steel`.
+- **Lists of parts in a pipe:** `feet = [box(...) for x in xs] | bevel(0.01) | steel` makes one part of the list. A list of
+  parts with a name that the script does not use again becomes a part too; it was left out of the scene without a word.
+- **Brackets that hold nothing can go:** `part | smooth`, and `part | cream` for your own `def cream(p) = ...`.
+- **Shorter reports:** from 13 parts on, the line of face tags and the list of new parts are left out, and `marmor render`
+  and `draw` say only what is wrong. That is about 60 % less to read for a model of 46 parts.
 - **`FLOATING_PART`:** a build of a whole scene says when a piece touches nothing, what is nearest, and the move that
   seats it. Pins with clearance, chain links, jointed parts and objects of their own are left out.
 - **The critique that comes with a build is short:** four findings of each kind and a count of the rest. A throne of

@@ -256,6 +256,9 @@ impl Touching {
     }
 }
 
+/// A report of more parts than this leaves out the line of face tags under each sound part.
+const PARTS_WITH_TAGS: usize = 12;
+
 /// Formats that hold animation clips and sockets.
 fn animated(ext: &str) -> bool {
     matches!(ext, "glb" | "gltf" | "blend") || crate::usd::is_usd(ext)
@@ -2120,6 +2123,7 @@ impl Scene {
         let collapse_unchanged = prev.is_some() && self.parts.len() > 2;
         let mut unchanged_names: Vec<&str> = Vec::new();
         let mut lower_levels = 0;
+        let brief = self.parts.len() > PARTS_WITH_TAGS;
         for (name, entry) in &self.parts {
             let inv = &entry.inv;
             let mut part_has_issue = false;
@@ -2192,6 +2196,8 @@ impl Scene {
                 unchanged_names.push(name.as_str());
             } else if !part_has_issue && self.is_level_of_moving_part(name) {
                 lower_levels += 1;
+            } else if brief && !part_has_issue {
+                lines.push(inv.short_line(name));
             } else {
                 lines.push(inv.summary_line(name));
             }
@@ -2276,7 +2282,8 @@ impl Scene {
             }
         }
         let diff = diff_parts.join("; ");
-        if !diff.is_empty() {
+        // On a first build of many parts the lines above say all of it.
+        if !diff.is_empty() && !(brief && prev.is_some_and(BTreeMap::is_empty)) {
             lines.push(format!("diff: {diff}"));
         }
         if !warnings.is_empty() {
