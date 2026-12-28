@@ -157,7 +157,7 @@ fn own_pictures(name: &str, files: &[&str]) -> Folder {
     for (k, f) in files.iter().enumerate() {
         let p = dir.0.join(f);
         std::fs::create_dir_all(p.parent().expect("a folder")).expect("a folder");
-        std::fs::write(p, marmor_core::texture::Texture::from_grey("x", 4, 4, &[40 * (k as u8 + 1); 16]).bytes).expect("a picture");
+        std::fs::write(p, marmor_core::texture::Texture::from_grey("x", 4, 4, &[20 * (k as u8 + 1); 16]).bytes).expect("a picture");
     }
     dir
 }
