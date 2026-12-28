@@ -134,7 +134,7 @@ struct GltfImages<'a> {
 
 /// The images among `files` that this program made, for `asset.extras`.
 fn made_here(files: &[String], apart: &Apart<'_>) -> serde_json::Value {
-    files.iter().filter(|f| (apart.made)(f)).map(|f| crate::gltf_files::image_path(f)).collect()
+    files.iter().filter(|f| (apart.made)(f)).map(|f| format!("{}/{f}", apart.folder)).collect()
 }
 
 impl<'a> GltfImages<'a> {
@@ -163,11 +163,12 @@ impl<'a> GltfImages<'a> {
             return None;
         }
         let (mut views, mut images, mut textures) = (Vec::new(), Vec::new(), Vec::new());
-        self.files = self.apart.map_or_else(Vec::new, |a| crate::gltf_files::image_files(&self.list, a.free));
+        self.files = self.apart.map_or_else(Vec::new, |a| crate::gltf_files::image_files(&self.list, a.file));
         for (i, t) in self.list.iter().enumerate() {
             textures.push(serde_json::json!({"sampler": 0, "source": i}));
-            if let Some(file) = self.files.get(i) {
-                images.push(serde_json::json!({"uri": crate::gltf_files::image_uri(file), "name": t.name}));
+            if let (Some(file), Some(a)) = (self.files.get(i), self.apart) {
+                let uri = crate::gltf_files::uri;
+                images.push(serde_json::json!({"uri": format!("{}/{}", uri(&a.folder), uri(file)), "name": t.name}));
                 continue;
             }
             while (bin.len() & 3) != 0 {

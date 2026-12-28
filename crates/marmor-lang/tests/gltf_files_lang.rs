@@ -227,6 +227,26 @@ fn an_image_that_the_script_came_to_read_is_never_written_over() {
 }
 
 #[test]
+fn the_gltf_names_its_files_as_they_are_on_disk() {
+    let dir = Folder::new("case");
+    std::fs::create_dir(dir.0.join("textures")).expect("a folder");
+    let cube = |name: &str, color: &str| format!("a = box(1, 1, 1) | mat(\"m\", color=\"{color}\") | paint(\"#111111\", mask=\"noise\") | bake(64, name=\"{name}\")");
+    for (name, color, to) in [("kit", "#803020", "k.gltf"), ("KIT", "#208030", "k.gltf"), ("Kit", "#A08030", "K.gltf")] {
+        export(&dir, &cube(name, color), to).expect(name);
+        let g: Value = serde_json::from_slice(&std::fs::read(dir.0.join(to)).expect("the .gltf")).expect("JSON");
+        let uris: Vec<&Value> = g["images"].as_array().expect("images").iter().chain(g["buffers"].as_array().expect("a buffer")).map(|f| &f["uri"]).collect();
+        assert!(uris.len() > 2, "{uris:?}");
+        for uri in uris {
+            // Windows opens the file under any case, so look at the names.
+            let uri = decoded(uri.as_str().expect("a URI"));
+            let (folder, file) = uri.rsplit_once('/').unwrap_or(("", &uri));
+            assert!(dir.files("").iter().any(|f| f == folder) || folder.is_empty(), "{uri}: {:?}", dir.files(""));
+            assert!(dir.files(folder).iter().any(|f| f == file), "{uri}: {:?}", dir.files(folder));
+        }
+    }
+}
+
+#[test]
 fn a_foreign_buffer_is_an_error_and_stays() {
     let dir = Folder::new("bin");
     std::fs::write(dir.0.join("model.bin"), b"measurements").expect("a file");

@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// The folder for the images beside a `.gltf`.
+#[cfg(not(target_arch = "wasm32"))]
 const FOLDER: &str = "Textures";
 
 /// Where a `.gltf` lists the images that Marmor made with it, in `asset.extras`.
@@ -67,26 +68,31 @@ fn file_name(name: &str) -> String {
 pub(crate) struct Apart<'a> {
     /// The URI of the buffer.
     pub bin: String,
-    /// May this image go to the file of this name?
-    pub free: &'a dyn Fn(&str, &Texture) -> bool,
+    /// The folder for the images.
+    pub folder: String,
+    /// The file for this image when it wants this name: another name when it is on disk in other
+    /// upper and lower case, none when the file is not free.
+    pub file: &'a dyn Fn(&str, &Texture) -> Option<String>,
     /// Is that file made here, now or by an earlier export? Else it was there, with this very image.
     pub made: &'a dyn Fn(&str) -> bool,
 }
 
 /// The file of each image. No two differ in upper and lower case only: Windows takes them for one.
-pub(crate) fn image_files(list: &[Arc<Texture>], free: &dyn Fn(&str, &Texture) -> bool) -> Vec<String> {
+pub(crate) fn image_files(list: &[Arc<Texture>], file: &dyn Fn(&str, &Texture) -> Option<String>) -> Vec<String> {
     let mut used = HashSet::default();
     list.iter()
         .map(|t| {
             let (stem, ext) = (file_name(&t.name), if t.mime == "image/jpeg" { "jpg" } else { "png" });
             let mut name = format!("{stem}.{ext}");
             let mut n = 1;
-            while used.contains(&name.to_lowercase()) || !free(&name, t) {
+            loop {
+                if let Some(found) = Some(&name).filter(|n| !used.contains(&n.to_lowercase())).and_then(|n| file(n, t)) {
+                    used.insert(name.to_lowercase());
+                    return found;
+                }
                 n += 1;
                 name = format!("{stem}_{n}.{ext}");
             }
-            used.insert(name.to_lowercase());
-            name
         })
         .collect()
 }
@@ -94,16 +100,6 @@ pub(crate) fn image_files(list: &[Arc<Texture>], free: &dyn Fn(&str, &Texture) -
 /// A file name as part of a URI.
 pub(crate) fn uri(name: &str) -> String {
     name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
-}
-
-/// The path of an image file of [`image_files`], as seen from the `.gltf`.
-pub(crate) fn image_path(file: &str) -> String {
-    format!("{FOLDER}/{file}")
-}
-
-/// Its URI.
-pub(crate) fn image_uri(file: &str) -> String {
-    format!("{FOLDER}/{}", uri(file))
 }
 
 /// The files a script has read. Copies of a scene share the list.
@@ -146,6 +142,24 @@ fn named_in(gltf: &Path) -> Option<Named> {
     Some(Named { all: uris("images").into_iter().chain(uris("buffers")).collect(), made })
 }
 
+/// The name of the file `p` as it is on disk: where upper and lower case make no difference, a file
+/// keeps the name it was made with.
+#[cfg(not(target_arch = "wasm32"))]
+fn name_on_disk(p: &Path) -> String {
+    let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if std::fs::symlink_metadata(p).is_err() {
+        return name;
+    }
+    let names: Vec<String> = std::fs::read_dir(folder_of(p)).into_iter().flatten().filter_map(|f| Some(f.ok()?.file_name().to_string_lossy().into_owned())).collect();
+    let low = name.to_lowercase();
+    names.iter().find(|&n| *n == name).or_else(|| names.iter().find(|n| n.to_lowercase() == low)).cloned().unwrap_or(name)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn folder_of(p: &Path) -> &Path {
+    p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
 /// A URI without its `%20`.
 #[cfg(not(target_arch = "wasm32"))]
 fn decoded(uri: &str) -> String {
@@ -173,9 +187,10 @@ fn decoded(uri: &str) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save(path: &Path, read: &FilesRead, make: impl FnOnce(&Apart<'_>) -> Result<Gltf, String>) -> Result<usize, String> {
     let fail = |p: &Path, e: std::io::Error| format!("cannot write '{}': {e}", p.display());
-    let bin = path.with_extension("bin");
-    let bin_name = bin.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let dir = path.with_file_name(FOLDER);
+    let bin_name = name_on_disk(&path.with_extension("bin"));
+    let bin = path.with_file_name(&bin_name);
+    let folder = name_on_disk(&path.with_file_name(FOLDER));
+    let dir = path.with_file_name(&folder);
     let before = named_in(path).unwrap_or_default().made;
     let others = std::cell::OnceCell::new();
     // Why `bytes` may not go to the file `p`, which a .gltf here calls `name`.
@@ -193,13 +208,13 @@ pub(crate) fn save(path: &Path, read: &FilesRead, make: impl FnOnce(&Apart<'_>) 
         let other = others.get_or_init(|| neighbours(path)).iter().find(|o| o.1.all.contains(&name))?;
         Some(format!("{} uses it too", other.0))
     };
-    let free = |file: &str, t: &Texture| taken(&dir.join(file), &format!("{FOLDER}/{file}"), &t.bytes).is_none();
+    let file = |name: &str, t: &Texture| taken(&dir.join(name), &format!("{folder}/{name}"), &t.bytes).is_none().then(|| name_on_disk(&dir.join(name)));
     // A picture that the script reads belongs to the author, even when it was made here once.
     let made = |file: &str| {
         let p = dir.join(file);
-        std::fs::symlink_metadata(&p).is_err() || before.contains(&format!("{FOLDER}/{file}").to_lowercase()) && !read.holds(&p)
+        std::fs::symlink_metadata(&p).is_err() || before.contains(&format!("{folder}/{file}").to_lowercase()) && !read.holds(&p)
     };
-    let model = make(&Apart { bin: uri(&bin_name), free: &free, made: &made })?;
+    let model = make(&Apart { bin: uri(&bin_name), folder: folder.clone(), file: &file, made: &made })?;
     if let Some(why) = taken(&bin, &bin_name, &model.bin) {
         return Err(format!("'{}' is there already and {why}: give the .gltf another name or a folder of its own", bin.display()));
     }
@@ -286,9 +301,8 @@ fn replace_all(files: &[(PathBuf, &[u8])]) -> Result<(), String> {
 /// The other `.gltf` files beside `path`, by name, and the files they name.
 #[cfg(not(target_arch = "wasm32"))]
 fn neighbours(path: &Path) -> Vec<(String, Named)> {
-    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let own = std::fs::canonicalize(path).ok();
-    let Ok(files) = std::fs::read_dir(dir) else { return Vec::new() };
+    let Ok(files) = std::fs::read_dir(folder_of(path)) else { return Vec::new() };
     let mut found: Vec<(String, Named)> = files
         .filter_map(|f| Some(f.ok()?.path()))
         .filter(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("gltf")))
@@ -330,11 +344,11 @@ mod tests {
     fn image_names_are_safe_and_unique_on_windows() {
         let named = |n: &str, k: u8| Arc::new(Texture::from_grey(n, 1, 1, &[k]));
         let list = [named("hull_AO", 0), named("Hull_ao", 1), named("a/b:c", 2), named("con", 3), named("Lpt1.old", 4), named(" .. ", 5), named("hull_ao_2", 6), named("comet", 7)];
-        assert_eq!(image_files(&list, &|_, _| true), ["hull_AO.png", "Hull_ao_2.png", "a_b_c.png", "_con.png", "_Lpt1.old.png", "image.png", "hull_ao_2_2.png", "comet.png"]);
+        assert_eq!(image_files(&list, &|n, _| Some(n.into())), ["hull_AO.png", "Hull_ao_2.png", "a_b_c.png", "_con.png", "_Lpt1.old.png", "image.png", "hull_ao_2_2.png", "comet.png"]);
         // Cut between two letters, never within one.
         let long = |end: &str| named(&format!("{}{end}", "\u{e4}b".repeat(90)), 0);
         let cut = "\u{e4}b".repeat(33);
-        assert_eq!(image_files(&[long("x"), long("y")], &|_, _| true), [format!("{cut}.png"), format!("{cut}_2.png")]);
-        assert_eq!(image_uri("Lack #2 \u{e4}.png"), "Textures/Lack%20%232%20%C3%A4.png");
+        assert_eq!(image_files(&[long("x"), long("y")], &|n, _| Some(n.into())), [format!("{cut}.png"), format!("{cut}_2.png")]);
+        assert_eq!(uri("Lack #2 \u{e4}.png"), "Lack%20%232%20%C3%A4.png");
     }
 }
