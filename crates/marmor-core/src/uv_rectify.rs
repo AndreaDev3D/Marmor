@@ -12,7 +12,7 @@ use crate::marks::{self, EdgeMark};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::uv_pack::{PackOptions, PackShape};
-use crate::uv_unwrap::{pack_islands, PackIslandsOptions};
+use crate::uv_unwrap::{pack_islands, PackIslandsOptions, UdimSource};
 use std::collections::{BTreeMap, VecDeque};
 
 type Cell = (i64, i64);
@@ -82,7 +82,8 @@ pub fn uv_rectify(mesh: &mut PolyMesh, faces: Option<&[usize]>, region: Option<[
     }
     if region.is_none() {
         let opts = PackOptions { margin, rotate: false, shape: PackShape::Aabb, ..PackOptions::default() };
-        pack_islands(mesh, &opts, Some(&sel), &PackIslandsOptions::default())?;
+        // Into the unit square, wherever the strip above has put them: a bake keeps no other layout.
+        pack_islands(mesh, &opts, Some(&sel), &PackIslandsOptions { udim: UdimSource::Region([0.0; 2], [1.0; 2]), ..Default::default() })?;
     }
     Ok(Rectified { pieces: pieces.len(), quads: sel.len(), stretch, uneven: pieces.iter().map(|p| p.uneven).fold(1.0, |a, b| a.fmax(b)) })
 }

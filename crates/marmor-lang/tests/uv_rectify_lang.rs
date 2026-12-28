@@ -89,3 +89,13 @@ fn a_piece_is_cut_at_its_seams_and_refused_where_it_is_no_grid() {
     let e = fails("p = cyl(0.3, 2, 12) | uv_rectify()");
     assert!(e.contains("are no quads"), "{e}");
 }
+
+#[test]
+fn without_a_region_the_strips_lie_in_the_unit_square() {
+    for part in ["grid(1, 2, nx=4, ny=8)", "grid(3, 2)", "grid(3, 2, nx=6, ny=4)", "cyl(0.1, 4, 12, at=(7, 0, 0)) | subdivide(1)"] {
+        let faces = if part.starts_with("cyl") { "faces=\"side\"" } else { "" };
+        let (m, _) = self::part(&format!("p = {part} | uv_rectify({faces})"));
+        let (b, _, _) = spread(&m, |fi| faces.is_empty() || m.face_normal(fi).normalized().z.abs() < 0.5);
+        assert!(b.iter().all(|x| (-1e-6..=1.000_001).contains(x)), "{part}: {b:?}");
+    }
+}
