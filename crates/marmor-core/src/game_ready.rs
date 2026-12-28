@@ -269,7 +269,8 @@ fn keeps_shape(volume: f64, new_volume: f64, m: &PolyMesh, out: &PolyMesh) -> bo
 /// pass through itself is tried again up to two and a half times the target, then taken as it is
 /// (second answer: true).
 /// `poses`: the other shapes it takes, which it must hold up in too. A part with
-/// [`PolyMesh::own_uvs`] keeps its UVs, and its seams where they are.
+/// [`PolyMesh::own_uvs`] keeps its UVs, and its seams where they are; where those hold more
+/// triangles than the budget, the mark is gone and the UVs with it.
 fn simplify(m: &PolyMesh, target: usize, poses: &[OtherShape], op: u32) -> (PolyMesh, bool) {
     let tri = m.triangulated();
     let n = tri.faces.len();
@@ -666,10 +667,12 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 plain.own_uvs = false;
                 simplify(&plain, budget[i], &shapes[i], op)
             };
-            if m.faces.len() < sizes[i].0 && !(keeps && m.own_uvs) {
-                crate::sheet::carry_uvs(&mut m, source[i], keeps);
+            // Without its layout the part is unwrapped and baked again: UVs read off the original
+            // would run across its seams, into what the image shows beside them.
+            m.own_uvs = keeps && m.own_uvs;
+            if m.faces.len() < sizes[i].0 && !m.own_uvs {
+                crate::sheet::carry_uvs(&mut m, source[i], false);
             }
-            m.own_uvs = keeps;
             m.attrs = Default::default();
             m.marks = Default::default();
             // Smooth shading over the simplified shape; the normal map restores the hard detail.
@@ -725,7 +728,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 b.ao_distance.get_or_insert(diag * 0.2);
             }
             let mut worn = String::new();
-            let (mut meshes, baked) = if let Some(skin) = &skins[pi] {
+            // Parts that had to give up their layout at this level.
+            let bare: Vec<usize> = (0..low.len()).filter(|&k| !low[k].own_uvs && matches!(layouts[piece.parts[k]], Some(Ok(())))).collect();
+            let (mut meshes, baked) = if let Some(skin) = skins[pi].as_ref().filter(|_| bare.is_empty()) {
                 worn = ", own UVs and the textures of LOD0".into();
                 (low.iter().map(|m| bake::dress_like(m, skin)).collect(), None)
             } else if own {
@@ -734,7 +739,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 let images = out.material.maps.as_ref().map_or(0, |m| m.textures().map(|t| t.key()).collect::<std::collections::BTreeSet<_>>().len());
                 texture_bytes += (out.report.resolution * out.report.resolution * 4 * images) as f64 * 4.0 / 3.0;
                 let mut report = out.report;
-                report.own.again = piece.parts.iter().enumerate().filter_map(|(k, &i)| Some((k, layouts[i].clone()?.err()?))).chain(report.own.again).collect();
+                let unfit = piece.parts.iter().enumerate().filter_map(|(k, &i)| Some((k, layouts[i].clone()?.err()?)));
+                let bare = bare.iter().map(|&k| (k, "its seams hold more triangles than this level allows".to_string()));
+                report.own.again = unfit.chain(bare).chain(report.own.again).collect();
                 worn = report.own.note(&named);
                 if !report.unwrapped {
                     skins[pi] = Some(out.material);

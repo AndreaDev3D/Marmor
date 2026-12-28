@@ -185,3 +185,36 @@ fn a_loaded_part_keeps_its_layout_and_its_baked_shade() {
     // Without rays the others have none.
     assert!(next.get_part("t_LOD0").unwrap().materials[0].maps.as_ref().unwrap().occlusion.is_none());
 }
+
+/// The share of the area whose texture shows more of the other half's colour: red above, blue below.
+fn wrong_half(m: &PolyMesh) -> f64 {
+    let (mut all, mut wrong) = (0.0, 0.0);
+    for (fi, f) in m.faces.iter().enumerate() {
+        let maps = m.materials[f.mat_id as usize].maps.as_ref().expect("maps");
+        let image = maps.base_color.as_ref().expect("an image").image().expect("pixels");
+        let n = f.uvs.len() as f32;
+        let uv = f.uvs.iter().fold([0.0; 2], |s, q| [s[0] + q[0] / n, s[1] + q[1] / n]);
+        let x = ((uv[0] * image.width as f32) as usize).min(image.width as usize - 1);
+        let y = (((1.0 - uv[1]) * image.height as f32) as usize).min(image.height as usize - 1);
+        let px = &image.rgba[(y * image.width as usize + x) * 4..][..3];
+        let z = m.face_centroid(fi).z;
+        all += m.face_area(fi);
+        if (px[0] > px[2]) != (z > 0.0) && z.abs() > 0.02 {
+            wrong += m.face_area(fi);
+        }
+    }
+    wrong / all
+}
+
+#[test]
+fn a_level_that_cannot_hold_the_seams_gets_a_texture_of_its_own() {
+    let asset = |part: &str, tris: usize| run(&format!("{part} | mat(\"m\", color=\"#2020ff\") | mat(\"r\", color=\"#ff2020\", faces=\"z>0\")\ngame_ready(target_tris={tris}, texture_size=512, name=\"as\", lods=[1.0, 0.5, 0.2], collision=\"none\", ao_rays=1)"));
+    for (part, tris) in [("ball = sphere(0.5, segs=48) | unwrap(angle=10)", 400), ("ring = torus(0.5, 0.2) | unwrap(angle=15)", 300)] {
+        let (s, t) = asset(part, tris);
+        for li in 0..3 {
+            let bad = wrong_half(s.get_part(&format!("as_LOD{li}")).expect("a level"));
+            assert!(bad < 0.02, "{part}: LOD{li} shows {:.1} % of the other half's colour\n{t}", bad * 100.0);
+        }
+        assert!(t.contains("repacked because its seams hold more triangles than this level allows"), "{t}");
+    }
+}
