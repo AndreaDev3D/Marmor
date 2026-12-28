@@ -94,6 +94,10 @@ fn a_wrong_list_says_what_is_wrong() {
         ("add([])", "the list is empty"),
         ("_base | add([_a, plane(1, 1)])", "open surface"),
         ("cut([_base, _a])", "expected mesh"),
+        // A part more in other= was dropped without a word.
+        ("add([_base, _a], other=_b)", "several go in a list: add([b, c])"),
+        ("_base | add(_a, other=_b)", "several go in a list: add([b, c])"),
+        ("_base | intersect(_a, other=_b)", "intersect(add([b, c]))"),
     ] {
         let e = eval(&format!("{KIT}\nx = {call}")).expect_err(call);
         assert!(e.contains(want), "{call}: {e}");

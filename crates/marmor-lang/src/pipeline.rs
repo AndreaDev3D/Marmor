@@ -3435,6 +3435,11 @@ impl<'a> Parser<'a> {
                     _ => BoolOp::Difference,
                 };
                 let from = std::mem::take(&mut self.listed_from);
+                // `take_operand` moved it to the front unless a part stood there.
+                if kw.contains_key("other") {
+                    let all = if kind == BoolOp::Intersect { "intersect(add([b, c]))".to_string() } else { format!("{op_name}([b, c])") };
+                    return Err(format!("{ctx}: other= names the one part to {op_name}, and one is there already; several go in a list: {all}"));
+                }
                 let operand = pos.first().ok_or(format!("{ctx}: missing operand"))?;
                 let listed = matches!(operand, Val::List(_));
                 let mut tools: Vec<PolyMesh> = match operand {
