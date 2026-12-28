@@ -103,20 +103,28 @@ struct FastTri {
     aabb: Aabb,
 }
 
+impl FastTri {
+    fn new(v: [Vec3; 3]) -> Self {
+        Self { v, aabb: Aabb { min: v[0].min(v[1]).min(v[2]), max: v[0].max(v[1]).max(v[2]) } }
+    }
+}
+
+/// Unit normals, `None` for a triangle without area.
+fn normals_of(tris: &[FastTri]) -> Vec<Option<Vec3>> {
+    tris.iter()
+        .map(|t| {
+            let n = (t.v[1] - t.v[0]).cross(t.v[2] - t.v[0]);
+            let l = n.len();
+            (l > 1e-14).then(|| n * (1.0 / l))
+        })
+        .collect()
+}
+
 fn mesh_tris(m: &PolyMesh) -> Vec<FastTri> {
     let mut out = Vec::with_capacity(m.faces.len() * 2);
     for fi in 0..m.faces.len() {
         for [a, b, c] in m.triangulate_face(fi) {
-            let va = m.verts[a];
-            let vb = m.verts[b];
-            let vc = m.verts[c];
-            out.push(FastTri {
-                v: [va, vb, vc],
-                aabb: Aabb {
-                    min: va.min(vb).min(vc),
-                    max: va.max(vb).max(vc),
-                },
-            });
+            out.push(FastTri::new([m.verts[a], m.verts[b], m.verts[c]]));
         }
     }
     out
@@ -312,15 +320,23 @@ impl<'a> Prepared<'a> {
     pub fn new(mesh: &'a PolyMesh) -> Self {
         let tris = mesh_tris(mesh);
         let bvh = SpatialBvh::build(&tris);
-        let normals = tris
-            .iter()
-            .map(|t| {
-                let n = (t.v[1] - t.v[0]).cross(t.v[2] - t.v[0]);
-                let l = n.len();
-                (l > 1e-14).then(|| n * (1.0 / l))
-            })
-            .collect();
-        Self { mesh, bb: mesh.aabb(), winding: bvh.dipoles(&tris), bvh, normals, seeds: component_seeds(mesh), tris }
+        Self { mesh, bb: mesh.aabb(), winding: bvh.dipoles(&tris), bvh, normals: normals_of(&tris), seeds: component_seeds(mesh), tris }
+    }
+
+    /// The number of triangles.
+    pub fn size(&self) -> usize {
+        self.tris.len()
+    }
+
+    /// The part turned or shifted as a whole. Its triangles stay side by side, so the tree stays and
+    /// only its boxes are measured again; `mesh` stays the one before the move.
+    pub fn moved(&self, to: impl Fn(Vec3) -> Vec3) -> Self {
+        let tris: Vec<FastTri> = self.tris.iter().map(|t| FastTri::new(t.v.map(&to))).collect();
+        let mut bvh = self.bvh.clone();
+        bvh.fit(&tris);
+        let mut bb = Aabb::empty();
+        self.mesh.verts.iter().for_each(|&p| bb.include(to(p)));
+        Self { mesh: self.mesh, bb, winding: bvh.dipoles(&tris), bvh, normals: normals_of(&tris), seeds: self.seeds.iter().map(|&p| to(p)).collect(), tris }
     }
 
     /// Is the point inside, by how much of the view from it the surface fills?
@@ -410,6 +426,7 @@ struct Dipole {
     reach_sq: f64,
 }
 
+#[derive(Clone)]
 struct SpatialBvhNode {
     aabb: Aabb,
     left: u32,
@@ -418,6 +435,7 @@ struct SpatialBvhNode {
 }
 
 /// Compact flat binary AABB-BVH for O(log N) closest-surface, point-distance, and overlap queries.
+#[derive(Clone)]
 struct SpatialBvh {
     nodes: Vec<SpatialBvhNode>,
     indices: Vec<u32>,
@@ -492,6 +510,21 @@ impl SpatialBvh {
         nodes[node_idx as usize].right = right;
         nodes[node_idx as usize].count = 0;
         node_idx
+    }
+
+    /// Measure the boxes of the tree again after its triangles have moved.
+    fn fit(&mut self, tris: &[FastTri]) {
+        // Children come after their parent.
+        for k in (0..self.nodes.len()).rev() {
+            let (n, mut b) = (&self.nodes[k], Aabb::empty());
+            if n.count > 0 {
+                let s = n.left as usize;
+                self.indices[s..s + n.count as usize].iter().map(|&i| &tris[i as usize].aabb).for_each(|t| (b.min, b.max) = (b.min.min(t.min), b.max.max(t.max)));
+            } else {
+                [n.left, n.right].map(|c| &self.nodes[c as usize].aabb).iter().for_each(|t| (b.min, b.max) = (b.min.min(t.min), b.max.max(t.max)));
+            }
+            self.nodes[k].aabb = b;
+        }
     }
 
     /// Branch-and-bound closest triangle search against `ta`, updating `best` in place.
