@@ -245,3 +245,34 @@ fn a_finished_asset_is_measured_without_its_copies() {
     let table = t.split("clearance").nth(1).unwrap_or_default();
     assert!(!table.contains("_LOD1") && !table.contains("_collision"), "{t}");
 }
+
+#[test]
+fn dense_sheets_that_cross_at_a_shallow_angle_overlap() {
+    let said = |s: &str, t: &str| ok(&format!("s = {s}\nt = {t}\nclearance(\"s\", \"t\")")).1;
+    let flat = |n: usize| format!("grid(2,2,{n},{n})");
+    let turned = |n: usize, z: &str| format!("grid(2,2,{n},{n}) | rotate(0,0,13) | set_position(\"(x, y, {z})\")");
+    let soft = "set_position(\"(x, y, z + 0.1*sin(2*x)*cos(2*y))\")";
+    for (s, t) in [
+        (flat(40), turned(40, "0.02*(x+0.333)")),
+        (flat(100), turned(100, "0.02*(x+0.333)")),
+        (flat(100), turned(100, "0.004*(x+0.333)")),
+        // Neither side is a matter of who comes first.
+        (flat(1), turned(100, "0.02*(x+0.133)")),
+        (turned(100, "0.02*(x+0.133)"), flat(1)),
+    ] {
+        let text = said(&s, &t);
+        assert!(text.contains("INTERSECTING"), "{s} and {t}: {text}");
+    }
+    for (s, t) in [
+        // Lying on each other, on each other in a line, lifting off, and the same soft form twice.
+        (flat(100), turned(100, "0")),
+        (flat(100), turned(100, "0.3*x*x")),
+        (flat(100), turned(100, "0.3*max(x,0)*max(x,0)")),
+        (format!("{} | {soft}", flat(30)), format!("grid(1.3,1.1,111,97) | rotate(0,0,31) | {soft}")),
+        // It lies on the other and goes down behind its edge.
+        ("grid(1,1,50,50)".into(), "grid(3,1,151,50) | set_position(\"(x, y, 0.1*max(0.2-x,0) - 0.4*max(x-0.51,0))\")".into()),
+    ] {
+        let text = said(&s, &t);
+        assert!(text.contains("CONTACT"), "{s} and {t}: {text}");
+    }
+}

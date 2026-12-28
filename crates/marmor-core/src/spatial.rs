@@ -4,6 +4,7 @@
 //! - `align_mesh` & `place_on_mesh`: relational placement eliminating manual offset arithmetic.
 
 use crate::fmath::Fmath;
+use crate::hash::HashMap;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
 use serde::{Deserialize, Serialize};
@@ -616,14 +617,19 @@ impl SpatialBvh {
 
     /// Squared distance from a point to the closest triangle.
     fn distance_sq(&self, tris: &[FastTri], p: Vec3) -> f64 {
+        self.nearest(tris, p).0
+    }
+
+    /// The closest triangle to a point: its squared distance, its number and the place on it.
+    fn nearest(&self, tris: &[FastTri], p: Vec3) -> (f64, usize, Vec3) {
         let point = Aabb { min: p, max: p };
-        let mut best = f64::INFINITY;
+        let mut best = (f64::INFINITY, 0, Vec3::ZERO);
         let mut stack: SmallVec<[(u32, f64); 64]> = SmallVec::new();
         if let Some(root) = self.nodes.first() {
             stack.push((0, aabb_dist_sq(&point, &root.aabb)));
         }
         while let Some((ni, d2)) = stack.pop() {
-            if d2 >= best {
+            if d2 >= best.0 {
                 continue;
             }
             let node = &self.nodes[ni as usize];
@@ -631,8 +637,12 @@ impl SpatialBvh {
                 let s = node.left as usize;
                 for &i in &self.indices[s..s + node.count as usize] {
                     let t = &tris[i as usize];
-                    if aabb_dist_sq(&point, &t.aabb) < best {
-                        best = best.fmin((closest_pt_on_tri(p, t.v[0], t.v[1], t.v[2]) - p).len_sq());
+                    if aabb_dist_sq(&point, &t.aabb) < best.0 {
+                        let on = closest_pt_on_tri(p, t.v[0], t.v[1], t.v[2]);
+                        let d2 = (on - p).len_sq();
+                        if d2 < best.0 {
+                            best = (d2, i as usize, on);
+                        }
                     }
                 }
             } else {
@@ -1049,6 +1059,111 @@ fn panels_cross(a: &Prepared, b: &Prepared, scale: f64) -> bool {
     })
 }
 
+/// A sheet as a net: which corners its triangles share, where it ends and how sharply it bends.
+struct Net {
+    /// The corners of each triangle as numbers of `points`.
+    corners: Vec<[u32; 3]>,
+    points: Vec<Vec3>,
+    /// Bit `k`: the edge from corner `k` to the next is a border of the sheet.
+    ends: Vec<u8>,
+    end_points: Vec<bool>,
+    /// How far each triangle may lie from the smooth surface it stands for, to be on the safe side.
+    bend: Vec<f64>,
+    /// All triangles face the same side of the sheet.
+    one_sided: bool,
+}
+
+impl Net {
+    fn new(p: &Prepared) -> Self {
+        let mut ids: HashMap<[u64; 3], u32> = crate::hash::map_for(p.tris.len());
+        let mut points = Vec::new();
+        let mut id = |v: Vec3| {
+            // Adding zero makes one of the two zeros.
+            *ids.entry([v.x + 0.0, v.y + 0.0, v.z + 0.0].map(f64::to_bits)).or_insert_with(|| {
+                points.push(v);
+                points.len() as u32 - 1
+            })
+        };
+        let corners: Vec<[u32; 3]> = p.tris.iter().map(|t| t.v.map(&mut id)).collect();
+        let mut edges: HashMap<(u32, u32), SmallVec<[(u32, u8); 2]>> = crate::hash::map_for(corners.len() * 2);
+        for (t, c) in corners.iter().enumerate() {
+            for k in 0..3 {
+                let (a, b) = (c[k], c[(k + 1) % 3]);
+                edges.entry((a.min(b), a.max(b))).or_default().push((t as u32, k as u8));
+            }
+        }
+        let mut net = Net { ends: vec![0; corners.len()], end_points: vec![false; points.len()], bend: vec![0.0; corners.len()], one_sided: true, corners, points };
+        for (&(a, b), on) in &edges {
+            let &[(t, k), (u, j)] = on.as_slice() else {
+                for &(t, k) in on {
+                    net.ends[t as usize] |= 1 << k;
+                }
+                (net.end_points[a as usize], net.end_points[b as usize]) = (true, true);
+                continue;
+            };
+            net.one_sided &= net.corners[t as usize][k as usize] != net.corners[u as usize][j as usize];
+            if let (Some(n), Some(m)) = (p.normals[t as usize], p.normals[u as usize]) {
+                let angle = (n - m).len();
+                for t in [t, u] {
+                    let v = &p.tris[t as usize].v;
+                    let longest = (0..3).map(|k| (v[(k + 1) % 3] - v[k]).len()).fold(0.0, f64::fmax);
+                    let bend = &mut net.bend[t as usize];
+                    *bend = bend.fmax(angle * longest * 0.5);
+                }
+            }
+        }
+        net
+    }
+}
+
+/// Does the sheet `na` pass from one side of the sheet `b` to the other, at however shallow an angle
+/// and with however small faces? Then a zone of it that lies on `b`, within `eps`, has neighbours on
+/// both sides. Sheets that only meet, or stand for the same curved surface, have none.
+fn passes_through(na: &Net, b: &Prepared, nb: &Net, eps: f64) -> bool {
+    if !nb.one_sided {
+        return false;
+    }
+    let mut bend = vec![0.0f64; na.points.len()];
+    for (c, &k) in na.corners.iter().zip(&na.bend) {
+        c.iter().for_each(|&v| bend[v as usize] = bend[v as usize].fmax(k));
+    }
+    // 0 on `b`, 1 and -1 off it, `None` past its border or at a sharp fold.
+    let sides: Vec<Option<i8>> = crate::par::each(na.points.len(), |i| {
+        let p = na.points[i];
+        let (d2, t, on) = b.bvh.nearest(&b.tris, p);
+        let n = b.normals.get(t).copied().flatten()?;
+        let (v, c) = (&b.tris[t].v, &nb.corners[t]);
+        let past = (0..3).any(|k| {
+            let (from, way) = (v[k], v[(k + 1) % 3] - v[k]);
+            let along = ((on - from).dot(way) / way.len_sq()).clamp(0.0, 1.0);
+            let (edge, corner) = (nb.ends[t] & 1 << k != 0, nb.end_points[c[k] as usize]);
+            edge && (from + way * along - on).len() < 1e-3 * eps || corner && (from - on).len() < 1e-3 * eps
+        });
+        let (d, h) = (d2.sqrt(), (p - on).dot(n));
+        match (past, d <= eps + bend[i] + nb.bend[t]) {
+            (true, _) => None,
+            (_, true) => Some(0),
+            _ if h.abs() < 0.5 * d => None,
+            _ => Some(if h > 0.0 { 1 } else { -1 }),
+        }
+    });
+    use crate::invariants::{dsu_find, dsu_union};
+    let mut zones: Vec<u32> = (0..na.points.len() as u32).collect();
+    let edges = || na.corners.iter().flat_map(|c| [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])]);
+    for (v, w) in edges().filter(|&(v, w)| sides[v as usize] == Some(0) && sides[w as usize] == Some(0)) {
+        dsu_union(&mut zones, v, w);
+    }
+    let mut beside = vec![0u8; zones.len()];
+    edges().flat_map(|(v, w)| [(v, w), (w, v)]).any(|(v, w)| match (sides[v as usize], sides[w as usize]) {
+        (Some(0), Some(s)) if s != 0 => {
+            let zone = dsu_find(&mut zones, v) as usize;
+            beside[zone] |= if s > 0 { 1 } else { 2 };
+            beside[zone] == 3
+        }
+        _ => false,
+    })
+}
+
 /// Do two parts whose surfaces meet overlap, or do they only touch? The measure is that of
 /// [`classify_contact`], and a part thinner than that measure overlaps where it lies deeper than
 /// that; a sheet without thickness overlaps what it cuts through or lies in.
@@ -1101,7 +1216,13 @@ fn share_room(a: &Prepared, b: &Prepared) -> bool {
             solid.bb.overlaps(&Aabb { min: p, max: p }, 0.0) && solid.contains(p) && !solid.bvh.point_within_dist_sq(&solid.tris, p, eps * eps)
         })
     };
-    cuts || within(a, b) || within(b, a)
+    if cuts || within(a, b) || within(b, a) {
+        return true;
+    }
+    a.mesh.surface && b.mesh.surface && {
+        let (na, nb) = (Net::new(a), Net::new(b));
+        passes_through(&na, b, &nb, eps) || passes_through(&nb, a, &na, eps)
+    }
 }
 
 /// Classify pairwise contact between `a` and `b` using scale-invariant grazing ratio
