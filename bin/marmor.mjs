@@ -23,6 +23,7 @@ function printHelp() {
       `  marmor-3d lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  marmor-3d render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n` +
       `  marmor-3d draw [--scene] --out blueprint.svg [file|-]\n` +
+      `  marmor-3d render | eval | draw | lint ... model.(glb|obj|stl)   a finished model instead of a script, as one part\n` +
       `  marmor-3d spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling|materials_list] [--gbnf]\n` +
       `  marmor-3d skills [NAME] | skills --install [DIR]   (guides for AI agents: modeling, topology, uv, texturing, ...)\n` +
       `  marmor-3d mcp\n` +
@@ -40,7 +41,7 @@ function printHelp() {
       `  --size PX             Preview PNG size in pixels (default: 512)\n` +
       `  --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n` +
       `  --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n` +
-      `  --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n` +
+      `  --strict/--no-strict  Enforce watertight manifold geometry (default: --strict; a finished model: --no-strict)\n` +
       `  --draft               Trial build: every texture at most 512 px, quick shadows\n` +
       `  --critique            Run deterministic craftsmanship lint & assembly contact checks\n` +
       `  --json                Emit machine-readable JSON observation to stdout\n\n` +

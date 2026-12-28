@@ -170,7 +170,7 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "uv_warp" => "uv_warp(offset=(u,v), scale=(u,v), rotate=deg, center=(0.5,0.5), from=((pos),(rot)), to=((pos),(rot)), axis_u=\"x\", axis_v=\"y\", faces=, vgroup=, invert_vgroup=false)",
         "lightmap_pack" => "lightmap_pack(margin=0.1, quality=12, map=\"name\", faces=)",
         "follow_active_quads" => "follow_active_quads(\"active face selector\", mode=\"length_average\"|\"length\"|\"even\", faces=)",
-        "uv_rectify" => "uv_rectify(region=((u0,v0),(u1,v1)), up=\"z\"|(x,y,z), margin=0.004, faces=)",
+        "uv_rectify" => "uv_rectify(region=((u0,v0),(u1,v1)) | margin=0.004, up=\"z\"|(x,y,z), faces=)",
         "smart_project" => "smart_project(angle=66, margin=0, margin_method=\"scaled\"|\"add\"|\"fraction\", rotate_method=\"axis_aligned_y\"|\"axis_aligned_x\"|\"axis_aligned\"|\"any\", area_weight=0, aspect=1, scale_to_bounds=false, faces=)",
         "uv_pin" => "uv_pin(\"face sel\" | verts=\"vertex sel\", clear=false, invert=false)",
         "uv_reset" => "uv_reset(faces=)",

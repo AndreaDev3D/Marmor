@@ -12,7 +12,7 @@
   nothing changes.
 - **`clearance(a, b)` knows contact from overlap:** parts that lie flush say `CONTACT` with a distance of 0 and the
   place. `INTERSECTING` now means that they share room, by more than 1/10,000 of their size.
-- **Lists of parts:** `add([a, b, c])` and `cut([a, b, c])` take a list, also from a comprehension. A part that only
+- **Lists of parts:** `add([a, b, c])` and `a | cut([b, c])` take a list, also from a comprehension. A part that only
   fits once its neighbours are there waits for them, and an error names the item of the list.
 - **Plates that lie on a face join, also with a rounding error between them:** a gap of 0.0000001 to 0.00002 of the
   size made `add` refuse one such plate in four, or left it as a loose piece. It is closed now. Real gaps stay.
@@ -26,7 +26,9 @@
   the box around them, so bent hoses nest and small pieces fill the gaps. Real models use 54 to 62 % of the image
   instead of 20 to 37 %, which gives them about 1.3 times as many texels per metre; a motorcycle of 5,800 thin pieces
   uses 34 % instead of 21 %. The paint takes a second pair of samples only where the first two differ, so most bakes
-  take about as long as before (up to 15 % more). `padding=` is now the gap between two islands, as the manual says; it
+  take about as long as before (up to 15 % more). A model of many thin strips fills far more of its image than before
+  (39 % instead of 16 %) and takes longer for it (46 % more); a wider `padding=` covers less and goes back
+  to the old time. `padding=` is now the gap between two islands, as the manual says; it
   was twice that. The default gap is 1/256 of the side: 8 px at 2048, where it was 17. That keeps neighbours apart in
   the smaller images down to 40 % of the size, about as far as each level of detail is used. More islands than an
   image can hold are refused at once.
@@ -63,7 +65,7 @@
   loads but does not show, and `unity.textures` has no sheen file any more. Other engines get it as before.
 - **Files name the version that wrote them:** `.glb`, `.obj`, `.mtl`, `.stl` and `.step` said "marmor-core 0.4" in
   every release since. They say "Marmor" and the real version now.
-- **Small things:** `join([a, b, c])` takes a list, and `add([a, b], c)` a list and more parts. `revolve` says when an
+- **Small things:** `join([a, b, c])` takes a list, and `add([a, b], c)` a list and one more part. `revolve` says when an
   open ring profile became a solid disc. `set_normals_from_faces` and its sisters count the normals that changed, and say
   why when none did. `game_ready(collision_tris=300)` limits the collision shape.
   `load()` takes back a file of Marmor's own that holds an open skin, such as a grip pad. A full coat with
