@@ -255,18 +255,43 @@ fn meshes_of(v: &mut Val) -> Vec<&mut PolyMesh> {
 
 /// A boolean's operand: `other=` becomes the positional one, and for `add` a part that hovers over
 /// the other by a rounding error goes on the face it is meant to lie on
-/// (`marmor_core::boolean::close_hairline_gaps`), or its places `at=` do.
-pub(super) fn take_operand(mesh: &PolyMesh, pos: &mut Vec<Val>, kw: &mut HashMap<String, Val>, op: &str) {
+/// (`marmor_core::boolean::close_hairline_gaps`), or its places `at=` do. A list whose parts need
+/// moves of their own becomes a list of all of them in place: `Some(n)`, n in a row for each part.
+pub(super) fn take_operand(mesh: &PolyMesh, pos: &mut Vec<Val>, kw: &mut HashMap<String, Val>, op: &str) -> Option<usize> {
     if !is_boolean(op) {
-        return;
+        return None;
     }
     if pos.is_empty() {
         pos.extend(kw.remove("other"));
     }
     if !matches!(op, "add" | "union") || kw.contains_key("blend") {
-        return;
+        return None;
     }
     let places = kw.get("at").map(|v| v.as_vec3_list("").unwrap_or_default());
+    if let (Some(places), Some(Val::List(items))) = (&places, pos.first()) {
+        // A wrong list, or one that is too long, goes on to the errors that say so.
+        let tools: Vec<&PolyMesh> = items.iter().filter_map(|v| if let Val::Mesh(m) = v { Some(m) } else { None }).collect();
+        if places.is_empty() || tools.len() != items.len() || tools.len() * places.len() > super::MAX_BATCH_POINTS {
+            return None;
+        }
+        let mut placed: Vec<PolyMesh> = Vec::new();
+        let mut moved = false;
+        for t in tools {
+            for &p in places {
+                let mut inst = t.clone();
+                inst.translate(p);
+                let there: Vec<&PolyMesh> = std::iter::once(mesh).chain(&placed).collect();
+                moved |= marmor_core::boolean::close_hairline_gaps(&there, &mut inst) > 0.0;
+                placed.push(inst);
+            }
+        }
+        if !moved {
+            return None;
+        }
+        kw.remove("at");
+        pos[0] = Val::List(placed.into_iter().map(Val::Mesh).collect());
+        return Some(places.len());
+    }
     let tools = pos.first_mut().map(meshes_of).unwrap_or_default();
     if let Some(places) = places {
         let moved: Vec<Vec3> = places
@@ -277,7 +302,7 @@ pub(super) fn take_operand(mesh: &PolyMesh, pos: &mut Vec<Val>, kw: &mut HashMap
             let point = |p: Vec3| Val::List(vec![Val::Num(p.x), Val::Num(p.y), Val::Num(p.z)]);
             kw.insert("at".into(), Val::List(moved.into_iter().map(point).collect()));
         }
-        return;
+        return None;
     }
     // Each on the part and on what the list put there before it.
     let mut placed: Vec<&PolyMesh> = vec![mesh];
@@ -285,6 +310,7 @@ pub(super) fn take_operand(mesh: &PolyMesh, pos: &mut Vec<Val>, kw: &mut HashMap
         marmor_core::boolean::close_hairline_gaps(&placed, t);
         placed.push(t);
     }
+    None
 }
 
 /// Let both sides of a boolean keep their shading ([`marmor_core::normals::settle_shading`]): the

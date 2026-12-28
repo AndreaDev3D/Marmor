@@ -170,3 +170,46 @@ many = join([_a | move(x, 0, 0) for x in range(4)])
     let e = eval("a = join([1, 2])").expect_err("no parts");
     assert!(e.contains("requires target mesh as first argument"), "{e}");
 }
+
+#[test]
+fn each_part_of_a_list_closes_its_own_gap_at_every_place() {
+    let studs = "_b = box(2, 1, 0.2)\n_s = box(0.2, 0.2, 0.1)\n";
+    let list = "[_s | move(-0.6, 0, 0.15001), _s | move(0.6, 0, 0.15002), _s | move(0, 0, 0.15)]";
+    for (call, count) in [(format!("add({list}, at=(0, 0, 0))"), 3.0), (format!("add({list}, at=[(0, 0.3, 0), (0, -0.3, 0.00001)])"), 6.0), (format!("add({list})"), 3.0)] {
+        let s = ok(&format!("{studs}p = _b | {call}"));
+        let (volume, pieces, _) = facts(&s, "p");
+        assert_eq!(pieces, 1, "{call}: a stud hovers");
+        assert!((volume - 0.4 - count * 0.004).abs() < 1e-6, "{call}: {volume}");
+    }
+}
+
+#[test]
+fn a_list_and_one_more_part_and_errors_that_count_from_one() {
+    let s = ok(&format!(
+        "{KIT}
+all = add([_base, _a, _b, _c])
+last = add([_base, _a], add([_b, _c]))
+more = add([_base, _a], [_b, _c])
+placed = add([_base, _a], box(0.3, 0.3, 0.1), at=[(0, 0, 0.15), (0.6, 0, 0.15)])
+one = add([_base], _a)"
+    ));
+    let all = facts(&s, "all");
+    assert!([facts(&s, "last"), facts(&s, "more")].iter().all(|f| f.1 == 1 && (f.0 - all.0).abs() < 1e-9), "{all:?}");
+    assert!((facts(&s, "placed").0 - (0.4 + 3.0 * 0.009)).abs() < 1e-9, "at= moves the part after the list");
+    assert!((facts(&s, "one").0 - 0.409).abs() < 1e-9);
+    // The part that does not fit has the number it was written at.
+    let far = "box(1, 1, 1, at=(5, 0, 0))";
+    let corner = "box(1, 1, 1, at=(1, 1, 0))";
+    for (call, item) in [
+        ("add([box(1, 1, 1), 3, 4])".to_string(), 2),
+        ("add([3, box(1, 1, 1)])".to_string(), 1),
+        ("box(1, 1, 1) | add([box(1, 1, 1), 3])".to_string(), 2),
+        (format!("add([box(1, 1, 1), {far}, {corner}])"), 3),
+        (format!("box(1, 1, 1) | add([{far}, {corner}])"), 2),
+        (format!("box(1, 1, 1) | add([{far}, {corner}], at=[(0, 0, 0), (0, 0, 9)])"), 2),
+        (format!("box(1, 1, 1) | add([{far}, box(1, 1, 1, at=(0, 0, 1.00001)), {corner}], at=[(0, 0, 0), (0, 0, 9)])"), 3),
+    ] {
+        let e = eval(&format!("p = {call}")).err().unwrap_or_else(|| panic!("{call} passed"));
+        assert!(e.contains(&format!("item {item} of the list")), "{call}: {e}");
+    }
+}

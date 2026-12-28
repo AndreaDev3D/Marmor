@@ -407,6 +407,29 @@ const DEFAULT_WELD_SEGS: usize = 4;
 const MAX_BATCH_POINTS: usize = 512;
 /// Pairs of parts one `clearance` measures.
 const MAX_CLEARANCE_PAIRS: usize = 20_000;
+
+/// A part that `clearance` measures. `named`: by its own name, not by its place in the call.
+struct Measured {
+    name: String,
+    named: bool,
+    mesh: PolyMesh,
+}
+
+/// Where the parts of a boolean's operand stood in the script: `add([a, b, c])` gives b and c to a,
+/// and a list `at=` places that close different gaps holds each part once for each place.
+#[derive(Clone, Copy)]
+struct ListedFrom {
+    /// The number of the first one in the list that was written.
+    first: usize,
+    /// How many of them in a row are one part of that list.
+    each: usize,
+}
+
+impl Default for ListedFrom {
+    fn default() -> Self {
+        Self { first: 1, each: 1 }
+    }
+}
 const MAX_COMP_ITERS: usize = 512;
 const MAX_TOTAL_COMP_STEPS: usize = 8192;
 const MAX_MACRO_DEPTH: usize = 16;
@@ -1098,7 +1121,7 @@ fn is_bare_selector_kw(id: &str) -> bool {
 /// Built-in names younger than 0.7.0. A script may have had a macro of that name all along, so its
 /// own `def` wins. Every new operation or function belongs here.
 const YIELDING: &[&str] =
-    &["animate", "attach", "cracks", "frost", "moss", "mud", "oil", "peel", "polyhedron", "smudges", "snow", "socket", "soot", "stains", "sun_fade", "wet"];
+    &["animate", "attach", "cracks", "frost", "moss", "mud", "oil", "peel", "polyhedron", "smudges", "snow", "socket", "soot", "stains", "sun_fade", "touching", "uv_rectify", "wet"];
 
 fn is_builtin_name(name: &str) -> bool {
     CALL_NAMES.contains(&name)
@@ -1390,6 +1413,8 @@ struct Parser<'a> {
     pending_joint: Option<(Option<String>, Option<marmor_core::rig::Joint>)>,
     /// Width factors `bevel(limit=...)` read from the part's weights, for the bevel about to run.
     pending_bevel_scales: Option<attr_ops::BevelScales>,
+    /// How the list that the next boolean gets was made.
+    listed_from: ListedFrom,
     /// `mirror(mirror_vgroups=true)`: the input and planes, applied after the attribute carry.
     pub(super) pending_mirror_groups: Option<(PolyMesh, Vec<marmor_core::modifiers::MirrorPlane>)>,
     /// `solidify(crease_*=, bevel_convex=, shell_vgroup=, rim_vgroup=)`: values written after the
@@ -2317,9 +2342,17 @@ impl<'a> Parser<'a> {
                 let first = pos.first().map(|v| (v, arg_names.pos.first().and_then(|o| o.as_deref()))).or_else(|| Some((kw.get("a")?, arg_names.kw.get("a").map(String::as_str))));
                 let second = pos.get(1).map(|v| (v, arg_names.pos.get(1).and_then(|o| o.as_deref()))).or_else(|| Some((kw.get("b")?, arg_names.kw.get("b").map(String::as_str))));
                 let (v, name) = first.ok_or(format!("{ctx}: missing part a"))?;
-                let left = self.parts_to_measure(v, name.unwrap_or("a"), &ctx)?;
+                let mut left = self.parts_to_measure(v, (name.unwrap_or("a"), name.is_some()), &ctx)?;
                 let right = match second {
-                    Some((v, name)) => Some(self.parts_to_measure(v, name.unwrap_or("b"), &ctx)?),
+                    Some((w, name)) => {
+                        let mut right = self.parts_to_measure(w, (name.unwrap_or("b"), name.is_some()), &ctx)?;
+                        // Two single parts are always measured, also one part against itself moved.
+                        let single = |v: &Val| matches!(v, Val::Mesh(_)) || matches!(v, Val::Str(n) if !n.contains('*'));
+                        if single(v) && single(w) {
+                            left.iter_mut().chain(&mut right).for_each(|m| m.named = false);
+                        }
+                        Some(right)
+                    }
                     None if matches!(v, Val::Mesh(_)) => return Err(format!("{ctx}: missing part b")),
                     None => None,
                 };
@@ -2645,13 +2678,21 @@ impl<'a> Parser<'a> {
                     return Ok(Val::Mesh(out));
                 }
                 let mut rest = pos;
-                // add([a, b, c]): the first part takes the others.
-                if let ("add" | "union", [Val::List(items)]) = (name, rest.as_mut_slice()) {
+                // add([a, b, c]): the first part takes the others. add([a, b], c, at=...): c comes last.
+                if let ("add" | "union", [Val::List(items), more @ ..]) = (name, rest.as_mut_slice()) {
                     if items.is_empty() {
                         return Err(format!("{ctx}: the list is empty"));
                     }
-                    let first = items.remove(0);
-                    rest.insert(0, first);
+                    let first = items.remove(0).as_mesh(&format!("{ctx}: item 1 of the list"))?;
+                    self.listed_from.first = 2;
+                    if !more.is_empty() {
+                        let others = rest.remove(0);
+                        let mut how = kw.clone();
+                        how.remove("at");
+                        rest.insert(0, Val::Mesh(self.apply_pipe_op(first, name, vec![others], how, line)?));
+                    } else {
+                        rest.insert(0, Val::Mesh(first));
+                    }
                 }
                 let base = rest.remove(0).as_mesh(&ctx)?;
                 let out = self.apply_pipe_op(base, name, rest, kw, line)?;
@@ -3111,8 +3152,8 @@ impl<'a> Parser<'a> {
     }
 
     /// The parts an argument of `clearance` stands for: a part, a name in quotes in which `*` stands
-    /// for any letters, or a list of both. `label` names a part that has no name of its own.
-    fn parts_to_measure(&self, v: &Val, label: &str, ctx: &str) -> Result<Vec<(String, PolyMesh)>, String> {
+    /// for any letters, or a list of both. `label`: what to call a part, and whether that is its name.
+    fn parts_to_measure(&self, v: &Val, (label, named): (&str, bool), ctx: &str) -> Result<Vec<Measured>, String> {
         let by_name = |n: &str| match self.vars.get(n) {
             Some(Val::Mesh(m)) => Some(m.clone()),
             Some(_) => None,
@@ -3120,11 +3161,21 @@ impl<'a> Parser<'a> {
         };
         match v {
             Val::List(items) => {
-                let each = items.iter().enumerate().map(|(i, v)| self.parts_to_measure(v, &format!("{label}[{i}]"), ctx));
-                Ok(each.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
+                let mut out: Vec<Measured> = Vec::new();
+                for (i, v) in items.iter().enumerate() {
+                    // In a list a variable has lost its name: it is the one of the same shape.
+                    let same = |v: &Val, m: &PolyMesh| matches!(v, Val::Mesh(o) if o.verts == m.verts && o.faces.len() == m.faces.len());
+                    let own = match v {
+                        Val::Mesh(m) => self.vars.iter().filter(|(n, v)| same(v, m) && out.iter().all(|o| o.name != **n)).map(|(n, _)| n.as_str()).min(),
+                        _ => None,
+                    };
+                    let place = format!("{label}[{i}]");
+                    out.extend(self.parts_to_measure(v, (own.unwrap_or(&place), own.is_some()), ctx)?);
+                }
+                Ok(out)
             }
             Val::Str(name) if !name.contains('*') => match by_name(name) {
-                Some(m) => Ok(vec![(name.clone(), m)]),
+                Some(mesh) => Ok(vec![Measured { name: name.clone(), named: true, mesh }]),
                 None => Err(format!("{ctx}: no part is called '{name}' (parts: {})", self.scene.part_names().join(", "))),
             },
             Val::Str(pattern) => {
@@ -3137,30 +3188,28 @@ impl<'a> Parser<'a> {
                 if names.is_empty() {
                     return Err(format!("{ctx}: no part fits '{pattern}' (parts: {})", self.scene.part_names().join(", ")));
                 }
-                Ok(names.into_iter().filter_map(|n| by_name(&n).map(|m| (n, m))).collect())
+                Ok(names.into_iter().filter_map(|name| by_name(&name).map(|mesh| Measured { name, named: true, mesh })).collect())
             }
-            // In a list a variable has lost its name: it is the one of the same shape.
-            Val::Mesh(m) if label.ends_with(']') => {
-                let same = |v: &Val| matches!(v, Val::Mesh(o) if o.verts == m.verts && o.faces.len() == m.faces.len());
-                let name = self.vars.iter().filter(|(_, v)| same(v)).map(|(n, _)| n.as_str()).min();
-                Ok(vec![(name.unwrap_or(label).to_string(), m.clone())])
+            v => {
+                let mesh = v.as_mesh(ctx).map_err(|e| format!("{e} (a part, its name in quotes, \"wing_*\", or a list of them)"))?;
+                Ok(vec![Measured { name: label.to_string(), named, mesh }])
             }
-            v => Ok(vec![(label.to_string(), v.as_mesh(ctx).map_err(|e| format!("{e} (a part, its name in quotes, \"wing_*\", or a list of them)"))?)]),
         }
     }
 
     /// `clearance` of every part of `left` against every part of `right`, or of those of `left`
     /// against each other. One pair gives the usual line, more a table; the value is the smallest
     /// distance.
-    fn measure_pairs(&mut self, left: Vec<(String, PolyMesh)>, right: Option<Vec<(String, PolyMesh)>>, ctx: &str) -> Result<Val, String> {
+    fn measure_pairs(&mut self, left: Vec<Measured>, right: Option<Vec<Measured>>, ctx: &str) -> Result<Val, String> {
         let split = right.as_ref().map(|_| left.len());
-        let all: Vec<(String, PolyMesh)> = left.into_iter().chain(right.into_iter().flatten()).collect();
+        let all: Vec<Measured> = left.into_iter().chain(right.into_iter().flatten()).collect();
         let mut seen: std::collections::HashSet<(&str, &str)> = Default::default();
         let mut pairs: Vec<(usize, usize)> = Vec::new();
         for i in 0..split.unwrap_or(all.len()) {
             for j in split.unwrap_or(i + 1)..all.len() {
-                let (a, b) = (all[i].0.as_str(), all[j].0.as_str());
-                if a != b && seen.insert(if a < b { (a, b) } else { (b, a) }) {
+                // A part that two names fit is not its own partner, and its pairs count once.
+                let (a, b) = (all[i].name.as_str(), all[j].name.as_str());
+                if !all[i].named || !all[j].named || a != b && seen.insert(if a < b { (a, b) } else { (b, a) }) {
                     pairs.push((i, j));
                 }
             }
@@ -3171,10 +3220,10 @@ impl<'a> Parser<'a> {
         if pairs.len() > MAX_CLEARANCE_PAIRS {
             return Err(format!("{ctx}: {} pairs exceed the limit ({MAX_CLEARANCE_PAIRS}); name fewer parts", pairs.len()));
         }
-        let meshes: Vec<&PolyMesh> = all.iter().map(|p| &p.1).collect();
+        let meshes: Vec<&PolyMesh> = all.iter().map(|p| &p.mesh).collect();
         let found = marmor_core::spatial::clearances(&meshes, &pairs);
         let least = found.iter().fold(f64::INFINITY, |m, r| m.fmin(r.min_distance));
-        let rows: Vec<_> = pairs.iter().zip(found).map(|(&(i, j), r)| (all[i].0.clone(), all[j].0.clone(), r)).collect();
+        let rows: Vec<_> = pairs.iter().zip(found).map(|(&(i, j), r)| (all[i].name.clone(), all[j].name.clone(), r)).collect();
         self.scene.push_note(match rows.as_slice() {
             [(a, b, r)] => r.summary(a, b),
             _ => marmor_core::spatial::clearance_table(&rows),
@@ -3220,7 +3269,9 @@ impl<'a> Parser<'a> {
         let origin_note = origin_use_note(op_name, &pos, &kw, origin_in);
         let mapped = op_name == "remesh" && mesh.materials.iter().any(|m| m.maps.is_some()) && marmor_core::marks_layers::has_active_uvs(&mesh);
         let shape_in = matches!(op_name, "remesh" | "decimate" | "lod").then(|| (mesh.aabb().size(), mesh.signed_volume().abs()));
-        attr_ops::take_operand(&mesh, &mut pos, &mut kw, op_name);
+        if let Some(each) = attr_ops::take_operand(&mesh, &mut pos, &mut kw, op_name) {
+            self.listed_from.each = each;
+        }
         // Each side of a boolean keeps its own shading, flat beside smooth.
         let tool_creases = attr_ops::settle_shading(&mut mesh, &mut pos, &kw, op_name);
         // Seams, sharp marks, UV maps and custom normals follow the part (marmor_core::marks).
@@ -3368,6 +3419,7 @@ impl<'a> Parser<'a> {
                     "intersect" => BoolOp::Intersect,
                     _ => BoolOp::Difference,
                 };
+                let from = std::mem::take(&mut self.listed_from);
                 let operand = pos.first().ok_or(format!("{ctx}: missing operand"))?;
                 let listed = matches!(operand, Val::List(_));
                 let mut tools: Vec<PolyMesh> = match operand {
@@ -3377,7 +3429,7 @@ impl<'a> Parser<'a> {
                     Val::List(items) => items
                         .iter()
                         .enumerate()
-                        .map(|(i, v)| v.as_mesh(&format!("{ctx}: item {} of the list", i + 1)))
+                        .map(|(i, v)| v.as_mesh(&format!("{ctx}: item {} of the list", i / from.each + from.first)))
                         .collect::<Result<_, _>>()?,
                     one => vec![one.as_mesh(&ctx)?],
                 };
@@ -3440,7 +3492,12 @@ impl<'a> Parser<'a> {
                 }
                 match marmor_core::boolean::boolean_batch(&mesh, &tools, kind, tool_tag, op_id) {
                     Ok(m) => Ok(m),
-                    Err(_) if listed => list_boolean(mesh, tools, placements.len(), kind, tool_tag, op_id, &ctx),
+                    Err(_) if listed => {
+                        // What the refused try has recorded is not about the list part by part.
+                        marmor_core::boolean::take_folded_result();
+                        marmor_core::boolean::take_exact_contact();
+                        list_boolean(mesh, tools, ListedFrom { each: from.each * placements.len().max(1), ..from }, kind, tool_tag, op_id, &ctx)
+                    }
                     Err(e) => Err(format!("{ctx}: {e}")),
                 }
             }
@@ -4440,6 +4497,7 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
         pending_pivot: None,
         pending_joint: None,
         pending_bevel_scales: None,
+        listed_from: ListedFrom::default(),
         pending_mirror_groups: None,
         pending_solidify: None,
         pending_drop_normals: false,
@@ -4840,25 +4898,38 @@ impl Parser<'_> {
     }
 }
 
-/// Blender's Boolean "Index Based" materials: the operand's faces keep their material slot
-/// number, read in the target's slots (past the last slot: the last one; a target without
-/// materials gives them none).
 /// The parts of a list one after the other, for a list the kernel does not take at once: a part that
 /// is refused waits for the others (a plate that meets the part only at a corner fits once its
 /// neighbour is there). The error names the part that never fits.
-fn list_boolean(mut mesh: PolyMesh, tools: Vec<PolyMesh>, places: usize, kind: BoolOp, tag: Option<&str>, op_id: u32, ctx: &str) -> Result<PolyMesh, String> {
+fn list_boolean(mut mesh: PolyMesh, tools: Vec<PolyMesh>, from: ListedFrom, kind: BoolOp, tag: Option<&str>, op_id: u32, ctx: &str) -> Result<PolyMesh, String> {
+    use marmor_core::boolean::{boolean_op, restore_exact_contact, restore_folded_result, take_exact_contact, take_folded_result};
     let mut left: Vec<(usize, PolyMesh)> = tools.into_iter().enumerate().collect();
     while !left.is_empty() {
         let mut refused: Option<(usize, String)> = None;
         let before = left.len();
-        left.retain(|(i, t)| match marmor_core::boolean::boolean_op(&mesh, t, kind, tag, op_id) {
-            Ok(m) => {
-                mesh = m;
-                false
+        left.retain(|(i, t)| {
+            // A try that is refused leaves no record of a fold: the next one may do it well.
+            let before = (take_folded_result(), take_exact_contact());
+            let tried = boolean_op(&mesh, t, kind, tag, op_id);
+            if tried.is_err() {
+                take_folded_result();
+                take_exact_contact();
             }
-            Err(e) => {
-                refused.get_or_insert((i / places.max(1) + 1, e));
-                true
+            if let Some(at) = before.0 {
+                restore_folded_result(at);
+            }
+            if before.1 {
+                restore_exact_contact();
+            }
+            match tried {
+                Ok(m) => {
+                    mesh = m;
+                    false
+                }
+                Err(e) => {
+                    refused.get_or_insert((i / from.each + from.first, e));
+                    true
+                }
             }
         });
         if let Some((item, e)) = refused.filter(|_| left.len() == before) {
@@ -4868,6 +4939,9 @@ fn list_boolean(mut mesh: PolyMesh, tools: Vec<PolyMesh>, places: usize, kind: B
     Ok(mesh)
 }
 
+/// Blender's Boolean "Index Based" materials: the operand's faces keep their material slot
+/// number, read in the target's slots (past the last slot: the last one; a target without
+/// materials gives them none).
 fn index_based_materials(target: &PolyMesh, operand: &mut PolyMesh) {
     if operand.materials.is_empty() && target.materials.is_empty() {
         return;

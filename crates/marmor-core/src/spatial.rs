@@ -769,7 +769,12 @@ fn component_seeds(mesh: &PolyMesh) -> Vec<Vec3> {
 /// How deep two parts reach into each other: how far the deepest point of one lies under the surface
 /// of the other, to about 5 %.
 pub(crate) fn overlap_depth(a: &Prepared, b: &Prepared) -> f64 {
-    let mut best = 0.0;
+    overlap_deeper_than(a, b, 0.0)
+}
+
+/// [`overlap_depth`], which is asked only whether it is more than `floor`: `floor` when it is not.
+fn overlap_deeper_than(a: &Prepared, b: &Prepared, floor: f64) -> f64 {
+    let mut best = floor;
     for (solid, probe) in [(b, a), (a, b)] {
         if !solid.mesh.surface {
             solid.deepest(probe, &mut best);
@@ -986,14 +991,52 @@ fn has_deep_penetration(a: &Prepared, b: &Prepared, scale: f64) -> Penetration {
     }
 }
 
+/// Do two triangles pass through each other along a line longer than `eps`, with corners further
+/// than `eps` on both sides of either?
+fn cross_along_a_line(a: &[Vec3; 3], b: &[Vec3; 3], eps: f64) -> bool {
+    let normal = |t: &[Vec3; 3]| {
+        let n = (t[1] - t[0]).cross(t[2] - t[0]);
+        (n.len() > 1e-14).then(|| n.normalized())
+    };
+    let (Some(na), Some(nb)) = (normal(a), normal(b)) else { return false };
+    let line = na.cross(nb);
+    if line.len() < 1e-6 {
+        return false;
+    }
+    let line = line.normalized();
+    // Where the triangle meets the other's plane, as a stretch of that line.
+    let stretch = |t: &[Vec3; 3], n: Vec3, on: Vec3| {
+        let h = t.map(|p| (p - on).dot(n));
+        if h.iter().copied().fold(f64::INFINITY, f64::fmin) > -eps || h.iter().copied().fold(f64::NEG_INFINITY, f64::fmax) < eps {
+            return None;
+        }
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+            if (h[i] < 0.0) != (h[j] < 0.0) {
+                let at = t[i].lerp(t[j], h[i] / (h[i] - h[j])).dot(line);
+                (lo, hi) = (lo.fmin(at), hi.fmax(at));
+            }
+        }
+        Some((lo, hi))
+    };
+    match (stretch(a, nb, b[0]), stretch(b, na, a[0])) {
+        (Some(p), Some(q)) => p.1.fmin(q.1) - p.0.fmax(q.0) > eps,
+        _ => false,
+    }
+}
+
 /// Do two parts whose surfaces meet overlap, or do they only touch? The measure is that of
-/// [`classify_contact`]; a sheet without thickness overlaps what it cuts through or lies in.
+/// [`classify_contact`], and a part thinner than that measure overlaps where it lies deeper than
+/// that; a sheet without thickness overlaps what it cuts through or lies in.
 fn share_room(a: &Prepared, b: &Prepared) -> bool {
     let mut both = a.bb;
     both.include(b.bb.min);
     both.include(b.bb.max);
     let scale = both.size().len().fmax(1e-9);
     if !(a.mesh.surface || b.mesh.surface) {
+        if overlap_deeper_than(a, b, 1e-4 * scale) > 1e-4 * scale {
+            return true;
+        }
         let deep = |k: fn(Vec3) -> f64| k(a.bb.max).fmin(k(b.bb.max)) - k(a.bb.min).fmax(k(b.bb.min)) > 1e-4 * scale;
         return deep(|v| v.x) && deep(|v| v.y) && deep(|v| v.z) && has_deep_penetration(a, b, scale) == Penetration::Deep;
     }
@@ -1003,6 +1046,17 @@ fn share_room(a: &Prepared, b: &Prepared) -> bool {
         b.bvh.query_overlap(&t.aabb, &mut near);
         near.iter().map(|&i| &b.tris[i as usize].v).any(|u| strict_piercing_witness(&t.v, u, eps, eps).or_else(|| strict_piercing_witness(u, &t.v, eps, eps)).is_some())
     });
+    // Sheets may cross right along their edges. Then they still cross when one is shifted a little,
+    // to either side; two that only meet come apart on one of them.
+    let mut crosses = |by: Vec3| {
+        a.tris.iter().any(|t| {
+            let moved = t.v.map(|p| p + by);
+            b.bvh.query_overlap(&Aabb { min: t.aabb.min + by, max: t.aabb.max + by }, &mut near);
+            near.iter().any(|&i| cross_along_a_line(&moved, &b.tris[i as usize].v, eps))
+        })
+    };
+    let aside = Vec3::new(4.9, 3.1, 5.7) * eps;
+    let cuts = cuts || crosses(aside) && crosses(aside * -1.0);
     let within = |sheet: &Prepared, solid: &Prepared| {
         !solid.mesh.surface && sheet.tris.iter().map(|t| (t.v[0] + t.v[1] + t.v[2]) * (1.0 / 3.0)).any(|p| {
             solid.bb.overlaps(&Aabb { min: p, max: p }, 0.0) && solid.contains(p) && !solid.bvh.point_within_dist_sq(&solid.tris, p, eps * eps)

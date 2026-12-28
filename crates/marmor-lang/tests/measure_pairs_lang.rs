@@ -89,12 +89,16 @@ fn overlaps_that_are_meant_are_not_findings() {
     assert_eq!((found.len(), allowed), (1, 1), "{found:?}");
     assert!(found[0].0.contains("mount_a"));
     assert_eq!(overlaps("touching(\"mount_a\")").1, 1, "one name: with any part");
-    // undo() takes it back with the rest.
+    // undo() takes it back with the rest, and a script that fails leaves nothing behind.
     let mut s = Scene::new();
     let mut run = |code: &str| eval_script(&mut s, Dialect::Pipe, code).map(|o| o.ok);
     assert_eq!(run(HULL), Ok(true));
     assert!(run("touching(\"mount_*\", \"hull\")\nbad = nothing_here").is_err());
-    assert_eq!(s.touching.len(), 0, "a script that fails leaves nothing behind");
+    assert_eq!(s.touching.len(), 0);
+    let mut run = |code: &str| eval_script(&mut s, Dialect::Pipe, code).map(|o| o.ok);
+    assert_eq!(run("touching(\"mount_*\", \"hull\")\nknob = box(1, 1, 1, at=(0, 0, 9))"), Ok(true));
+    assert_eq!(run("undo()"), Ok(true));
+    assert_eq!((s.touching.len(), s.get_part("knob").is_ok()), (0, false));
 }
 
 #[test]
@@ -120,4 +124,57 @@ fn a_camera_in_the_wrong_unit_says_so() {
     assert!(note([0.003, 0.004, 0.0016], [0.0, 0.0004, 0.0007]).is_some(), "metres on a model in millimetres");
     assert!(note([4.0, 5.0, 1.6], [0.0, 0.0, 0.7]).is_none());
     assert!(note([40.0, 50.0, 16.0], [0.0, 0.0, 0.7]).is_none(), "a long lens still looks at the car");
+}
+
+#[test]
+fn two_single_parts_are_always_measured() {
+    // One of them has no name, or both are the same part: that was always an answer.
+    for (code, d) in [
+        ("b = box(1, 1, 1)\nd = clearance(b, box(1, 1, 1, at=(3, 0, 0)))", 2.0),
+        ("a = box(1, 1, 1)\nd = clearance(a | move(0, 0, 3), a)", 2.0),
+        ("a = box(1, 1, 1)\nd = clearance(a, a | move(0, 0, 3))", 2.0),
+        ("d = clearance(box(1, 1, 1), box(1, 1, 1, at=(4, 0, 0)))", 3.0),
+        ("p = box(1, 1, 1)\nd = clearance(p, p)", 0.0),
+        ("p = box(1, 1, 1)\nd = clearance(\"p\", \"p\")", 0.0),
+    ] {
+        let (s, t) = ok(&format!("{code}\nm = box(d + 1, 1, 1)"));
+        assert!((s.get_part("m").expect("m").aabb().size().x - 1.0 - d).abs() < 1e-9, "{code}: {t}");
+        assert!(t.contains(if d > 0.0 { "CLEAR min_dist=" } else { "INTERSECTING depth=0.5" }), "{code}: {t}");
+    }
+    // A list measures what has no name too, also beside a part that is called like its place.
+    let (_, t) = ok("b = box(1, 1, 1)\nc = box(1, 1, 1, at=(0, 3, 0))\nd = clearance([\"b\", \"c\"], box(1, 1, 1, at=(3, 0, 0)))");
+    assert!(t.contains("clearance of 2 pairs"), "{t}");
+    // Two parts of one shape in one place are two parts.
+    let (_, t) = ok("p = box(1, 1, 1)\nq = box(1, 1, 1)\nd = clearance([p, q])");
+    assert!(t.contains("clearance(p, q): INTERSECTING depth=0.5"), "{t}");
+}
+
+#[test]
+fn a_thin_part_deep_inside_another_overlaps() {
+    let word = |code: &str| {
+        let (_, t) = ok(code);
+        ["INTERSECTING", "CONTACT", "CLEAR"].into_iter().find(|w| t.contains(&format!("clearance(a, b): {w}"))).unwrap_or_else(|| panic!("{t}"))
+    };
+    for (a, b, want) in [
+        ("box(20, 20, 1)", "cyl(0.001, 0.5, 8) | move(3, 3, 0.6)", "INTERSECTING"),
+        ("box(1, 1, 1)", "box(1, 1, 0.0001) | move(0, 0, 0.45)", "INTERSECTING"),
+        ("box(1, 1, 1)", "box(2, 2, 0.0001)", "INTERSECTING"),
+        ("box(1, 1, 1)", "cyl(0.00005, 3, 8)", "INTERSECTING"),
+        // On it, beside it, in a hole that fits: they only touch.
+        ("box(1, 1, 1)", "box(1, 1, 0.0001) | move(0, 0, 0.50005)", "CONTACT"),
+        ("box(20, 20, 1)", "cyl(0.001, 0.5, 8) | move(3, 3, 0.75)", "CONTACT"),
+        ("box(1, 1, 1) | cut(cyl(0.2, 2, 24))", "cyl(0.2, 2, 24)", "CONTACT"),
+        // Sheets that cross along their middles, along their mesh lines, and that only meet.
+        ("grid(1, 1)", "grid(1, 1) | rot(90, 0, 0)", "INTERSECTING"),
+        ("grid(1, 1, nx=2, ny=2)", "grid(1, 1, nx=2, ny=2) | rot(90, 0, 0)", "INTERSECTING"),
+        ("grid(1, 1)", "grid(1, 1) | rot(90, 0, 0) | move(0, 0, 0.5)", "CONTACT"),
+        ("grid(1, 1)", "grid(1, 1) | rot(90, 0, 0) | move(0, 0.5, 0.5)", "CONTACT"),
+        ("grid(1, 1)", "grid(1, 1) | move(0.5, 0, 0)", "CONTACT"),
+        ("grid(1, 1)", "box(1, 1, 1) | move(0, 0, 0.5)", "CONTACT"),
+        ("grid(1, 1)", "box(0.5, 0.5, 1)", "INTERSECTING"),
+    ] {
+        for (a, b) in [(a, b), (b, a)] {
+            assert_eq!(word(&format!("a = {a}\nb = {b}\nclearance(a, b)")), want, "{a} and {b}");
+        }
+    }
 }
