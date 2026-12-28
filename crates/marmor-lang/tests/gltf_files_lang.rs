@@ -213,6 +213,20 @@ fn pictures_of_the_author_are_never_written_over() {
 }
 
 #[test]
+fn an_image_that_the_script_came_to_read_is_never_written_over() {
+    let dir = own_pictures("came", &["src/paint.png", "alt/paint.png"]);
+    let cube = |file: &str| format!("a = box(1, 1, 1) | unwrap() | mat(\"m\", color_map=\"DIR/{file}\")");
+    export(&dir, &cube("src/paint.png"), "k.gltf").expect("a cube");
+    let paint = std::fs::read(dir.0.join("Textures/paint.png")).expect("the copy");
+    // Now the copy is the only one, and the script reads it.
+    std::fs::remove_dir_all(dir.0.join("src")).expect("the folder");
+    export(&dir, &cube("Textures/paint.png"), "k.gltf").expect("the copy");
+    export(&dir, &cube("alt/paint.png"), "k.gltf").expect("another picture");
+    assert!(std::fs::read(dir.0.join("Textures/paint.png")).expect("still there") == paint);
+    assert_eq!(dir.files("Textures"), ["paint.png", "paint_2.png"]);
+}
+
+#[test]
 fn a_foreign_buffer_is_an_error_and_stays() {
     let dir = Folder::new("bin");
     std::fs::write(dir.0.join("model.bin"), b"measurements").expect("a file");

@@ -194,7 +194,11 @@ pub(crate) fn save(path: &Path, read: &FilesRead, make: impl FnOnce(&Apart<'_>) 
         Some(format!("{} uses it too", other.0))
     };
     let free = |file: &str, t: &Texture| taken(&dir.join(file), &format!("{FOLDER}/{file}"), &t.bytes).is_none();
-    let made = |file: &str| std::fs::symlink_metadata(dir.join(file)).is_err() || before.contains(&format!("{FOLDER}/{file}").to_lowercase());
+    // A picture that the script reads belongs to the author, even when it was made here once.
+    let made = |file: &str| {
+        let p = dir.join(file);
+        std::fs::symlink_metadata(&p).is_err() || before.contains(&format!("{FOLDER}/{file}").to_lowercase()) && !read.holds(&p)
+    };
     let model = make(&Apart { bin: uri(&bin_name), free: &free, made: &made })?;
     if let Some(why) = taken(&bin, &bin_name, &model.bin) {
         return Err(format!("'{}' is there already and {why}: give the .gltf another name or a folder of its own", bin.display()));
