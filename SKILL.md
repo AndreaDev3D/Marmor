@@ -17,7 +17,8 @@ This file is the core: how to run it, the language, and the rules for every mode
 | Weapon, tool, lamp, anything held in the hand | `marmor-weapons-props` |
 | Person, robot, clothes, hands, skeletons | `marmor-characters` |
 | A face that talks, blinks or shows feelings; blend shapes, visemes, lip sync | `marmor-faces` |
-| Hair, fringe, beard, eyebrows, lashes, mane | `marmor-hair` |
+| Hair, fringe, mane | `marmor-hair` |
+| Eyebrows, lashes, stubble, moustache, beard | `marmor-facial-hair` |
 | **Anything that grew or eroded:** trees, bark, plants, fruit, creatures (also rigged ones), bones, rocks, ore; a shape looks too smooth or regular; the user asks to sculpt | `marmor-organic`: follow its steps in order |
 | The user gave a picture, turnaround sheet or blueprint | `marmor-reference` |
 | Good topology, quads, retopology, low poly, subdivision, bending parts | `marmor-topology` |

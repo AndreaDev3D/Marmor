@@ -58,7 +58,7 @@ These root files are packaged inside the `marmor-3d` npm tarball and tuned for c
 
 - [`docs/agent-setup.md`](agent-setup.md): Self-contained interactive setup runbook for coding agents (with truncation guard and per-step checks).
 - [`SKILL.md`](../SKILL.md): Core agent skill with six smoke-tested `Marmor-Pipe` recipes and an index of the topic skills.
-- [`skills/`](../skills): 21 topic skills, from hard surface, vehicles and characters to materials, rendering, animation, engines and budgets. Every recipe in them is tested. Install: [Agent skills](how-to/connect-ai-agents.md#install-the-agent-skills).
+- [`skills/`](../skills): 22 topic skills, from hard surface, vehicles and characters to materials, rendering, animation, engines and budgets. Every recipe in them is tested. Install: [Agent skills](how-to/connect-ai-agents.md#install-the-agent-skills).
 - [`AGENTS.md`](../AGENTS.md): Compact agent workflow rules and CLI/MCP invocation guide.
 - [`llms.txt`](../llms.txt): Self-contained machine-readable language cheat sheet and repository index.
 - [`grammar/marmor_pipe.gbnf`](../grammar/marmor_pipe.gbnf): Formal GBNF grammar for constrained local-LLM decoding.
