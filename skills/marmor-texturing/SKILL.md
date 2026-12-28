@@ -93,6 +93,21 @@ shin = box(20, 18, 34, z0=0) | bevel(all, 1.6, 2) | smart_mat("painted_steel", c
 bake(resolution=1024)
 ```
 
+- **Steel first, rust second.** Grey steel, with rust only at edges, in the grooves and round the pins (`mask=["edges","noise"]`), reads as an old machine. A brown base with grey on top reads as wood.
+- **Speckles on a broad panel** come from noise finer than about 1 cm. For a soft tint towards the lower edge take a `scale` of 3 to 6 cm and `softness=0.7`.
+- **Heat tint on a nozzle** is three soft rings: straw near the root, violet, then blue-grey at the rim. Paint them while the nozzle stands on the origin, and move it into place afterwards:
+
+```marmor
+units("cm")
+def ring(z, r) = [[(r*cos(2*pi*i/32), r*sin(2*pi*i/32), z) for i in range(33)]]
+nozzle = revolve([(3.2,0), (3.6,0), (4.2,-3), (5.4,-9), (5.1,-9), (3.9,-3), (3.2,0)], segs=48) | smooth(35)
+  | smart_mat("steel", color="#A9AAA8", wear=0.15, rust=0, dirt=0.15)
+  | paint("#B89A5E", stroke=ring(-2.5, 4), radius=2.4, falloff=1, opacity=0.55, metallic=0.9, roughness=0.35)
+  | paint("#6E5570", stroke=ring(-5, 4.6), radius=2, falloff=1, opacity=0.5, metallic=0.9, roughness=0.35)
+  | paint("#4E6078", stroke=ring(-8, 5.2), radius=2.6, falloff=1, opacity=0.6, metallic=0.9, roughness=0.4)
+bake(resolution=1024)
+```
+
 - **Metal looks like clay until its edges shine.** Grey paint and dirt alone stay flat. Bright edges, dark corners and a breath of brushing on top of clean `steel` were the largest single step towards real on a whole suit of armour:
 
 ```marmor

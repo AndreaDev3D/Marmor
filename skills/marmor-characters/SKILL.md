@@ -153,6 +153,8 @@ The half-way bone is a child of the **upper** bone. Elbow pads and knee cushions
 - **Take the rest pose from the skin's bind matrices, never from the first frame.** A character created sitting would otherwise take sitting for standing.
 - **Shade in a half-bent pose:** `game_ready(..., ao_pose="clip:0")` with elbows, knees, hips and fingers bent by about half. What a strap or pad covers at rest is baked black, and shows as a black band as soon as the limb bends.
 - **Hard things get one bone, weight 1.** A steel plate or toe cap that shares the weights of the leather around it bends like rubber. Put the fold of the leather between the hard pieces.
+- **A strap round an ankle** moves cross-section by cross-section as one piece: all points of one section share their weights, or the strap changes its width.
+- **A plate and its cushion on different bones drift apart,** 2.9 cm at a knee bent by 90 degrees. Give the plate a deep upper wall that hides the gap.
 
 ## 6. Clothes Over Skin
 
@@ -175,7 +177,9 @@ clearance(sleeve, forearm)
 `clearance` says 1.17 cm at rest, and 1.09 cm with the elbow at 90 degrees and the hand twisted by 80.
 
 - **Straps lie on the cloth, so they take the cloth's weights** at each point, a little calmer across their width. A shoulder strap tied to the chest alone hung 2.7 cm in the air when the arm came down. Buckles and rivets get one single set of weights for each piece, or they bend.
+- **A strap over a moving shoulder** gets a dark pad between cloth and webbing: the gap that opens when the arm hangs then reads as shade. Less arm weight on the webbing lowers its stretch (from 97 to 40 % in a run), but below that the sleeve comes through. Measure both and take the weight between.
 - **A hose beside a limb** follows it by about 9 % in the middle and 0 at its ends (`sin²` along its length). More makes kinks.
+  Lay the hose with the arm already hanging: the gap to the body in that pose decides the route.
 - **Knee in thick trousers:** in front the blend sits 7 cm above the joint and is 14 cm wide, behind on the joint and 12 cm wide. At 90 degrees the front kept 6.2 cm of its radius instead of 4.4.
 - **Shoulder plates** need a bone of their own on the shoulder joint. It undoes a third of the arm's turn when the arm hangs down and nothing when it goes forwards or up. Unity's Humanoid does not move extra bones: that takes a few lines of script. Try the figure without the plates too; it is often the better one.
 - **Pouches and holsters stay stiff:** a hinge bone at the loop, one weight for the whole pouch, and it turns forwards as far as the thigh does, never backwards. Weights shared with the thigh squash it like rubber: 13.6 cm became 7.4 at 60 degrees.
@@ -185,6 +189,8 @@ clearance(sleeve, forearm)
 - Gloves, socks and tight shirts: same mesh, another material, no second layer.
 
 ### Folds, seams and patches
+
+**Big folds belong in the edge loops, small ones in the sculpt.** Let the loops of the cage run along the large folds first. Sculpted strokes alone, on a cage that knows nothing of them, look like sausages.
 
 Sculpt first, then paint into the same lines: paint without a fold under it reads as a stain. A stretched fold is three strokes on one path, a wide swell and two valleys 1.25 cm beside it:
 

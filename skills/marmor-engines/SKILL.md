@@ -274,6 +274,7 @@ Avatar avatar = AvatarBuilder.BuildHumanAvatar(go, new HumanDescription { human 
 - **Leave the jaw out of the Humanoid mapping** when the mouth moves by shape keys: a clip without a jaw curve holds the jaw half way, 10 degrees open on our figure.
 - **Gear needs joint limits.** Unity's lowest arm hangs 97 degrees below the T-pose, straight through hoses and pouches. Set `limit.min` of the upper arm's *Down-Up* from -60 to -25 (`useDefaultValues = false`, all three axes filled in) and it stops at 63.
 - **Hands vanish at the edge of the screen.** The box of a skinned mesh is that of the T-pose; with the arms down the gloves lie 60 cm outside. Give every renderer one box that holds all poses: `s.localBounds = new Bounds(centreInRootBone, Vector3.one * 2.8f)`.
+- **Try it with bought clips at once.** Five Humanoid clips of a pack (idle, walk, run, jump, crouch) played on the same figure without a change: soles flat, lowest point within 0.5 cm of the ground. For pictures of several poses inside one editor frame set `forceMatrixRecalculationPerRender = true` on every skinned renderer, or all of them show the first pose.
 - **The skinned mesh ignores its own node.** Move or scale the armature, never the mesh.
 - **Unreal 5.8:** an *Import Offset* is applied twice to a skinned `.glb` and once to its bones (reported). Turn the component instead.
 - Four bones for each vertex, names for people: `marmor-characters`.

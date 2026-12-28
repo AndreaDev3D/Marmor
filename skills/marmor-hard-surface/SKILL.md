@@ -185,6 +185,7 @@ All three answers are `CLEAR`. The 5 degree test matters most: hinges fail just 
 ## 6. Panel Lines, Recesses, Vents
 
 - **Wide enough to see.** A real 4 mm car gap disappears beyond 2 m. Draw it 6 to 8 mm wide on a model seen from 3 m, or put it in the texture.
+- **Long press lines are geometry.** A painted line less than 2 texels wide breaks into dashes that read as stitching. A cut 3.2 mm wide and 2.4 mm deep with steep walls costs 12 to 20 triangles on a panel and stays crisp in every level; V grooves at 45 degrees vanish, because weighted normals smooth them away. `mat("gap", color=..., faces="tag:bool:cut")` darkens the inside of all cuts at once.
 - **Grooves cost.** Two rings and a hatch take the hull below from 324 to 2,288 triangles. For many lines use decals or a trim sheet (`marmor-environments`).
 - **Let a line run past the edge** by a few millimetres. It then leaves the part straight and open, also over a rim that is already rounded.
 - **Lines follow the structure:** over frames, right round the body, meeting at right angles. Sheets do not end in the middle.
@@ -231,6 +232,8 @@ vent = box(0.44, 0.3, 0.03, z0=-0.018) | bevel(vertical, 0.02, 3) | bevel(top_ri
 **Covers, frames and doors on a curved skin** are better laid on than cut out: draw the outline flat, chamfer it there, cast every point onto the skin and lift it along the normal. The chamfer must be smaller than the smallest corner radius. **A door in a curved skin is one flat plane:** fit it to the skin in the doorway and blend the skin into it round the edge. The wall of the frame runs along the direction in which the door opens, or the door pinches in the first degrees.
 
 **Look at a cut before you believe a gap.** `intersect(box(20, 0.4, 30))` through door, frame and seal, each in its own colour, showed in one picture a door 1 mm larger than its hole and a seal that closed the whole doorway. From outside both looked perfect.
+
+**A black hole beside a panel is a missing part,** not a shading fault. A folded cover with two screws and a grommet for the hose costs 700 triangles.
 
 ## 7. High to Low
 
