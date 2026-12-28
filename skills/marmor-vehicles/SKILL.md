@@ -103,6 +103,8 @@ Everything that moves, breaks off, is see-through or lights up. One part, one mo
 
 **What the game hangs on it** gets a `socket`, on the part that carries it: `light_FL` on the lens facing front, `brake_L` facing back, `exhaust` in the mouth of the pipe facing back, `driver` at the hip point of the seat, `eyes` for the camera inside, `handle_L` on the **door**, `tow` at the coupling, `muzzle` on the gun. For four lamps it is one line: `[socket("light_" + n, at=(x, y, z), facing=f, part="body") for n, x, y, z, f in [...]]`.
 
+**Saddles, bars and pegs:** `rider_seat` lies **on** the saddle, `hand_L` and `hand_R` in the middle of the grips, `foot_L` and `foot_R` on top of the pegs. Put a rider on before you hand it over (`marmor-weapons-props`, "Try it on the figure"): ours sat 10 cm above the saddle of a motocross bike, because the marker came from the drawing and not from the model. For the picture press the suspension by a third of its travel, front and rear by the same height. An unloaded bike under a rider looks like a toy.
+
 **Steering angles** follow from the turning circle: outer wheel `asin(wheelbase / radius)`, inner wheel `atan(wheelbase / (sqrt(radius^2 - wheelbase^2) - track))`. The Golf (11.1 m circle) needs 28 and 38 degrees. Both wheels at one angle look wrong.
 
 **Engines:** Unreal wants a root and at least four wheel joints, each exactly in the middle of its wheel. Unreal and Unity find the ground with a ray and move the wheel on a straight line; arms, dampers and rods follow only if a script turns them. Unity starts with a 0.5 m wheel radius and 0.3 m travel: enter the model's numbers.
