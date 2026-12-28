@@ -210,9 +210,20 @@ fn bones_do_not_count_as_parts() {
         nodes[0]["children"] = (n..n + 20_000).collect::<Vec<_>>().into();
     });
     loaded(many, "p = load(\"x.glb\")").expect("bones");
-    let ring = changed(&glb, 0, |j| j["nodes"][0]["children"] = vec![0; 40].into());
-    let e = loaded(ring, "p = load(\"x.glb\")").expect_err("a node under itself");
-    assert!(e.contains("not a tree"), "{e}");
+    // Under itself, forty times or once, and two under each other.
+    type Edit = fn(&mut Vec<Value>);
+    let rings: [Edit; 3] = [
+        |n| n[0]["children"] = vec![0; 40].into(),
+        |n| n[0]["children"] = vec![0].into(),
+        |n| {
+            n[0]["children"] = vec![n.len()].into();
+            n.push(serde_json::json!({"name": "back", "children": [0]}));
+        },
+    ];
+    for ring in rings {
+        let e = loaded(changed(&glb, 0, |j| ring(j["nodes"].as_array_mut().expect("nodes"))), "p = load(\"x.glb\")").expect_err("a node under itself");
+        assert!(e.contains("not a tree"), "{e}");
+    }
 }
 
 /// Images of one file read several times are there once, and the limit is that of the scene.
