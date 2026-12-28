@@ -44,7 +44,8 @@
   names parts that move against the rest, such as shoulder pads on a sleeve. They shade only themselves.
 - **A loaded `.glb` looks as it does in its file:** `load()` ignored the normals in it and shaded with 30 degrees, so a
   soft part came back with hard dark triangles. It keeps them now, as Blender does. It also takes files of up to 256 MB
-  (32 MB before), and files whose shells lie in each other or side by side when Marmor wrote them.
+  (32 MB before), and files whose shells lie in each other or side by side when Marmor wrote them. Bones do not count
+  against the limit of parts any more, so eight rigged heads in one file open.
 - **Look at a finished model:** `marmor render crate.glb --out look.png` works without a script, and so do `eval`,
   `draw` and `lint`, which know the parts of the file by their names. `load()` reads only the full level of a game
   asset, where all levels used to lie in each other, and `parts=["head_*"]` chooses by name. A model with several

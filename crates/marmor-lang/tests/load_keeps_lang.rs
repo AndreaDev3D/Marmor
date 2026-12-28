@@ -190,6 +190,22 @@ fn parts_that_share_corners_in_one_mesh_come_apart_again() {
     assert!((p.signed_volume() - 1.108).abs() < 1e-5, "{text}");
 }
 
+#[test]
+fn bones_do_not_count_as_parts() {
+    let (_, glb) = file_of("a = box(1, 1, 1)");
+    // 20,000 nodes without a mesh, under the first one.
+    let many = changed(&glb, 0, |j| {
+        let nodes = j["nodes"].as_array_mut().expect("nodes");
+        let n = nodes.len();
+        nodes.extend((0..20_000).map(|_| serde_json::json!({"name": "bone"})));
+        nodes[0]["children"] = (n..n + 20_000).collect::<Vec<_>>().into();
+    });
+    loaded(many, "p = load(\"x.glb\")").expect("bones");
+    let ring = changed(&glb, 0, |j| j["nodes"][0]["children"] = vec![0; 40].into());
+    let e = loaded(ring, "p = load(\"x.glb\")").expect_err("a node under itself");
+    assert!(e.contains("not a tree"), "{e}");
+}
+
 /// Images of one file read several times are there once, and the limit is that of the scene.
 #[test]
 fn the_same_image_is_held_once_and_all_images_count() {

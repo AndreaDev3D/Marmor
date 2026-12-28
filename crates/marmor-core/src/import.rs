@@ -956,18 +956,14 @@ fn glb_nodes(gltf: &Value) -> Result<Vec<Hung>, String> {
                 }
             }
         }
-        const MAX_GLB_NODE_VISITS: usize = 16_384;
         const MAX_GLB_MESH_INSTANCES: usize = 4_096;
-        let mut visits = 0usize;
+        // A tree hangs every node once, and bones are nodes too. More than that is a node under
+        // several others, or under itself.
+        let most = nodes.len() + 16_384;
+        let mut hung = 0usize;
         while let Some((ni, parent_m, depth, above)) = stack.pop() {
             if depth > 64 || ni >= nodes.len() {
                 continue;
-            }
-            visits += 1;
-            if visits > MAX_GLB_NODE_VISITS {
-                return Err(format!(
-                    "GLB node hierarchy exceeds max traversal budget ({MAX_GLB_NODE_VISITS}; possible cycle or DAG blowup)"
-                ));
             }
             let local = node_local_matrix(&nodes[ni]);
             let world = mat4_mul(&parent_m, &local);
@@ -981,6 +977,10 @@ fn glb_nodes(gltf: &Value) -> Result<Vec<Hung>, String> {
                 mesh_instances.push(Hung { name: name(ni).unwrap_or_default(), under: above.and_then(name), at: (mi as usize, world) });
             }
             if let Some(ch) = nodes[ni].get("children").and_then(|v| v.as_array()) {
+                hung += ch.len();
+                if hung > most {
+                    return Err("the nodes of the GLB are not a tree: some hang under several others, or under themselves".into());
+                }
                 for c in ch {
                     if let Some(ci) = c.as_u64() {
                         if let Ok(ci_usize) = usize::try_from(ci) {
