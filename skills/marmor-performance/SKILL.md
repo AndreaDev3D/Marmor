@@ -91,7 +91,7 @@ One set = colour + normal + ORM (occlusion, roughness, metal in one picture), in
 
 (`width x height x bits / 8 x 4/3 / 1,048,576`, times three.) One step up in size is four times the memory; an unneeded fourth picture is a third more.
 
-- **Engines compress on import:** check that it is on, and that ORM and normals are not marked as sRGB colour. **A web page does not:** convert the finished `.glb` with a glTF tool to KTX2 (Basis Universal), which is unpacked to whatever format the device has. Marmor writes PNG only.
+- **Engines compress on import:** check that it is on (Unity does not for pictures inside a `.glb`: export `.gltf`, `marmor-engines`, section 3), and that ORM and normals are not marked as sRGB colour. **A web page does not:** convert the finished `.glb` with a glTF tool to KTX2 (Basis Universal), which is unpacked to whatever format the device has. Marmor writes PNG only.
 - **Save where nobody looks:** ORM at half size is hard to see. Several small props can share one sheet: `bake()` over the whole scene.
 - 4096 px is the largest size every WebGL device must take.
 

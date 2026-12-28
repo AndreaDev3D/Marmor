@@ -194,7 +194,7 @@ crawler
 
 | Engine | Model | Texture files, if wanted | Know |
 |---|---|---|---|
-| Unity | `.glb`, with the glTFast package | `out/unity.textures`, `out/unity_hdrp.textures` | Tested. The importer mirrors x: the car's left is -X there, and the y and z parts of a rotation axis change sign. A joint that turns by `a` about the script's +X, +Y or +Z is `Quaternion.Euler(a,0,0)`, `(0,0,a)` or `(0,-a,0)` there; open one door and look before you trust it. Build the `LODGroup` from the `_LODn` names |
+| Unity | `.glb`, with the glTFast package; `.gltf` when the textures are large (`marmor-engines`, section 3) | `out/unity.textures`, `out/unity_hdrp.textures` | Tested. The importer mirrors x: the car's left is -X there, and the y and z parts of a rotation axis change sign. A joint that turns by `a` about the script's +X, +Y or +Z is `Quaternion.Euler(a,0,0)`, `(0,0,a)` or `(0,-a,0)` there; open one door and look before you trust it. Build the `LODGroup` from the `_LODn` names |
 | Unreal | `.glb` | `out/unreal.textures` (green-down normals, ORM) | Check one steering and one door direction after import |
 | Godot, three.js | `.glb` | `out/godot.textures`, `out/three.textures` | Same axes as the file |
 

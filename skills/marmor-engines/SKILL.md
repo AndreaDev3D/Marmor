@@ -80,6 +80,53 @@ In the `.glb` everything is marked. The files from `out/unity.textures` and so o
 | three.js | `SRGBColorSpace` | green up | `ORM`, `NoColorSpace` | `aoMap` | `roughnessMap` | `metalnessMap` | |
 | Roblox | | green up | none: `separate.textures` | | | | |
 
+- **Unity with large textures: export `.gltf`, not `.glb`.** glTFast leaves pictures inside a `.glb` uncompressed, 21 MB for each 2048 px one with its mipmaps, and offers no *Max Size*. As files they go through Unity's own importer. Measured on a figure with 102 pictures up to 4096 px: 1,928 MB from the `.glb`, 484 MB from the `.gltf` (BC7), and the same picture on screen. One folder for each model:
+
+```bash
+marmor eval --scene --out crate/crate.gltf crate.marmor      # crate.gltf, crate.bin and Textures/*.png; copy the whole folder into Assets
+```
+
+  Unity then takes every new picture for a colour. Save this as `Assets/Editor/MarmorTextures.cs` **before** the folder goes in; it asks the `.gltf` which pictures are numbers. Normals keep the type *Default* there: glTFast's shaders read the file as it is, and with the type *Normal map* half of our figure was lit from the wrong side.
+
+```csharp
+using System;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+public class MarmorTextures : AssetPostprocessor              // first import only: what you change by hand stays
+{
+    [Serializable] class Tex { public int index = -1; }
+    [Serializable] class Pbr { public Tex metallicRoughnessTexture; }
+    [Serializable] class Trans { public Tex transmissionTexture; }
+    [Serializable] class Ext { public Trans KHR_materials_transmission; }
+    [Serializable] class Mat { public Tex normalTexture, occlusionTexture; public Pbr pbrMetallicRoughness; public Ext extensions; }
+    [Serializable] class Src { public int source = -1; }
+    [Serializable] class Img { public string uri; }
+    [Serializable] class Gltf { public Mat[] materials; public Src[] textures; public Img[] images; }
+
+    void OnPreprocessTexture()
+    {
+        string folder = Path.GetDirectoryName(assetPath), file = Path.GetFileName(assetPath);
+        if (Path.GetFileName(folder) != "Textures" || !assetImporter.importSettingsMissing) return;
+        foreach (var path in Directory.GetFiles(Path.GetDirectoryName(folder), "*.gltf"))
+        {
+            var g = JsonUtility.FromJson<Gltf>(File.ReadAllText(path));
+            int image = Array.FindIndex(g.images ?? new Img[0], i => Path.GetFileName(Uri.UnescapeDataString(i.uri ?? "")) == file);
+            if (image < 0) continue;
+            bool numbers = g.materials.SelectMany(m => new[] { m.normalTexture, m.occlusionTexture, m.pbrMetallicRoughness?.metallicRoughnessTexture, m.extensions?.KHR_materials_transmission?.transmissionTexture })
+                .Any(t => t != null && t.index >= 0 && g.textures[t.index].source == image);
+            var s = (TextureImporter)assetImporter;
+            s.textureType = TextureImporterType.Default;
+            s.sRGBTexture = !numbers; s.maxTextureSize = 4096; s.textureCompression = TextureImporterCompression.CompressedHQ;
+            s.streamingMipmaps = true; s.anisoLevel = 4;
+            return;
+        }
+    }
+}
+```
+
 - **Only pictures of colour are sRGB.** Roughness read as sRGB comes out too low: 0.5 becomes 0.21, and everything looks wet.
 - **OpenGL and DirectX normal maps** differ in the green channel only. Marmor writes green up into the `.glb` and flips it in `unreal.textures`. Flip once: the file **or** *Flip Green Channel*, never both.
 - **Tangents** are in the file as soon as there is a normal map, made the MikkTSpace way, which glTF names as default. Keep them on import. Seams along UV borders mean the engine made its own.
@@ -124,9 +171,10 @@ With `collision="convex_parts"` each hull becomes a mesh of its own (`_01`, `_02
 - **Godot reads the ends of all names, digits left out.** A part called `front_wheel` or `front_wheel_2` turns into a `VehicleWheel3D`, `_rigid` into a body, `_occ` into an occluder, `_col` gets a shape. Write `wheel_front`.
 - **Convex means convex.** One hull over the ammo box is a solid block: nothing can lie inside. For openings use `collision="convex_parts"` (`marmor-game-assets`).
 
-**Unity:** save as `Assets/Editor/MarmorPrefab.cs`, select the `.glb`, *Tools > Marmor > Make Prefab*. Tried with all four files of this page.
+**Unity:** save as `Assets/Editor/MarmorPrefab.cs`, select the `.glb` or `.gltf`, *Tools > Marmor > Make Prefab*. Tried with all four files of this page.
 
 ```csharp
+using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using UnityEditor;
@@ -135,11 +183,11 @@ using UnityEngine;
 public static class MarmorPrefab
 {
     [MenuItem("Tools/Marmor/Make Prefab")]
-    static void Selected() { foreach (var glb in Selection.gameObjects) Make(glb); }
+    static void Selected() { foreach (var model in Selection.gameObjects) Make(model); }
 
-    public static GameObject Make(GameObject glb)
+    public static GameObject Make(GameObject model)
     {
-        var go = (GameObject)PrefabUtility.InstantiatePrefab(glb);
+        var go = (GameObject)PrefabUtility.InstantiatePrefab(model);
         foreach (var hull in go.GetComponentsInChildren<MeshFilter>().Where(f => f.name.Contains("_collision")))
         {
             var c = hull.gameObject.AddComponent<MeshCollider>();
@@ -154,7 +202,7 @@ public static class MarmorPrefab
             group.SetLODs(levels.Select((r, i) => new LOD(0.3f / Mathf.Pow(3, i), r)).ToArray());
             group.RecalculateBounds();
         }
-        var prefab = PrefabUtility.SaveAsPrefabAsset(go, AssetDatabase.GetAssetPath(glb).Replace(".glb", ".prefab"));
+        var prefab = PrefabUtility.SaveAsPrefabAsset(go, Path.ChangeExtension(AssetDatabase.GetAssetPath(model), ".prefab"));
         Object.DestroyImmediate(go);
         return prefab;
     }
