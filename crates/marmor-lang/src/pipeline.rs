@@ -767,14 +767,14 @@ fn material_faces(mesh: &PolyMesh, kw: &HashMap<String, Val>, ctx: &str) -> Resu
 }
 
 /// The textures and texture options of a `mat()` call (`None` when it has none). `alpha` is the
-/// scalar opacity. Warns when the painted faces have no UVs for the images.
+/// scalar opacity, `name` that of the material. Warns when the painted faces have no UVs for the images.
 fn material_maps(
     scene: &mut Scene,
     mesh: &PolyMesh,
     kw: &HashMap<String, Val>,
     alpha: f32,
     faces: Option<&[usize]>,
-    ctx: &str,
+    (name, ctx): (&str, &str),
 ) -> Result<Option<std::sync::Arc<marmor_core::texture::MaterialMaps>>, String> {
     use marmor_core::texture::{AlphaMode, MapSources};
     const KEYS: [&str; 30] = [
@@ -813,7 +813,7 @@ fn material_maps(
         emissive: image("emissive_map")?,
         clearcoat: image("clearcoat_map")?,
     };
-    let mut maps = src.build(&mut scene.textures).map_err(|e| format!("{ctx}: {e}"))?;
+    let mut maps = src.build(name, &mut scene.textures).map_err(|e| format!("{ctx}: {e}"))?;
     let num = |key: &str, d: f32, lo: f64, hi: f64| -> Result<f32, String> {
         match kw.get(key) {
             None => Ok(d),
@@ -967,7 +967,7 @@ fn material_from(scene: &mut Scene, mesh: &PolyMesh, kw: &HashMap<String, Val>, 
         .map(|v| v.as_bool(ctx))
         .transpose()?
         .unwrap_or(false);
-    let maps = material_maps(scene, mesh, kw, rgba[3], faces, ctx)?;
+    let maps = material_maps(scene, mesh, kw, rgba[3], faces, (&mname, ctx))?;
     Ok(marmor_core::Material {
         name: mname,
         color: rgba,
@@ -1429,6 +1429,8 @@ struct Parser<'a> {
     uv_unset_stmt: Vec<(usize, String, usize)>,
     /// The name the current statement assigns to.
     stmt_name: Option<String>,
+    /// Strokes of the current statement that miss the surface: (where, layer, what).
+    missed_strokes: Vec<(String, usize, String)>,
     /// The same per part, noted once per part at the end of the script: (part, faces, ops).
     uv_unset_parts: Vec<(String, usize, Vec<String>)>,
     /// How many `inst` sets without `name=` each part has had in this script.
@@ -1487,6 +1489,7 @@ impl<'a> Parser<'a> {
                 _ => format!("line {line}"),
             });
             self.parse_stmt()?;
+            paint_ops::tell_missed_strokes(self);
             drop(timed);
             while matches!(self.peek(), Tok::Newline) {
                 self.bump();
@@ -3223,9 +3226,8 @@ impl<'a> Parser<'a> {
             },
             Val::Str(pattern) => {
                 // Helpers (`_x`) only when the pattern asks for them.
-                let parts = self.scene.part_names().into_iter().filter(|n| !self.scene.is_secondary(n));
-                let mut names: Vec<String> = parts.chain(self.vars.iter().filter(|(_, v)| matches!(v, Val::Mesh(_))).map(|(n, _)| n.clone())).collect();
-                names.retain(|n| marmor_core::game_ready::fits(pattern, n) && (pattern.starts_with('_') || !n.starts_with('_')));
+                let mut names: Vec<String> = self.scene.part_names().into_iter().chain(self.vars.iter().filter(|(_, v)| matches!(v, Val::Mesh(_))).map(|(n, _)| n.clone())).collect();
+                names.retain(|n| marmor_core::game_ready::fits(pattern, n) && (pattern.starts_with('_') || !n.starts_with('_')) && !self.scene.is_secondary(n));
                 names.sort_unstable();
                 names.dedup();
                 if names.is_empty() {
@@ -4552,6 +4554,7 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
         multires_recent: Vec::new(),
         uv_unset_stmt: Vec::new(),
         stmt_name: None,
+        missed_strokes: Vec::new(),
         uv_unset_parts: Vec::new(),
         inst_unnamed: HashMap::default(),
     };

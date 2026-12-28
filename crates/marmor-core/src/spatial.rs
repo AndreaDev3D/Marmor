@@ -4,6 +4,7 @@
 //! - `align_mesh` & `place_on_mesh`: relational placement eliminating manual offset arithmetic.
 
 use crate::fmath::Fmath;
+use crate::hash::HashMap;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
 use serde::{Deserialize, Serialize};
@@ -102,20 +103,28 @@ struct FastTri {
     aabb: Aabb,
 }
 
+impl FastTri {
+    fn new(v: [Vec3; 3]) -> Self {
+        Self { v, aabb: Aabb { min: v[0].min(v[1]).min(v[2]), max: v[0].max(v[1]).max(v[2]) } }
+    }
+}
+
+/// Unit normals, `None` for a triangle without area.
+fn normals_of(tris: &[FastTri]) -> Vec<Option<Vec3>> {
+    tris.iter()
+        .map(|t| {
+            let n = (t.v[1] - t.v[0]).cross(t.v[2] - t.v[0]);
+            let l = n.len();
+            (l > 1e-14).then(|| n * (1.0 / l))
+        })
+        .collect()
+}
+
 fn mesh_tris(m: &PolyMesh) -> Vec<FastTri> {
     let mut out = Vec::with_capacity(m.faces.len() * 2);
     for fi in 0..m.faces.len() {
         for [a, b, c] in m.triangulate_face(fi) {
-            let va = m.verts[a];
-            let vb = m.verts[b];
-            let vc = m.verts[c];
-            out.push(FastTri {
-                v: [va, vb, vc],
-                aabb: Aabb {
-                    min: va.min(vb).min(vc),
-                    max: va.max(vb).max(vc),
-                },
-            });
+            out.push(FastTri::new([m.verts[a], m.verts[b], m.verts[c]]));
         }
     }
     out
@@ -311,15 +320,23 @@ impl<'a> Prepared<'a> {
     pub fn new(mesh: &'a PolyMesh) -> Self {
         let tris = mesh_tris(mesh);
         let bvh = SpatialBvh::build(&tris);
-        let normals = tris
-            .iter()
-            .map(|t| {
-                let n = (t.v[1] - t.v[0]).cross(t.v[2] - t.v[0]);
-                let l = n.len();
-                (l > 1e-14).then(|| n * (1.0 / l))
-            })
-            .collect();
-        Self { mesh, bb: mesh.aabb(), winding: bvh.dipoles(&tris), bvh, normals, seeds: component_seeds(mesh), tris }
+        Self { mesh, bb: mesh.aabb(), winding: bvh.dipoles(&tris), bvh, normals: normals_of(&tris), seeds: component_seeds(mesh), tris }
+    }
+
+    /// The number of triangles.
+    pub fn size(&self) -> usize {
+        self.tris.len()
+    }
+
+    /// The part turned or shifted as a whole. Its triangles stay side by side, so the tree stays and
+    /// only its boxes are measured again; `mesh` stays the one before the move.
+    pub fn moved(&self, to: impl Fn(Vec3) -> Vec3) -> Self {
+        let tris: Vec<FastTri> = self.tris.iter().map(|t| FastTri::new(t.v.map(&to))).collect();
+        let mut bvh = self.bvh.clone();
+        bvh.fit(&tris);
+        let mut bb = Aabb::empty();
+        self.mesh.verts.iter().for_each(|&p| bb.include(to(p)));
+        Self { mesh: self.mesh, bb, winding: bvh.dipoles(&tris), bvh, normals: normals_of(&tris), seeds: self.seeds.iter().map(|&p| to(p)).collect(), tris }
     }
 
     /// Is the point inside, by how much of the view from it the surface fills?
@@ -409,6 +426,7 @@ struct Dipole {
     reach_sq: f64,
 }
 
+#[derive(Clone)]
 struct SpatialBvhNode {
     aabb: Aabb,
     left: u32,
@@ -417,6 +435,7 @@ struct SpatialBvhNode {
 }
 
 /// Compact flat binary AABB-BVH for O(log N) closest-surface, point-distance, and overlap queries.
+#[derive(Clone)]
 struct SpatialBvh {
     nodes: Vec<SpatialBvhNode>,
     indices: Vec<u32>,
@@ -491,6 +510,21 @@ impl SpatialBvh {
         nodes[node_idx as usize].right = right;
         nodes[node_idx as usize].count = 0;
         node_idx
+    }
+
+    /// Measure the boxes of the tree again after its triangles have moved.
+    fn fit(&mut self, tris: &[FastTri]) {
+        // Children come after their parent.
+        for k in (0..self.nodes.len()).rev() {
+            let (n, mut b) = (&self.nodes[k], Aabb::empty());
+            if n.count > 0 {
+                let s = n.left as usize;
+                self.indices[s..s + n.count as usize].iter().map(|&i| &tris[i as usize].aabb).for_each(|t| (b.min, b.max) = (b.min.min(t.min), b.max.max(t.max)));
+            } else {
+                [n.left, n.right].map(|c| &self.nodes[c as usize].aabb).iter().for_each(|t| (b.min, b.max) = (b.min.min(t.min), b.max.max(t.max)));
+            }
+            self.nodes[k].aabb = b;
+        }
     }
 
     /// Branch-and-bound closest triangle search against `ta`, updating `best` in place.
@@ -616,14 +650,19 @@ impl SpatialBvh {
 
     /// Squared distance from a point to the closest triangle.
     fn distance_sq(&self, tris: &[FastTri], p: Vec3) -> f64 {
+        self.nearest(tris, p).0
+    }
+
+    /// The closest triangle to a point: its squared distance, its number and the place on it.
+    fn nearest(&self, tris: &[FastTri], p: Vec3) -> (f64, usize, Vec3) {
         let point = Aabb { min: p, max: p };
-        let mut best = f64::INFINITY;
+        let mut best = (f64::INFINITY, 0, Vec3::ZERO);
         let mut stack: SmallVec<[(u32, f64); 64]> = SmallVec::new();
         if let Some(root) = self.nodes.first() {
             stack.push((0, aabb_dist_sq(&point, &root.aabb)));
         }
         while let Some((ni, d2)) = stack.pop() {
-            if d2 >= best {
+            if d2 >= best.0 {
                 continue;
             }
             let node = &self.nodes[ni as usize];
@@ -631,8 +670,12 @@ impl SpatialBvh {
                 let s = node.left as usize;
                 for &i in &self.indices[s..s + node.count as usize] {
                     let t = &tris[i as usize];
-                    if aabb_dist_sq(&point, &t.aabb) < best {
-                        best = best.fmin((closest_pt_on_tri(p, t.v[0], t.v[1], t.v[2]) - p).len_sq());
+                    if aabb_dist_sq(&point, &t.aabb) < best.0 {
+                        let on = closest_pt_on_tri(p, t.v[0], t.v[1], t.v[2]);
+                        let d2 = (on - p).len_sq();
+                        if d2 < best.0 {
+                            best = (d2, i as usize, on);
+                        }
                     }
                 }
             } else {
@@ -1040,12 +1083,130 @@ fn panels_cross(a: &Prepared, b: &Prepared, scale: f64) -> bool {
             p.normals[i as usize].is_some_and(|m| m.dot(n) < -0.5) && to.len() < thin && to.dot(n) < 0.0
         })
     };
+    // Where the edges of a panel lie inside the other one, no face of it reaches through: then the
+    // panel itself does, on both sides of the other's face with the normal `m`.
+    let goes_on = |p: &Prepared, n: Vec3, m: Vec3, at: Vec3| {
+        let across = m - n * m.dot(n);
+        let step = across * (2.0 * thin / across.len_sq());
+        [step, step * -1.0].iter().all(|&s| p.bvh.point_within_dist_sq(&p.tris, at + s, 0.25 * thin * thin))
+    };
     a.tris.iter().enumerate().filter(|(_, t)| t.aabb.overlaps(&b.bb, 0.0)).any(|(k, t)| {
         b.bvh.query_overlap(&t.aabb, &mut near);
         near.iter().map(|&i| i as usize).any(|i| {
             let (Some(n), Some(m)) = (a.normals[k], b.normals[i]) else { return false };
-            n.cross(m).len() > 0.5 && crossing_line(&t.v, &b.tris[i].v, thin).is_some_and(|[p, q]| panel(a, n, p.lerp(q, 0.5)) && panel(b, m, p.lerp(q, 0.5)))
+            n.cross(m).len() > 0.5
+                && crossing_line(&t.v, &b.tris[i].v, 0.1 * thin).is_some_and(|[p, q]| {
+                    let at = p.lerp(q, 0.5);
+                    panel(a, n, at) && panel(b, m, at) && (crossing_line(&t.v, &b.tris[i].v, thin).is_some() || goes_on(a, n, m, at) && goes_on(b, m, n, at))
+                })
         })
+    })
+}
+
+/// A sheet as a net: which corners its triangles share, where it ends and how sharply it bends.
+struct Net {
+    /// The corners of each triangle as numbers of `points`.
+    corners: Vec<[u32; 3]>,
+    points: Vec<Vec3>,
+    /// Bit `k`: the edge from corner `k` to the next is a border of the sheet.
+    ends: Vec<u8>,
+    end_points: Vec<bool>,
+    /// How far each triangle may lie from the smooth surface it stands for, to be on the safe side.
+    bend: Vec<f64>,
+    /// All triangles face the same side of the sheet.
+    one_sided: bool,
+}
+
+impl Net {
+    fn new(p: &Prepared) -> Self {
+        let mut ids: HashMap<[u64; 3], u32> = crate::hash::map_for(p.tris.len());
+        let mut points = Vec::new();
+        let mut id = |v: Vec3| {
+            // Adding zero makes one of the two zeros.
+            *ids.entry([v.x + 0.0, v.y + 0.0, v.z + 0.0].map(f64::to_bits)).or_insert_with(|| {
+                points.push(v);
+                points.len() as u32 - 1
+            })
+        };
+        let corners: Vec<[u32; 3]> = p.tris.iter().map(|t| t.v.map(&mut id)).collect();
+        // The triangles at each edge, and which of their edges it is.
+        type Beside = SmallVec<[(u32, u8); 2]>;
+        let mut edges: HashMap<(u32, u32), Beside> = crate::hash::map_for(corners.len() * 2);
+        for (t, c) in corners.iter().enumerate() {
+            for k in 0..3 {
+                let (a, b) = (c[k], c[(k + 1) % 3]);
+                edges.entry((a.min(b), a.max(b))).or_default().push((t as u32, k as u8));
+            }
+        }
+        let mut net = Net { ends: vec![0; corners.len()], end_points: vec![false; points.len()], bend: vec![0.0; corners.len()], one_sided: true, corners, points };
+        for (&(a, b), on) in &edges {
+            let &[(t, k), (u, j)] = on.as_slice() else {
+                for &(t, k) in on {
+                    net.ends[t as usize] |= 1 << k;
+                }
+                (net.end_points[a as usize], net.end_points[b as usize]) = (true, true);
+                continue;
+            };
+            net.one_sided &= net.corners[t as usize][k as usize] != net.corners[u as usize][j as usize];
+            if let (Some(n), Some(m)) = (p.normals[t as usize], p.normals[u as usize]) {
+                let angle = (n - m).len();
+                for t in [t, u] {
+                    let v = &p.tris[t as usize].v;
+                    let longest = (0..3).map(|k| (v[(k + 1) % 3] - v[k]).len()).fold(0.0, f64::fmax);
+                    let bend = &mut net.bend[t as usize];
+                    *bend = bend.fmax(angle * longest * 0.5);
+                }
+            }
+        }
+        net
+    }
+}
+
+/// Does the sheet `na` pass from one side of the sheet `b` to the other, at however shallow an angle
+/// and with however small faces? Then a zone of it that lies on `b`, within `eps`, has neighbours on
+/// both sides. Sheets that only meet, or stand for the same curved surface, have none.
+fn passes_through(na: &Net, b: &Prepared, nb: &Net, eps: f64) -> bool {
+    if !nb.one_sided {
+        return false;
+    }
+    let mut bend = vec![0.0f64; na.points.len()];
+    for (c, &k) in na.corners.iter().zip(&na.bend) {
+        c.iter().for_each(|&v| bend[v as usize] = bend[v as usize].fmax(k));
+    }
+    // 0 on `b`, 1 and -1 off it, `None` past its border or at a sharp fold.
+    let sides: Vec<Option<i8>> = crate::par::each(na.points.len(), |i| {
+        let p = na.points[i];
+        let (d2, t, on) = b.bvh.nearest(&b.tris, p);
+        let n = b.normals.get(t).copied().flatten()?;
+        let (v, c) = (&b.tris[t].v, &nb.corners[t]);
+        let past = (0..3).any(|k| {
+            let (from, way) = (v[k], v[(k + 1) % 3] - v[k]);
+            let along = ((on - from).dot(way) / way.len_sq()).clamp(0.0, 1.0);
+            let (edge, corner) = (nb.ends[t] & 1 << k != 0, nb.end_points[c[k] as usize]);
+            edge && (from + way * along - on).len() < 1e-3 * eps || corner && (from - on).len() < 1e-3 * eps
+        });
+        let (d, h) = (d2.sqrt(), (p - on).dot(n));
+        match (past, d <= eps + bend[i] + nb.bend[t]) {
+            (true, _) => None,
+            (_, true) => Some(0),
+            _ if h.abs() < 0.5 * d => None,
+            _ => Some(if h > 0.0 { 1 } else { -1 }),
+        }
+    });
+    use crate::invariants::{dsu_find, dsu_union};
+    let mut zones: Vec<u32> = (0..na.points.len() as u32).collect();
+    let edges = || na.corners.iter().flat_map(|c| [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])]);
+    for (v, w) in edges().filter(|&(v, w)| sides[v as usize] == Some(0) && sides[w as usize] == Some(0)) {
+        dsu_union(&mut zones, v, w);
+    }
+    let mut beside = vec![0u8; zones.len()];
+    edges().flat_map(|(v, w)| [(v, w), (w, v)]).any(|(v, w)| match (sides[v as usize], sides[w as usize]) {
+        (Some(0), Some(s)) if s != 0 => {
+            let zone = dsu_find(&mut zones, v) as usize;
+            beside[zone] |= if s > 0 { 1 } else { 2 };
+            beside[zone] == 3
+        }
+        _ => false,
     })
 }
 
@@ -1101,7 +1262,13 @@ fn share_room(a: &Prepared, b: &Prepared) -> bool {
             solid.bb.overlaps(&Aabb { min: p, max: p }, 0.0) && solid.contains(p) && !solid.bvh.point_within_dist_sq(&solid.tris, p, eps * eps)
         })
     };
-    cuts || within(a, b) || within(b, a)
+    if cuts || within(a, b) || within(b, a) {
+        return true;
+    }
+    a.mesh.surface && b.mesh.surface && {
+        let (na, nb) = (Net::new(a), Net::new(b));
+        passes_through(&na, b, &nb, eps) || passes_through(&nb, a, &na, eps)
+    }
 }
 
 /// Classify pairwise contact between `a` and `b` using scale-invariant grazing ratio

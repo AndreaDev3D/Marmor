@@ -235,3 +235,65 @@ fn a_sweep_looks_between_its_steps() {
     let from: f64 = t.split(" from ").nth(1).and_then(|r| r.split(' ').next()).unwrap_or_else(|| panic!("{t}")).parse().expect("an angle");
     assert!((43.0..45.0).contains(&from) && t.contains("INTERSECTING"), "{t}");
 }
+
+#[test]
+fn a_finished_asset_is_measured_without_its_copies() {
+    let asset = "wall = box(2, 0.1, 1) | move(0, 1, 0)\narm = box(1, 0.1, 0.1, at=(0.5, 0, 0)) | joint(\"wall\", \"revolute\", axis=\"z\", limits=(0, 45), pivot=(0, 0, 0))\ngame_ready(name=\"k\", texture_size=64, ao_rays=1, samples=1)\n";
+    let (_, t) = ok(&format!("{asset}clearance_sweep(\"arm\")"));
+    assert!(t.contains("k_LOD0") && !["k_LOD1", "k_LOD2", "k_collision", "arm_LOD1"].iter().any(|n| t.contains(&format!("arm - {n}"))), "{t}");
+    let (_, t) = ok(&format!("{asset}clearance(\"*\", \"k_LOD0\")"));
+    let table = t.split("clearance").nth(1).unwrap_or_default();
+    assert!(!table.contains("_LOD1") && !table.contains("_collision"), "{t}");
+}
+
+#[test]
+fn dense_sheets_that_cross_at_a_shallow_angle_overlap() {
+    let said = |s: &str, t: &str| ok(&format!("s = {s}\nt = {t}\nclearance(\"s\", \"t\")")).1;
+    let flat = |n: usize| format!("grid(2,2,{n},{n})");
+    let turned = |n: usize, z: &str| format!("grid(2,2,{n},{n}) | rotate(0,0,13) | set_position(\"(x, y, {z})\")");
+    let soft = "set_position(\"(x, y, z + 0.1*sin(2*x)*cos(2*y))\")";
+    for (s, t) in [
+        (flat(40), turned(40, "0.02*(x+0.333)")),
+        (flat(100), turned(100, "0.02*(x+0.333)")),
+        (flat(100), turned(100, "0.004*(x+0.333)")),
+        // Neither side is a matter of who comes first.
+        (flat(1), turned(100, "0.02*(x+0.133)")),
+        (turned(100, "0.02*(x+0.133)"), flat(1)),
+    ] {
+        let text = said(&s, &t);
+        assert!(text.contains("INTERSECTING"), "{s} and {t}: {text}");
+    }
+    for (s, t) in [
+        // Lying on each other, on each other in a line, lifting off, and the same soft form twice.
+        (flat(100), turned(100, "0")),
+        (flat(100), turned(100, "0.3*x*x")),
+        (flat(100), turned(100, "0.3*max(x,0)*max(x,0)")),
+        (format!("{} | {soft}", flat(30)), format!("grid(1.3,1.1,111,97) | rotate(0,0,31) | {soft}")),
+        // It lies on the other and goes down behind its edge.
+        ("grid(1,1,50,50)".into(), "grid(3,1,151,50) | set_position(\"(x, y, 0.1*max(0.2-x,0) - 0.4*max(x-0.51,0))\")".into()),
+    ] {
+        let text = said(&s, &t);
+        assert!(text.contains("CONTACT"), "{s} and {t}: {text}");
+    }
+}
+
+#[test]
+fn the_lint_sees_panels_that_cross_along_their_own_edges() {
+    let panel = |n: usize| format!("box(2, 2, 0.002) | subdivide({n})");
+    let slotted = "box(2, 2, 0.002) | cut(box(1, 0.002, 1))".to_string();
+    for (a, b, cross) in [
+        (panel(1), format!("{} | rot(90, 0, 0)", panel(1)), true),
+        (panel(5), format!("{} | rot(90, 0, 0)", panel(5)), true),
+        (panel(1), format!("{} | rot(60, 0, 0) | move(0.1, 0, 0)", panel(1)), true),
+        // One stands on the other, ends just under its skin, or goes through a slot that fits.
+        (panel(1), format!("{} | rot(90, 0, 0) | move(0, 0, 1.001)", panel(1)), false),
+        (panel(1), format!("{} | rot(90, 0, 0) | move(0, 0, 1.0008)", panel(1)), false),
+        (slotted, "box(1, 1, 0.002) | subdivide(1) | rot(90, 0, 0)".to_string(), false),
+    ] {
+        for (a, b) in [(&a, &b), (&b, &a)] {
+            let s = ok(&format!("a = {a}\nb = {b}")).0;
+            let found = s.lint(LintOptions::default()).findings.iter().any(|f| f.code == "PART_INTERSECTION");
+            assert_eq!(found, cross, "{a} and {b}");
+        }
+    }
+}

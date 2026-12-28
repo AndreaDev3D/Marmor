@@ -50,7 +50,7 @@
   slides, none in the hollow of the knee. `"rest"` is the model as it stands; one pose works as before.
 - **A loaded `.glb` looks as it does in its file:** `load()` ignored the normals in it and shaded with 30 degrees, so a
   soft part came back with hard dark triangles. It keeps them now, as Blender does. It also takes files of up to 256 MB
-  (32 MB before), and files whose shells lie in each other or side by side when Marmor wrote them. Bones do not count
+  (32 MB before), and files (`.stl` too) whose shells lie in each other or side by side when Marmor wrote them. Bones do not count
   against the limit of parts any more, so eight rigged heads in one file open.
 - **Look at a finished model:** `marmor render crate.glb --out look.png` works without a script, and so do `eval`,
   `draw` and `lint`, which know the parts of the file by their names. `load()` reads only the full level of a game
@@ -66,7 +66,8 @@
   alpha channel: paint hides what lies behind it as far as it covers it. `smart_mat("glass", dirt=0.4)` works too.
   See-through parts without paint come out as before.
 - **A stroke that misses is a warning:** `paint(stroke=...)` that runs under or over the surface, as after sculpting,
-  only looked weak. A warning names the part, the layer, the share of its points and the distance; `snap=true` helps.
+  only looked weak. One warning for each part names the layers where less than half of the paint shows on more than half
+  of the points, and how far away they are; `snap=true` helps. Strokes laid at several depths, one of which hits, are fine.
 - **Many clearances at once:** `clearance("wing_*", "hull")` takes names with `*`, or lists of them, and answers with a
   table. Overlaps show their depth, there and in the lint, which lists the deepest first. `touching("mount_*", "hull")`
   tells the lint that parts sink into each other on purpose. `clearance_sweep("door", "hull_*")` turns or slides a

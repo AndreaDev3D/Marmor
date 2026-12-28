@@ -109,3 +109,15 @@ fn a_model_file_is_looked_at_like_a_script() {
     assert_eq!(code, 3, "{e}");
     std::fs::remove_dir_all(&dir).expect("the folder goes");
 }
+
+#[test]
+fn a_gltf_in_place_of_a_script_is_named_and_not_parsed() {
+    let file = std::env::temp_dir().join(format!("marmor_cli_{}.gltf", std::process::id()));
+    std::fs::write(&file, "{\"asset\": {\"version\": \"2.0\"}}").expect("write the .gltf");
+    let path = file.to_str().expect("a path");
+    for args in [vec!["eval", path], vec!["lint", path], vec!["render", path, "--out", "never.png"]] {
+        let (code, _, err) = run_marmor(&args, "");
+        assert!(code != 0 && err.contains("export the model as .glb") && !err.contains("unexpected character"), "{args:?}: {err}");
+    }
+    let _ = std::fs::remove_file(&file);
+}

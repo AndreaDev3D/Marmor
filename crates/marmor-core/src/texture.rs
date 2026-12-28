@@ -497,8 +497,9 @@ fn compose(w: usize, h: usize, px: impl Fn(usize, usize) -> [u8; 4]) -> RgbaImag
 
 impl MapSources {
     /// Pack into glTF slots; images of different sizes are resampled to the largest. Packed images
-    /// are kept in `cache`, so a material used on many parts is packed once.
-    pub fn build(self, cache: &mut TextureCache) -> Result<MaterialMaps, String> {
+    /// are kept in `cache`, so a material used on many parts is packed once. They are called after the
+    /// material `name` (`arm_orm`).
+    pub fn build(self, name: &str, cache: &mut TextureCache) -> Result<MaterialMaps, String> {
         if self.orm.is_some() && (self.metallic.is_some() || self.roughness.is_some() || self.ao.is_some()) {
             return Err("orm_map already holds AO, roughness and metallic; drop ao_map, roughness_map and metallic_map".into());
         }
@@ -512,7 +513,7 @@ impl MapSources {
             let t = cache.derive(id, || {
                 let (ao, r, m) = (ao.as_ref().and_then(|t| t.image()), r.as_ref().and_then(|t| t.image()), m.as_ref().and_then(|t| t.image()));
                 let (w, h) = common_size(&[ao, r, m]);
-                Texture::from_image("orm", compose(w, h, |x, y| [red_at(ao, x, y, w, h), red_at(r, x, y, w, h), red_at(m, x, y, w, h), 255]))
+                Texture::from_image(&format!("{name}_orm"), compose(w, h, |x, y| [red_at(ao, x, y, w, h), red_at(r, x, y, w, h), red_at(m, x, y, w, h), 255]))
             });
             let occ = self.ao.is_some().then(|| Arc::clone(&t));
             (Some(t), occ)
@@ -527,7 +528,7 @@ impl MapSources {
                 Some(cache.derive(id, || {
                     let op = op.image();
                     let (w, h) = common_size(&[col, op]);
-                    Texture::from_image("basecolor_opacity", compose(w, h, |x, y| {
+                    Texture::from_image(&format!("{name}_basecolor_opacity"), compose(w, h, |x, y| {
                         let c = col.map_or([255; 4], |i| pixel_at(i, x, y, w, h));
                         let a = (c[3] as u32 * red_at(op, x, y, w, h) as u32 + 127) / 255;
                         [c[0], c[1], c[2], a as u8]
@@ -540,7 +541,7 @@ impl MapSources {
                 let src = n.image();
                 Some(cache.derive(format!("flip:{:x}", n.key()), || {
                     let (w, h) = common_size(&[src]);
-                    Texture::from_image("normal", compose(w, h, |x, y| {
+                    Texture::from_image(&format!("{name}_normal"), compose(w, h, |x, y| {
                         let c = src.map_or([128, 128, 255, 255], |i| i.get(x, y));
                         [c[0], 255 - c[1], c[2], 255]
                     }))
@@ -563,6 +564,14 @@ pub struct TextureCache {
     map: BTreeMap<String, Arc<Texture>>,
     /// Every texture made here that a part, a snapshot or `map` may still hold.
     live: Vec<Weak<Texture>>,
+    /// The images of loaded models. They have a limit of their own and leave that of `load` alone.
+    models: Vec<Weak<Texture>>,
+}
+
+/// The pixels of those textures that are still held.
+fn pixels_of(list: &mut Vec<Weak<Texture>>) -> usize {
+    list.retain(|w| w.strong_count() > 0);
+    list.iter().filter_map(|w| w.upgrade()?.size()).map(|(w, h)| w * h).sum()
 }
 
 impl TextureCache {
@@ -576,23 +585,19 @@ impl TextureCache {
         t
     }
 
-    fn live_pixels(&mut self) -> usize {
-        self.live.retain(|w| w.strong_count() > 0);
-        self.live.iter().filter_map(|w| w.upgrade()?.size()).map(|(w, h)| w * h).sum()
-    }
 
     /// Every texture the scene holds, for [`crate::import::ImportOptions::known`]. Those that only
     /// wait here for a later `mat()` go when they would take the room of a model.
     pub(crate) fn known(&mut self, limit: usize) -> Vec<Arc<Texture>> {
-        if self.live_pixels() > limit / 2 {
+        if pixels_of(&mut self.live) + pixels_of(&mut self.models) > limit / 2 {
             self.map.clear();
         }
-        self.live.iter().filter_map(Weak::upgrade).collect()
+        self.live.iter().chain(&self.models).filter_map(Weak::upgrade).collect()
     }
 
-    /// Count the images of a model with the scene's own.
+    /// Remember the images of a model, for the next one.
     pub(crate) fn adopt(&mut self, new: Vec<Weak<Texture>>) {
-        self.live.extend(new);
+        self.models.extend(new);
     }
 
     fn derive(&mut self, key: String, make: impl FnOnce() -> Texture) -> Arc<Texture> {
@@ -610,9 +615,9 @@ impl TextureCache {
         }
         let limit = if sandboxed { MAX_LIVE_PIXELS_SANDBOX } else { MAX_LIVE_PIXELS };
         let new = image_dimensions(&bytes).map_or(0, |(w, h)| w.saturating_mul(h));
-        if self.live_pixels().saturating_add(new) > limit {
+        if pixels_of(&mut self.live).saturating_add(new) > limit {
             self.map.clear();
-            if self.live_pixels().saturating_add(new) > limit {
+            if pixels_of(&mut self.live).saturating_add(new) > limit {
                 return Err(format!("texture '{path}': the scene's textures would pass {} megapixels; use smaller images", limit >> 20));
             }
         }

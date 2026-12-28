@@ -573,17 +573,17 @@ fn paint_layer(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, tag: Tag, 
                     .collect::<Result<Vec<_>, String>>()
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let falloff = num(kw, "falloff", 0.3, 0.0, 1.0, ctx)?;
         let lines = if flag(kw, "snap", false, ctx)? {
             snap_strokes(mesh, &lines, diag)
         } else {
-            if let Some(what) = off_the_surface(mesh, &lines, diag) {
+            if let Some(what) = off_the_surface(mesh, &lines, falloff, diag) {
                 let layer = mesh.materials.iter().filter_map(|m| m.paint.as_ref()).map(|p| p.layers.len()).max().unwrap_or(0) + 1;
-                let part = p.stmt_name.as_ref().map_or(String::new(), |n| format!("part '{n}', "));
-                p.scene.push_warning(format!("{ctx}: {part}layer {layer}: {what}; snap=true lays it on the surface"));
+                p.missed_strokes.push((ctx.to_string(), layer, what));
             }
             lines
         };
-        l.masks.push(Mask::stroke(&lines, num(kw, "falloff", 0.3, 0.0, 1.0, ctx)?));
+        l.masks.push(Mask::stroke(&lines, falloff));
     } else if kw.contains_key("snap") {
         return Err(format!("{ctx}: snap= lays a stroke on the surface; give stroke= as well"));
     }
@@ -614,14 +614,18 @@ fn dense(line: &[(Vec3, f64)], diag: f64) -> Vec<(Vec3, f64)> {
     out
 }
 
-/// Do strokes miss the surface? They do where they run beside or under it by more than a third of
-/// their radius, on more than a third of their length. A stroke that goes on past the end of the
-/// part, as a stripe over several panels does, is no mistake.
-fn off_the_surface(mesh: &PolyMesh, lines: &[Vec<(Vec3, f64)>], diag: f64) -> Option<String> {
-    let points: Vec<(Vec3, f64)> = lines.iter().flat_map(|l| dense(l, diag)).filter(|q| q.1 > 0.0).collect();
-    let r = points.iter().map(|q| q.1).fold(0.0, f64::fmax);
+/// What a warning says of strokes that miss: of several layers it says it once.
+const LOST: &str = " of the stroke's points are so far from the surface that less than half of their paint shows";
+
+/// Do the strokes of a layer miss the surface? A point does where less than half of its paint shows,
+/// beside or under the surface, and no other stroke of the layer reaches the surface close by:
+/// strokes laid out at several depths, of which one hits, are no mistake. Nor is a stroke that goes
+/// on past the end of the part, as a stripe over several panels does.
+fn off_the_surface(mesh: &PolyMesh, lines: &[Vec<(Vec3, f64)>], falloff: f64, diag: f64) -> Option<String> {
+    let points: Vec<(usize, Vec3, f64)> = lines.iter().enumerate().flat_map(|(k, l)| dense(l, diag).into_iter().map(move |(p, r)| (k, p, r))).filter(|q| q.2 > 0.0).collect();
+    let r = points.iter().map(|q| q.2).fold(0.0, f64::fmax);
     let mut reach = Aabb::empty();
-    points.iter().for_each(|q| reach.include(q.0));
+    points.iter().for_each(|q| reach.include(q.1));
     // Most strokes lie on a small piece of a large part.
     let near = (0..mesh.faces.len()).filter(|&f| {
         let mut b = Aabb::empty();
@@ -629,54 +633,94 @@ fn off_the_surface(mesh: &PolyMesh, lines: &[Vec<(Vec3, f64)>], diag: f64) -> Op
         b.overlaps(&reach, r)
     });
     let bvh = TriBvh::build_of(mesh, near);
-    let (mut good, mut beside, mut beyond) = (0usize, Vec::new(), Vec::new());
-    for &(p, r) in &points {
+    let shown = (1.0 - falloff / 2.0) * (1.0 + 1e-9);
+    let (mut good, mut lost, mut beyond) = (Vec::new(), Vec::new(), Vec::new());
+    for &(k, p, r) in &points {
         match bvh.closest_point(p).map(|h| h.dist).filter(|&d| d <= r) {
-            Some(d) if d <= r / 3.0 * (1.0 + 1e-9) => good += 1,
-            Some(d) => beside.push(d),
-            None => beyond.push(p),
+            Some(d) if d <= r * shown => good.push((k, p)),
+            Some(d) => lost.push((k, p, r, d)),
+            None => beyond.push((k, p, r)),
         }
     }
     let short = |v: f64| marmor_core::render::fmt_num((v * 1e5).round() / 1e5);
-    let mut off = beside.len();
     // Points far from the surface count when they lie under it, not past the end of the part.
     let under = |p: Vec3, on: Vec3, normal: Vec3| (p - on).dot(normal) < -0.5 * (p - on).len();
-    if good + off == 0 {
+    let mut deep = Vec::new();
+    let seen = good.len() + lost.len();
+    // For how many points each of `deep` stands.
+    let mut each = 1.0;
+    if seen == 0 {
         let bvh = TriBvh::build(mesh);
         let mut nearest = f64::INFINITY;
-        for &p in &beyond {
+        for &(k, p, r) in &beyond {
             let Some(h) = bvh.closest_point(p) else { continue };
             nearest = nearest.fmin(h.dist);
             if under(p, h.point, h.normal) {
-                beside.push(h.dist);
+                deep.push((k, p, r, h.dist));
             }
         }
-        off = beside.len();
-        if off == 0 {
+        if deep.is_empty() {
             return Some(format!("the stroke does not reach the surface: it passes {} away and its radius is {}", short(nearest), short(r)));
         }
-    } else if (off + beyond.len()) * 3 > good + off + beyond.len() {
+    } else if (lost.len() + beyond.len()) * 2 > seen + beyond.len() {
         // A dozen of them tell enough, and a tree of the whole part takes long for each stroke.
-        let some = beyond.len().min(12);
-        let mut best = vec![(f64::INFINITY, false); some];
+        let some = uneven(&beyond, 12);
+        each = beyond.len() as f64 / some.len().max(1) as f64;
+        let mut best = vec![(f64::INFINITY, false); some.len()];
         for t in (0..mesh.faces.len()).flat_map(|f| mesh.triangulate_face(f)) {
             let [a, b, c] = t.map(|v| mesh.verts[v]);
-            for (k, best) in best.iter_mut().enumerate() {
-                let p = beyond[k * beyond.len() / some];
+            for (&(_, p, _), best) in some.iter().zip(&mut best) {
                 let on = closest_pt_on_tri(p, a, b, c);
                 if (p - on).len_sq() < best.0 {
                     *best = ((p - on).len_sq(), under(p, on, (b - a).cross(c - a).normalized()));
                 }
             }
         }
-        beside.extend(best.iter().filter(|b| b.1).map(|b| b.0.sqrt()));
-        off += (beside.len() - off) * beyond.len() / some.max(1);
+        deep.extend(some.iter().zip(best).filter(|(_, b)| b.1).map(|(&(k, p, r), b)| (k, p, r, b.0.sqrt())));
     }
-    let all = good + off;
-    (off * 3 > all).then(|| {
-        let far = beside.iter().copied().fold(0.0, f64::fmax);
-        format!("{:.0} % of the stroke's points are more than a third of its radius ({}) away from the surface, the farthest {}, so it looks weak or is not seen", 100.0 * off as f64 / all as f64, short(r), short(far))
+    let all = seen as f64 + deep.len() as f64 * each;
+    if (lost.len() as f64 + deep.len() as f64 * each) * 2.0 <= all {
+        return None;
+    }
+    let alone = |&&(k, p, r, d): &&(usize, Vec3, f64, f64)| {
+        let close = 1.5 * d + r;
+        !good.iter().any(|g| g.0 != k && (g.1 - p).len_sq() <= close * close)
+    };
+    let picked = uneven(&lost, 500);
+    let lost_each = lost.len() as f64 / picked.len().max(1) as f64;
+    let (lost, deep): (Vec<_>, Vec<_>) = (picked.iter().filter(alone).collect(), deep.iter().filter(alone).collect());
+    let off = lost.len() as f64 * lost_each + deep.len() as f64 * each;
+    (off * 2.0 > all).then(|| {
+        let far = lost.iter().chain(&deep).map(|q| q.3).fold(0.0, f64::fmax);
+        format!("{:.0} %{LOST} (radius {}, the farthest {} away)", 100.0 * off / all, short(r), short(far))
     })
+}
+
+/// At most `most` of a list, spread over it with an uneven step: an even one can meet the same place
+/// of a regular pattern each time.
+fn uneven<T: Copy>(list: &[T], most: usize) -> Vec<T> {
+    if list.len() <= most {
+        return list.to_vec();
+    }
+    (0..most as u64).map(|k| list[(k * 618_034 % 1_000_000 * list.len() as u64 / 1_000_000) as usize]).collect()
+}
+
+/// One warning for all the strokes of the statement that miss the surface: `(where, layer, what)`.
+pub(super) fn tell_missed_strokes(p: &mut Parser) {
+    let missed = std::mem::take(&mut p.missed_strokes);
+    let Some((ctx, ..)) = missed.first() else { return };
+    let part = p.stmt_name.as_ref().map_or(String::new(), |n| format!("part '{n}', "));
+    let mut lines: Vec<String> = Vec::new();
+    for (_, layer, what) in &missed {
+        let told = lines.iter().any(|l| l.contains(LOST));
+        let line = format!("layer {layer}: {}", if told { what.replace(LOST, "") } else { what.clone() });
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    let more = if lines.len() > 6 { format!("; {} more", lines.len() - 6) } else { String::new() };
+    lines.truncate(6);
+    p.scene.push_warning(format!("{ctx}: {part}{}{more}; snap=true lays strokes on the surface", lines.join("; ")));
 }
 
 /// Points rust runs from, each with a radius: listed points, the separate shells of another part,

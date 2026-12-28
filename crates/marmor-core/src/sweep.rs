@@ -174,42 +174,37 @@ impl Scene {
         let names = self.moves_with(part);
         let meshes: Vec<&PolyMesh> = names.iter().map(|n| self.get_part(n).map(|m| &**m)).collect::<Result<_, _>>().map_err(|e| e.to_string())?;
         let pivot = rig.and_then(|r| r.pivot).unwrap_or(Vec3::ZERO);
-        let moved = |v: f64| -> Vec<PolyMesh> {
+        let rest: Vec<Prepared> = crate::par::each(meshes.len(), |i| Prepared::new(meshes[i]));
+        let on_the_way = |v: f64| {
             let turn = quat_to_mat3(axis_quat(joint.axis, v));
-            let to = |p: Vec3| if joint.kind == JointKind::Revolute { (p - pivot).mul_mat3(&turn) + pivot } else { p + joint.axis * v };
-            meshes
-                .iter()
-                .map(|m| {
-                    let mut m = PolyMesh::clone(m);
-                    m.verts.iter_mut().for_each(|p| *p = to(*p));
-                    m
-                })
-                .collect()
+            move |p: Vec3| if joint.kind == JointKind::Revolute { (p - pivot).mul_mat3(&turn) + pivot } else { p + joint.axis * v }
         };
         let still = crate::par::each(others.len(), |i| Prepared::new(others[i].1));
-        let nearest = |at: f64, ready: &[Prepared], i: usize| -> Sample {
+        let nearest = |at: f64, ready: &[Prepared], other: &Prepared| -> Sample {
             let mut best: Option<Sample> = None;
             for (who, m) in ready.iter().enumerate() {
-                let found = clearance_prepared(m, &still[i]);
+                let found = clearance_prepared(m, other);
                 let rank = |r: &ClearanceReport| (r.intersecting, r.depth, r.touching, -r.min_distance);
                 if best.as_ref().is_none_or(|b| rank(&found) > rank(&b.found)) {
                     best = Some(Sample { at, who, found });
                 }
             }
-            best.unwrap_or_else(|| Sample { at, who: 0, found: clearance_prepared(&still[i], &still[i]) })
+            best.unwrap_or_else(|| Sample { at, who: 0, found: clearance_prepared(other, other) })
         };
         let look = |at: f64, i: usize| {
-            let here = moved(at);
-            let ready: Vec<Prepared> = here.iter().map(Prepared::new).collect();
-            nearest(at, &ready, i)
+            // It comes to the same whether the parts turn or the other one turns back.
+            if still[i].size() < rest.iter().map(Prepared::size).sum() {
+                return nearest(at, &rest, &still[i].moved(on_the_way(-at)));
+            }
+            let ready: Vec<Prepared> = rest.iter().map(|m| m.moved(on_the_way(at))).collect();
+            nearest(at, &ready, &still[i])
         };
         let steps = if limits.1 > limits.0 { steps.max(1) } else { 0 };
         let mut ways: Vec<Vec<Sample>> = others.iter().map(|_| Vec::new()).collect();
         for k in 0..=steps {
             let at = if k == steps { limits.1 } else { limits.0 + (limits.1 - limits.0) * k as f64 / steps as f64 };
-            let here = moved(at);
-            let ready = crate::par::each(here.len(), |i| Prepared::new(&here[i]));
-            let found = crate::par::each(others.len(), |i| nearest(at, &ready, i));
+            let ready = crate::par::each(rest.len(), |who| rest[who].moved(on_the_way(at)));
+            let found = crate::par::each(others.len(), |i| nearest(at, &ready, &still[i]));
             ways.iter_mut().zip(found).for_each(|(w, s)| w.push(s));
         }
         let more = crate::par::each(others.len(), |i| closer(&ways[i], |at| look(at, i)));

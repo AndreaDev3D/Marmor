@@ -172,6 +172,15 @@ fn parts_that_lie_flush_come_back_as_two_bodies() {
     next.insert_asset("x.obj", obj);
     run(&mut next, "p = load(\"x.obj\")").expect("the .obj");
     assert_eq!(next.get_part("p").expect("p").verts.len(), 32);
+    // An .stl holds one mesh, and its shells may share walls as well.
+    let mut whole = PolyMesh::clone(all[0].1);
+    all[1..].iter().for_each(|p| whole.append_mesh(p.1));
+    let stl = marmor_core::export::write_stl_binary_bytes(&whole).expect("an .stl");
+    let mut next = Scene::new();
+    next.strict_manifold = true;
+    next.insert_asset("x.stl", stl);
+    run(&mut next, "p = load(\"x.stl\")").expect("the .stl");
+    assert_eq!(next.get_part("p").expect("p").verts.len(), 32);
     // A file of another program is one skin: its points are welded.
     let other = changed(&glb, 0, |j| j["asset"]["generator"] = "x".into());
     let mut next = Scene::new();
@@ -201,9 +210,20 @@ fn bones_do_not_count_as_parts() {
         nodes[0]["children"] = (n..n + 20_000).collect::<Vec<_>>().into();
     });
     loaded(many, "p = load(\"x.glb\")").expect("bones");
-    let ring = changed(&glb, 0, |j| j["nodes"][0]["children"] = vec![0; 40].into());
-    let e = loaded(ring, "p = load(\"x.glb\")").expect_err("a node under itself");
-    assert!(e.contains("not a tree"), "{e}");
+    // Under itself, forty times or once, and two under each other.
+    type Edit = fn(&mut Vec<Value>);
+    let rings: [Edit; 3] = [
+        |n| n[0]["children"] = vec![0; 40].into(),
+        |n| n[0]["children"] = vec![0].into(),
+        |n| {
+            n[0]["children"] = vec![n.len()].into();
+            n.push(serde_json::json!({"name": "back", "children": [0]}));
+        },
+    ];
+    for ring in rings {
+        let e = loaded(changed(&glb, 0, |j| ring(j["nodes"].as_array_mut().expect("nodes"))), "p = load(\"x.glb\")").expect_err("a node under itself");
+        assert!(e.contains("not a tree"), "{e}");
+    }
 }
 
 /// Images of one file read several times are there once, and the limit is that of the scene.
@@ -217,6 +237,29 @@ fn the_same_image_is_held_once_and_all_images_count() {
     let colour = |n: &str| s.get_part(n).expect(n).materials.iter().find_map(|m| m.maps.as_ref()?.base_color.clone()).expect("a colour image");
     assert!(std::sync::Arc::ptr_eq(&colour("p"), &colour("q")) && std::sync::Arc::ptr_eq(&colour("p"), &colour("r")));
     assert!(colour("p").image().is_some());
+}
+
+/// A scene that is full of the images of loaded models still takes a texture and one more model.
+#[test]
+fn images_of_loaded_models_leave_room_for_mat_and_for_the_next_model() {
+    let grey = |side: usize, k: u8| marmor_core::texture::Texture::from_grey("grey", side, side, &vec![k; side * side]).bytes;
+    let textured = |n: &str, image: &str| format!("{n} = box(1, 1, 1) | unwrap() | mat(\"{n}\", color_map=\"{image}\")\n");
+    let model = |side: usize, k: u8| {
+        let mut s = Scene::new();
+        s.insert_asset("x.png", grey(side, k));
+        run(&mut s, &textured("m", "x.png")).expect("a model");
+        s.export_scene_glb_bytes(true).expect("a .glb")
+    };
+    // Images of 16 megapixels, where a server decodes 32.
+    let mut s = Scene::new();
+    for (name, bytes) in [("a.glb", model(4096, 1)), ("b.glb", model(4096, 2)), ("c.glb", model(4096, 3)), ("small.glb", model(64, 4)), ("wood.png", grey(64, 5))] {
+        s.insert_asset(name, bytes);
+    }
+    let shown = |s: &Scene, n: &str| s.get_part(n).expect(n).materials.iter().find_map(|m| m.maps.as_ref()?.base_color.as_ref()?.image()).is_some();
+    run(&mut s, "a = load(\"a.glb\")\nb = load(\"b.glb\")").expect("a full scene");
+    run(&mut s, &textured("w", "wood.png")).expect("a texture in a full scene");
+    run(&mut s, "d = load(\"small.glb\")\nc = load(\"c.glb\")").expect("more models");
+    assert!(["a", "b", "w", "d", "c"].iter().all(|n| shown(&s, n)), "a model lost its colours");
 }
 
 /// Of a file with more images than may be decoded the colours come first, so that no part is white.

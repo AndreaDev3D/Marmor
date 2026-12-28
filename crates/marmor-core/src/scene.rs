@@ -225,6 +225,8 @@ pub struct Scene {
     pub query_notes: Vec<String>,
     pub eval_warnings: Vec<String>,
     pub textures: crate::texture::TextureCache,
+    /// The files that were read for this scene, which an export leaves alone.
+    pub(crate) files_read: crate::gltf_files::FilesRead,
     pub bake_masks: crate::bake::MaskCache,
     /// Tiles and trim sheets by name.
     pub sheets: BTreeMap<String, Arc<crate::sheet::Sheet>>,
@@ -295,6 +297,7 @@ impl Scene {
             query_notes: Vec::new(),
             eval_warnings: Vec::new(),
             textures: Default::default(),
+            files_read: Default::default(),
             bake_masks: Default::default(),
             sheets: BTreeMap::new(),
             clips: Vec::new(),
@@ -421,6 +424,7 @@ impl Scene {
         if len > max_bytes {
             return Err(format!("{what} '{path_or_key}' is larger than {} MB", max_bytes >> 20));
         }
+        self.files_read.note(&file);
         std::fs::read(&file).map_err(|e| format!("cannot read {what} '{path_or_key}': {e}"))
     }
 
@@ -461,6 +465,7 @@ impl Scene {
             ));
         } else {
             let target_path = Path::new(path_or_key);
+            self.files_read.note(target_path);
             if let Some(ref root) = self.fs_import_root {
                 let canon_root = std::fs::canonicalize(root).map_err(|e| {
                     format!(
@@ -923,9 +928,9 @@ impl Scene {
                 let len = std::fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
                 Ok(len)
             }
-            "gltf" => crate::gltf_files::save(path, |bin| {
+            "gltf" => crate::gltf_files::save(path, &self.files_read, |a| {
                 let opts = GlbSceneOptions { yup: true, ..Default::default() };
-                self.with_export_nodes(|nodes, rig| crate::export::scene_gltf(nodes, self.unit, opts, rig, &self.clips, &self.sockets, Some(bin)))
+                self.with_export_nodes(|nodes, rig| crate::export::scene_gltf(nodes, self.unit, opts, rig, &self.clips, &self.sockets, Some(a)))
             })
             .map_err(SceneError::OpFailed),
             e if crate::usd::is_usd(e) => crate::usd::save(path, |f| self.usd_files(f)).map_err(SceneError::OpFailed),
@@ -2046,7 +2051,15 @@ impl Scene {
             #[cfg(target_arch = "wasm32")]
             return std::fs::write(path, s.export_scene_bytes(&ext)?).map_err(|e| SceneError::OpFailed(e.to_string()));
         }
-        export_mesh_with_unit(mesh, path, self.unit).map(|_| ()).map_err(SceneError::OpFailed)
+        self.write_mesh(mesh, path)
+    }
+
+    fn write_mesh(&self, mesh: &PolyMesh, path: &Path) -> Result<(), SceneError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("gltf")) {
+            return crate::gltf_files::save(path, &self.files_read, |a| crate::export::mesh_gltf(mesh, true, self.unit, Some(a))).map(|_| ()).map_err(SceneError::OpFailed);
+        }
+        export_mesh_with_unit(mesh, path, self.unit).map_err(SceneError::OpFailed)
     }
 
     pub fn export(&self, path: &Path, part_opt: Option<&str>) -> Result<MeshInvariants, SceneError> {
@@ -2072,7 +2085,7 @@ impl Scene {
             return Ok(entry.inv.clone());
         }
         let mesh = self.merged_scene_mesh()?;
-        export_mesh_with_unit(&mesh, path, self.unit).map_err(SceneError::OpFailed)?;
+        self.write_mesh(&mesh, path)?;
         Ok(MeshInvariants::compute(&mesh))
     }
 

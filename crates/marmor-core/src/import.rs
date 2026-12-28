@@ -18,6 +18,7 @@ pub(crate) const MAX_GLB_BYTES: usize = 256 * 1024 * 1024;
 /// Normals of a file within this angle of Marmor's own shading are that shading.
 const SAME_SHADING_DEG: f64 = 1.0;
 const MAX_IMPORT_FACES: usize = 200_000;
+const NOT_A_TREE: &str = "the nodes of the GLB are not a tree: some hang under several others, or under themselves";
 
 fn ensure_outward_winding_if_closed(mesh: &mut PolyMesh) {
     let inv = crate::invariants::MeshInvariants::compute(mesh);
@@ -408,10 +409,14 @@ pub fn read_stl_bytes_opts(bytes: &[u8], weld: f64) -> Result<PolyMesh, String> 
             if mesh.faces.is_empty() {
                 return Err("binary STL contained no valid triangles".into());
             }
-            if bytes.starts_with(b"Marmor") {
+            let ours = bytes.starts_with(b"Marmor");
+            if ours {
                 take_apart(&mut mesh);
             }
             ensure_outward_winding_if_closed(&mut mesh);
+            if ours {
+                welcome_back(&mut mesh);
+            }
             return Ok(mesh);
         }
     }
@@ -592,7 +597,10 @@ impl<'a> GlbImages<'a> {
         };
         let pixels = |t: &Arc<Texture>| t.size().map_or(0, |(w, h)| w * h);
         let same: Vec<Option<&Arc<Texture>>> = sources.iter().map(|&i| bytes(i).and_then(|(_, b)| opts.known.iter().filter(|t| t.bytes == b).max_by_key(|t| pixels(t)))).collect();
-        let mut left = opts.pixels.saturating_sub(opts.known.iter().map(pixels).sum());
+        // However full the scene is, a new file gets what the smallest limit gives. Only a file that is
+        // read again does not get more than the first time, unless it is asked for some of its parts.
+        let mut room = opts.pixels.saturating_sub(opts.known.iter().map(pixels).sum());
+        let mut left = room.max(opts.pixels.min(crate::texture::MAX_LIVE_PIXELS_SANDBOX));
         let mut unseen: Vec<&str> = Vec::new();
         let decode: Vec<bool> = sources
             .iter()
@@ -603,8 +611,13 @@ impl<'a> GlbImages<'a> {
                     return false;
                 }
                 let Some(px) = crate::texture::importable_pixels(b) else { return false };
-                let fits = px <= left;
-                if fits { left -= px } else { unseen.push(name) }
+                let fits = px <= if same.is_some() && opts.parts.is_empty() { room } else { left };
+                if fits {
+                    left = left.saturating_sub(px);
+                    room = room.saturating_sub(px);
+                } else {
+                    unseen.push(name);
+                }
                 fits
             })
             .collect();
@@ -956,9 +969,28 @@ fn glb_nodes(gltf: &Value) -> Result<Vec<Hung>, String> {
                 }
             }
         }
+        // Taking away the nodes that hang on none, again and again, leaves those that hang on
+        // themselves, alone or in a ring.
+        let children = |i: usize| nodes[i].get("children").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|c| c.as_u64()).map(|c| c as usize).filter(|&c| c < nodes.len());
+        let mut above = vec![0usize; nodes.len()];
+        (0..nodes.len()).flat_map(children).for_each(|c| above[c] += 1);
+        let mut free: Vec<usize> = (0..nodes.len()).filter(|&i| above[i] == 0).collect();
+        let mut taken = 0;
+        while let Some(i) = free.pop() {
+            taken += 1;
+            for c in children(i) {
+                above[c] -= 1;
+                if above[c] == 0 {
+                    free.push(c);
+                }
+            }
+        }
+        if taken < nodes.len() {
+            return Err(NOT_A_TREE.into());
+        }
         const MAX_GLB_MESH_INSTANCES: usize = 4_096;
-        // A tree hangs every node once, and bones are nodes too. More than that is a node under
-        // several others, or under itself.
+        // A tree hangs every node once, and bones are nodes too. More than that are nodes under
+        // several others.
         let most = nodes.len() + 16_384;
         let mut hung = 0usize;
         while let Some((ni, parent_m, depth, above)) = stack.pop() {
@@ -979,7 +1011,7 @@ fn glb_nodes(gltf: &Value) -> Result<Vec<Hung>, String> {
             if let Some(ch) = nodes[ni].get("children").and_then(|v| v.as_array()) {
                 hung += ch.len();
                 if hung > most {
-                    return Err("the nodes of the GLB are not a tree: some hang under several others, or under themselves".into());
+                    return Err(NOT_A_TREE.into());
                 }
                 for c in ch {
                     if let Some(ci) = c.as_u64() {
@@ -1397,6 +1429,7 @@ pub fn import_mesh_bytes_opts(bytes: &[u8], ext: &str, opts: &ImportOptions, loa
             Some(d) => read_stl_bytes_opts(bytes, d),
             None => Err("an STL file is always welded (it stores every triangle's corners apart); give a weld distance or leave weld= out".into()),
         },
+        "gltf" => Err("a .gltf keeps its buffer and its images in files beside it, and only .glb, .obj and .stl can be read: export the model as .glb, which holds them".into()),
         other => Err(format!("unsupported import extension '.{other}' (supported: .glb, .obj, .stl)")),
     }
 }
