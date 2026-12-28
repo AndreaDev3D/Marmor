@@ -179,3 +179,21 @@ fn parts_that_lie_flush_come_back_as_two_bodies() {
     let said = run(&mut next, "p = load(\"x.glb\")").expect_err("not a solid");
     assert!(said.contains("V=18") && said.contains("WT=BAD"), "{said}");
 }
+
+/// Of a file with more images than may be decoded the colours come first, so that no part is white.
+#[test]
+fn colours_are_read_before_other_images_and_what_is_left_out_is_named() {
+    let (_, glb) = file_of("a = box(1,1,1) | smart_mat(\"steel\")\nb = box(1,1,1,at=(3,0,0)) | smart_mat(\"oak\")\nbake(resolution=64, atlas=false, ao_rays=2)");
+    let read = |pixels: usize| {
+        let opts = marmor_core::import::ImportOptions { pixels, ..Default::default() };
+        let p = marmor_core::import::read_glb_bytes_opts(&glb, &opts).expect("the scene");
+        let maps: Vec<_> = p.materials.iter().filter_map(|m| m.maps.clone()).collect();
+        assert_eq!(maps.len(), 2);
+        let decoded = |t: &Option<std::sync::Arc<marmor_core::texture::Texture>>| t.as_ref().is_some_and(|t| t.image().is_some());
+        (maps.iter().filter(|m| decoded(&m.base_color)).count(), maps.iter().filter(|m| decoded(&m.metallic_roughness)).count(), marmor_core::import::unseen_images())
+    };
+    assert_eq!(read(1 << 20), (2, 2, None));
+    let (colours, others, told) = read(2 * 64 * 64);
+    let told = told.expect("a warning");
+    assert!((colours, others) == (2, 0) && told.contains("_ORM") && !told.contains("BaseColor"), "{told}");
+}

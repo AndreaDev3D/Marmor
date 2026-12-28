@@ -3063,11 +3063,14 @@ impl<'a> Parser<'a> {
                 };
                 let m = self
                     .scene
-                    .load_asset_mesh_opts(path_or_key, &marmor_core::import::ImportOptions { yup, weld, parts })
+                    .load_asset_mesh_opts(path_or_key, &marmor_core::import::ImportOptions { yup, weld, parts, ..Default::default() })
                     .map_err(|e| format!("{ctx}: {e}"))?;
                 let n = marmor_core::import::left_out();
                 if n > 0 {
                     self.scene.push_note(format!("load: left out {n} lower level(s) and collision shape(s); parts=[\"name_LOD1\"] reads them"));
+                }
+                if let Some(w) = marmor_core::import::unseen_images() {
+                    self.scene.push_warning(format!("load: {w}"));
                 }
                 m
             }

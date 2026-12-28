@@ -45,7 +45,8 @@
   (32 MB before), and files whose shells lie in each other or side by side when Marmor wrote them.
 - **Look at a finished model:** `marmor render crate.glb --out look.png` works without a script, and so do `eval`,
   `draw` and `lint`, which know the parts of the file by their names. `load()` reads only the full level of a game
-  asset, where all levels used to lie in each other, and `parts=["head_*"]` chooses by name.
+  asset, where all levels used to lie in each other, and `parts=["head_*"]` chooses by name. A model with several
+  4096 px textures is no longer white in parts: eight images of that size are read, it was two, the colours first.
 - **No light slivers in previews:** a quad that is not flat is drawn as two triangles. Where a surface turns away from
   the camera one of them can still face it, but it was left out with the quad's normal, and the background showed
   through a closed mesh. Each triangle now speaks for itself.

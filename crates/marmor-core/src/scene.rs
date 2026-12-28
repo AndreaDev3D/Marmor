@@ -451,6 +451,7 @@ impl Scene {
                 opts.weld = Some(d * k);
             }
         }
+        opts.pixels = self.most_pixels();
         let opts = &opts;
         let mut mesh = if let Some(bytes) = self.assets.get(path_or_key) {
             crate::import::import_mesh_bytes_opts(bytes, ext.unwrap_or("glb"), opts, &|_: &str| None)?
@@ -484,6 +485,11 @@ impl Scene {
         Ok(mesh)
     }
 
+    /// Pixels of the images of one file that may be decoded.
+    fn most_pixels(&self) -> usize {
+        if self.allow_fs_import { crate::texture::MAX_LIVE_PIXELS } else { crate::texture::MAX_LIVE_PIXELS_SANDBOX }
+    }
+
     /// glTF positions are always metres (and `.glb` export scales to metres), so convert them back
     /// to the scene unit. `.obj`/`.stl` carry no unit and are read as model units, matching their
     /// export.
@@ -499,7 +505,7 @@ impl Scene {
     /// Open a finished model: every mesh of a `.glb` becomes a part under its own name, an `.obj` or
     /// `.stl` the one part `model`. Lower levels and collision shapes stay out, as in `load()`.
     pub fn open_model(&mut self, path_or_key: &str) -> Result<(), String> {
-        let opts = crate::import::ImportOptions::default();
+        let opts = crate::import::ImportOptions { pixels: self.most_pixels(), ..Default::default() };
         let is_glb = Path::new(path_or_key).extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
         let parts = if is_glb {
             let bytes = self.read_asset_bytes(path_or_key, "model", crate::import::MAX_GLB_BYTES as u64)?;
@@ -515,6 +521,9 @@ impl Scene {
         }
         if n > 0 {
             self.push_note(format!("{n} lower level(s) and collision shape(s) of the model are left out"));
+        }
+        if let Some(w) = crate::import::unseen_images() {
+            self.push_warning(w);
         }
         Ok(())
     }

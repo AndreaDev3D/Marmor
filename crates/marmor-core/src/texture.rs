@@ -17,10 +17,15 @@ pub const MAX_TEXTURE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_TEXTURE_SIDE: usize = 8192;
 /// Pixels of all decoded images alive in one scene (4 bytes each): 512 MB, or 128 MB where the
 /// scene has no file access (server, WASM).
-const MAX_LIVE_PIXELS: usize = 128 << 20;
+pub(crate) const MAX_LIVE_PIXELS: usize = 128 << 20;
 pub(crate) const MAX_LIVE_PIXELS_SANDBOX: usize = 32 << 20;
 /// Decoded images kept for reuse by later `mat()` calls.
 const MAX_CACHED: usize = 64;
+
+/// The pixels of an image that can be decoded.
+pub(crate) fn importable_pixels(bytes: &[u8]) -> Option<usize> {
+    image_dimensions(bytes).filter(|&(w, h)| w.max(h) <= MAX_TEXTURE_SIDE).map(|(w, h)| w * h)
+}
 
 /// One PNG or JPEG image.
 pub struct Texture {
@@ -76,15 +81,11 @@ impl Texture {
         Ok(Self { name: name.into(), mime, key: fnv(&bytes), bytes, image: Some(img), mips: OnceLock::new() })
     }
 
-    /// An image found inside an imported file: kept even when only its container is recognised.
-    /// Decoding stops (the file is still kept) once `budget` pixels are used up.
-    pub fn imported(name: &str, bytes: Vec<u8>, budget: &mut usize) -> Option<Self> {
+    /// An image found inside an imported file: kept even when only its container is recognised, or
+    /// when it is not to be decoded.
+    pub fn imported(name: &str, bytes: Vec<u8>, decode: bool) -> Option<Self> {
         let mime = sniff(&bytes)?;
-        let px = image_dimensions(&bytes).filter(|&(w, h)| w.max(h) <= MAX_TEXTURE_SIDE).map(|(w, h)| w * h).filter(|px| px <= budget);
-        let image = px.and_then(|px| {
-            *budget -= px;
-            decode_image(&bytes).ok()
-        });
+        let image = if decode { decode_image(&bytes).ok() } else { None };
         Some(Self { name: name.into(), mime, key: fnv(&bytes), bytes, image, mips: OnceLock::new() })
     }
 
