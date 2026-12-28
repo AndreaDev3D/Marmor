@@ -194,3 +194,44 @@ fn a_thin_part_deep_inside_another_overlaps() {
         }
     }
 }
+
+#[test]
+fn a_jointed_part_is_swept_through_its_limits() {
+    // A door of 1 m on a hinge at the origin, a post in its way and a wall that it only passes.
+    let room = "wall = box(0.1, 0.1, 1, at=(0, 1.2, 0))\npost = box(0.1, 0.1, 1, at=(-0.8, 0, 0))\nfloor = box(4, 4, 0.1, at=(0, 0, -0.55))\n\
+        door = box(1, 0.02, 0.8, at=(0.5, 0, 0)) | joint(\"floor\", \"revolute\", axis=\"z\", limits=(0, 180), pivot=(0, 0, 0))\n\
+        knob = box(0.05, 0.1, 0.05, at=(0.95, 0.06, 0)) | joint(\"door\", \"fixed\")\n";
+    let (s, t) = ok(&format!("{room}d = clearance_sweep(\"door\", [\"wall\", \"floor\"])\nm = box(d + 1, 1, 1)"));
+    assert!(t.contains("clearance_sweep(door, 0 to 180 deg, 12 steps) against 2 parts: 0 INTERSECTING, 0 CONTACT, 2 CLEAR"), "{t}");
+    assert!((s.get_part("m").expect("m").aabb().size().x - 1.1).abs() < 1e-4 && t.contains("door - floor: 0.1000 at"), "{t}");
+    // The door hits the post near 180 degrees and stays in it.
+    let (_, t) = ok(&format!("{room}clearance_sweep(door, post, steps=6)"));
+    let from: f64 = t.split("INTERSECTING from ").nth(1).and_then(|r| r.split(' ').next()).unwrap_or_else(|| panic!("{t}")).parse().expect("an angle");
+    assert!(t.contains(" to 180, deepest") && (170.0..180.0).contains(&from), "{t}");
+    // Without others all parts count but its own knob; sliding has the unit of the model.
+    let (_, t) = ok(&format!("{room}clearance_sweep(\"door\")"));
+    assert!(t.contains("against 3 parts") && !t.contains(" - knob"), "{t}");
+    let drawer = "case = box(1, 0.1, 1, at=(0, 2, 0))\ndrawer = box(0.5, 0.5, 0.5) | joint(\"case\", \"prismatic\", axis=\"y\"";
+    let (_, t) = ok(&format!("{drawer}, limits=(-0.5, 1))\nclearance_sweep(\"drawer\", \"case\")"));
+    assert!(t.contains("clearance_sweep(drawer, -0.5 to 1, 12 steps): drawer - case: 0.7000 at 1"), "{t}");
+    // A drum may turn a hundred times: one turn says it all.
+    let (_, t) = ok("frame = box(1, 1, 0.1)\ndrum = cyl(0.3, 0.5, 24, at=(0, 0, 0.5)) | joint(\"frame\", \"revolute\", axis=\"z\", limits=(-36000, 36000))\nclearance_sweep(\"drum\")");
+    assert!(t.contains("clearance_sweep(drum, 0 to 360 deg, 12 steps): drum - frame: 0.2000 at 0"), "{t}");
+    for (code, why) in [
+        (format!("{drawer})\nclearance_sweep(\"drawer\", \"case\")"), "slides without an end"),
+        (format!("{room}clearance_sweep(\"post\")"), "no joint to move on"),
+        (format!("{room}clearance_sweep(\"door\", \"knob\")"), "nothing to measure"),
+    ] {
+        let e = eval(&code).err().unwrap_or_else(|| panic!("{why}"));
+        assert!(e.contains(why), "{e}");
+    }
+}
+
+/// Something thin that the part passes between two steps is found where the gap closes.
+#[test]
+fn a_sweep_looks_between_its_steps() {
+    let (_, t) = ok("pin = cyl(0.01, 1, 12, at=(0.8, 0.8, 0))\nbase = box(0.1, 0.1, 0.1, at=(0, 0, -1))\n\
+        arm = box(1.2, 0.02, 0.1, at=(0.6, 0, 0)) | joint(\"base\", \"revolute\", axis=\"z\", limits=(0, 100), pivot=(0, 0, 0))\nclearance_sweep(\"arm\", \"pin\", steps=4)");
+    let from: f64 = t.split(" from ").nth(1).and_then(|r| r.split(' ').next()).unwrap_or_else(|| panic!("{t}")).parse().expect("an angle");
+    assert!((43.0..45.0).contains(&from) && t.contains("INTERSECTING"), "{t}");
+}

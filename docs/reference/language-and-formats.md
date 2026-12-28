@@ -65,10 +65,14 @@ clearance("wing_*", "hull")              # every wing against the hull
 clearance(["leg_L", "leg_R"], "frame")   # a list of names, or of parts
 clearance("leg_*")                       # each against each
 touching("mount_*", "hull", depth=0.1)   # these are meant to sink in
+
+door = box(0.6, 0.04, 0.8, at=(0, -0.53, 0)) | joint("hull", "revolute", axis="z", limits=(0, 100), pivot=(0.3, -0.53, 0))
+clearance_sweep("door", "wing_*")        # the door on its way from 0 to 100 degrees
 ```
 
 - Names stand in quotes, and `*` stands for any letters. Several pairs give one table: overlaps first, the deepest on top, then pairs that touch, then the gaps, the smallest on top. The value is the smallest distance, 0 when parts touch or overlap.
 - The depth of an overlap is how far the deepest point of one part lies under the surface of the other, to about 5 %.
+- `clearance_sweep(part, others="*", steps=12)` turns or slides a jointed part through the `limits` of its joint, together with everything that hangs on it, and measures it against the other parts by the same rules. There is one line for each of them: the nearest approach and the angle (or the way in model units) where it is, or every stretch on which they touch or overlap, with the greatest depth. Between two steps the nearest approach and the ends of a stretch are looked for more closely; a thin part that passes between two steps needs more of them. A turning joint without limits, or with more than a turn between them, makes one full turn. The value is the smallest distance.
 - `touching(a, b="*", depth=)` tells the lint (`--critique`, `marmor lint`) that parts overlap on purpose, like brackets sunk into a hull. They are counted instead of reported. With `depth=`, an overlap deeper than that is still reported.
 - `intersect` stops the script when two parts have nothing in common. To ask whether they do, use `clearance`.
 

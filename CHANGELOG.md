@@ -59,9 +59,12 @@
   `game_ready()` without a word. Painted see-through faces get a texture set of their own now, with the opacity in the
   alpha channel: paint hides what lies behind it as far as it covers it. `smart_mat("glass", dirt=0.4)` works too.
   See-through parts without paint come out as before.
+- **A stroke that misses is a warning:** `paint(stroke=...)` that runs under or over the surface, as after sculpting,
+  only looked weak. A warning names the part, the layer, the share of its points and the distance; `snap=true` helps.
 - **Many clearances at once:** `clearance("wing_*", "hull")` takes names with `*`, or lists of them, and answers with a
   table. Overlaps show their depth, there and in the lint, which lists the deepest first. `touching("mount_*", "hull")`
-  tells the lint that parts sink into each other on purpose.
+  tells the lint that parts sink into each other on purpose. `clearance_sweep("door", "hull_*")` turns or slides a
+  jointed part through its limits, with what hangs on it, and says how near it comes and where, or where it touches.
 - **Unity gets no sheen:** `game_ready(engine="unity")` leaves out `KHR_materials_sheen` and its images, which glTFast
   loads but does not show, and `unity.textures` has no sheen file any more. Other engines get it as before.
 - **Files name the version that wrote them:** `.glb`, `.obj`, `.mtl`, `.stl` and `.step` said "marmor-core 0.4" in

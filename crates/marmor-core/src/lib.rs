@@ -100,6 +100,7 @@ pub mod shrinkwrap_blender;
 pub mod surface_deform_blender;
 pub mod laplacian_blender;
 pub mod spatial;
+pub mod sweep;
 pub mod surface;
 pub mod units;
 pub mod usd;

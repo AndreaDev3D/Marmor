@@ -801,7 +801,7 @@ pub fn clearances(parts: &[&PolyMesh], pairs: &[(usize, usize)]) -> Vec<Clearanc
     crate::par::each(pairs.len(), |k| clearance_prepared(&ready[pairs[k].0], &ready[pairs[k].1]))
 }
 
-fn clearance_prepared(a: &Prepared, b: &Prepared) -> ClearanceReport {
+pub(crate) fn clearance_prepared(a: &Prepared, b: &Prepared) -> ClearanceReport {
     let (bba, bbb) = (a.bb, b.bb);
     let gap = [
         (bba.min.x - bbb.max.x).fmax(bbb.min.x - bba.max.x),

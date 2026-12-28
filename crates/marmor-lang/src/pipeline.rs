@@ -548,7 +548,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "nurbs" | "bspline" => 3,
         "nurbs_surface" | "nurbs_surf" => 3,
         "clearance" | "section" => 2,
-        "touching" => 3,
+        "touching" | "clearance_sweep" => 3,
         "features" | "facts" => 1,
         "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" => 1,
         "separate" => 1,
@@ -660,7 +660,7 @@ fn check_positional_count(n: usize, max: Option<usize>, allowed_kw: Option<&[&st
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "icosphere", "ico_sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "bezier", "nurbs",
-    "bspline", "nurbs_surface", "nurbs_surf", "clearance", "touching", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "separate", "group", "pivot", "joint", "inst", "instance", "sqrt", "sin",
+    "bspline", "nurbs_surface", "nurbs_surf", "clearance", "clearance_sweep", "touching", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "separate", "group", "pivot", "joint", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad",
     "plane", "circle", "grid", "screw", "skin", "polyhedron",
 ];
@@ -1121,7 +1121,7 @@ fn is_bare_selector_kw(id: &str) -> bool {
 /// Built-in names younger than 0.7.0. A script may have had a macro of that name all along, so its
 /// own `def` wins. Every new operation or function belongs here.
 const YIELDING: &[&str] =
-    &["animate", "attach", "cracks", "frost", "moss", "mud", "oil", "peel", "polyhedron", "smudges", "snow", "socket", "soot", "stains", "sun_fade", "touching", "uv_rectify", "wet"];
+    &["animate", "attach", "clearance_sweep", "cracks", "frost", "moss", "mud", "oil", "peel", "polyhedron", "smudges", "snow", "socket", "soot", "stains", "sun_fade", "touching", "uv_rectify", "wet"];
 
 fn is_builtin_name(name: &str) -> bool {
     CALL_NAMES.contains(&name)
@@ -1189,6 +1189,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             &["points", "pts", "grid", "net", "degree", "deg", "segs", "segments", "weights", "closed", "closed_u", "wrap_u"]
         }
         "clearance" => &["a", "b"],
+        "clearance_sweep" => &["part", "others", "steps"],
         "touching" => &["a", "b", "depth"],
         "section" => &["part", "p", "z"],
         "features" | "facts" => &["part", "p"],
@@ -2357,6 +2358,33 @@ impl<'a> Parser<'a> {
                     None => None,
                 };
                 return self.measure_pairs(left, right, &ctx);
+            }
+            "clearance_sweep" => {
+                let first = pos.first().map(|v| (v, arg_names.pos.first().and_then(|o| o.as_deref()))).or_else(|| Some((kw.get("part")?, arg_names.kw.get("part").map(String::as_str))));
+                let part = match first {
+                    Some((Val::Str(n), _)) => n.clone(),
+                    Some((Val::Mesh(_), Some(n))) => n.to_string(),
+                    _ => return Err(format!("{ctx}: name the part that turns or slides, as in clearance_sweep(\"door\", \"hull_*\")")),
+                };
+                let all = Val::Str("*".into());
+                let given = pos.get(1).map(|v| (v, arg_names.pos.get(1).and_then(|o| o.as_deref()))).or_else(|| Some((kw.get("others")?, arg_names.kw.get("others").map(String::as_str))));
+                let (others, name) = given.unwrap_or((&all, None));
+                let steps = get_num(2, "steps", Some(12.0))?.round().clamp(0.0, 1e6) as usize;
+                warn_if_clamped(self.scene, "clearance_sweep", "steps", steps, 1, 360);
+                let mut others = self.parts_to_measure(others, (name.unwrap_or("others"), name.is_some()), &ctx)?;
+                let own = self.scene.moves_with(&part);
+                let mut seen: std::collections::HashSet<String> = own.iter().cloned().collect();
+                others.retain(|o| !o.named || seen.insert(o.name.clone()));
+                if others.is_empty() {
+                    return Err(format!("{ctx}: nothing to measure '{part}' against: these are parts that move with it"));
+                }
+                if own.len() * others.len() > MAX_CLEARANCE_PAIRS {
+                    return Err(format!("{ctx}: too many pairs (the limit is {MAX_CLEARANCE_PAIRS}); name fewer parts"));
+                }
+                let against: Vec<(&str, &PolyMesh)> = others.iter().map(|o| (o.name.as_str(), &o.mesh)).collect();
+                let found = self.scene.clearance_sweep(&part, &against, steps.clamp(1, 360)).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.push_note(found.summary());
+                return Ok(Val::Num(found.least()));
             }
             "touching" => {
                 let word = |i: usize, key: &str| pos.get(i).or_else(|| kw.get(key)).map(|v| v.as_str(&ctx).map(str::to_string)).transpose();
