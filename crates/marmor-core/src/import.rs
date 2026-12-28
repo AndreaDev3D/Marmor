@@ -1405,6 +1405,7 @@ pub fn import_mesh_bytes_opts(bytes: &[u8], ext: &str, opts: &ImportOptions, loa
             Some(d) => read_stl_bytes_opts(bytes, d),
             None => Err("an STL file is always welded (it stores every triangle's corners apart); give a weld distance or leave weld= out".into()),
         },
+        "gltf" => Err("a .gltf keeps its buffer and its images in files beside it, and only .glb, .obj and .stl can be read: export the model as .glb, which holds them".into()),
         other => Err(format!("unsupported import extension '.{other}' (supported: .glb, .obj, .stl)")),
     }
 }

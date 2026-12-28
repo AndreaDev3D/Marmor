@@ -694,7 +694,8 @@ fn main() {
     }
 
     // A model instead of a script: to look at it, draw it or check it, also when parts of it touch.
-    let model = in_file.as_deref().filter(|p| [".glb", ".obj", ".stl"].iter().any(|e| p.to_ascii_lowercase().ends_with(e)));
+    // A .gltf is none that can be read, and the error says so.
+    let model = in_file.as_deref().filter(|p| [".glb", ".gltf", ".obj", ".stl"].iter().any(|e| p.to_ascii_lowercase().ends_with(e)));
     let strict = strict.unwrap_or(model.is_none());
     let src = match in_file.as_deref() {
         None | Some("-") => {
