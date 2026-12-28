@@ -5,6 +5,8 @@ use crate::hash::HashSet;
 use crate::texture::Texture;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// The folder for the images beside a `.gltf`.
@@ -165,7 +167,8 @@ fn decoded(uri: &str) -> String {
 
 /// Write `<name>.gltf`, `<name>.bin` and `Textures/<image name>.png`. No file with other contents is
 /// written over unless an earlier export of this very `.gltf` made it: an image takes another name,
-/// a buffer is an error. What the script has `read` is never written over. Returns the bytes written.
+/// a buffer is an error. What the script has `read` is never written over. When one file cannot be
+/// written, all are left as they were. Returns the bytes written.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn save(path: &Path, read: &FilesRead, make: impl FnOnce(&Apart<'_>) -> Result<Gltf, String>) -> Result<usize, String> {
     let fail = |p: &Path, e: std::io::Error| format!("cannot write '{}': {e}", p.display());
@@ -195,20 +198,80 @@ pub(crate) fn save(path: &Path, read: &FilesRead, make: impl FnOnce(&Apart<'_>) 
     if let Some(why) = taken(&bin, &bin_name, &model.bin) {
         return Err(format!("'{}' is there already and {why}: give the .gltf another name or a folder of its own", bin.display()));
     }
-    if !model.images.is_empty() {
+    let new_dir = !model.images.is_empty() && !dir.exists();
+    if new_dir {
         std::fs::create_dir_all(&dir).map_err(|e| fail(&dir, e))?;
     }
     // The .gltf comes last: a program that watches the folder finds the rest in place.
-    let mut size = 0;
     let images = model.images.iter().map(|(file, t)| (dir.join(file), t.bytes.as_slice()));
-    for (p, bytes) in images.chain([(bin.clone(), model.bin.as_slice()), (path.to_path_buf(), model.json.as_bytes())]) {
-        size += bytes.len();
-        if p != path && std::fs::read(&p).is_ok_and(|old| old == bytes) {
-            continue;
+    let mut files: Vec<(PathBuf, &[u8])> = images.chain([(bin, model.bin.as_slice()), (path.to_path_buf(), model.json.as_bytes())]).collect();
+    let size = files.iter().map(|f| f.1.len()).sum();
+    files.retain(|(p, bytes)| p == path || !std::fs::read(p).is_ok_and(|old| old == *bytes));
+    replace_all(&files).inspect_err(|_| {
+        if new_dir {
+            let _ = std::fs::remove_dir(&dir);
         }
-        std::fs::write(&p, bytes).map_err(|e| fail(&p, e))?;
-    }
+    })?;
     Ok(size)
+}
+
+/// Write all of these files or none: the new ones are laid beside their places first, under names
+/// that end in `.tmp`, and the old ones come back when one cannot take its place.
+#[cfg(not(target_arch = "wasm32"))]
+fn replace_all(files: &[(PathBuf, &[u8])]) -> Result<(), String> {
+    static RUNS: AtomicU32 = AtomicU32::new(0);
+    let run = format!("{}-{}", std::process::id(), RUNS.fetch_add(1, Ordering::Relaxed));
+    let fail = |p: &Path, e: std::io::Error| format!("cannot write '{}': {e}", p.display());
+    let beside = |p: &Path, kind: &str| {
+        let mut name = p.file_name().unwrap_or_default().to_os_string();
+        name.push(format!(".{run}.{kind}.tmp"));
+        p.with_file_name(name)
+    };
+    // Where a file is a link, what it leads to is replaced.
+    let jobs: Vec<(PathBuf, PathBuf, PathBuf, &[u8])> = files
+        .iter()
+        .map(|&(ref p, bytes)| {
+            let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+            (beside(&p, "new"), beside(&p, "old"), p, bytes)
+        })
+        .collect();
+    let mut placed = 0;
+    let mut work = || -> Result<(), String> {
+        for (new, old, p, bytes) in &jobs {
+            std::fs::write(new, bytes).map_err(|e| fail(p, e))?;
+            match std::fs::symlink_metadata(p) {
+                Ok(m) if m.permissions().readonly() => return Err(format!("cannot write '{}': it is read-only", p.display())),
+                Ok(_) => std::fs::hard_link(p, old).or_else(|_| std::fs::copy(p, old).map(drop)).map_err(|e| fail(p, e))?,
+                Err(_) => {}
+            }
+        }
+        for (new, _, p, _) in &jobs {
+            std::fs::rename(new, p).map_err(|e| fail(p, e))?;
+            placed += 1;
+        }
+        Ok(())
+    };
+    let mut done = work();
+    let mut lost = Vec::new();
+    if done.is_err() {
+        for (_, old, p, _) in &jobs[..placed] {
+            let back = if old.exists() { std::fs::rename(old, p) } else { std::fs::remove_file(p) };
+            if back.is_err() && old.exists() {
+                lost.push(old.clone());
+            }
+        }
+    }
+    for (new, old, ..) in &jobs {
+        let _ = std::fs::remove_file(new);
+        if !lost.contains(old) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    if let (Err(e), false) = (&mut done, lost.is_empty()) {
+        let names: Vec<String> = lost.iter().map(|p| p.display().to_string()).collect();
+        e.push_str(&format!("; the old contents are in {}", names.join(", ")));
+    }
+    done
 }
 
 /// The other `.gltf` files beside `path`, by name, and the files they name.
@@ -230,6 +293,29 @@ fn neighbours(path: &Path) -> Vec<(String, Named)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_files_are_written_or_none() {
+        let dir = std::env::temp_dir().join(format!("marmor_replace_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("taken")).expect("a folder");
+        let at = |n: &str| dir.join(n);
+        std::fs::write(at("old"), "one").expect("a file");
+        let all = |files: &[(&str, &str)]| replace_all(&files.iter().map(|(n, b)| (at(n), b.as_bytes())).collect::<Vec<_>>());
+        let here = || {
+            let mut n: Vec<String> = std::fs::read_dir(&dir).expect("the folder").map(|f| f.expect("a file").file_name().to_string_lossy().into_owned()).collect();
+            n.sort();
+            n
+        };
+        // The last one cannot be written: a folder has its name.
+        let e = all(&[("old", "two"), ("new", "two"), ("taken", "two")]).expect_err("a folder");
+        assert!(e.contains("taken"), "{e}");
+        assert_eq!((here(), std::fs::read_to_string(at("old")).expect("the old file")), (vec!["old".to_string(), "taken".into()], "one".into()));
+        all(&[("old", "two"), ("new", "three")]).expect("both files");
+        assert_eq!(here(), ["new", "old", "taken"]);
+        assert_eq!((std::fs::read_to_string(at("old")).expect("old"), std::fs::read_to_string(at("new")).expect("new")), ("two".into(), "three".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn image_names_are_safe_and_unique_on_windows() {
