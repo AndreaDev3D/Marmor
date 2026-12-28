@@ -23,6 +23,7 @@ Order: ground, wheelbase, track width, tyres, clearance, seat and driver, steeri
 - **Tyre height** in mm = `2 * width * percent / 100 + inches * 25.4`: 205/55 R16 is 632, 315/80 R22.5 (truck) 1,075, 120/70 R17 (motorbike) 600.
 - **Seat:** the hip is 127 to 405 mm above the heels in a car, 405 to 530 mm in a heavy truck. This number makes it feel like a sports car or a lorry.
 - **Driver:** put a dummy of `tube`s (heel, knee, hip, shoulder, hand) and a head in the seat before you draw the roof. Keep it in the script as `_driver`.
+- **Measure with the gear on.** Pack against the backrest, belly against the wheel, helmet against the tubes, boots on the pedals: on one buggy the pedals were 25 cm out of reach, and a figure with a backpack fitted no seat at all. A cut-out in the backrest or a place for the pack belongs into the first sketch.
 
 ## 2. One Skin, Cut Apart
 
@@ -217,6 +218,7 @@ animate("bump", "squeeze", shape=[(i / 16, (long(0) - long(up(i))) / 80) for i i
 - **Look at the ends of the travel, not only at rest.** Bake the pose into a copy (`rot` and `move` about the pivots) and lint that. On a motocross bike rest was clean, and full travel showed a rod hitting its own bracket, a shock at the end of its bore and a tyre in the splash flap. The outer fork tubes must be bored through the clamps, or the sliders have nowhere to go.
 - **The chain is one rigid part on the swinging arm.** At full travel it cuts a few millimetres into the front sprocket; say so. Link plates stay a little wider than the sprocket's teeth. Four turns of the front sprocket per turn of the wheel is close to real, and only whole turns loop.
 - **Steering is one part:** bars, clamps, fork tubes, fender, number plate, lamp. Weld it from finished pieces with `add(piece, material_mode="transfer")`, so each keeps its paint; levers and throttle stay separate.
+- **A side stand is a part with a joint,** and its length sets the lean at rest: 11 degrees on flat ground. Without one the parked bike stands upright by magic.
 - **Knobby tyre:** 36 blocks per ring, three rings, with a gap between the rings. Off-road, 86,000 triangles with spokes and chain links; the two wheels and the chain are 40 % of them.
 
 ## 6. Tracks

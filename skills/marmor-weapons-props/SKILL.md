@@ -170,6 +170,8 @@ clearance(_pulled, frame)
 - **A rounded button** with a soft rim is a `loft` of the same rounded rectangle at three depths, each a little smaller. A bevel on it gets clamped to nothing by the short edges of the round corners.
 - **Holes cut each other unseen.** The square drive of a socket broke through the groove outside and left four slits of 1 mm; the part stayed watertight, only `g=` rose. Compare half the diagonal of a hole with the smallest radius around it.
 - **Depths of cutters differ.** Two screw holes made with cylinders of one length end in one plane, and where they share it they flicker, even inside. Lint names the pair.
+- **Take the size from the hand, not from the scale bar of a sheet.** A bar on a drawing gave a pickaxe a handle no glove closes on. Fix the grip first (7 x 5.5 cm for a thick glove), work out the length from it, keep it as one number and scale every part by it at the end.
+- **A sight is an opening, not a surface.** Bore the tube through; the glass is thin (`alpha=0.12`), stays out of the lower levels and casts no shadow. Seen from the eye the front rim limits the view: radius / (eye to rear glass + length of the tube). Widen the bore to the front, bring the eye to 6 to 9 cm, and only then zoom.
 
 ## 6. Wear Where Hands and Metal Touch
 

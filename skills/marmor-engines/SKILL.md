@@ -1,6 +1,6 @@
 ---
 name: marmor-engines
-description: Getting a Marmor model into Unity, Unreal, Godot, three.js, React Three Fiber, Blender and Roblox correctly - axes, front and units, normal maps that point the right way, colour space flags and packed textures per engine, tangents, names for collision shapes, levels of detail and sockets, pivots, skeleton scale, which glTF features each engine reads and what is lost, a test card to check any importer, scripts for a Unity prefab and an Unreal FBX, and a table of import faults with their looks and cures. Use when the user asks to import a .glb, or says that the model is rotated, mirrored, tiny, huge, black, too shiny, see-through, flickering, grey, has inverted bumps, no collision, no LODs, or stays unlit in the engine.
+description: Getting a Marmor model into Unity, Unreal, Godot, three.js, React Three Fiber, Blender and Roblox correctly - axes, front and units, normal maps that point the right way, colour space flags and packed textures per engine, tangents, names for collision shapes, levels of detail and sockets, pivots, skeleton scale, which glTF features each engine reads and what is lost, a test card to check any importer, scripts for a Unity prefab and an Unreal FBX, what goes wrong in the running game (size beside the player, stairs, hulls, draw calls), and a table of import faults with their looks and cures. Use when the user asks to import a .glb, or says that the model is rotated, mirrored, tiny, huge, black, too shiny, see-through, flickering, grey, has inverted bumps, no collision, no LODs, or stays unlit in the engine.
 ---
 
 # From Marmor Into the Engine
@@ -337,6 +337,36 @@ Avatar avatar = AvatarBuilder.BuildHumanAvatar(go, new HumanDescription { human 
 - **The skinned mesh ignores its own node.** Move or scale the armature, never the mesh.
 - **Unreal 5.8:** an *Import Offset* is applied twice to a skinned `.glb` and once to its bones (reported). Turn the component instead.
 - Four bones for each vertex, names for people: `marmor-characters`.
+
+## 7. In a Running Game
+
+What nineteen models showed in a playable Unity scene (6000.7, URP, glTFast 6.21) that no render had shown.
+
+**Bringing in, swapping**
+
+- **Order:** the script for the textures (section 3) compiles first, then `Textures/` and the `.bin`, refresh, then the `.gltf`. Three or four models at a time.
+- **To replace a model, write over the files of the same names and keep the `.meta` files:** prefab, colliders and scripts survive. Compare node names, pivots and material names of both `.gltf` files first (20 lines of Python); a renamed node loses its script without a word.
+- On a slow disk ask for uses of a file as text, by its GUID. `AssetDatabase.GetDependencies` over a folder froze the editor for 9 minutes.
+
+**Size and touch**
+
+- **Stand the player's figure beside every model before the export.** A cargo crate was right by its drawing and twice too big beside the player; a copper bar of 20 cm, near its real size, looked like a toy to the camera 4 m behind the player and became 32 cm. What is opened by hand is at most 0.7 m high, small things to pick up are about 1.5 times their real size.
+- **Stairs collide as one flat ramp.** One that was twisted by 23 cm across its width pushed the player into the rail: all normals of a ramp are the same.
+- **What the camera must not pass needs a collider too:** a roof girder without one stood between the player and the third-person camera.
+- **One hull over a hollow body swallows the hits on its parts,** and a lid that stands outside the box of the body has no collider at all. One hull per block.
+- **A part that comes off or breaks asks for its place at the moment of the hit.** A rock that remembered its place from the start took 1 of 14 blows after it had been moved.
+
+**Time per frame**
+
+- Many small renderers cost more than triangles: a dispenser, a lab bench and a tent had 16 to 181 each. Merge the fixed ones per material (`marmor-performance`, section 6); what moves stays separate.
+- Small kit pieces want a `LODGroup` only to vanish, at 120 to 180 m. One shadow of a flood light cost about 1 ms of the main thread.
+- 4096 px on things seen from 3 m: six models at 2048 would save 432 of 1,204 MB. Decide by the distance of play, before the bake.
+- Measure with the editor's own scene window closed.
+
+**Looking**
+
+- Look at hands, feet and contact points from 50 cm in the engine. Open fingers were on five pictures of the whole figure, and nobody had seen them.
+- Walk it with the real keys once. A script that sets positions never finds the rail that catches the shoulder.
 
 ## Faults and Cures
 

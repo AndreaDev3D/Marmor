@@ -38,6 +38,11 @@ Set up one table before the first line of code:
 
 **A set of sheets (whole figure plus close-ups of its parts) rarely shares one scale.** The scale bars of the close-ups of one astronaut made his belt 96 cm wide on a body with 54 cm of room, and his jetpack 60 cm instead of 38. Measure every part on the sheet of the whole first, work out one scale per close-up from that (`part's width on the figure / its pixels on the close-up`), and ignore the printed bar. **Sizes and places from the whole, shapes and details from the close-up.** Say so to the user, and which sheet won.
 
+**Sheets from an image generator** are cheap and good, when the request is exact:
+- Ask for "exactly the same object in every view at the same scale", plain light, no perspective, and write the size in cm into the request. **Trust that number, not the scale bar in the picture;** the bar was wrong on both sheets we measured.
+- Then ask for close-ups of the same object, with the first sheet attached, one area per picture.
+- Such a sheet contradicts itself: a pickaxe had its latch on the blade in one view and on the point in the other. Follow the front view, write the guess down, and leave the wrong piece out of that view (`parts` in the fit file).
+
 ## 3. List the Details, Then Build in Passes
 
 Write the list while looking at the enlarged pieces: every lamp, hinge, screw row, vent, hose, label, chip, stripe. Tick it off at the end; this is where "missing details" come from.

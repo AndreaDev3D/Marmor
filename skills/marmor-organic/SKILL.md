@@ -170,7 +170,15 @@ features(rock)
 - **Close the gaps between the blocks in the field:** mesh the blocks grown (`threshold=0.16`), shrink that by a little more (`sdf_offset(-0.2)`) and join it with the blocks. The gaps fill up to a shallow valley, the outer faces stay flat. A large `blend` instead turns the rock into dough.
 - **Chips are planes too:** cut corners and stretches of the edges off the block's own point list. Round dabs look like bullet holes, strong dents like meat. Do not run a wide `scrape` along every edge, it takes the edges away.
 - Unevenness with `sdf_displace`, cracks as thin tubes with `sdf_cut`, the flat bottom with `sdf_cut(box)`, all in the field. The same steps on the finished mesh are often refused, because the walls of a groove pass through each other.
+- **Broken stone** is noise of three sizes on the cutter, then `decimate` to triangles of 5 to 8 cm, then `smooth(22)`. Without the `decimate` the face looks like clay.
 - Hairlines are paint with depth: `paint(..., stroke=, radius=, height=-0.003)`. Give them small kinks and thin ends, a straight line looks like a pen.
+
+**A rock that breaks in the game**
+
+- **Split the finished, baked model; do not build it again.** `load` the `.glb` and cut it: the outer faces keep their pixels, so the pieces in place look like the whole rock, and only the new faces are baked.
+- **Break along the blocks it was modelled from.** One shape `_off` = the lumps grown by half the seam, with noise. The base is `rock | cut(_off)`; the lumps share `rock | intersect(_off)`, each pair divided by one cutter, once with `cut`, once with `intersect`. Neighbours then own the very same face: no gap, no overlap.
+- **Two cutters that run nearly side by side leave shreds.** Let them differ by several cm where they are not meant to cut, and count the loose shells of every piece after each change.
+- **`ao_alone=["base", "lump_*"]`,** or every break face is baked black. One collision hull per piece.
 
 **Veins, ore, crystals: they are inside the rock, and a crack shows them**
 

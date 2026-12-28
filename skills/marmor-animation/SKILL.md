@@ -1,6 +1,6 @@
 ---
 name: marmor-animation
-description: Animation clips in Marmor for games and film - doors, machines, wheels and turrets on joints, walk cycles, idles, breathing and tails on bones, four-legged gaits with planted feet, real timing (falls, pendulums, steps, size), anticipation, overshoot and overlap, clean loops, GIF films and turntables, and how each engine plays the clips. Use when a model has to move - "animate it", "make the door open", "a walk cycle", "an idle", "a turntable", "a GIF of it working" - or when an animation looks stiff, floaty or weightless, slides on its feet, or does not loop.
+description: Animation clips in Marmor for games and film - doors, machines, wheels and turrets on joints, walk cycles, idles, breathing and tails on bones, four-legged gaits with planted feet, jumps, aiming, tools and slides for a playable figure (Unity Humanoid), real timing (falls, pendulums, steps, size), anticipation, overshoot and overlap, clean loops, GIF films and turntables, and how each engine plays the clips. Use when a model has to move - "animate it", "make the door open", "a walk cycle", "an idle", "a turntable", "a GIF of it working" - or when an animation looks stiff, floaty or weightless, slides on its feet, or does not loop.
 ---
 
 # Animation: Make It Move Like It Weighs Something
@@ -31,7 +31,7 @@ marmor render door.marmor --scene --out axes.png  --view iso+rig@open:0.6 --size
 2. **Extreme poses first**, few keys: closed and open; contact and passing. Look at the four moments. A pose that does not read as a silhouette will not read moving.
 3. **Timing second.** Only move keys in time. Watch the film.
 4. **Then the small things:** the pause before, the overshoot after, parts that start later than others.
-5. **Then the checks** in section 8: limits, collisions, feet, loop.
+5. **Then the checks** in section 9: limits, collisions, feet, loop.
 
 ## 2. How Long Things Take
 
@@ -265,7 +265,41 @@ animate("idle", "ribs", scale=[(0, (1, 1, 1)), (0.8, (1.06, 1, 1.05)), (2, (1, 1
 
 Only Blender was tried here; the rest is from documentation, for Unreal from its forum. Bone names that engines know: `marmor-characters`.
 
-## 8. Films, Turntables, Checks
+## 8. Moves for a Playable Figure
+
+From one astronaut with a jetpack, about thirty clips, played in Unity.
+
+**One-shots**
+
+- **Lead a jump by the centre of mass, not by the hips.** Draw its height over time (never below 0 g while the soles stand), solve the hips so that the weighed figure follows, then the legs. Take-off speed and load come out as numbers: here 2.7 m/s and 4.1 times the weight.
+- **No fade into a landing.** The clip begins with a body that still falls; a fade of 0.1 s mixes it with a standing one and the hips jump. Cut hard, and let the clip start in the last pose of the air loop.
+- **A loop cannot start in a stretched push-off pose.** Put a short clip between them (0.3 s), or the loop has to repeat the stretch.
+- **Join two moves by letting the difference die out:** take the difference in pose and in joint speed at the seam, add it to the new clip and fade it.
+- **A blow that sticks and a blow that passes are one clip up to the hit.** The game changes over at the hit with a hard cut.
+- **A tool in both hands leads, the hands follow.** Key the place and two directions of the tool, then reach with both arms. Blending two poses instead put a rifle's stock through the chest.
+- **An elbow snaps when the hand comes from out of reach:** 7 to 45 degrees in 17 ms. From 94 % of the arm's length on let the arm follow less and less.
+
+**On the ground**
+
+- **Roll the boot, do not pin the ankle.** Take the way of the ankle from the sole points that touch the ground: 0.3 to 0.6 cm of slide, with a pinned ankle and a bending toe 1.9 to 3.2.
+- **Look at the speed of the knee, not only at its angle.** A curve that looked fine beside the measured one fell from 260 to 50 and rose to 320 degrees per second within 50 ms: that is the popping knee.
+- **Test on a slope with the foot IK of the game,** not only on flat ground. A slide with 11 degrees of knee on the flat had 108 on a slope of 52.
+- **The feet decide what the hips may do.** Turn the hips, then the foot, then the arm; the other way round the thigh twists.
+
+**Aiming**
+
+- An upper-body mask alone does not aim: the legs of the walk turn the hips, and the rifle pointed 59 degrees aside although each clip was clean. The game must correct the back, measured from the root and not from the weapon.
+- Breath belongs to the ribs, not to the upper chest: 1 degree there moved the muzzle by 0.6.
+- Give a part of the pitch to the arms when something hangs on the back, and test yaw and pitch together: 30 left and 45 up were free alone and collided together.
+
+**Into Unity's Humanoid**
+
+- **One-shots need 120 keys a second, loops 60.** Unity draws curves between keys, Marmor straight lines: with 60 the sole slid 1.05 cm in the push-off, with 120 0.31.
+- **A finger has four numbers there.** A grip made of free bone turns comes back changed (thumb 35 mm off). Solve grips inside the muscle values, or set the last joints by script after the animation.
+- Bake root rotation, height and place into the pose, height *not* from the feet, or the soles leave the ground.
+- `load("figure.glb")` drops the skeleton, so `animate()` finds no bone. Put the clips on a small doll with the same `armature(bones=[...])` and copy the channels into the figure by bone name.
+
+## 9. Films, Turntables, Checks
 
 ```bash
 marmor render robot.marmor --scene --out trot.gif --view right@trot --size 480            # the clip, from the side
