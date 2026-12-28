@@ -332,8 +332,13 @@ section(flange, 0.0)
   const docsReadme = readFileSync(join(ROOT, "docs", "README.md"), "utf-8");
   assert.ok(docsReadme.includes("six smoke-tested `Marmor-Pipe` recipes"), "docs/README.md recipe count matches SKILL.md");
   const pkgJson = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8"));
-  assert.ok(pkgJson.files.includes("docs/"), "package.json files must include docs/ so llms.txt links resolve");
-  assert.ok(pkgJson.files.includes("skills/"), "package.json files must include skills/");
+  assert.ok(pkgJson.files.includes("docs/**/*.md"), "package.json files must include docs/ so llms.txt links resolve");
+  assert.ok(pkgJson.files.includes("skills/**/*.md"), "package.json files must include skills/");
+  // Named one by one, so that a program someone leaves in bin/ is never published.
+  assert.ok(!pkgJson.files.some((f) => /^(bin|lib)\/(.*\*.*)?$/.test(f)), "package.json names the files of bin/ and lib/");
+  for (const f of ["bin", "lib"].flatMap((d) => readdirSync(join(ROOT, d)).map((n) => `${d}/${n}`)).filter((f) => /\.(mjs|d\.ts)$/.test(f))) {
+    assert.ok(pkgJson.files.includes(f), `package.json files must include ${f}`);
+  }
   const llmsTxt = readFileSync(join(ROOT, "llms.txt"), "utf-8");
   const docsLinks = [...llmsTxt.matchAll(/\]\((docs\/[^)]+)\)/g)].map((m) => m[1]);
   assert.ok(docsLinks.length >= 6, "llms.txt links docs/ pages");
