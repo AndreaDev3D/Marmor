@@ -480,15 +480,43 @@ impl Scene {
                 crate::import::import_mesh_opts(target_path, opts)?
             }
         };
-        // glTF positions are always metres (and `.glb` export scales to
-        // metres), so convert them back to the scene unit. `.obj`/`.stl`
-        // carry no unit and are read as model units, matching their export.
+        self.settle_loaded(&mut mesh, is_glb);
+        Ok(mesh)
+    }
+
+    /// glTF positions are always metres (and `.glb` export scales to metres), so convert them back
+    /// to the scene unit. `.obj`/`.stl` carry no unit and are read as model units, matching their
+    /// export.
+    fn settle_loaded(&self, mesh: &mut PolyMesh, is_glb: bool) {
+        let k = self.unit.meters_per_unit();
         if is_glb && k != 1.0 {
             let s = 1.0 / k;
             mesh.scale(Vec3::new(s, s, s));
         }
         mesh.own_uvs = mesh.faces.iter().all(|f| f.uvs.len() == f.verts.len());
-        Ok(mesh)
+    }
+
+    /// Open a finished model: every mesh of a `.glb` becomes a part under its own name, an `.obj` or
+    /// `.stl` the one part `model`. Lower levels and collision shapes stay out, as in `load()`.
+    pub fn open_model(&mut self, path_or_key: &str) -> Result<(), String> {
+        let opts = crate::import::ImportOptions::default();
+        let is_glb = Path::new(path_or_key).extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
+        let parts = if is_glb {
+            let bytes = self.read_asset_bytes(path_or_key, "model", crate::import::MAX_GLB_BYTES as u64)?;
+            let mut parts = crate::import::read_glb_parts(&bytes, &opts)?;
+            parts.iter_mut().for_each(|(_, m)| self.settle_loaded(m, true));
+            parts
+        } else {
+            vec![("model".to_string(), self.load_asset_mesh_opts(path_or_key, &opts)?)]
+        };
+        let n = crate::import::left_out();
+        for (name, mesh) in parts {
+            self.set_part(name, mesh).map_err(|e| e.to_string())?;
+        }
+        if n > 0 {
+            self.push_note(format!("{n} lower level(s) and collision shape(s) of the model are left out"));
+        }
+        Ok(())
     }
 
     /// Load a mesh from attached in-memory assets or (if `allow_fs_import`) from disk.
@@ -1340,7 +1368,7 @@ impl Scene {
     /// single-mesh exports, where they would sit on top of LOD0.
     pub fn is_secondary(&self, name: &str) -> bool {
         let full = |s: &str| self.parts.contains_key(&format!("{s}_LOD0"));
-        crate::rig::collision_of(name).is_some_and(|s| crate::rig::has_full_level(s, self.parts.keys().map(String::as_str))) || crate::rig::lower_level(name).is_some_and(full) || self.is_level_of_moving_part(name)
+        crate::rig::collision_of(name).is_some_and(|s| crate::rig::has_full_level(s, self.parts.keys().map(|n| (n.as_str(), self.part_groups.get(n).map(String::as_str))))) || crate::rig::lower_level(name).is_some_and(full) || self.is_level_of_moving_part(name)
     }
 
     /// The images of every textured material as files for an engine (see

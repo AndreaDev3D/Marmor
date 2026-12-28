@@ -40,10 +40,15 @@ pub fn collision_of(name: &str) -> Option<&str> {
     name.strip_suffix("_convcolonly").map(|s| numbered(s).map_or(s, |n| &s[..n]))
 }
 
-/// Is the full level of asset `stem` among `names`: its main mesh (`hero_LOD0`), or that of a group
-/// (`hero_head_LOD0`) when every part of it is in one?
-pub fn has_full_level<'a>(stem: &str, mut names: impl Iterator<Item = &'a str>) -> bool {
-    names.any(|n| n.strip_suffix("_LOD0").and_then(|n| n.strip_prefix(stem)).is_some_and(|rest| rest.is_empty() || rest.starts_with('_')))
+/// Is the full level of asset `stem` among `parts`: its main mesh (`hero_LOD0`), or that of a group
+/// (`hero_head_LOD0`) when every part of it is in one? Each part comes with the node that holds it:
+/// `wall_lamp_LOD0` in the node `wall_lamp` is no group of an asset `wall`.
+pub fn has_full_level<'a>(stem: &str, mut parts: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> bool {
+    parts.any(|(n, under)| match n.strip_suffix("_LOD0").and_then(|n| n.strip_prefix(stem)) {
+        Some("") => true,
+        Some(rest) => rest.starts_with('_') && under.is_none_or(|u| u.rsplit('/').next() == Some(stem)),
+        None => false,
+    })
 }
 
 /// How a child part moves relative to its parent.

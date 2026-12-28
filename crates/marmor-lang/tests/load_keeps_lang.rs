@@ -153,3 +153,29 @@ fn an_open_skin_of_a_game_asset_comes_back_as_a_surface() {
     let other = loaded(changed(&glb, 0, |j| j["asset"]["generator"] = "another tool".into()), "p = load(\"x.glb\")");
     assert!(other.is_err());
 }
+
+#[test]
+fn parts_that_lie_flush_come_back_as_two_bodies() {
+    // Four boxes round one edge: their points lie on each other, and welded they would share edges.
+    let scene = "a = box(1,1,1)\nb = box(1,1,1,at=(1,0,0))\nc = box(1,1,1,at=(1,1,0))\nd = box(1,1,1,at=(0,1,0))";
+    let (s, glb) = file_of(scene);
+    let (p, _) = loaded(glb.clone(), "p = load(\"x.glb\")").expect("the scene");
+    assert_eq!((p.verts.len(), marmor_core::separate::shell_ids(&p).1), (32, 4));
+    // Each by itself, with its name.
+    let parts = marmor_core::import::read_glb_parts(&glb, &Default::default()).expect("the parts");
+    assert_eq!(parts.iter().map(|p| (p.0.as_str(), p.1.verts.len())).collect::<Vec<_>>(), [("a", 8), ("b", 8), ("c", 8), ("d", 8)]);
+    let names = ["a", "b", "c", "d"];
+    let all: Vec<(&str, &PolyMesh)> = names.iter().map(|n| (*n, &**s.get_part(n).expect(n))).collect();
+    let obj = marmor_core::export::write_scene_obj_bytes(&all).expect("an .obj");
+    let mut next = Scene::new();
+    next.strict_manifold = true;
+    next.insert_asset("x.obj", obj);
+    run(&mut next, "p = load(\"x.obj\")").expect("the .obj");
+    assert_eq!(next.get_part("p").expect("p").verts.len(), 32);
+    // A file of another program is one skin: its points are welded.
+    let other = changed(&glb, 0, |j| j["asset"]["generator"] = "x".into());
+    let mut next = Scene::new();
+    next.insert_asset("x.glb", other);
+    let said = run(&mut next, "p = load(\"x.glb\")").expect_err("not a solid");
+    assert!(said.contains("V=18") && said.contains("WT=BAD"), "{said}");
+}

@@ -142,7 +142,7 @@ async function main() {
   const isLintCmd = cmd === "lint";
   let dialect = "pipe";
   let unit = null;
-  let strict = true;
+  let strict = null;
   let draft = false;
   let critique = isLintCmd;
   let includeRawBox = false;
@@ -209,7 +209,11 @@ async function main() {
     usageErr("'marmor-3d draw' requires '--out blueprint.svg'");
   }
 
-  const src = !inFile || inFile === "-" ? await readStdin() : await readFile(inFile, "utf-8");
+  // A finished model instead of a script is opened as one part.
+  const model = /\.(glb|obj|stl)$/i.exec(inFile ?? "")?.[0].toLowerCase();
+  if (model) dialect = "pipe";
+  strict ??= !model;
+  const src = model ? `model = load("model${model}")` : !inFile || inFile === "-" ? await readStdin() : await readFile(inFile, "utf-8");
   // WASM has no file system: attach the mesh, font and image files the script names as session assets.
   async function preloadLocalAssets(session, code) {
     const re = /(?:\b(?:load|import)\s*\(\s*(?:(?:path|file)\s*=\s*)?|\b(?:bold_italic_|bold_|italic_)?font\s*=\s*|\b(?:(?:color|opacity|metallic|roughness|ao|orm|normal|emissive|clearcoat)_map|normal)\s*=\s*)["']([^"']+)["']/g;
@@ -234,7 +238,8 @@ async function main() {
         usageErr(err instanceof Error ? err.message : String(err));
       }
     }
-    await preloadLocalAssets(session, src);
+    if (model) session.insertAsset(`model${model}`, await readFile(inFile));
+    else await preloadLocalAssets(session, src);
     const obs = session.eval(src, { dialect, strict, draft });
 
     const partCount = Object.keys(obs.parts ?? {}).length;

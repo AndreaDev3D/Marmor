@@ -203,6 +203,15 @@ fn an_asset_may_consist_of_groups_only() {
 }
 
 #[test]
+fn a_part_named_like_the_collision_shape_of_a_shorter_name_is_a_part() {
+    let (s, _) = run("lamp = box(0.2)\ngame_ready(name=\"wall_lamp\", target_tris=100, texture_size=64, lods=[1.0, 0.5], ao_rays=2)\nwall_collision = box(3, 0.2, 2)");
+    assert!(s.is_secondary("wall_lamp_collision") && s.is_secondary("wall_lamp_LOD1") && !s.is_secondary("wall_collision"));
+    let back = marmor_core::import::read_glb_parts(&s.export_scene_glb_bytes(true).expect("a file"), &Default::default()).expect("its parts");
+    let names: Vec<&str> = back.iter().map(|p| p.0.as_str()).collect();
+    assert_eq!(names, ["wall_collision", "wall_lamp_LOD0"]);
+}
+
+#[test]
 fn a_wrong_group_says_what_to_do() {
     for (groups, says) in [
         ("\"head\"", "groups is a list of (\"name\", [\"part\", \"start_*\"])"),

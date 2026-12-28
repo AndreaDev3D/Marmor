@@ -49,6 +49,20 @@ pub(crate) fn folded_boolean_message(p: marmor_core::math::Vec3, contact: bool) 
 /// Evaluate a script in the chosen dialect against a Scene, returning a compact Observation.
 /// On any error, the Scene is automatically rolled back to its pre-eval state (transactional!).
 pub fn eval_script(scene: &mut Scene, dialect: Dialect, src: &str) -> Result<Observation, String> {
+    observed(scene, |scene| match dialect {
+        Dialect::Pipe => pipeline::eval_pipe(scene, src),
+        Dialect::Compact => compact::eval_compact(scene, src),
+    })
+}
+
+/// Open a finished model (`.glb`, `.obj`, `.stl`) instead of running a script
+/// ([`Scene::open_model`]): the parts of a `.glb` keep their names.
+pub fn open_model(scene: &mut Scene, path: &str) -> Result<Observation, String> {
+    observed(scene, |scene| scene.open_model(path))
+}
+
+/// Runs `work` on the scene, all of it or nothing, and says what it changed.
+fn observed(scene: &mut Scene, work: impl FnOnce(&mut Scene) -> Result<(), String>) -> Result<Observation, String> {
     #[cfg(not(target_arch = "wasm32"))]
     let t0 = Instant::now();
     let prev = scene.invariants_map();
@@ -59,10 +73,7 @@ pub fn eval_script(scene: &mut Scene, dialect: Dialect, src: &str) -> Result<Obs
     // script that failed) is not this script's.
     let _ = marmor_core::boolean::take_folded_result();
     let _ = marmor_core::boolean::take_exact_contact();
-    let res = match dialect {
-        Dialect::Pipe => pipeline::eval_pipe(scene, src),
-        Dialect::Compact => compact::eval_compact(scene, src),
-    };
+    let res = work(scene);
     // Pipe ops report their own folded booleans; one run outside a pipe op (the compact dialect)
     // is reported here, without an op to name.
     let folded = marmor_core::boolean::take_folded_result();
@@ -411,7 +422,7 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
              - `uv_rectify(region=((u0,v0),(u1,v1)), up=\"z\", margin=0.004, faces=)` — each piece between seams that is a grid of quads (sleeve, strap) becomes a straight rectangle, one piece stretched into `region` or all packed at one scale\n\
              - `smart_project(angle=66, margin=0, margin_method=\"scaled\", rotate_method=\"axis_aligned_y\"|\"axis_aligned_x\"|\"axis_aligned\"|\"any\", area_weight=0, aspect=1, scale_to_bounds=false, faces=)`; `lightmap_pack(margin=0.1, quality=12, map=\"name\", faces=)` (Blender's Lightmap Pack: one box per face in power-of-two sizes, triangles paired; margin: each face inset by 1/int(100/margin) of the square, 0.1 = 1/999); `follow_active_quads(\"active face sel\", mode=\"length_average\"|\"length\"|\"even\", faces=)` (quads laid out as a grid from the active quad's UVs)\n\
              - UV layout export (Export UV Layout): export to `name.uv.svg`, `name.uv.png` or `name.uv.eps` (1024 px, fill opacity 0.25; options in the name: `name.uv-2048x1024-o0.5.png`, `-udim` / `-uvtile` one file per tile; `--scene` / `scene: true` overlays every part). UV origin bottom left (as Blender); `.glb` writes v as 1 - v (glTF top-left origin); `.obj` writes `vt` once a UV op ran\n\
-             - Normals (never move a vertex): `mark_sharp(\"edge sel\")` / `mark_sharp(angle=30, extend=false)` (without extend, flatter edges lose the mark) / `clear_sharp(sel)` — sharp edges split `smooth()` shading; custom split normals (used by `.glb`, `.obj` and previews; `flat()` drops them): `point_normals(to=(0,0,0), verts=, invert=, align=, strength=1)`, `average_normals(mode=\"custom_normal\"|\"face_area\"|\"corner_angle\"|\"face_area_with_angle\", weight=50, threshold=0.01, verts=)` (per smooth fan, as Blender), `merge_normals(verts)`, `split_normals(verts)`, `set_normals_from_faces(faces, keep_sharp=false)`, `clear_custom_normals()`; `normals_tools(\"copy\"|\"paste\"|\"add\"|\"multiply\"|\"reset\", vector=(x,y,z), absolute=false, verts=, faces=)` (Blender's Normals Tools; `vector` is the clipboard, `copy` reports it), `smooth_normals(factor=0.5, verts=)`, `rotate_normals(angle, axis=\"z\"|(x,y,z), verts=)`, `flip_normals(only_clnors=true, verts=)` (custom normals only: a solid is never turned inside out); `weighted_normal(mode=\"face_area\", weight=50, threshold=0.01, keep_sharp=false, face_influence=false)` with `face_strength(faces=all, \"weak\"|\"medium\"|\"strong\", default medium)`; `normal_edit(\"radial\"|\"directional\", target=, center=<part origin>, offset=, parallel=false, size=, mix_mode=\"copy\"|\"add\"|\"subtract\"|\"multiply\", mix_factor=1, mix_limit=180, vgroup=, invert_vgroup=, faces=)` (Blender's formulas; directional points at 2*target - center - v, as Blender)\n\
+             - Normals (never move a vertex): `mark_sharp(\"edge sel\")` / `mark_sharp(angle=30, extend=false)` (without extend, flatter edges lose the mark) / `clear_sharp(sel)` — sharp edges split `smooth()` shading; custom split normals (used by `.glb`, `.obj` and previews; `flat()` drops them): `point_normals(to=(0,0,0), verts=, invert=, align=, strength=1)`, `average_normals(mode=\"custom_normal\"|\"face_area\"|\"corner_angle\"|\"face_area_with_angle\", weight=50, threshold=0.01, verts=)` (per smooth fan, as Blender), `merge_normals(verts)`, `split_normals(verts)`, `set_normals_from_faces(faces, keep_sharp=false)`, `clear_custom_normals()`; `normals_tools(\"copy\"|\"paste\"|\"add\"|\"multiply\"|\"reset\", vector=(x,y,z), absolute=false, verts=, faces=)` (Blender's Normals Tools; `vector` is the clipboard, `copy` reports it), `smooth_normals(factor=0.5, verts=)`, `rotate_normals(angle, axis=\"z\"|(x,y,z), verts=)`, `flip_normals(only_clnors=true, verts=)` (custom normals only: a solid is never turned inside out); `weighted_normal(mode=\"face_area\", weight=50, threshold=0.01, keep_sharp=false, face_influence=false)` with `face_strength(faces=all, \"weak\"|\"medium\"|\"strong\", default medium)`; `normal_edit(\"radial\"|\"directional\", target=, center=<part origin>, offset=, parallel=false, size=, mix_mode=\"copy\"|\"add\"|\"subtract\"|\"multiply\", mix_factor=1, mix_limit=180, vgroup=, invert_vgroup=, faces=)` (Blender's formulas; directional points at 2*target - center - v, as Blender); from another part: `data_transfer(src, data=[\"normals\"])` (topic attributes)\n\
              - `decimate(ratio=1, faces=)` — Blender's Collapse decimation (quadric edge collapse)"
         ),
         "remesh" => Ok(

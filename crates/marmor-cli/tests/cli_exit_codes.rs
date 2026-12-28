@@ -94,5 +94,18 @@ fn a_model_file_is_looked_at_like_a_script() {
     let (code, _, e) = run_marmor(&["render", g, "--out", p, "--size", "64"], "");
     assert_eq!(code, 0, "{e}");
     assert!(std::fs::metadata(&png).is_ok_and(|m| m.len() > 100));
+    // Its parts keep their names, and no dialect matters.
+    let (code, out, e) = run_marmor(&["lint", g], "");
+    assert!(code == 0 && out.contains("a<->b"), "{out}{e}");
+    let (code, out, e) = run_marmor(&["eval", "--dialect", "compact", g], "");
+    assert!(code == 0 && out.contains("- a:") && out.contains("- b:"), "{out}{e}");
+    // An open box: looked at as it is, refused with --strict.
+    let open = dir.join("open.obj");
+    std::fs::write(&open, "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\nf 4 3 2 1\nf 1 2 6 5\nf 2 3 7 6\nf 3 4 8 7\nf 4 1 5 8\n").expect("a file");
+    let o = open.to_str().expect("a path");
+    let (code, out, e) = run_marmor(&["eval", o], "");
+    assert!(code == 0 && format!("{out}{e}").contains("WT=BAD"), "{out}{e}");
+    let (code, _, e) = run_marmor(&["eval", "--strict", o], "");
+    assert_eq!(code, 3, "{e}");
     std::fs::remove_dir_all(&dir).expect("the folder goes");
 }

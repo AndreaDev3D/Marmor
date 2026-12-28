@@ -57,7 +57,7 @@ A bake that takes more than a moment is kept on disk. When the script runs again
 
 - Native: `marmor render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
 - WASM: `marmor-3d render [--dialect pipe|compact] [--unit m|cm|mm|um|in|ft] [--scene] [--view quad|front|back|right|left|top|iso] [--size 512] --out preview.png [file|-]`
-- The native command also takes a finished model instead of a script, `marmor render crate.glb --view quad --out look.png`, and so do `eval`, `draw` and `lint` (`.glb`, `.obj` and `.stl`).
+- The native command also takes a finished model instead of a script, `marmor render crate.glb --view quad --out look.png`, and so do `eval`, `draw` and `lint` (`.glb`, `.obj` and `.stl`). Each mesh of a `.glb` is a part with the name it has in the file, so `lint` tells which of them touch. Such a file is only looked at: `--strict` makes a broken mesh in it an error (exit code 3). The WASM command opens a model as one part.
 
 ### `draw`
 

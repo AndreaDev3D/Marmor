@@ -36,6 +36,7 @@ fn print_help() {
            marmor render ... --eye X,Y,Z --look X,Y,Z [--fov 60] --size WxH [--mode blur] --out view.png\n\
            marmor fit --ref calibration.json [--tol PX] [--parts a,b] [--out fit.png] [--overlay-scale 2] [--no-overlay] [--json] [--validate] [file|-]\n\
            marmor draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
+           marmor render | eval | draw | lint ... model.(glb|obj|stl)   a finished model instead of a script\n\
            marmor inspect [--unit m|cm|mm|um|in|ft] [--yup|--no-yup] [--json] <file.(glb|obj|stl)>\n\
            marmor spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling|materials_list] [--gbnf]\n\
            marmor skills [NAME] | marmor skills --install [DIR]   guides for AI agents: list, print, install\n\
@@ -69,7 +70,7 @@ fn print_help() {
            --tol PX              (fit) Bilateral profile tolerance in reference px (default: calibration tol_px, 2)\n\
            --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n\
            --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n\
-           --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n\
+           --strict/--no-strict  Enforce watertight manifold geometry (default: --strict; a finished model: --no-strict)\n\
            --draft               Trial build: textures of 512 px where the UV islands fit, quick shadows; for looking, not for delivery\n\
            --no-cache            Bake again, even if the same bake was kept from an earlier run\n\
            --timings             Print where the time went: slowest statements, operations and bake stages (stderr)\n\
@@ -306,7 +307,7 @@ fn main() {
     let is_draw_cmd = args[0] == "draw";
     let mut dialect = Dialect::Pipe;
     let mut unit: Option<Unit> = None;
-    let mut strict = true;
+    let mut strict: Option<bool> = None;
     let mut allow_fs_import = true;
     let mut fs_import_root: Option<PathBuf> = None;
     let mut critique = is_lint_cmd;
@@ -532,11 +533,11 @@ fn main() {
                 i += 2;
             }
             "--strict" => {
-                strict = true;
+                strict = Some(true);
                 i += 1;
             }
             "--no-strict" => {
-                strict = false;
+                strict = Some(false);
                 i += 1;
             }
             "--no-fs" => {
@@ -693,8 +694,8 @@ fn main() {
     }
 
     // A model instead of a script: to look at it, draw it or check it, also when parts of it touch.
-    let model = in_file.as_deref().filter(|p| [".glb", ".obj", ".stl"].iter().any(|e| p.to_ascii_lowercase().ends_with(e)) && !p.contains('"'));
-    let strict = strict && model.is_none();
+    let model = in_file.as_deref().filter(|p| [".glb", ".obj", ".stl"].iter().any(|e| p.to_ascii_lowercase().ends_with(e)));
+    let strict = strict.unwrap_or(model.is_none());
     let src = match in_file.as_deref() {
         None | Some("-") => {
             let mut buf = String::new();
@@ -704,7 +705,7 @@ fn main() {
             }
             buf
         }
-        Some(path) if model.is_some() => format!("model = load(\"{}\")", path.replace('\\', "/")),
+        Some(_) if model.is_some() => String::new(),
         Some(path) => match std::fs::read_to_string(path) {
             Ok(s) => s,
             Err(e) => {
@@ -729,7 +730,12 @@ fn main() {
     if timings {
         timing::start();
     }
-    let result = eval_script(&mut scene, dialect, &src);
+    let result = match model {
+        Some(path) => marmor_lang::open_model(&mut scene, path),
+        None => eval_script(&mut scene, dialect, &src),
+    };
+    // All of a model is looked at, not its last part.
+    let export_scene = export_scene || model.is_some() && scene.part_names().len() > 1;
     // A script that failed late is worth measuring too.
     let show = || timing::report(14).iter().for_each(|t| eprintln!("{t}"));
     if result.is_err() {

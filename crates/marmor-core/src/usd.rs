@@ -423,7 +423,7 @@ fn tree<'a>(nodes: &[SceneExportNode<'a>], rig: &BTreeMap<&str, NodeRig<'a>>, so
             }));
             continue;
         }
-        let collider = n.name.strip_suffix("_collision").is_some_and(|s| crate::rig::has_full_level(s, group_of.keys().copied()));
+        let collider = n.name.strip_suffix("_collision").is_some_and(|s| crate::rig::has_full_level(s, group_of.iter().map(|(n, g)| (*n, *g))));
         let place = t.prims[id].world.inverse().and_then(|i| i.compose(&n.trs)).unwrap_or(Trs::IDENTITY);
         let body = Body { name: n.name, mesh: n.mesh, place, collider };
         match level {

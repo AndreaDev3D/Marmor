@@ -1537,7 +1537,7 @@ pub fn write_scene_glb_bytes_moving(
                 } else if !bones.is_empty() {
                     skeletons.push((inst.group, r, gtrs, bones));
                     // The groups of an asset share a skeleton with the asset's name.
-                    let asset = |s: &str| inst.group?.rsplit('/').next().filter(|g| crate::rig::has_full_level(g, std::iter::once(inst.name)) && s.len() > g.len());
+                    let asset = |s: &str| inst.group?.rsplit('/').next().filter(|g| crate::rig::has_full_level(g, std::iter::once((inst.name, inst.group))) && s.len() > g.len());
                     let owner = inst.name.strip_suffix("_LOD0").map_or(inst.name, |s| asset(s).unwrap_or(s));
                     // Skin: an armature node with the part's transform holds the joint hierarchy
                     // (bone heads, parent-relative); the skinned mesh node's own transform is

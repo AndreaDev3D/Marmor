@@ -14,7 +14,7 @@ use std::sync::Arc;
 const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 /// A `.glb` may be larger: most of it is images, which are counted in pixels (`GlbImages`). Its
 /// description, the part that takes many times its size once read, keeps the limit above.
-const MAX_GLB_BYTES: usize = 256 * 1024 * 1024;
+pub(crate) const MAX_GLB_BYTES: usize = 256 * 1024 * 1024;
 /// Normals of a file within this angle of Marmor's own shading are that shading.
 const SAME_SHADING_DEG: f64 = 1.0;
 const MAX_IMPORT_FACES: usize = 200_000;
@@ -97,6 +97,10 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
         return Err(format!("OBJ exceeds max size ({MAX_IMPORT_BYTES} bytes)"));
     }
     let text = std::str::from_utf8(bytes).map_err(|e| format!("OBJ invalid UTF-8: {e}"))?;
+    // Marmor writes one object (`o`) for each part, and parts that lie on each other stay apart.
+    let ours = text.lines().next().and_then(|l| l.strip_prefix("# Exported by ")).is_some_and(written_by_marmor);
+    let mut object = 0usize;
+    let mut object_of: Vec<usize> = Vec::new();
     let mut raw_verts: Vec<Vec3> = Vec::new();
     let mut mesh = PolyMesh::new();
     // `vn` normals and, per face, each corner's file vertex and normal (mapped to the welded
@@ -131,6 +135,9 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
                 return Err("OBJ contains non-finite vertex coordinate".into());
             }
             raw_verts.push(Vec3::new(x, y, z));
+            object_of.push(object);
+        } else if tag == "o" && ours {
+            object += 1;
         } else if tag == "mtllib" {
             for name in parts {
                 if let Some(t) = load_mtl(name) {
@@ -211,9 +218,9 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
     // kept faces' points are then numbered in the order of their first `v` line.
     let mut rep: Vec<usize> = (0..raw_verts.len()).collect();
     if let Some(k) = weld_scale {
-        let mut cells: HashMap<(i64, i64, i64), usize> = HashMap::default();
+        let mut cells: HashMap<(usize, (i64, i64, i64)), usize> = HashMap::default();
         for (vi, &p) in raw_verts.iter().enumerate() {
-            rep[vi] = *cells.entry(weld_key_at(p, k)).or_insert(vi);
+            rep[vi] = *cells.entry((object_of[vi], weld_key_at(p, k))).or_insert(vi);
         }
     }
     // Faces: repeated corners (after the weld) dropped; faces left with fewer than 3 skipped.
@@ -289,6 +296,9 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
         apply_obj_smoothing(&mut mesh, &face_groups);
     }
     apply_obj_normals(&mut mesh, &raw_normals, &face_normals);
+    if object > 1 {
+        welcome_back(&mut mesh);
+    }
     Ok(mesh)
 }
 
@@ -527,6 +537,12 @@ struct GlbImages<'a> {
     budget: usize,
 }
 
+impl<'a> GlbImages<'a> {
+    fn new(gltf: &'a Value, bin: &'a [u8]) -> Self {
+        Self { gltf, bin, cache: HashMap::default(), budget: crate::texture::MAX_LIVE_PIXELS_SANDBOX }
+    }
+}
+
 impl GlbImages<'_> {
     /// Texture `ti`'s image; `None` when it is not a PNG or JPEG stored in the file.
     fn get(&mut self, ti: usize) -> Option<Arc<Texture>> {
@@ -712,19 +728,27 @@ pub fn read_glb_bytes_with_opts(bytes: &[u8], yup_override: Option<bool>) -> Res
     read_glb_bytes_opts(bytes, &ImportOptions { yup: yup_override, ..Default::default() })
 }
 
-/// Of the meshes in a file, each with its name, the ones to read.
-fn wanted<T>(all: Vec<(String, T)>, parts: &[String]) -> Result<Vec<T>, String> {
-    let names: Vec<String> = all.iter().map(|a| a.0.clone()).collect();
+/// A mesh in a file: the name of its node, that of the node above, and where it stands.
+struct Hung {
+    name: String,
+    under: Option<String>,
+    at: Placed,
+}
+
+/// Of the meshes in a file the ones to read, each with its name.
+fn wanted(all: Vec<Hung>, parts: &[String]) -> Result<Vec<(String, Placed)>, String> {
+    let names: Vec<String> = all.iter().map(|a| a.name.clone()).collect();
+    let hung: Vec<(&str, Option<&str>)> = all.iter().map(|a| (a.name.as_str(), a.under.as_deref())).collect();
     if let Some(p) = parts.iter().find(|p| !names.iter().any(|n| crate::game_ready::fits(p, n))) {
         let more = if names.len() > 40 { format!(" and {} more", names.len() - 40) } else { String::new() };
         return Err(format!("parts=: no part of the file fits '{p}' (parts: {}{more})", names[..names.len().min(40)].join(", ")));
     }
     let has = |n: &str| names.iter().any(|x| x == n);
     let far = |n: &str| {
-        crate::rig::lower_level(n).is_some_and(|s| has(s) || has(&format!("{s}_LOD0"))) || crate::rig::collision_of(n).is_some_and(|s| crate::rig::has_full_level(s, names.iter().map(String::as_str)))
+        crate::rig::lower_level(n).is_some_and(|s| has(s) || has(&format!("{s}_LOD0"))) || crate::rig::collision_of(n).is_some_and(|s| crate::rig::has_full_level(s, hung.iter().copied()))
     };
     let count = all.len();
-    let out: Vec<T> = all.into_iter().filter(|(n, _)| if parts.is_empty() { !far(n) } else { parts.iter().any(|p| crate::game_ready::fits(p, n)) }).map(|a| a.1).collect();
+    let out: Vec<_> = all.iter().filter(|a| if parts.is_empty() { !far(&a.name) } else { parts.iter().any(|p| crate::game_ready::fits(p, &a.name)) }).map(|a| (a.name.clone(), a.at)).collect();
     if parts.is_empty() {
         LEFT_OUT.with(|l| l.set(count - out.len()));
     }
@@ -734,8 +758,51 @@ fn wanted<T>(all: Vec<(String, T)>, parts: &[String]) -> Result<Vec<T>, String> 
 /// [`read_glb_bytes_with_opts`] with a weld distance in the file's units (`None`: no weld) and a
 /// choice of parts. The vertices keep the file's order (each primitive's POSITION accessor in turn).
 pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMesh, String> {
-    let yup_override = opts.yup;
-    let weld_scale = weld_scale(opts.weld)?;
+    let (gltf, bin) = open_glb(bytes)?;
+    let nodes: Vec<Placed> = wanted(glb_nodes(&gltf)?, &opts.parts)?.into_iter().map(|n| n.1).collect();
+    let out = read_glb_nodes(&mut GlbImages::new(&gltf, bin), &nodes, opts)?;
+    if out.faces.is_empty() {
+        return Err("GLB contained no triangle meshes".into());
+    }
+    Ok(out)
+}
+
+/// The meshes of a `.glb` one by one, each with the name of its node: a scene as its parts.
+pub fn read_glb_parts(bytes: &[u8], opts: &ImportOptions) -> Result<Vec<(String, PolyMesh)>, String> {
+    left_out();
+    let (gltf, bin) = open_glb(bytes)?;
+    let mut images = GlbImages::new(&gltf, bin);
+    let mut out: Vec<(String, PolyMesh)> = Vec::new();
+    let mut taken: HashMap<String, usize> = HashMap::default();
+    let mut faces = 0;
+    for (name, at) in wanted(glb_nodes(&gltf)?, &opts.parts)? {
+        let mesh = read_glb_nodes(&mut images, &[at], opts)?;
+        if mesh.faces.is_empty() {
+            continue;
+        }
+        faces += mesh.faces.len();
+        if faces > 10 * MAX_IMPORT_FACES {
+            return Err(format!("GLB exceeds max face budget ({})", 10 * MAX_IMPORT_FACES));
+        }
+        let name = if name.trim().is_empty() { "model".to_string() } else { name };
+        // Nodes may share a name, parts may not.
+        let mut own = name.clone();
+        while taken.contains_key(&own) {
+            let n = taken.entry(name.clone()).or_insert(1);
+            *n += 1;
+            own = format!("{name}_{n}");
+        }
+        taken.insert(own.clone(), 1);
+        out.push((own, mesh));
+    }
+    if out.is_empty() {
+        return Err("GLB contained no triangle meshes".into());
+    }
+    Ok(out)
+}
+
+/// The description and the data of a `.glb`.
+fn open_glb(bytes: &[u8]) -> Result<(Value, &[u8]), String> {
     if bytes.len() < 20 {
         return Err("GLB too short".into());
     }
@@ -775,39 +842,19 @@ pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMes
     }
     let bin = bin_slice.ok_or("GLB missing BIN chunk")?;
     let gltf: Value = serde_json::from_slice(json_bytes).map_err(|e| format!("GLB JSON parse: {e}"))?;
+    Ok((gltf, bin))
+}
 
-    // Determine whether to convert glTF Y-up -> Marmor Z-up: (x, y, z) -> (x, -z, y).
-    // Standard glTF 2.0 is strictly Y-up; legacy marmor-core 0.2/0.4 GLBs without `asset.extras.marmor_yup`
-    // were emitted Z-up and are preserved transparently for backwards compatibility.
-    let gen = gltf
-        .get("asset")
-        .and_then(|a| a.get("generator"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let convert_yup = if let Some(explicit) = yup_override {
-        explicit
-    } else if let Some(flag) = gltf
-        .get("asset")
-        .and_then(|a| a.get("extras"))
-        .and_then(|e| e.get("marmor_yup"))
-        .and_then(|v| v.as_bool())
-    {
-        flag
-    } else {
-        !(gen.starts_with("marmor-core 0.2") || gen.starts_with("marmor-core 0.4"))
-    };
+/// A mesh of the file by its number, and where a node puts it.
+type Placed = (usize, [[f64; 4]; 4]);
 
-    let accessors = gltf.get("accessors").and_then(|v| v.as_array()).ok_or("GLB missing accessors")?;
-    let buffer_views = gltf.get("bufferViews").and_then(|v| v.as_array()).ok_or("GLB missing bufferViews")?;
+/// The nodes that hold a mesh, each with its name.
+fn glb_nodes(gltf: &Value) -> Result<Vec<Hung>, String> {
     let meshes_arr = gltf.get("meshes").and_then(|v| v.as_array()).ok_or("GLB missing meshes")?;
-    let mats_arr = gltf.get("materials").and_then(|v| v.as_array());
-
     // Build node world transforms -> (mesh_idx, world_matrix) starting from active scene roots
-    // The name of the node, its mesh and where it stands.
-    type Placed = (usize, [[f64; 4]; 4]);
-    let mut mesh_instances: Vec<(String, Placed)> = Vec::new();
+    let mut mesh_instances: Vec<Hung> = Vec::new();
     if let Some(nodes) = gltf.get("nodes").and_then(|v| v.as_array()) {
-        let mut stack: Vec<(usize, [[f64; 4]; 4], usize)> = Vec::new();
+        let mut stack: Vec<(usize, [[f64; 4]; 4], usize, Option<usize>)> = Vec::new();
         let active_scene_idx = gltf.get("scene").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         if let Some(root_nodes) = gltf
             .get("scenes")
@@ -819,7 +866,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMes
             for rn in root_nodes.iter().rev() {
                 if let Some(ri) = rn.as_u64().map(|x| x as usize) {
                     if ri < nodes.len() {
-                        stack.push((ri, mat4_identity(), 0));
+                        stack.push((ri, mat4_identity(), 0, None));
                     }
                 }
             }
@@ -839,14 +886,14 @@ pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMes
             }
             for (i, &hp) in has_parent.iter().enumerate() {
                 if !hp {
-                    stack.push((i, mat4_identity(), 0));
+                    stack.push((i, mat4_identity(), 0, None));
                 }
             }
         }
         const MAX_GLB_NODE_VISITS: usize = 16_384;
         const MAX_GLB_MESH_INSTANCES: usize = 4_096;
         let mut visits = 0usize;
-        while let Some((ni, parent_m, depth)) = stack.pop() {
+        while let Some((ni, parent_m, depth, above)) = stack.pop() {
             if depth > 64 || ni >= nodes.len() {
                 continue;
             }
@@ -864,14 +911,14 @@ pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMes
                         "GLB exceeds max mesh instance budget ({MAX_GLB_MESH_INSTANCES})"
                     ));
                 }
-                let name = nodes[ni].get("name").and_then(|v| v.as_str()).unwrap_or_default();
-                mesh_instances.push((name.to_string(), (mi as usize, world)));
+                let name = |i: usize| nodes[i].get("name").and_then(|v| v.as_str()).map(str::to_string);
+                mesh_instances.push(Hung { name: name(ni).unwrap_or_default(), under: above.and_then(name), at: (mi as usize, world) });
             }
             if let Some(ch) = nodes[ni].get("children").and_then(|v| v.as_array()) {
                 for c in ch {
                     if let Some(ci) = c.as_u64() {
                         if let Ok(ci_usize) = usize::try_from(ci) {
-                            stack.push((ci_usize, world, depth + 1));
+                            stack.push((ci_usize, world, depth + 1, Some(ni)));
                         }
                     }
                 }
@@ -880,15 +927,47 @@ pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMes
     }
     if mesh_instances.is_empty() {
         for i in 0..meshes_arr.len() {
-            mesh_instances.push((String::new(), (i, mat4_identity())));
+            mesh_instances.push(Hung { name: String::new(), under: None, at: (i, mat4_identity()) });
         }
     }
-    let mesh_instances = wanted(mesh_instances, &opts.parts)?;
+    Ok(mesh_instances)
+}
+
+/// The meshes at `nodes` as one part (empty when they hold no triangles).
+fn read_glb_nodes(images: &mut GlbImages, nodes: &[Placed], opts: &ImportOptions) -> Result<PolyMesh, String> {
+    let (gltf, bin) = (images.gltf, images.bin);
+    let weld_scale = weld_scale(opts.weld)?;
+    // Determine whether to convert glTF Y-up -> Marmor Z-up: (x, y, z) -> (x, -z, y).
+    // Standard glTF 2.0 is strictly Y-up; legacy marmor-core 0.2/0.4 GLBs without `asset.extras.marmor_yup`
+    // were emitted Z-up and are preserved transparently for backwards compatibility.
+    let gen = gltf
+        .get("asset")
+        .and_then(|a| a.get("generator"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let convert_yup = if let Some(explicit) = opts.yup {
+        explicit
+    } else if let Some(flag) = gltf
+        .get("asset")
+        .and_then(|a| a.get("extras"))
+        .and_then(|e| e.get("marmor_yup"))
+        .and_then(|v| v.as_bool())
+    {
+        flag
+    } else {
+        !(gen.starts_with("marmor-core 0.2") || gen.starts_with("marmor-core 0.4"))
+    };
+
+    let accessors = gltf.get("accessors").and_then(|v| v.as_array()).ok_or("GLB missing accessors")?;
+    let buffer_views = gltf.get("bufferViews").and_then(|v| v.as_array()).ok_or("GLB missing bufferViews")?;
+    let meshes_arr = gltf.get("meshes").and_then(|v| v.as_array()).ok_or("GLB missing meshes")?;
+    let mats_arr = gltf.get("materials").and_then(|v| v.as_array());
 
     let mut out = PolyMesh::new();
-    let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::default();
+    // Marmor writes one node for each part, and parts that lie on each other stay apart.
+    let ours = written_by_marmor(gen);
+    let mut weld: HashMap<(usize, (i64, i64, i64)), usize> = HashMap::default();
     let mut mat_map: HashMap<usize, u16> = HashMap::default();
-    let mut images = GlbImages { gltf: &gltf, bin, cache: HashMap::default(), budget: crate::texture::MAX_LIVE_PIXELS_SANDBOX };
     // UV set read by each textured material slot.
     let mut uv_sets: HashMap<u16, usize> = HashMap::default();
     // The second UV map per face, for materials whose occlusion image is laid out on it.
@@ -896,7 +975,8 @@ pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMes
     // The file's normals per face corner, in the scene; a face without them has an empty list.
     let mut shading: Vec<Vec<Vec3>> = Vec::new();
 
-    for (mesh_idx, world_m) in mesh_instances {
+    for (ni, &(mesh_idx, world_m)) in nodes.iter().enumerate() {
+        let part = if ours { ni } else { 0 };
         let Some(mobj) = meshes_arr.get(mesh_idx) else { continue };
         let Some(prims) = mobj.get("primitives").and_then(|v| v.as_array()) else { continue };
         let flip_winding = mat4_det3(&world_m) < 0.0;
@@ -949,7 +1029,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMes
                     wp_raw
                 };
                 let vi = match weld_scale {
-                    Some(k) => *weld.entry(weld_key_at(wp, k)).or_insert_with(|| out.add_vert(wp)),
+                    Some(k) => *weld.entry((part, weld_key_at(wp, k))).or_insert_with(|| out.add_vert(wp)),
                     None => out.add_vert(wp),
                 };
                 local_v.push(vi);
@@ -978,7 +1058,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMes
                                 a.get(3).and_then(|x| x.as_f64()).unwrap_or(1.0) as f32,
                             ])
                         });
-                    let maps = glb_material_maps(mval, &mut images);
+                    let maps = glb_material_maps(mval, images);
                     // A missing factor is glTF's 1 where an image is multiplied by it.
                     let (no_col, no_metal, no_rough) = match &maps {
                         Some((m, _)) => {
@@ -1142,7 +1222,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMes
     }
 
     if out.faces.is_empty() {
-        return Err("GLB contained no triangle meshes".into());
+        return Ok(out);
     }
     let first = out.faces[0].verts[0];
     ensure_outward_winding_if_closed(&mut out);
@@ -1161,16 +1241,23 @@ pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMes
         }
         crate::marks::set_second_uvs(&mut out, crate::bake::ao::UV_MAP, second);
     }
-    // Several parts of a scene, or a group of `game_ready`, are one part here, whose shells may lie
-    // in each other: what Marmor has written comes back in.
-    let ours = gen.to_ascii_lowercase().starts_with("marmor");
-    // Grip pads and cards are open skins there, and so is the part that holds one.
     if ours {
-        let inv = crate::invariants::MeshInvariants::compute(&out);
-        out.surface = inv.boundary_edges > 0 && inv.is_valid_surface();
+        welcome_back(&mut out);
     }
-    out.attrs.touching = ours && passes_through_itself(&out);
     Ok(out)
+}
+
+/// Does the file name Marmor as the program that wrote it?
+fn written_by_marmor(generator: &str) -> bool {
+    generator.trim_start().to_ascii_lowercase().starts_with("marmor")
+}
+
+/// What Marmor has written comes back in: several parts of a scene, or a group of `game_ready`, are
+/// one part here, whose shells may lie in each other, and grip pads and cards are open skins.
+fn welcome_back(mesh: &mut PolyMesh) {
+    let inv = crate::invariants::MeshInvariants::compute(mesh);
+    mesh.surface = inv.boundary_edges > 0 && inv.is_valid_surface();
+    mesh.attrs.touching = passes_through_itself(mesh);
 }
 
 /// The normals of the file (unit, or zero where it gives none) as the part's shading. Where they
