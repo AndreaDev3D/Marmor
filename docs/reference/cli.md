@@ -33,8 +33,8 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 | `--draft` | Disabled | Yes | Yes | Trial build: every baked texture at 512 px (larger only where the UV islands do not fit), one sample per pixel, few shadow rays. The script stays as it is; leave the flag out for the files you deliver. |
 | `--timings` | Disabled | Yes | No | Print the slowest lines and operations of the script to stderr. |
 | `--json` | Disabled | Yes | Yes | Print full `Observation` JSON to stdout instead of compact text. |
-| `--scene` | Disabled | Yes | Yes | Export/render/draw ALL named parts together (`.glb`/`.usdz`/`.usda`/`.blend` nodes, multi-object `.obj`/`.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.gif`/`.svg`). Without `--scene`, only the last-modified part exports (a stderr `NOTE:` warns when `parts > 1`). |
-| `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.usdz`, `.usda`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge). |
+| `--scene` | Disabled | Yes | Yes | Export/render/draw ALL named parts together (`.glb`/`.gltf`/`.usdz`/`.usda`/`.blend` nodes, multi-object `.obj`/`.3mf`, multi-solid `.step`, combined `.stl`, and full-scene `.png`/`.gif`/`.svg`). Without `--scene`, only the last-modified part exports (a stderr `NOTE:` warns when `parts > 1`). |
+| `--out`, `-o <path>` | None | Yes | Yes | Export mesh (`.glb`, `.gltf` with its images as files, `.usdz`, `.usda`, `.obj`, `.stl`, `.3mf`, `.step`, `.blend` via Blender bridge). |
 | `--render <path.png>` | None | Yes | Yes | Render PNG preview alongside `eval`. A `.gif` path makes a [film](language-and-formats.md#films): a clip with `--view iso@open`, else one turn of the model. |
 | `--view <view>` | `quad` | Yes | Yes | Camera view for `--render` / `render`: `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. Add `+wire` (mesh over the picture), `+tris`, `+clay`, `+rig` (bones, joints, [sockets](language-and-formats.md#sockets)) or `+density[=512]`, for example `iso+wire`; or `+photo[=samples]` with `+light=` and `+exposure=` for a [photograph](language-and-formats.md#photographs). Add `@clip:seconds` for the pose of an animation clip, or `@clip` for four moments of it, for example `iso@open:0.8`. |
 | `--size <px>` | `512` | Yes | Yes | Output PNG dimension in pixels (`quad` renders 4-view preview at `size`). |
@@ -93,5 +93,6 @@ A bake that takes more than a moment is kept on disk. When the script runs again
 | CLI `--unit` / `-u` flag | Yes | Yes | Sets initial unit before evaluating the script. |
 | CLI `--view` single-angle PNG flag | Yes | Yes | Both CLIs support `quad`, `front`, `back`, `right`, `left`, `top`, `iso`. |
 | `.glb`, `.usdz`, `.usda`, `.step`, `.3mf`, `.stl`, `.obj`, `.png`, `.gif`, `.svg` | Yes | Yes | Identical exporters and software rasterizer. |
+| `.gltf` with separate files | Yes | No | Several files: only the native program and `marmor-mcp` write them. |
 | `.blend` stock-Blender bridge export | Yes | Yes (Node CLI/MCP) | Uses local Blender (`BLENDER_BIN` or `blender` on `PATH`). |
 | Built-in `mcp` subcommand | Separate binary (`marmor-mcp`) | Yes (`marmor-3d mcp`) | Native builds separate `marmor` and `marmor-mcp` binaries. |

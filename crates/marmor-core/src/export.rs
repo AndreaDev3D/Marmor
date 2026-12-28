@@ -1,6 +1,7 @@
 //! Native exporters: Binary glTF 2.0 (.glb), Wavefront (.obj), Binary (.stl),
 //! 3MF (.3mf), faceted STEP (.step/.stp), and Blender (.blend via optional Blender CLI bridge).
 
+use crate::gltf_files::Gltf;
 use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{Material, PolyMesh};
@@ -122,13 +123,23 @@ fn build_gltf_material(
     obj
 }
 
-/// Images used by a `.glb`'s materials, each embedded once.
-#[derive(Default)]
+/// Images used by a glTF file's materials, each written once.
 struct GltfImages {
     list: Vec<std::sync::Arc<Texture>>,
+    /// In files of their own, not in the buffer.
+    apart: bool,
 }
 
 impl GltfImages {
+    fn new(apart: bool) -> Self {
+        Self { list: Vec::new(), apart }
+    }
+
+    /// The images that go into files, by their names.
+    fn files(self) -> Vec<(String, std::sync::Arc<Texture>)> {
+        if self.apart { crate::gltf_files::image_files(&self.list).into_iter().zip(self.list).collect() } else { Vec::new() }
+    }
+
     /// Index of `t` in `images` (and in `textures`, which are written in the same order).
     fn index(&mut self, t: &std::sync::Arc<Texture>) -> usize {
         self.list.iter().position(|x| x == t).unwrap_or_else(|| {
@@ -138,20 +149,26 @@ impl GltfImages {
     }
 
     /// Append the image files to `bin`. Returns their buffer views (numbered from `bv_base`) and
-    /// the `images`, `textures` and `samplers` arrays; `None` without images.
+    /// the `images`, `textures` and `samplers` arrays; `None` without images. Images in files of
+    /// their own take no buffer view.
     fn write(&self, bin: &mut Vec<u8>, bv_base: usize) -> Option<(Vec<serde_json::Value>, [serde_json::Value; 3])> {
         if self.list.is_empty() {
             return None;
         }
         let (mut views, mut images, mut textures) = (Vec::new(), Vec::new(), Vec::new());
+        let files = if self.apart { crate::gltf_files::image_files(&self.list) } else { Vec::new() };
         for (i, t) in self.list.iter().enumerate() {
+            textures.push(serde_json::json!({"sampler": 0, "source": i}));
+            if let Some(file) = files.get(i) {
+                images.push(serde_json::json!({"uri": crate::gltf_files::image_uri(file), "name": t.name}));
+                continue;
+            }
             while (bin.len() & 3) != 0 {
                 bin.push(0);
             }
             views.push(serde_json::json!({"buffer":0,"byteOffset":bin.len(),"byteLength":t.bytes.len()}));
             bin.extend_from_slice(&t.bytes);
             images.push(serde_json::json!({"bufferView": bv_base + i, "mimeType": t.mime, "name": t.name}));
-            textures.push(serde_json::json!({"sampler": 0, "source": i}));
         }
         while (bin.len() & 3) != 0 {
             bin.push(0);
@@ -775,6 +792,11 @@ pub fn write_glb_bytes(mesh: &PolyMesh, yup: bool) -> Result<Vec<u8>, String> {
 /// Serialize a PolyMesh to binary glTF 2.0 (.glb) bytes. glTF positions are defined in metres,
 /// so vertex positions are scaled from `unit` to metres (normals are unaffected).
 pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Result<Vec<u8>, String> {
+    Ok(mesh_gltf(mesh, yup, unit, None)?.glb())
+}
+
+/// A part as glTF. `apart`: the URI of the buffer, with the images in files of their own.
+fn mesh_gltf(mesh: &PolyMesh, yup: bool, unit: Unit, apart: Option<&str>) -> Result<Gltf, String> {
     let has_mats = !mesh.materials.is_empty();
     let prims = pack_glb_primitives(mesh, yup, unit.meters_per_unit())?;
     if prims.is_empty() {
@@ -953,7 +975,7 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
     }
 
     let mut used_extensions: BTreeSet<&'static str> = BTreeSet::new();
-    let mut images = GltfImages::default();
+    let mut images = GltfImages::new(apart.is_some());
     let mats_json = if has_mats {
         let mats: Vec<serde_json::Value> = mesh
             .materials
@@ -1036,8 +1058,8 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
         Some((w, x)) => format!(r#","weights":{w},"extras":{x}"#),
         None => String::new(),
     };
-    let mut json_bytes = format!(
-        r#"{{"asset":{{"version":"2.0","generator":"{WRITER}","extras":{{"marmor_yup":{}}}}},"scene":0,"scenes":[{{"nodes":{}}}],"nodes":{},"meshes":[{{"name":"marmor_mesh","primitives":[{}]{}}}]{}{}{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
+    let json = format!(
+        r#"{{"asset":{{"version":"2.0","generator":"{WRITER}","extras":{{"marmor_yup":{}}}}},"scene":0,"scenes":[{{"nodes":{}}}],"nodes":{},"meshes":[{{"name":"marmor_mesh","primitives":[{}]{}}}]{}{}{}{},"buffers":[{{"byteLength":{}{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
         yup_flag,
         scene_nodes,
         nodes_json,
@@ -1048,29 +1070,11 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
         skins_json,
         images_json,
         bin.len(),
+        apart.map_or(String::new(), |uri| format!(r#","uri":"{uri}""#)),
         bviews_json,
         accs_json,
-    )
-    .into_bytes();
-    while json_bytes.len() % 4 != 0 {
-        json_bytes.push(b' ');
-    }
-
-    let total_len = 12 + 8 + json_bytes.len() + 8 + bin.len();
-    let mut out = Vec::with_capacity(total_len);
-    // GLB Header
-    out.extend_from_slice(&0x46546C67u32.to_le_bytes()); // "glTF"
-    out.extend_from_slice(&2u32.to_le_bytes());          // version 2
-    out.extend_from_slice(&(total_len as u32).to_le_bytes());
-    // JSON Chunk
-    out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
-    out.extend_from_slice(&0x4E4F534Au32.to_le_bytes()); // "JSON"
-    out.extend_from_slice(&json_bytes);
-    // BIN Chunk
-    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
-    out.extend_from_slice(&0x004E4942u32.to_le_bytes()); // "BIN\0"
-    out.extend_from_slice(&bin);
-    Ok(out)
+    );
+    Ok(Gltf { json, bin, images: images.files() })
 }
 
 /// Export a multi-object named scene graph to binary glTF 2.0 (`.glb`) with true mesh instancing.
@@ -1144,6 +1148,19 @@ pub fn write_scene_glb_bytes_moving(
     clips: &[crate::animation::Clip],
     sockets: &[crate::socket::Socket],
 ) -> Result<Vec<u8>, String> {
+    Ok(scene_gltf(nodes, unit, opts, rig, clips, sockets, None)?.glb())
+}
+
+/// A scene as glTF. `apart`: the URI of the buffer, with the images in files of their own.
+pub(crate) fn scene_gltf(
+    nodes: &[crate::instancing::SceneExportNode<'_>],
+    unit: Unit,
+    opts: crate::instancing::GlbSceneOptions,
+    rig: &std::collections::BTreeMap<&str, NodeRig<'_>>,
+    clips: &[crate::animation::Clip],
+    sockets: &[crate::socket::Socket],
+    apart: Option<&str>,
+) -> Result<Gltf, String> {
     use crate::instancing::{
         choose_scene_pack_strategy, deduplicate_scene_nodes, partition_spatial_cells,
         ClusterPackFeatures, DedupInstance, ScenePackStrategy,
@@ -1205,7 +1222,7 @@ pub fn write_scene_glb_bytes_moving(
     let mut accessors: Vec<serde_json::Value> = Vec::new();
     let mut gltf_materials: Vec<serde_json::Value> = Vec::new();
     let mut mat_dedup: HashMap<String, usize> = HashMap::default();
-    let mut images = GltfImages::default();
+    let mut images = GltfImages::new(apart.is_some());
     let mut used_extensions: BTreeSet<&'static str> = BTreeSet::new();
     let mut gltf_meshes: Vec<serde_json::Value> = Vec::new();
     let mut proto_to_gltf_mesh: Vec<Option<usize>> = vec![None; prototypes.len()];
@@ -1803,6 +1820,9 @@ pub fn write_scene_glb_bytes_moving(
         "bufferViews": bviews,
         "buffers": [{"byteLength": bin.len()}]
     });
+    if let Some(uri) = apart {
+        root["buffers"][0]["uri"] = uri.into();
+    }
     if !gltf_materials.is_empty() {
         root["materials"] = serde_json::json!(gltf_materials);
     }
@@ -1826,21 +1846,7 @@ pub fn write_scene_glb_bytes_moving(
         root["extensionsUsed"] = serde_json::json!(list);
     }
 
-    let mut json_bytes = root.to_string().into_bytes();
-    while json_bytes.len() % 4 != 0 { json_bytes.push(b' '); }
-
-    let total_len = 12 + 8 + json_bytes.len() + 8 + bin.len();
-    let mut out = Vec::with_capacity(total_len);
-    out.extend_from_slice(&0x46546C67u32.to_le_bytes());
-    out.extend_from_slice(&2u32.to_le_bytes());
-    out.extend_from_slice(&(total_len as u32).to_le_bytes());
-    out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
-    out.extend_from_slice(&0x4E4F534Au32.to_le_bytes());
-    out.extend_from_slice(&json_bytes);
-    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
-    out.extend_from_slice(&0x004E4942u32.to_le_bytes());
-    out.extend_from_slice(&bin);
-    Ok(out)
+    Ok(Gltf { json: root.to_string(), bin, images: images.files() })
 }
 
 /// Export a PolyMesh to binary glTF 2.0 (.glb) with flat/smooth normals,
@@ -2710,6 +2716,7 @@ pub fn export_mesh_bytes(mesh: &PolyMesh, ext: &str) -> Result<Vec<u8>, String> 
 pub fn export_mesh_bytes_with_unit(mesh: &PolyMesh, ext: &str, unit: Unit) -> Result<Vec<u8>, String> {
     match ext.trim_start_matches('.').to_lowercase().as_str() {
         "glb" => write_glb_bytes_with_unit(mesh, true, unit),
+        "gltf" => Err(crate::gltf_files::NEEDS_FILES.into()),
         "obj" => write_obj_bytes(mesh),
         "stl" => write_stl_binary_bytes(mesh),
         "3mf" => write_3mf_bytes_with_unit(mesh, unit),
@@ -2875,7 +2882,7 @@ pub fn export_mesh(mesh: &PolyMesh, path: &Path) -> Result<(), String> {
     export_mesh_with_unit(mesh, path, Unit::Meter)
 }
 
-/// Export by extension (.glb, .obj, .stl, .3mf, .step, .stp, and .blend on native)
+/// Export by extension (.glb, .obj, .stl, .3mf, .step, .stp, and .gltf and .blend on native)
 /// for a model authored in `unit` (see [`export_mesh_bytes_with_unit`] for per-format behaviour).
 pub fn export_mesh_with_unit(mesh: &PolyMesh, path: &Path, unit: Unit) -> Result<(), String> {
     let ext = path
@@ -2885,6 +2892,10 @@ pub fn export_mesh_with_unit(mesh: &PolyMesh, path: &Path, unit: Unit) -> Result
         .unwrap_or_default();
     match ext.as_str() {
         "glb" => write_glb_with_unit(mesh, path, true, unit),
+        #[cfg(not(target_arch = "wasm32"))]
+        "gltf" => crate::gltf_files::save(path, |bin| mesh_gltf(mesh, true, unit, Some(bin))).map(|_| ()),
+        #[cfg(target_arch = "wasm32")]
+        "gltf" => Err(crate::gltf_files::NEEDS_FILES.into()),
         "obj" => write_obj(mesh, path),
         "stl" => write_stl_binary(mesh, path),
         "3mf" => write_3mf_with_unit(mesh, path, unit),
@@ -2895,7 +2906,7 @@ pub fn export_mesh_with_unit(mesh: &PolyMesh, path: &Path, unit: Unit) -> Result
         e if crate::usd::is_usd(e) => crate::usd::save(path, |f| crate::usd::write_mesh(mesh, &crate::usd::stem(path), unit, f)).map(|_| ()),
         _ => {
             #[cfg(not(target_arch = "wasm32"))]
-            let supported = ".glb, .usdz, .usda, .obj, .stl, .3mf, .step, .blend";
+            let supported = ".glb, .gltf, .usdz, .usda, .obj, .stl, .3mf, .step, .blend";
             #[cfg(target_arch = "wasm32")]
             let supported = ".glb, .obj, .stl, .3mf, .step";
             Err(format!("unsupported export extension '.{ext}' (supported: {supported})"))

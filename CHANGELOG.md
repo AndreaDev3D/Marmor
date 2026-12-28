@@ -40,6 +40,9 @@
 - **`uv_rectify(faces=, region=)` for tailored parts:** a sleeve, a trouser leg or a strap that is one grid of quads
   between its seams becomes a straight rectangle that fills the region you give it. No quad's skew spreads, as it does
   from the active quad of `follow_active_quads`.
+- **`.gltf` with separate files:** `--out model.gltf` writes `model.gltf`, `model.bin` and `Textures/<image name>.png`,
+  the same model as the `.glb`. Unity's glTFast keeps images inside a `.glb` uncompressed; as files they go through
+  Unity's own importer, with BC7 and *Max Size*. Native program and `marmor-mcp` only.
 - **Loose parts leave no black patch:** `ao_alone=["armour_pad_*", "belt_pouch_*"]` in `bake()` and `game_ready()`
   names parts that move against the rest, such as shoulder pads on a sleeve. They shade only themselves.
 - **Shade in several poses:** `ao_pose=["rest", "bend:1"]` in `bake()` and `game_ready()` measures each pose and

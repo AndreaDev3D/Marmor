@@ -256,7 +256,7 @@ impl Touching {
 
 /// Formats that hold animation clips and sockets.
 fn animated(ext: &str) -> bool {
-    matches!(ext, "glb" | "blend") || crate::usd::is_usd(ext)
+    matches!(ext, "glb" | "gltf" | "blend") || crate::usd::is_usd(ext)
 }
 
 fn write_picture(path: &Path, bytes: &[u8]) -> Result<(), SceneError> {
@@ -857,6 +857,7 @@ impl Scene {
     pub fn export_scene_bytes(&self, ext: &str) -> Result<Vec<u8>, SceneError> {
         match ext.trim_start_matches('.').to_lowercase().as_str() {
             "glb" => self.export_scene_glb_bytes(true),
+            "gltf" => Err(SceneError::OpFailed(crate::gltf_files::NEEDS_FILES.into())),
             e if crate::usd::is_usd(e) => self.export_usd_bytes(e),
             "obj" => {
                 let meshes = self.collect_scene_meshes()?;
@@ -900,7 +901,7 @@ impl Scene {
     }
 
     /// Export all named scene parts as a multi-part scene file
-    /// (`.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.stp`, `.png`, `.svg`).
+    /// (`.glb`, `.gltf`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.stp`, `.png`, `.svg`).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_scene_path(&self, path: &Path) -> Result<usize, SceneError> {
         if crate::texture::is_folder_path(path) {
@@ -922,6 +923,11 @@ impl Scene {
                 let len = std::fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
                 Ok(len)
             }
+            "gltf" => crate::gltf_files::save(path, |bin| {
+                let opts = GlbSceneOptions { yup: true, ..Default::default() };
+                self.with_export_nodes(|nodes, rig| crate::export::scene_gltf(nodes, self.unit, opts, rig, &self.clips, &self.sockets, Some(bin)))
+            })
+            .map_err(SceneError::OpFailed),
             e if crate::usd::is_usd(e) => crate::usd::save(path, |f| self.usd_files(f)).map_err(SceneError::OpFailed),
             "obj" => {
                 // With a material library next to it (`.mtl`, same name) when parts have materials.
@@ -942,7 +948,7 @@ impl Scene {
                 Ok(bytes.len())
             }
             _ => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{ext}' (supported: .glb, .usdz, .usda, .blend, .obj, .3mf, .stl, .step, .png, .gif, .svg)"
+                "unsupported scene export extension '.{ext}' (supported: .glb, .gltf, .usdz, .usda, .blend, .obj, .3mf, .stl, .step, .png, .gif, .svg)"
             ))),
         }
     }

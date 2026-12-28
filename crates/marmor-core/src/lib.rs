@@ -164,6 +164,7 @@ pub mod decal;
 pub mod geomask;
 pub mod bake;
 pub mod game_ready;
+pub(crate) mod gltf_files;
 pub mod triangulate;
 pub mod seam_dissolve;
 pub mod deform_slice;

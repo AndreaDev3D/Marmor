@@ -79,7 +79,7 @@ More for agents: [`AGENTS.md`](AGENTS.md), [`llms.txt`](llms.txt), and a [gramma
 - **Game assets.** `game_ready()` makes levels of detail, a collision shape and textures packed for Unity, Unreal, Godot or three.js, and keeps joints, bones, sockets and clips.
 - **Animation.** Joints, bones with automatic weights, blend shapes for faces, and clips that move all of them. [Clips](docs/reference/language-and-formats.md#animation-clips)
 - **Pictures.** A preview in about 12 ms, photographs with soft light, reflections and glass, `.gif` films and drawings with dimensions, all on the CPU.
-- **Files.** Out: `.glb`, `.usdz`, `.usda`, `.step` (flat faces), `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, `.gif`, and `.blend` with Blender installed. In: `.glb`, `.obj`, `.stl`.
+- **Files.** Out: `.glb`, `.gltf`, `.usdz`, `.usda`, `.step` (flat faces), `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, `.gif`, and `.blend` with Blender installed. In: `.glb`, `.obj`, `.stl`.
 
 The npm version does the same, with textures up to 2048 px and without separate texture folders.
 
