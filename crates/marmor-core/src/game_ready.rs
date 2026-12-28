@@ -974,6 +974,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     if !o.keep_source {
         let merged: Vec<&str> = fixed.iter().map(|p| &p.0).chain(sets.iter().flat_map(|s| &s.parts)).map(String::as_str).collect();
         scene.gather_under(&o.name, out_names.iter().chain(&clear), &merged)?;
+    } else if !o.groups.is_empty() {
+        // The node says that `hero_head_LOD0` is a group of `hero`.
+        scene.gather_under(&o.name, out_names.iter(), &[])?;
     }
     let collision = hull_name.map_or(String::new(), |n| {
         let named = if o.engine.names_hulls() { format!(" in {hull_count} hull(s) named {n}{}", if hull_count > 1 { " and so on" } else { "" }) } else { String::new() };

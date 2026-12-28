@@ -42,11 +42,11 @@ pub fn collision_of(name: &str) -> Option<&str> {
 
 /// Is the full level of asset `stem` among `parts`: its main mesh (`hero_LOD0`), or that of a group
 /// (`hero_head_LOD0`) when every part of it is in one? Each part comes with the node that holds it:
-/// `wall_lamp_LOD0` in the node `wall_lamp` is no group of an asset `wall`.
+/// `wall_lamp_LOD0` in the node `wall_lamp`, or in none, is no group of an asset `wall`.
 pub fn has_full_level<'a>(stem: &str, mut parts: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> bool {
     parts.any(|(n, under)| match n.strip_suffix("_LOD0").and_then(|n| n.strip_prefix(stem)) {
         Some("") => true,
-        Some(rest) => rest.starts_with('_') && under.is_none_or(|u| u.rsplit('/').next() == Some(stem)),
+        Some(rest) => rest.starts_with('_') && under.is_some_and(|u| u.rsplit('/').next() == Some(stem)),
         None => false,
     })
 }

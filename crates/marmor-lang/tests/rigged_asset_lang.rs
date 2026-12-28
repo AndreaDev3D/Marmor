@@ -209,6 +209,11 @@ fn a_part_named_like_the_collision_shape_of_a_shorter_name_is_a_part() {
     let back = marmor_core::import::read_glb_parts(&s.export_scene_glb_bytes(true).expect("a file"), &Default::default()).expect("its parts");
     let names: Vec<&str> = back.iter().map(|p| p.0.as_str()).collect();
     assert_eq!(names, ["wall_collision", "wall_lamp_LOD0"]);
+    // The same names given by hand, without a node above.
+    let (s, _) = run("wall_lamp_LOD0 = box(0.2)\nwall_collision = box(3, 0.2, 2, at=(0,1,0))");
+    assert!(!s.is_secondary("wall_collision"));
+    let back = marmor_core::import::read_glb_parts(&s.export_scene_glb_bytes(true).expect("a file"), &Default::default()).expect("its parts");
+    assert_eq!(back.len(), 2);
 }
 
 #[test]
