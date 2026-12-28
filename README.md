@@ -105,11 +105,15 @@ On 28 December 2026, 18 fresh agents (Claude Opus 5.5 in Claude Code, medium eff
 | Cache reads | 279,000 | 457,000 |
 | Turns | 19 | 25 |
 | Time | 3 min 53 s | 2 min 35 s |
-| Models with open edges | 2 of 9 | 0 of 9 |
+| Models with open edges | 1 of 9 | 0 of 9 |
 | Models over the limit of 60,000 triangles | 0 of 9 | 1 of 9 |
 | **Preferred in the blind comparison** (2 of 36 equal) | **31 of 36** | **3 of 36** |
 
-**In whole sessions the two cost about the same.** Marmor's scripts are shorter, but its agents take more turns and read the manual first, and that uses up what the shorter scripts save. The difference of 6% is within the spread between runs. **The judges, two language models, clearly preferred the Blender models**, mostly because they have more detail. Pictures of all 18 models, the scripts, the method and its limits: [benchmark report, section 6](docs/EXTENDED_BENCHMARK_REPORT.md#6-whole-agent-sessions-bpy-and-marmor-080-28-december-2026).
+**In whole sessions the two cost about the same.** Marmor's scripts are shorter, but its agents take more turns and read the manual first, and that uses up what the shorter scripts save. The difference of 6% is within the spread between runs. **The judges, two language models, clearly preferred the Blender models**, mostly because they have more detail.
+
+**From a reference picture, Marmor 0.8.0 is behind.** Four agents per tool built the same furnace from one drawing. Blender cost $0.64 per model, Marmor $1.06, and the judges preferred Blender 13 to 2, with 1 equal. The logs showed faults in Marmor, mainly colours that got lost. With these corrected, a development build cost $0.66 and lost 9 to 6, with 1 equal, on the same object. The corrections come with 0.9.
+
+Pictures of all models, the scripts, the method and its limits: [benchmark report, section 6](docs/EXTENDED_BENCHMARK_REPORT.md#6-whole-agent-sessions-bpy-and-marmor-080-28-december-2026).
 
 An older test by the original author used short tasks: six parts with exact dimensions, at most three API calls each, 12 language models, Forma 0.4. There 79.1% of the tasks passed with `bpy` and 95.5% with the pipe language, which used 2.3 times fewer tokens in all. It has not been repeated on Marmor. All tables and methods: [benchmark report](docs/EXTENDED_BENCHMARK_REPORT.md), [language comparison](docs/PHASE2_LANGUAGE_ABLATION.md), [verification report](docs/VERIFICATION_REPORT.md).
 

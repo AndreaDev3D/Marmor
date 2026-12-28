@@ -1,0 +1,110 @@
+# Furnace - scale 275 px = 1 m, front faces -Y
+_c = mat("cream", color=(0.86,0.83,0.76), metallic=0.1, roughness=0.75)
+_s = mat("steel", color=(0.50,0.51,0.52), metallic=0.75, roughness=0.5)
+_d = mat("darksteel", color=(0.33,0.33,0.34), metallic=0.7, roughness=0.55)
+_r = mat("rust", color=(0.34,0.31,0.29), metallic=0.6, roughness=0.75)
+_o = mat("copper", color=(0.80,0.45,0.18), metallic=0.6, roughness=0.45)
+_k = mat("black", color=(0.04,0.04,0.04), metallic=0.2, roughness=0.8)
+_g = mat("glow", color=(1.0,0.45,0.1), emissive=(1.0,0.4,0.08), roughness=0.4)
+_b = mat("led", color=(0.3,0.8,1.0), emissive=(0.2,0.7,1.0), roughness=0.3)
+_y = mat("hazard", color=(0.95,0.6,0.12), metallic=0.1, roughness=0.6)
+_gl = mat("glass", color=(0.85,0.9,0.9), metallic=0.0, roughness=0.15)
+
+W = 1.10
+D = 1.34
+Z0 = 0.21
+Z1 = 1.42
+FY = -D/2
+
+# ---------- base ----------
+feet = cyl(r=0.115, h=0.06, segs=8, at=[(-0.5,-0.58,0),(0.5,-0.58,0),(-0.5,0.58,0),(0.5,0.58,0)], z0=0) | bevel("top_rim", 0.01) | mat("darksteel")
+plinth = box(1.24, 1.44, 0.15, z0=0.06) | bevel("all", 0.015) | mat("rust")
+_plate = box(0.64, 0.02, 0.08, at=(0, -0.725, 0.135))
+hazard_back = _plate | mat("black")
+_str = [box(0.035, 0.03, 0.2, at=(-0.36 + i*0.08, -0.735, 0.135), rot=(0,40,0)) for i in range(10)]
+hazard = _str | intersect(box(0.62, 0.04, 0.07, at=(0,-0.735,0.135))) | mat("hazard")
+
+# ---------- body ----------
+body = box(W, D, Z1-Z0, z0=Z0) | bevel("vertical", 0.03) | mat("cream")
+seam = box(W+0.004, 0.012, 0.004, at=(0, 0.0, Z1)) | mat("darksteel")
+
+def cap(x, y, z, top) = box(0.23, 0.23, 0.27, at=(x, y, z)) | bevel("vertical", 0.06) | bevel("top_rim" if top else "bottom_rim", 0.05)
+caps_top = [cap(sx*0.47, sy*0.585, Z1-0.125, true) for sx in [-1,1] for sy in [-1,1]] | mat("steel")
+caps_bot = [cap(sx*0.47, sy*0.585, Z0+0.125, false) for sx in [-1,1] for sy in [-1,1]] | mat("steel")
+
+# rivets
+_rv = cyl(r=0.014, h=0.012, segs=8, axis="y")
+_fr = [(x, FY-0.004, z) for x in [-0.30,-0.12,0.12,0.30] for z in [1.37]] + [(x, FY-0.004, 0.53) for x in [-0.42,0.42]] + [(x, FY-0.004, 1.10) for x in [-0.42,0.42]]
+rivets_f = inst(_rv, at=_fr, name="rivet_f")
+_rx = cyl(r=0.014, h=0.012, segs=8, axis="x")
+_sr = [(sx*(W/2+0.004), y, z) for sx in [-1,1] for y in [-0.4,-0.15,0.15,0.4] for z in [1.37, 0.26]]
+rivets_s = inst(_rx, at=_sr, name="rivet_s")
+
+# ---------- front door ----------
+door_frame = box(0.72, 0.04, 0.63, at=(0, FY-0.02, 0.85)) | bevel("all", 0.05) | mat("darksteel")
+door = box(0.62, 0.04, 0.53, at=(0, FY-0.05, 0.85)) | bevel("vertical", 0.05) | bevel("all", 0.008) | mat("steel")
+win_frame = box(0.34, 0.03, 0.22, at=(-0.03, FY-0.075, 0.94)) | bevel("all", 0.015) | mat("darksteel")
+win = box(0.28, 0.02, 0.16, at=(-0.03, FY-0.085, 0.94)) | mat("glow")
+win_bars = [box(0.018, 0.02, 0.16, at=(-0.03 + (i-2)*0.056, FY-0.092, 0.94)) for i in range(5)] | mat("black")
+hinges = [box(0.07, 0.05, 0.09, at=(-0.37, FY-0.055, z)) | bevel("all", 0.01) for z in [1.03, 0.69]] | mat("darksteel")
+hinge_pins = cyl(r=0.018, h=0.13, segs=12, at=[(-0.40, FY-0.085, 0.965),(-0.40, FY-0.085, 0.625)]) | mat("steel")
+latch = box(0.08, 0.05, 0.14, at=(0.38, FY-0.045, 0.86)) | bevel("all", 0.01) | mat("darksteel")
+lever_hub = cyl(r=0.035, h=0.05, segs=16, axis="y", at=(0.27, FY-0.095, 0.87)) | mat("steel")
+lever = tube([(0.27, FY-0.12, 0.87), (0.17, FY-0.12, 0.70)], r=0.018, cap="round") | mat("steel")
+lever_arm = box(0.16, 0.03, 0.035, at=(0.34, FY-0.11, 0.87)) | bevel("all", 0.008) | mat("darksteel")
+
+# ---------- ash drawer ----------
+drawer = box(0.66, 0.04, 0.19, at=(0, FY-0.02, 0.355)) | bevel("all", 0.02) | mat("darksteel")
+drawer_face = box(0.58, 0.02, 0.13, at=(0, FY-0.045, 0.355)) | bevel("vertical", 0.01) | mat("steel")
+drawer_handle = tube([(-0.17, FY-0.05, 0.36), (-0.17, FY-0.10, 0.36), (0.17, FY-0.10, 0.36), (0.17, FY-0.05, 0.36)], r=0.015, cap="round") | mat("steel")
+
+# ---------- hopper (top front) ----------
+hopper = loft([(Z1-0.01, [(-0.19,-0.58),(0.19,-0.58),(0.19,-0.20),(-0.19,-0.20)]), (Z1+0.12, [(-0.23,-0.63),(0.23,-0.63),(0.23,-0.15),(-0.23,-0.15)])]) | shell(0.025, open_top=true) | bevel("all", 0.005) | mat("steel")
+hopper_dark = box(0.36, 0.40, 0.02, at=(0, -0.39, Z1+0.02)) | mat("black")
+lid = box(0.44, 0.025, 0.28, at=(0, -0.04, Z1+0.20), rot=(-60,0,0)) | bevel("all", 0.012) | mat("steel")
+lid_tabs = [box(0.05, 0.05, 0.06, at=(x, -0.14, Z1+0.14)) | bevel("all", 0.008) for x in [-0.15, 0.15]] | mat("darksteel")
+
+# ---------- chimney ----------
+CY = 0.30
+flange = cyl(r=0.22, h=0.04, segs=8, at=(0, CY, Z1+0.02)) | bevel("top_rim", 0.01) | mat("darksteel")
+flange_ring = torus(R=0.17, r=0.015, at=(0, CY, Z1+0.04)) | mat("copper")
+pipe_low = pipe(0.16, 0.13, 0.18, at=(0, CY, 1.51)) | smooth(40) | mat("darksteel")
+perf = pipe(0.22, 0.19, 0.30, segs=40, at=(0, CY, 1.73)) | smooth(40) | mat("steel")
+_holes = [(0.222*cos(a*2*pi/14 + (r%2)*pi/14), CY + 0.222*sin(a*2*pi/14 + (r%2)*pi/14), 1.63 + r*0.055, a*360/14 + (r%2)*180/14) for r in range(4) for a in range(14)]
+perf_holes = [cyl(r=0.017, h=0.01, segs=8, axis="x", at=(0,0,0)) | rot(0,0,ang) | move(x,y,z) for (x,y,z,ang) in _holes] | mat("black")
+band_lo = pipe(0.228, 0.20, 0.025, segs=40, at=(0, CY, 1.595)) | smooth(40) | mat("copper")
+band_hi = pipe(0.228, 0.20, 0.035, segs=40, at=(0, CY, 1.865)) | smooth(40) | mat("copper")
+pipe_top = pipe(0.145, 0.12, 0.19, segs=32, at=(0, CY, 1.965)) | smooth(40) | mat("darksteel")
+perf_cap = pipe(0.205, 0.13, 0.02, segs=40, at=(0, CY, 1.875)) | smooth(40) | mat("darksteel")
+pipe_inner =cyl(r=0.125, h=0.02, at=(0, CY, 1.89)) | mat("black")
+
+# ---------- left side (-X) ----------
+LX = -W/2
+vent_l = box(0.08, 0.40, 0.39, at=(LX-0.04, 0.18, 0.77)) | bevel("all", 0.025) | mat("steel")
+vent_l_slots = [box(0.02, 0.26, 0.02, at=(LX-0.085, 0.18, 0.66 + i*0.035)) for i in range(7)] | mat("black")
+hose_l = tube([(LX+0.02, -0.33, 1.15), (LX-0.08, -0.33, 1.15), (LX-0.08, -0.33, 0.45), (LX+0.02, -0.33, 0.45)], r=0.03, cap="flat") | smooth(60) | mat("steel")
+hose_l_clamp = cyl(r=0.04, h=0.04, segs=16, at=(LX-0.08, -0.33, 0.78)) | mat("copper")
+hose_l_ends = cyl(r=0.045, h=0.04, segs=16, axis="x", at=[(LX-0.01, -0.33, 1.15),(LX-0.01, -0.33, 0.45)]) | mat("steel")
+
+# ---------- right side (+X) ----------
+RX = W/2
+ctrl = box(0.08, 0.34, 0.31, at=(RX+0.04, -0.27, 0.765)) | bevel("all", 0.02) | mat("darksteel")
+ctrl_face = box(0.01, 0.28, 0.24, at=(RX+0.083, -0.27, 0.765)) | mat("steel")
+ctrl_screen = box(0.01, 0.12, 0.05, at=(RX+0.09, -0.33, 0.84)) | mat("black")
+ctrl_leds = [box(0.012, 0.018, 0.03, at=(RX+0.093, -0.375 + i*0.028, 0.84)) for i in range(3)] | mat("led")
+ctrl_redled = cyl(r=0.012, h=0.01, segs=8, axis="x", at=(RX+0.093, -0.17, 0.84)) | mat("hazard")
+ctrl_knob = cyl(r=0.035, h=0.03, segs=16, axis="x", at=(RX+0.10, -0.24, 0.70)) | mat("steel")
+ctrl_knob2 = box(0.04, 0.012, 0.06, at=(RX+0.12, -0.24, 0.70)) | mat("darksteel")
+gauge = cyl(r=0.05, h=0.02, segs=24, axis="y", at=(RX+0.04, -0.445, 0.66)) | mat("steel")
+gauge_face = cyl(r=0.04, h=0.01, segs=24, axis="y", at=(RX+0.04, -0.456, 0.66)) | mat("glass")
+front_leds = [box(0.02, 0.01, 0.025, at=(RX+0.035, -0.442, 0.86 - i*0.035)) for i in range(3)] | mat("led")
+vent_r = box(0.10, 0.44, 0.50, at=(RX+0.05, 0.25, 0.74)) | bevel("all", 0.04) | mat("steel")
+vent_r_in = box(0.02, 0.34, 0.36, at=(RX+0.10, 0.25, 0.74)) | bevel("vertical", 0.01) | mat("darksteel")
+vent_r_slots = [box(0.025, 0.30, 0.02, at=(RX+0.105, 0.25, 0.60 + i*0.04)) for i in range(8)] | mat("steel")
+hose_r1 = tube([(RX+0.04, -0.33, 0.92), (RX+0.06, -0.33, 1.13), (RX+0.06, 0.37, 1.13), (RX+0.0, 0.37, 1.13)], r=0.028, cap="flat") | smooth(60) | mat("steel")
+hose_r2 = tube([(RX+0.04, -0.37, 0.61), (RX+0.06, -0.37, 0.40), (RX+0.06, 0.15, 0.40), (RX+0.05, 0.15, 0.49)], r=0.028, cap="flat") | smooth(60) | mat("steel")
+hose_r_end = cyl(r=0.045, h=0.04, segs=16, axis="x", at=(RX+0.01, 0.37, 1.13)) | mat("steel")
+clamps_r = [cyl(r=0.038, h=0.05, segs=16, axis="y", at=(RX+0.06, -0.05, 1.13)), cyl(r=0.038, h=0.05, segs=16, axis="y", at=(RX+0.06, -0.12, 0.40))] | mat("copper")
+
+# ---------- back (invented: plain access plate) ----------
+back_plate = box(0.60, 0.03, 0.50, at=(0, D/2+0.015, 0.80)) | bevel("all", 0.02) | mat("steel")

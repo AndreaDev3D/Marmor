@@ -108,7 +108,7 @@ Sections 2 and 3 measure short exchanges: one part with exact dimensions, at mos
 - **Three objects** from written briefs: a silver goblet with gold ornaments, a wrought-iron chandelier with candles, a gothic throne. Every brief asks for a size in metres, at most 60,000 triangles, closed parts and a `.glb` file.
 - **18 fresh sessions**: three per object and tool. Each is a new headless Claude Code agent (Claude Opus 5.5, medium effort) in an empty folder, with the same brief, the same allowed commands and the same tools for files and pictures. The only difference is one paragraph that names the tool: `bpy` in Blender 5.1.0, or the `marmor` 0.8.0 program and its built-in manual. An agent stops when it is satisfied.
 - **Weighted tokens** are the cost divided by the price of one new input token, at list prices of $4 (input), $8 (cache write), $0.20 (cache read) and $20 (output) per million.
-- **Checks outside both tools**: `trimesh` reads each `.glb` and counts triangles, open edges and parts.
+- **Checks outside both tools**: `trimesh` reads each `.glb` and counts triangles, open edges and parts. Corners at the same place count as one, and a mesh with several materials counts as one mesh.
 - **Blind comparison**: Blender photographs every model in one neutral scene from four sides. Fresh sessions of two models (Claude Opus 5.5 and Claude Sonnet 5.6) compare run 1 with run 1, 2 with 2 and 3 with 3 without knowing the tools, each pair in both orders: 36 judgements.
 
 ### 6.2 Tokens and cost (medians)
@@ -137,7 +137,7 @@ Sessions took 233 s with `bpy` and 155 s with Marmor on average. Three ran at a 
 | Mean score of 10: shape | **7.7** | 7.0 |
 | Mean score of 10: detail | **7.6** | 5.9 |
 | Mean score of 10: finish | **7.2** | 6.5 |
-| Models with open edges | 2 of 9 | **0 of 9** |
+| Models with open edges | 1 of 9 | **0 of 9** |
 | Models over 60,000 triangles | **0 of 9** | 1 of 9 (78,656) |
 
 **The judges clearly preferred the Blender models.** The reason given most often is detail: the Marmor agents stopped at a plainer model. Real faults were visible facets on turned parts, leaves standing off the bowl, and gold balls that float above one throne.
@@ -146,12 +146,41 @@ Sessions took 233 s with `bpy` and 155 s with Marmor on average. Three ran at a 
 
 Comments written with `//`, Python slices such as `points[1:-1]`, a material applied to the result of `inst()`, `--help` after a command, and chain links whose rounded ends almost meet were all refused. The report did not give the total number of triangles, and nothing warned about a part that touches no other. These points are being worked on for the next version.
 
-### 6.5 Limits
+### 6.5 With a reference picture
 
-- Written briefs only. No agent got a reference picture, and nothing here says how the two compare when a model must match one.
-- One agent model, one effort level, three objects, three runs each. That is enough to see the gap in the judging, but not a small difference in cost.
+The same test with a drawing in place of the description: a small furnace in front, side, top and isometric view, with a scale bar. The brief asks for the parts, proportions, places and colours of the picture. Four fresh agents per tool, 16 blind judgements per pair; the judges got the drawing too.
+
+![The drawing, four models with Blender, four with Marmor 0.8.0 and four with the corrected development build](../bench/results/agent_sessions/furnace.jpg)
+
+| Mean of 4 sessions | `bpy` | Marmor 0.8.0 | Development build 1 | Development build 2 |
+|---|---:|---:|---:|---:|
+| Weighted tokens | **161,075** | 263,888 | 231,806 | 165,738 |
+| Cost | **$0.64** | $1.06 | $0.93 | $0.66 |
+| Turns | **17.8** | 41.5 | 29.8 | 20.8 |
+| Time | 172 s | 219 s | 183 s | **152 s** |
+| Judges: Blender / Marmor / equal | | 13 / 2 / 1 | 16 / 0 / 0 | 9 / 6 / 1 |
+| Scores, Blender against Marmor: follows the picture | | 7.9 / 7.4 | 8.0 / 6.8 | 7.8 / 7.7 |
+| Shape | | 7.0 / 6.8 | 7.0 / 6.5 | 6.8 / 7.2 |
+| Detail | | 6.5 / 5.9 | 6.7 / 5.4 | 6.7 / 6.0 |
+| Finish | | 6.4 / 6.1 | 6.4 / 5.7 | 6.2 / 6.8 |
+
+No model had open edges or more than 60,000 triangles.
+
+**With a picture, Marmor 0.8.0 is clearly behind**: 64 % more expensive (permutation test, p = 0.03) and preferred in 2 of 16 judgements. The logs show why:
+
+- **Colours got lost.** Agents define `mat("dark_steel", color=...)` once and then write only `mat("dark_steel")`. Marmor made that a new, pale grey material without a word. Agents who saw it repeated the colour part by part, with 12 to 25 small edits per session. Development build 1, which corrected only the points of section 6.4, had this fault too, and three of its four models came out with pale metal.
+- **`smooth()` on a pipe with holes** blends the rims into the wall, and the chimney looks fluted.
+- **Long reports**: every build listed all 40 to 60 parts, and every render did so again.
+
+Development build 2 uses a material again by its name, takes a list of parts as one part, says what `smooth()` does to hard edges and reports only what matters. It costs as much as `bpy` and the judges are divided. Blender still leads in small details: more rivets, a gauge, a covered back.
+
+**Build 2 was corrected with the logs of this same object**, so its result shows that the faults were the cause. It does not show how it does on an object it has not seen.
+
+### 6.6 Limits
+
+- One agent model, one effort level, four objects, three or four runs each. That is enough to see a clear gap, but not a small difference in cost. Only one object was built from a picture.
 - The judges are language models, not people, and one of them is the model that built the objects.
 - The author of the test also maintains Marmor. The briefs and the program are public, so it can be repeated: [`bench/eval_agent_sessions.py`](../bench/eval_agent_sessions.py).
 - In both groups about one command per session was refused by the test's own safety rules, mostly `sed -i`.
 
-Raw records of all sessions and judgements: [`bench/results/agent_sessions.jsonl`](../bench/results/agent_sessions.jsonl); `python bench/eval_agent_sessions.py table` prints the tables. The 18 final scripts: [`bench/results/agent_sessions/`](../bench/results/agent_sessions).
+Raw records of all sessions and judgements: [`bench/results/agent_sessions.jsonl`](../bench/results/agent_sessions.jsonl); `python bench/eval_agent_sessions.py table` prints the tables. The 34 final scripts: [`bench/results/agent_sessions/`](../bench/results/agent_sessions). The development builds are called `marmor-dev1` and `marmor-dev2` there.

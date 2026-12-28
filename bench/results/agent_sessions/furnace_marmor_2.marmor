@@ -1,0 +1,131 @@
+# Industrial furnace - modelled Z-up, front faces -Y. Scale from sheet: 275 px = 1 m
+W = 1.16
+D = 1.36
+HX = 0.58
+HY = 0.68
+ZB = 0.22
+ZT = 1.42
+
+def cream(p) = p | mat("cream_paint", color=(0.86,0.83,0.75), metallic=0.0, roughness=0.75)
+def dark(p) = p | mat("dark_steel", color=(0.30,0.30,0.31), metallic=0.85, roughness=0.5)
+def mid(p) = p | mat("grey_steel", color=(0.45,0.45,0.46), metallic=0.85, roughness=0.42)
+def rusty(p) = p | mat("rusty_steel", color=(0.36,0.33,0.31), metallic=0.75, roughness=0.7)
+def copper(p) = p | mat("orange_band", color=(0.85,0.42,0.12), metallic=0.6, roughness=0.4)
+def black(p) = p | mat("soot_black", color=(0.04,0.04,0.04), metallic=0.2, roughness=0.9)
+
+# ---------- feet and plinth ----------
+_foot = cyl(r=0.12, h=0.09, segs=8, at=(0,0,0.045)) | bevel("top_rim", 0.015)
+feet = inst(_foot | dark(), at=[(-0.5,-0.58,0),(0.5,-0.58,0),(-0.5,0.58,0),(0.5,0.58,0)])
+plinth = box(1.25, 1.44, 0.14, at=(0,0,0.15)) | bevel("all", 0.02, segs=2) | rusty()
+
+# hazard stripes on the plinth front
+hazard_back = box(0.64, 0.01, 0.09, at=(0,-0.722,0.15)) | black()
+_stripe = box(0.035, 0.012, 0.115, at=(-0.27,-0.725,0.15)) | rot(0,-35,0) | move(-0.27,0,0) | intersect(box(0.64,0.05,0.09,at=(0,-0.725,0.15)))
+stripes = [ (box(0.035, 0.012, 0.13) | rot(0,-35,0) | move(-0.28 + i*0.08, -0.726, 0.15)) for i in range(8)]
+hazard = stripes[0] | add(stripes[1]) | add(stripes[2]) | add(stripes[3]) | add(stripes[4]) | add(stripes[5]) | add(stripes[6]) | add(stripes[7]) | intersect(box(0.64,0.05,0.09,at=(0,-0.725,0.15))) | copper()
+
+# ---------- main body ----------
+body = box(W, D, ZT-ZB, at=(0,0,(ZT+ZB)/2)) | bevel("all", 0.025, segs=2) | cream()
+# panel seams (thin dark grooves): top seam across y=0 and side seams
+seam_top = box(W+0.004, 0.012, 0.012, at=(0,0,ZT)) | dark()
+
+# lower dark band
+band = box(W+0.02, D+0.02, 0.06, at=(0,0,0.25)) | bevel("all", 0.01) | dark()
+
+# ---------- corner brackets ----------
+def topcap(sx, sy) = box(0.2, 0.2, 0.26) | bevel("top_rim", 0.07, profile=0.25) | bevel("vertical", 0.02) | move(sx*(HX-0.085), sy*(HY-0.085), ZT-0.12)
+caps_top = topcap(-1,-1) | add(topcap(1,-1)) | add(topcap(-1,1)) | add(topcap(1,1)) | mid()
+def botcap(sx, sy) = box(0.2, 0.2, 0.25) | bevel("vertical", 0.02) | move(sx*(HX-0.085), sy*(HY-0.085), ZB+0.125)
+caps_bot = botcap(-1,-1) | add(botcap(1,-1)) | add(botcap(-1,1)) | add(botcap(1,1)) | mid()
+
+# ---------- firebox door ----------
+_oct = [(-0.37,0.62),(-0.31,0.55),(0.30,0.55),(0.36,0.62),(0.36,1.09),(0.30,1.16),(-0.31,1.16),(-0.37,1.09)]
+door_frame = extrude2d(_oct, 0, 0.03) | rot(90,0,0) | move(0,-HY+0.005,0) | bevel("all", 0.008) | dark()
+_ioct = [(-0.31,0.64),(-0.27,0.60),(0.26,0.60),(0.30,0.64),(0.30,1.07),(0.26,1.11),(-0.27,1.11),(-0.31,1.07)]
+door = extrude2d(_ioct, 0, 0.03) | rot(90,0,0) | move(0,-HY-0.02,0) | bevel("all", 0.01) | rusty()
+window_frame = box(0.28, 0.02, 0.17, at=(-0.035,-HY-0.055,0.945)) | bevel("all", 0.01) | dark()
+window_glow = box(0.22, 0.01, 0.12, at=(-0.035,-HY-0.063,0.945)) | mat("fire_glow", color=(1.0,0.45,0.1), emissive=(1.0,0.35,0.05), roughness=0.4)
+_bar = box(0.012, 0.012, 0.13)
+window_bars = inst(_bar | dark(), at=[(-0.035 + (i-2)*0.045, -HY-0.068, 0.945) for i in range(5)])
+_hinge = box(0.1, 0.04, 0.06) | bevel("all", 0.008)
+hinges = inst(_hinge | mid(), at=[(-0.38,-HY-0.03,1.0),(-0.38,-HY-0.03,0.70)])
+_hpin = cyl(r=0.018, h=0.1, segs=12)
+hinge_pins = inst(_hpin | dark(), at=[(-0.43,-HY-0.04,1.0),(-0.43,-HY-0.04,0.70)])
+latch_block = box(0.1, 0.03, 0.09, at=(0.35,-HY-0.035,0.87)) | bevel("all", 0.008) | mid()
+latch_hub = cyl(r=0.03, h=0.04, axis="y", segs=16, at=(0.30,-HY-0.06,0.87)) | smooth() | dark()
+latch_lever = box(0.04, 0.03, 0.2) | bevel("all", 0.01) | move(0,0,-0.08) | rot(0,-40,0) | move(0.30,-HY-0.075,0.87) | mid()
+
+# ---------- ash drawer ----------
+drawer = box(0.64, 0.03, 0.2, at=(0,-HY-0.01,0.355)) | bevel("all", 0.012) | dark()
+drawer_face = box(0.58, 0.02, 0.15, at=(0,-HY-0.03,0.355)) | bevel("all", 0.008) | rusty()
+drawer_handle = tube(fillet_path([(-0.15,-HY-0.04,0.35),(-0.13,-HY-0.09,0.35),(0.13,-HY-0.09,0.35),(0.15,-HY-0.04,0.35)], 0.02), r=0.014) | smooth() | mid()
+
+# ---------- hopper on top front ----------
+_hout = box(0.48, 0.5, 0.12, at=(0,-0.44,ZT+0.06)) | bevel("vertical", 0.02)
+hopper = _hout | cut(box(0.42, 0.44, 0.12, at=(0,-0.44,ZT+0.09))) | bevel("top_rim", 0.005) | mid()
+hopper_mouth = box(0.42, 0.44, 0.01, at=(0,-0.44,ZT+0.035)) | black()
+hopper_lid = box(0.46, 0.26, 0.025) | bevel("all", 0.006) | move(0,-0.13,0.0125) | rot(-14,0,0) | move(0,-0.18,ZT+0.12) | dark()
+lid_handle = tube([(-0.07,0,0),(-0.07,-0.03,0),(0.07,-0.03,0),(0.07,0,0)], r=0.008) | rot(90,0,0) | move(0,-0.2,0.035) | rot(-14,0,0) | move(0,-0.18,ZT+0.12) | mid()
+lid_hinge = cyl(r=0.015, h=0.42, axis="x", segs=12, at=(0,-0.18,ZT+0.12)) | smooth() | mid()
+
+# ---------- chimney ----------
+CY = 0.345
+flange = cyl(r=0.21, h=0.035, segs=8, at=(0,CY,ZT+0.0175)) | rot(0,0,22.5) | move(0,0,0) | bevel("top_rim", 0.008) | dark()
+flange_ring = pipe(0.2, 0.16, 0.012) | move(0,CY,ZT+0.04) | smooth() | copper()
+stack_low = pipe(0.14, 0.115, 0.24) | move(0,CY,ZT+0.12) | smooth() | dark()
+_holes = [cyl(r=0.022, h=0.5, axis="x", segs=8) | rot(0,0,a*30 + (15 if r%2==1 else 0)) | move(0,0,1.68 + r*0.05) for r in range(5) for a in range(6)]
+_cutter = _holes[0]
+sleeve = pipe(0.175, 0.15, 0.29) | move(0,0,1.765) | cut(_holes[0]) | cut(_holes[1]) | cut(_holes[2]) | cut(_holes[3]) | cut(_holes[4]) | cut(_holes[5]) | cut(_holes[6]) | cut(_holes[7]) | cut(_holes[8]) | cut(_holes[9]) | cut(_holes[10]) | cut(_holes[11]) | cut(_holes[12]) | cut(_holes[13]) | cut(_holes[14]) | cut(_holes[15]) | cut(_holes[16]) | cut(_holes[17]) | cut(_holes[18]) | cut(_holes[19]) | cut(_holes[20]) | cut(_holes[21]) | cut(_holes[22]) | cut(_holes[23]) | cut(_holes[24]) | cut(_holes[25]) | cut(_holes[26]) | cut(_holes[27]) | cut(_holes[28]) | cut(_holes[29]) | move(0,CY,0) | smooth(angle=40) | mid()
+inner_core = cyl(r=0.13, h=0.3, segs=24, at=(0,CY,1.765)) | smooth() | black()
+ring_low = pipe(0.185, 0.14, 0.035) | move(0,CY,1.635) | smooth() | copper()
+ring_high = pipe(0.185, 0.14, 0.035) | move(0,CY,1.895) | smooth() | copper()
+stack_top = pipe(0.145, 0.12, 0.16) | move(0,CY,1.99) | smooth() | rusty()
+stack_lip = pipe(0.15, 0.12, 0.02) | move(0,CY,2.06) | smooth() | dark()
+stack_soot = cyl(r=0.121, h=0.02, segs=24, at=(0,CY,1.93)) | black()
+
+# ---------- right side (+X): control panel, vent box, hoses ----------
+ctrl = box(0.07, 0.34, 0.29, at=(HX+0.035,-0.27,0.785)) | bevel("all", 0.015, segs=2) | dark()
+ctrl_face = box(0.01, 0.3, 0.25, at=(HX+0.072,-0.27,0.785)) | mid()
+screen = box(0.01, 0.14, 0.05, at=(HX+0.078,-0.33,0.86)) | black()
+_led = box(0.008, 0.018, 0.02)
+leds = inst(_led | mat("led_blue", color=(0.2,0.8,1.0), emissive=(0.2,0.8,1.0), roughness=0.3), at=[(HX+0.082,-0.38 + i*0.028,0.86) for i in range(3)])
+red_led = box(0.008, 0.018, 0.018, at=(HX+0.082,-0.17,0.86)) | mat("led_red", color=(1,0.25,0.1), emissive=(1,0.2,0.05))
+knob_base = cyl(r=0.04, h=0.02, axis="x", segs=20, at=(HX+0.083,-0.21,0.73)) | smooth() | mid()
+knob = cyl(r=0.022, h=0.05, axis="x", segs=16, at=(HX+0.1,-0.21,0.73)) | smooth() | black()
+knob_flag = box(0.03, 0.012, 0.05, at=(HX+0.115,-0.21,0.74)) | dark()
+_lines = box(0.006, 0.09, 0.008)
+ctrl_lines = inst(_lines | black(), at=[(HX+0.078,-0.34,0.76),(HX+0.078,-0.34,0.73)])
+
+vent = box(0.1, 0.43, 0.5, at=(HX+0.05,0.245,0.765)) | bevel("all", 0.03, segs=3) | mid()
+vent_recess = box(0.01, 0.3, 0.3, at=(HX+0.1,0.245,0.765)) | black()
+_slat = box(0.03, 0.3, 0.018) | rot(-35,0,0) | rot(0,0,0)
+vent_slats = inst(box(0.02, 0.3, 0.02) | dark(), at=[(HX+0.1,0.245,0.64 + i*0.036) for i in range(8)])
+
+hose_a = tube(fillet_path([(HX,0.375,1.145),(HX+0.05,0.375,1.145),(HX+0.05,-0.19,1.145),(HX+0.05,-0.19,0.93)], 0.06), r=0.03) | smooth() | mid()
+hose_b = tube(fillet_path([(HX+0.04,-0.32,0.64),(HX+0.04,-0.32,0.42),(HX+0.04,0.156,0.42),(HX+0.04,0.156,0.515)], 0.06), r=0.03) | smooth() | mid()
+hose_a_end = cyl(r=0.045, h=0.04, axis="x", segs=16, at=(HX+0.02,0.375,1.145)) | smooth() | dark()
+_clamp = box(0.08, 0.03, 0.08) | bevel("all", 0.008)
+clamp_r1 = box(0.075, 0.03, 0.075, at=(HX+0.05,0.07,1.145)) | bevel("all", 0.008) | copper()
+clamp_r2 = box(0.075, 0.075, 0.03, at=(HX+0.04,-0.32,0.47)) | bevel("all", 0.008) | copper()
+
+# ---------- left side (-X): vent box and hose ----------
+lvent = box(0.12, 0.38, 0.4, at=(-HX-0.06,0.16,0.765)) | bevel("all", 0.03, segs=3) | mid()
+lvent_recess = box(0.01, 0.26, 0.28, at=(-HX-0.12,0.16,0.765)) | black()
+lvent_slats = inst(box(0.02, 0.26, 0.018) | dark(), at=[(-HX-0.122,0.16,0.66 + i*0.035) for i in range(7)])
+hose_l = tube(fillet_path([(-HX,-0.45,1.12),(-HX-0.07,-0.45,1.12),(-HX-0.07,-0.45,0.42),(-HX,-0.45,0.42)], 0.07), r=0.03) | smooth() | mid()
+hose_l2 = tube(fillet_path([(-HX,0.5,1.12),(-HX-0.06,0.5,1.12),(-HX-0.06,0.5,0.42),(-HX,0.5,0.42)], 0.07), r=0.03) | smooth() | mid()
+clamp_l = box(0.075, 0.075, 0.03, at=(-HX-0.07,-0.45,0.62)) | bevel("all", 0.008) | copper()
+
+# ---------- rust streaks (thin paint patches) ----------
+
+# ---------- rivets ----------
+_rv = sphere(r=0.014) | scale(1,1,0.6) | smooth()
+_fr = [(-0.5,-HY-0.006,z) for z in [0.52,1.24,1.36]] + [(0.5,-HY-0.006,z) for z in [0.52,1.24,1.36]] + [(x,-HY-0.006,1.36) for x in [-0.22,0.22]] + [(x,-HY-0.006,0.52) for x in [-0.25,0.25]]
+_frm = [(x,-HY-0.03,z) for (x,z) in [(-0.3,0.58),(0.29,0.58),(-0.3,1.13),(0.29,1.13)]]
+_sr = [(HX+0.006,y,z) for y in [-0.5,0.5] for z in [0.52,1.24]] + [(HX+0.006,y,1.36) for y in [-0.25,0.0,0.25]]
+_sl = [(-HX-0.006,y,z) for y in [-0.5,0.5] for z in [0.52,1.24]]
+_tp = [(x,y,ZT+0.006) for x in [-0.45,0.45] for y in [-0.25,0.05,0.4]]
+_fr_rv = _rv | rot(90,0,0)
+rivets_front = inst(_fr_rv | mid(), at=_fr + _frm)
+rivets_side = inst(_rv | rot(0,90,0) | mid(), at=_sr + _sl)
+rivets_top = inst(_rv | mid(), at=_tp)

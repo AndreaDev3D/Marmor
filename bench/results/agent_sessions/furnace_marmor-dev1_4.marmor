@@ -1,0 +1,138 @@
+# Industrial furnace - front faces -Y, Z up, metres
+W = 1.16
+D = 1.34
+HX = W/2
+HY = D/2
+ZB = 0.22
+ZT = 1.40
+
+# ---------------- base ----------------
+base = box(1.26, 1.43, 0.13, at=(0,0,0.155)) | bevel("all", 0.02, segs=2)
+  | mat("rusty_steel", color=(0.30,0.27,0.25), metallic=0.75, roughness=0.7)
+feet = add([box(0.24,0.24,0.1, at=(sx*0.5, sy*0.57, 0.05)) | bevel("all",0.025,segs=2) for sx in [-1,1] for sy in [-1,1]])
+  | mat("dark_steel", color=(0.22,0.22,0.23), metallic=0.85, roughness=0.45)
+
+# hazard stripe band on the base front
+hazard = box(0.64, 0.012, 0.085, at=(0, -0.718, 0.155))
+  | mat("hazard_orange", color=(0.95,0.55,0.08), metallic=0.1, roughness=0.55)
+_band = box(0.64, 0.04, 0.085, at=(0, -0.72, 0.155))
+hazard_black = add([box(0.035, 0.016, 0.2, at=(-0.36 + i*0.075, -0.72, 0.155), rot=(0,35,0)) for i in range(11)])
+  | intersect(_band)
+  | mat("hazard_black", color=(0.05,0.05,0.05), metallic=0.1, roughness=0.6)
+
+# ---------------- body ----------------
+body = box(W, D, ZT-ZB, z0=ZB) | bevel("all", 0.02, segs=2)
+  | mat("cream_paint", color=(0.88,0.85,0.78), metallic=0.05, roughness=0.62)
+# seam across the top
+top_seam = box(W-0.02, 0.012, 0.006, at=(0, 0.02, ZT)) | mat("dark_steel")
+
+# corner caps (top) and corner blocks (bottom)
+_cap = box(0.22, 0.22, 0.27) | bevel("vertical", 0.06) | bevel("top_rim", 0.05)
+corner_caps = add([_cap | move(sx*(HX-0.07), sy*(HY-0.07), ZT-0.115) for sx in [-1,1] for sy in [-1,1]])
+  | mat("dark_steel")
+_blk = box(0.22, 0.22, 0.24) | bevel("vertical", 0.05) | bevel("bottom_rim", 0.02)
+corner_blocks = add([_blk | move(sx*(HX-0.07), sy*(HY-0.07), ZB+0.12) for sx in [-1,1] for sy in [-1,1]])
+  | mat("dark_steel")
+
+# rivets on the cream panels
+_rv = cyl(0.014, 0.02, segs=10, axis="y")
+_rvx = cyl(0.014, 0.02, segs=10, axis="x")
+_rvz = cyl(0.014, 0.02, segs=10)
+_fr = [(-0.40,1.30),(0.40,1.30),(-0.40,0.52),(0.40,0.52),(-0.52,1.10),(0.52,1.10),(-0.52,0.70),(0.52,0.70),(-0.52,0.9),(0.52,0.9)]
+_sr = [(-0.45,1.30),(-0.15,1.30),(0.15,1.30),(0.45,1.30),(-0.45,0.52),(0.45,0.52),(-0.58,1.0),(0.58,1.0),(-0.58,0.7),(0.58,0.7)]
+_tr = [(-0.40,-0.52),(0.40,-0.52),(-0.40,0.52),(0.40,0.52),(-0.5,0.0),(0.5,0.0),(-0.5,0.08),(0.5,0.08)]
+rivets = add([_rv | move(x, -HY-0.005, z) for (x,z) in _fr] + [_rv | move(x, HY+0.005, z) for (x,z) in _fr]
+   + [_rvx | move(HX+0.005, y, z) for (y,z) in _sr] + [_rvx | move(-HX-0.005, y, z) for (y,z) in _sr]
+   + [_rvz | move(x, y, ZT+0.005) for (x,y) in _tr])
+  | mat("dark_steel")
+
+# ---------------- front door ----------------
+_oct = [(-0.355,0.6),(-0.355,1.09),(-0.3,1.15),(0.3,1.15),(0.355,1.09),(0.355,0.6),(0.3,0.54),(-0.3,0.54)]
+door_frame = extrude2d(_oct, 0, 0.03) | rot(90,0,0) | move(0, -HY+0.001, 0)
+  | bevel("all", 0.008)
+  | mat("dark_steel")
+_in = [(-0.3,0.62),(-0.3,1.07),(-0.27,1.10),(0.27,1.10),(0.3,1.07),(0.3,0.62),(0.27,0.59),(-0.27,0.59)]
+door = extrude2d(_in, 0, 0.035) | rot(90,0,0) | move(0, -HY-0.025, 0)
+  | bevel("all", 0.01)
+  | mat("door_steel", color=(0.48,0.47,0.46), metallic=0.6, roughness=0.55)
+window_frame = box(0.32, 0.03, 0.22, at=(-0.02, -HY-0.07, 0.935)) | bevel("all", 0.01)
+  | cut(box(0.26, 0.1, 0.16, at=(-0.02, -HY-0.07, 0.935)))
+  | mat("dark_steel")
+window_glow = box(0.26, 0.02, 0.16, at=(-0.02, -HY-0.065, 0.935))
+  | mat("fire_glow", color=(1.0,0.45,0.1), emissive=(1.0,0.35,0.05), roughness=0.4)
+window_bars = add([box(0.018, 0.03, 0.16, at=(-0.02 + (i-1.5)*0.06, -HY-0.07, 0.935)) for i in range(4)])
+  | mat("dark_steel")
+hinges = add([cyl(0.022, 0.09, segs=12, at=(-0.375, -HY-0.04, z)) for z in [0.98, 0.70]]
+   + [box(0.08, 0.02, 0.06, at=(-0.33, -HY-0.05, z)) | bevel("all",0.006) for z in [0.98, 0.70]])
+  | mat("dark_steel")
+latch_block = box(0.05, 0.05, 0.08, at=(0.35, -HY-0.04, 0.85)) | bevel("all", 0.01)
+  | mat("dark_steel")
+latch_lever = tube([(0.29,-HY-0.085,0.86),(0.16,-HY-0.085,0.69)], r=0.018, cap="round") | smooth()
+  | add(cyl(0.035, 0.04, segs=16, axis="y", at=(0.29, -HY-0.075, 0.86)))
+  | mat("door_steel")
+
+# ash drawer
+drawer = box(0.64, 0.04, 0.19, at=(0, -HY-0.015, 0.345)) | bevel("all", 0.012, segs=2)
+  | mat("door_steel")
+drawer_handle = tube([(-0.13,-HY-0.035,0.345),(-0.13,-HY-0.075,0.345),(0.13,-HY-0.075,0.345),(0.13,-HY-0.035,0.345)], r=0.013, cap="flat") | smooth()
+  | mat("dark_steel")
+
+# ---------------- top: chimney & hopper ----------------
+CY = 0.30
+_fl = [(0.2*cos(pi/8 + i*pi/4), 0.2*sin(pi/8+i*pi/4)) for i in range(8)]
+chimney_flange = extrude2d(_fl, ZT, ZT+0.04) | move(0, CY, 0) | bevel("top_rim", 0.01)
+  | mat("dark_steel")
+chimney_ring = torus(0.15, 0.012) | move(0, CY, ZT+0.045) | smooth() | mat("copper", color=(0.85,0.42,0.15), metallic=0.85, roughness=0.35)
+chimney_low = pipe(0.12, 0.1, 0.24) | move(0, CY, ZT+0.14) | smooth() | mat("dark_steel")
+_holes = [cyl(0.018, 0.1, segs=8, axis="x") | move(0.16, 0, 1.665 + r*0.05) | rot(0,0,(i + 0.5*(r%2))*30) | move(0, CY, 0) for r in range(4) for i in range(12)]
+chimney_mesh = pipe(0.16, 0.14, 0.28, segs=48) | move(0, CY, 1.74) | cut(_holes) | smooth()
+  | mat("perforated_steel", color=(0.40,0.40,0.41), metallic=0.85, roughness=0.45)
+chimney_bands = add([cyl(0.168, 0.025, segs=48, at=(0, CY, z)) for z in [1.615, 1.865]])
+  | cut(cyl(0.14, 1, segs=48, at=(0, CY, 1.74))) | smooth()
+  | mat("copper")
+chimney_top = pipe(0.135, 0.115, 0.18) | move(0, CY, 1.965) | smooth()
+  | mat("dark_steel")
+chimney_soot = cyl(0.118, 0.02, at=(0, CY, 1.60)) | mat("soot", color=(0.02,0.02,0.02), roughness=0.9)
+
+hopper = loft([(0, [(-0.21,-0.17),(0.21,-0.17),(0.21,0.17),(-0.21,0.17)]), (0.13, [(-0.235,-0.19),(0.235,-0.19),(0.235,0.19),(-0.235,0.19)])])
+  | shell(0.025, open_top=true) | bevel("vertical", 0.01)
+  | rot(-10,0,0) | move(0, -0.42, ZT-0.02)
+  | mat("dark_steel")
+hopper_hole = box(0.36, 0.3, 0.02, at=(0, -0.42, ZT+0.005)) | mat("soot")
+
+# ---------------- right side (+X) ----------------
+ctrl_box = box(0.09, 0.36, 0.33, at=(HX+0.045, -0.29, 0.755)) | bevel("all", 0.02, segs=2)
+  | mat("dark_steel")
+ctrl_face = box(0.01, 0.3, 0.27, at=(HX+0.092, -0.29, 0.755)) | mat("door_steel")
+ctrl_leds = add([box(0.01, 0.022, 0.035, at=(HX+0.098, -0.4 + i*0.032, 0.85)) for i in range(3)])
+  | mat("led_blue", color=(0.2,0.8,1.0), emissive=(0.2,0.75,1.0))
+ctrl_red = add([cyl(0.009, 0.01, segs=10, axis="x", at=(HX+0.098, y, 0.85)) for y in [-0.2, -0.165]])
+  | mat("led_red", color=(1,0.25,0.1), emissive=(1.0,0.2,0.05))
+ctrl_knob = cyl(0.04, 0.02, segs=24, axis="x", at=(HX+0.105, -0.25, 0.7)) | add(box(0.03, 0.012, 0.05, at=(HX+0.125, -0.25, 0.7))) | smooth(angle=40)
+  | mat("dark_steel")
+ctrl_gauge = cyl(0.04, 0.02, segs=24, axis="y", at=(HX+0.05, -0.475, 0.70)) | smooth(angle=40)
+  | mat("gauge_face", color=(0.85,0.85,0.8), roughness=0.3)
+
+vent_box = box(0.12, 0.45, 0.51, at=(HX+0.06, 0.245, 0.755)) | bevel("all", 0.03, segs=2)
+  | mat("dark_steel")
+vent_face = box(0.02, 0.32, 0.3, at=(HX+0.12, 0.245, 0.755)) | mat("soot")
+vent_slats = add([box(0.025, 0.3, 0.022, rot=(0,-25,0), at=(HX+0.125, 0.245, 0.63 + i*0.04)) for i in range(7)])
+  | mat("door_steel")
+
+_hr = 0.022
+hoses = add([
+   tube([(HX+0.03,-0.30,0.92),(HX+0.04,-0.30,1.10),(HX+0.04,-0.24,1.15),(HX+0.04,0.30,1.15),(HX,0.34,1.15)], r=_hr, cap="flat"),
+   tube([(HX+0.03,-0.34,0.59),(HX+0.04,-0.34,0.40),(HX+0.04,-0.28,0.37),(HX+0.04,0.10,0.37),(HX+0.04,0.15,0.42),(HX+0.04,0.15,0.50)], r=_hr, cap="flat"),
+   tube([(-HX,-0.20,1.16),(-HX-0.06,-0.20,1.12),(-HX-0.06,-0.20,0.44),(-HX,-0.20,0.40)], r=_hr, cap="flat")
+ ]) | smooth()
+  | mat("hose_steel", color=(0.45,0.45,0.46), metallic=0.8, roughness=0.55)
+hose_cap = cyl(0.04, 0.04, segs=20, axis="x", at=(HX+0.01, 0.34, 1.15)) | smooth(angle=40) | mat("dark_steel")
+clamps = add([box(0.03, 0.06, 0.06, at=(HX+0.04, 0.0, 1.15)), box(0.03, 0.06, 0.06, at=(HX+0.04, -0.10, 0.37)),
+   box(0.06, 0.06, 0.03, at=(-HX-0.06, -0.20, 0.62))]) | bevel("all", 0.006)
+  | mat("copper")
+
+# ---------------- left side (-X) ----------------
+lvent_box = box(0.1, 0.40, 0.38, at=(-HX-0.05, 0.20, 0.78)) | bevel("all", 0.03, segs=2)
+  | mat("dark_steel")
+lvent_slats = add([box(0.02, 0.28, 0.02, at=(-HX-0.105, 0.20, 0.66 + i*0.04)) for i in range(7)])
+  | mat("door_steel")

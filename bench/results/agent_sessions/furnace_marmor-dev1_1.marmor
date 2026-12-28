@@ -1,0 +1,81 @@
+# Furnace - Z up, front = -Y, metres
+def U(l) = l[0] | add(l[1:])
+W = 1.16
+D = 1.36
+Z0 = 0.22
+Z1 = 1.42
+hx = W/2
+hy = D/2
+
+# ---------- base ----------
+feet = U([box(0.24,0.30,0.10, at=(sx*0.49, sy*0.57, 0.05)) for sx in [-1,1] for sy in [-1,1]]) | bevel(sharp, 0.015) | mat("rubber_steel", color=(0.16,0.16,0.17), metallic=0.6, roughness=0.6) | smooth(30)
+base = box(1.25,1.44,0.12, at=(0,0,0.16)) | bevel(sharp, 0.02, segs=2) | mat("dark_steel", color=(0.30,0.31,0.32), metallic=0.85, roughness=0.5) | smooth(30)
+hz_plate = box(0.68,0.012,0.08, at=(0,-0.72-0.004,0.16)) | mat("hazard_black", color=(0.06,0.06,0.06), metallic=0.2, roughness=0.6)
+stripes = U([extrude2d([(i*0.085-0.30,-0.04),(i*0.085-0.26,-0.04),(i*0.085-0.22,0.04),(i*0.085-0.26,0.04)], 0, 0.014) | rot(90,0,0) | move(0,-0.722,0.16) for i in range(7)]) | mat("hazard_orange", color=(0.95,0.55,0.12), metallic=0.1, roughness=0.6)
+
+# ---------- body ----------
+body = box(W,D,Z1-Z0, at=(0,0,(Z0+Z1)/2)) | bevel(sharp, 0.03, segs=2) | mat("cream_paint", color=(0.90,0.87,0.80), metallic=0.15, roughness=0.65) | smooth(30)
+seam = box(W+0.004,0.012,0.004, at=(0,0.02,Z1+0.001)) | mat("dark_steel")
+
+# corner caps (8)
+def cap(sx,sy,zc) = box(0.22,0.22,0.27, at=(sx*(hx-0.09), sy*(hy-0.09), zc)) | bevel(sharp, 0.04, segs=1)
+caps = U([cap(sx,sy,zc) for sx in [-1,1] for sy in [-1,1] for zc in [Z1-0.12, Z0+0.13]]) | mat("dark_steel") | smooth(30)
+
+# rivets
+rivpos = [(x,z) for x in [-0.44,-0.2,0.2,0.44] for z in [1.36,0.5]] + [(x,z) for x in [-0.5,0.5] for z in [0.7,0.95,1.2]]
+rivets_f = U([cyl(0.013,0.02,segs=10,axis="y", at=(x,-hy-0.005,z)) for (x,z) in rivpos]) | mat("dark_steel") | smooth(40)
+rivets_s = U([cyl(0.013,0.02,segs=10,axis="x", at=(sx*(hx+0.005),y,z)) for sx in [-1,1] for y in [-0.5,-0.2,0.2,0.5] for z in [1.36,0.5]]) | mat("dark_steel") | smooth(40)
+
+# ---------- front door ----------
+def octo(w,h,c) = [(-w/2+c,-h/2),(w/2-c,-h/2),(w/2,-h/2+c),(w/2,h/2-c),(w/2-c,h/2),(-w/2+c,h/2),(-w/2,h/2-c),(-w/2,-h/2+c)]
+door_frame = extrude2d(octo(0.74,0.64,0.08), 0, 0.03) | rot(90,0,0) | move(0,-hy,0.86) | bevel(sharp,0.008) | mat("dark_steel") | smooth(30)
+door = extrude2d(octo(0.62,0.52,0.06), 0, 0.03) | rot(90,0,0) | move(0,-hy-0.03,0.86) | bevel(sharp,0.01) | mat("door_steel", color=(0.38,0.39,0.40), metallic=0.85, roughness=0.45) | smooth(30)
+win_frame = box(0.30,0.02,0.15, at=(0,-hy-0.065,0.97)) | cut(box(0.25,0.05,0.10, at=(0,-hy-0.065,0.97))) | mat("dark_steel")
+glow = box(0.25,0.01,0.10, at=(0,-hy-0.062,0.97)) | mat("fire_glow", color=(1.0,0.45,0.1), emissive=(1.0,0.35,0.05), metallic=0, roughness=0.4)
+bars = U([box(0.014,0.02,0.10, at=(-0.09+i*0.06,-hy-0.068,0.97)) for i in range(4)]) | mat("dark_steel")
+hinges = U([cyl(0.025,0.11,segs=16, at=(-0.33,-hy-0.05,z)) for z in [0.72,1.0]] + [box(0.11,0.015,0.06, at=(-0.28,-hy-0.064,z)) for z in [0.72,1.0]]) | mat("dark_steel") | smooth(40)
+latch_base = box(0.07,0.02,0.10, at=(0.29,-hy-0.06,0.88)) | bevel(sharp,0.005) | mat("dark_steel")
+lever = tube([(0.29,-hy-0.09,0.90),(0.18,-hy-0.09,0.74)], r=0.018, cap="round") | mat("dark_steel") | smooth(40)
+lever_hub = cyl(0.03,0.04,segs=16,axis="y", at=(0.29,-hy-0.08,0.90)) | mat("dark_steel") | smooth(40)
+
+# ---------- ash drawer ----------
+drawer = box(0.66,0.03,0.20, at=(0,-hy-0.012,0.35)) | bevel(sharp,0.01) | mat("door_steel") | smooth(30)
+drawer_handle = tube([(-0.13,-hy-0.03,0.35),(-0.13,-hy-0.07,0.35),(0.13,-hy-0.07,0.35),(0.13,-hy-0.03,0.35)], r=0.014, cap="round") | mat("dark_steel") | smooth(40)
+
+# ---------- chimney ----------
+cy = 0.27
+collar = cyl(0.18,0.08,segs=8, at=(0,cy,Z1+0.04)) | bevel(sharp,0.01) | mat("dark_steel") | smooth(30)
+ring_low = cyl(0.135,0.03,segs=32, at=(0,cy,Z1+0.095)) | mat("copper", color=(0.80,0.42,0.18), metallic=0.9, roughness=0.35) | smooth(40)
+flue = pipe(0.125,0.10,0.45) | move(0,cy,Z1+0.08+0.225) | mat("dark_steel") | smooth(40)
+holes = [cyl(0.02,0.12,segs=8,axis="x") | move(0.17,0,0) | rot(0,0,a*30+(15 if r%2==1 else 0)) | move(0,cy,1.60+r*0.075) for r in range(4) for a in range(12)]
+sleeve = pipe(0.17,0.145,0.40) | move(0,cy,1.73) | cut(holes) | mat("perf_steel", color=(0.45,0.45,0.44), metallic=0.9, roughness=0.45) | smooth(40)
+rings = U([pipe(0.178,0.14,0.035) | move(0,cy,z) for z in [1.545,1.915]]) | mat("copper") | smooth(40)
+top_pipe = pipe(0.135,0.11,0.16) | move(0,cy,2.01) | mat("dark_steel") | smooth(40)
+soot = cyl(0.111,0.02,segs=24, at=(0,cy,1.95)) | mat("soot", color=(0.04,0.04,0.04), metallic=0, roughness=0.9)
+
+# ---------- feed hopper ----------
+hopper = box(0.44,0.36,0.16) | shell(0.025) | rot(-18,0,0) | move(0,-0.42,Z1+0.06) | mat("door_steel") | smooth(30)
+hopper_base = box(0.48,0.40,0.04, at=(0,-0.42,Z1+0.02)) | bevel(sharp,0.01) | mat("dark_steel")
+hopper_dark = box(0.38,0.30,0.02, at=(0,-0.42,Z1+0.045)) | mat("soot")
+
+# ---------- right side (+X) ----------
+ctrl = box(0.14,0.36,0.31, at=(hx+0.07,-0.28,0.78)) | bevel(sharp,0.02,segs=2) | mat("door_steel") | smooth(30)
+screen = box(0.01,0.14,0.05, at=(hx+0.143,-0.33,0.86)) | mat("screen_blue", color=(0.2,0.8,1.0), emissive=(0.1,0.7,1.0), roughness=0.3)
+ctrl_lamp = cyl(0.012,0.02,segs=12,axis="x", at=(hx+0.145,-0.17,0.87)) | mat("hazard_orange") | smooth(40)
+knob = U([cyl(0.03,0.03,segs=16,axis="x", at=(hx+0.15,-0.25,0.70)), box(0.02,0.012,0.06, at=(hx+0.17,-0.25,0.70))]) | mat("dark_steel") | smooth(40)
+gauge = cyl(0.04,0.02,segs=20,axis="x", at=(hx+0.145,-0.38,0.70)) | mat("gauge_face", color=(0.85,0.85,0.8), metallic=0.3, roughness=0.4) | smooth(40)
+vent = box(0.12,0.44,0.50, at=(hx+0.06,0.25,0.76)) | bevel(sharp,0.03,segs=2) | mat("cream_paint") | smooth(30)
+vent_rec = box(0.03,0.30,0.30, at=(hx+0.12,0.25,0.76)) | mat("dark_steel")
+louvers = U([box(0.03,0.28,0.018, at=(hx+0.13,0.25,0.64+i*0.04)) for i in range(7)]) | mat("door_steel")
+hose_r = U([tube([(hx+0.04,-0.10,0.92),(hx+0.04,-0.10,1.14),(hx+0.04,0.40,1.14),(hx+0.01,0.40,1.14)], r=0.025, cap=0.06), tube([(hx+0.04,-0.28,0.62),(hx+0.04,-0.28,0.36),(hx+0.04,0.20,0.36),(hx+0.04,0.20,0.51)], r=0.025, cap=0.06)]) | mat("hose", color=(0.42,0.43,0.44), metallic=0.8, roughness=0.55) | smooth(40)
+clamps_r = U([cyl(0.033,0.04,segs=16,axis="y", at=(hx+0.04,0.12,1.14)), cyl(0.033,0.04,segs=16,axis="y", at=(hx+0.04,-0.05,0.36))]) | mat("copper") | smooth(40)
+
+# ---------- left side (-X) ----------
+vent_l = box(0.12,0.30,0.45, at=(-hx-0.06,-0.30,0.80)) | bevel(sharp,0.02,segs=2) | mat("door_steel") | smooth(30)
+louvers_l = U([box(0.02,0.04,0.30, at=(-hx-0.125,-0.40+i*0.05,0.80)) for i in range(5)]) | mat("dark_steel")
+hose_l = tube([(-hx+0.01,-0.55,1.18),(-hx-0.07,-0.55,1.18),(-hx-0.07,-0.55,0.38),(-hx+0.01,-0.55,0.38)], r=0.025, cap=0.07) | mat("hose") | smooth(40)
+clamp_l = cyl(0.033,0.04,segs=16, at=(-hx-0.07,-0.55,0.55)) | mat("copper") | smooth(40)
+box_l2 = box(0.10,0.30,0.30, at=(-hx-0.05,0.25,0.85)) | bevel(sharp,0.02) | mat("cream_paint") | smooth(30)
+
+# ---------- back ----------
+back_panel = box(0.50,0.05,0.45, at=(0,hy+0.025,0.80)) | bevel(sharp,0.015) | mat("door_steel") | smooth(30)
