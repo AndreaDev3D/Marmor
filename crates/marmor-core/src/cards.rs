@@ -136,10 +136,12 @@ fn solid(m: &PolyMesh) -> f64 {
     if all > 0.0 { (hides / all).clamp(0.1, 0.9) } else { 0.6 }
 }
 
-/// A place on the head: how much of it there is, the cards that lie over it, and how many are left.
+/// A place on the head: how much of it there is, the cards that lie over it (once most of them are
+/// gone, only those left), how many there were, and how many are left.
 struct Spot {
     size: f64,
-    under: Vec<usize>,
+    under: Vec<u32>,
+    all: usize,
     left: usize,
 }
 
@@ -154,20 +156,23 @@ fn thin(cards: &[Card], all: &PolyMesh, card_of: &[usize], want: usize) -> Vec<O
         let p = all.face_centroid(f);
         let (r, mut found) = (Vec3::new(near, near, near), Vec::new());
         bvh.query_aabb(&Aabb { min: p - r, max: p + r }, 0.0, &mut found);
-        let mut under: Vec<usize> = found.into_iter().map(|t| &bvh.tris()[t]).filter(|t| (closest_pt_on_tri(p, t.v0, t.v1, t.v2) - p).len() <= near).map(|t| card_of[t.face_idx]).collect();
-        under.push(card_of[f]);
+        let mut under: Vec<u32> = found.into_iter().map(|t| &bvh.tris()[t]).filter(|t| (closest_pt_on_tri(p, t.v0, t.v1, t.v2) - p).len() <= near).map(|t| card_of[t.face_idx] as u32).collect();
+        under.push(card_of[f] as u32);
         under.sort_unstable();
         under.dedup();
         // Where four cards lie on each other, each has a quarter of the ground.
-        Spot { size: all.face_area(f) / under.len() as f64, left: under.len(), under }
+        Spot { size: all.face_area(f) / under.len() as f64, all: under.len(), left: under.len(), under }
     });
-    let mut over: Vec<Vec<usize>> = vec![Vec::new(); cards.len()];
-    spots.iter().enumerate().for_each(|(k, s)| s.under.iter().for_each(|&c| over[c].push(k)));
-    // What a spot loses with one of its `left` cards.
+    let mut over: Vec<Vec<u32>> = vec![Vec::new(); cards.len()];
+    spots.iter().enumerate().for_each(|(k, s)| s.under.iter().for_each(|&c| over[c as usize].push(k as u32)));
+    // What a spot loses with one of its `left` cards. Under so many layers that the ground is not
+    // seen one more or less makes no difference, which spares deep layers most of the work.
     let solid = solid(all);
-    let share: Vec<f64> = std::iter::successors(Some(solid), |x| Some(x * (1.0 - solid))).take(spots.iter().map(|s| s.left).max().unwrap_or(0) + 1).collect();
-    let lost = |s: &Spot| s.size * share[s.left - 1];
-    let mut loss: Vec<f64> = over.iter().map(|o| o.iter().map(|&k| lost(&spots[k])).sum()).collect();
+    let deep = ((1e-3f64).fln() / (1.0 - solid).fln()).ceil() as usize;
+    let share: Vec<f64> = std::iter::successors(Some(solid), |x| Some(x * (1.0 - solid))).take(deep + 1).collect();
+    let share = |left: usize| share[(left - 1).min(deep)];
+    let lost = |s: &Spot| s.size * share(s.left);
+    let mut loss: Vec<f64> = over.iter().map(|o| o.iter().map(|&k| lost(&spots[k as usize])).sum()).collect();
     // The next to go is first. A card's loss only grows, so an old entry is put right when it comes up.
     let rank = |c: usize, loss: f64| ((loss / cards[c].tris.max(1) as f64).fmax(0.0).to_bits(), c);
     let mut queue: BTreeSet<(u64, usize)> = (0..cards.len()).map(|c| rank(c, loss[c])).collect();
@@ -186,12 +191,14 @@ fn thin(cards: &[Card], all: &PolyMesh, card_of: &[usize], want: usize) -> Vec<O
         }
         left -= cards[gone].tris;
         stays[gone] = false;
-        for &k in &over[gone] {
-            let before = lost(&spots[k]);
-            spots[k].left -= 1;
-            if spots[k].left > 0 {
-                let more = lost(&spots[k]) - before;
-                spots[k].under.iter().filter(|c| stays[**c]).for_each(|&c| loss[c] += more);
+        for s in over[gone].iter().map(|&k| k as usize) {
+            let s = &mut spots[s];
+            let before = lost(s);
+            s.left -= 1;
+            if s.left > 0 && s.left <= deep {
+                s.under.retain(|&c| stays[c as usize]);
+                let more = lost(s) - before;
+                s.under.iter().for_each(|&c| loss[c as usize] += more);
             }
         }
     }
@@ -203,10 +210,11 @@ fn thin(cards: &[Card], all: &PolyMesh, card_of: &[usize], want: usize) -> Vec<O
     });
     let face_card: Vec<usize> = card_of.iter().copied().filter(|&c| stays[c]).collect();
     let kept = TriBvh::build(&kept);
-    let next: Vec<Option<usize>> = crate::par::each(spots.len(), |k| if spots[k].left == spots[k].under.len() { None } else { kept.closest_point(all.face_centroid(k)).map(|h| face_card[h.face_idx]) });
+    let next: Vec<Option<usize>> = crate::par::each(spots.len(), |k| if spots[k].left == spots[k].all { None } else { kept.closest_point(all.face_centroid(k)).map(|h| face_card[h.face_idx]) });
     let mut larger = vec![1.0; cards.len()];
     for (s, c) in spots.iter().zip(next).filter_map(|(s, c)| Some((s, c?))) {
-        let lost: f64 = share[s.left..s.under.len()].iter().sum();
+        let through = |cards: usize| (1.0 - solid).fpowf(cards as f64);
+        let lost = through(s.left) - through(s.all);
         larger[c] += s.size * lost / (solid * cards[c].area.fmax(1e-300));
     }
     larger.into_iter().zip(stays).map(|(f, s)| s.then_some(f)).collect()
@@ -263,8 +271,14 @@ fn widened(m: &PolyMesh, c: &Card, f: f64) -> Vec<(usize, Vec3)> {
 /// The cards of a part that stay, with their bones, keys and shading.
 fn take(m: &PolyMesh, keep: &[bool], moved: &[(usize, Vec3)]) -> Result<(PolyMesh, Vec<Vec<Vec3>>), String> {
     let normals = m.compute_corner_normals().into_iter().zip(keep).filter(|x| *x.1).map(|x| x.0).collect();
+    // A point that several cards share goes to the middle of where they want it.
     let mut wide = m.clone();
-    moved.iter().for_each(|&(v, p)| wide.verts[v] = p);
+    let mut moved = moved.to_vec();
+    moved.sort_by_key(|x| x.0);
+    for of in moved.chunk_by(|a, b| a.0 == b.0) {
+        let v = of[0].0;
+        wide.verts[v] = m.verts[v] + of.iter().fold(Vec3::ZERO, |s, x| s + (x.1 - m.verts[v])) * (1.0 / of.len() as f64);
+    }
     let (mut out, old) = crate::mask_extract::keep_faces(&wide, keep);
     out.attrs = Default::default();
     out.marks = Default::default();
@@ -311,4 +325,24 @@ pub(crate) fn level(set: &Set, parts: &[&PolyMesh], share: f64, bones: &[at::Bon
     let normals: Vec<Vec<Vec3>> = taken.iter().flat_map(|t| t.1.iter().cloned()).collect();
     crate::marks::set_custom_normals(&mut out, &normals);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_point_that_two_cards_share_goes_to_the_middle() {
+        let mut m = PolyMesh::new();
+        for p in [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [2.0, 1.0], [2.0, 2.0], [1.0, 2.0]] {
+            m.add_vert(Vec3::new(p[0], p[1], 0.0));
+        }
+        m.add_face(vec![0, 1, 2, 3], 0, None);
+        m.add_face(vec![2, 4, 5, 6], 0, None);
+        let (a, b) = (Vec3::new(1.2, 1.0, 0.0), Vec3::new(1.0, 0.6, 0.0));
+        for moved in [[(2, a), (2, b)], [(2, b), (2, a)]] {
+            let (out, _) = take(&m, &[true, true], &moved).expect("both cards");
+            assert!((out.verts[2] - Vec3::new(1.1, 0.8, 0.0)).len() < 1e-12, "{:?}", out.verts[2]);
+        }
+    }
 }
