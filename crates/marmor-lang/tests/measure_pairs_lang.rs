@@ -172,6 +172,15 @@ fn a_thin_part_deep_inside_another_overlaps() {
         ("grid(1, 1)", "grid(1, 1) | move(0.5, 0, 0)", "CONTACT"),
         ("grid(1, 1)", "box(1, 1, 1) | move(0, 0, 0.5)", "CONTACT"),
         ("grid(1, 1)", "box(0.5, 0.5, 1)", "INTERSECTING"),
+        // A sheet that fits between walls crosses one of them here and the other there.
+        ("box(1, 1, 1) | delete(faces=\"top or bottom\")", "grid(1, 1)", "CONTACT"),
+        ("box(1, 1, 1) | delete(faces=\"top or bottom\")", "grid(1, 1.1)", "INTERSECTING"),
+        ("cyl(0.5, 1, 32) | delete(faces=\"top or bottom\")", "cyl(0.5, 1, 32) | delete(faces=\"not top\") | move(0, 0, -0.5)", "CONTACT"),
+        // Panels thinner than the depth that counts as an overlap, and round parts that fit.
+        ("box(10, 10, 0.002)", "box(10, 10, 0.002) | rot(90, 0, 0)", "INTERSECTING"),
+        ("box(10, 10, 0.0002)", "box(10, 10, 0.0002) | rot(60, 0, 0) | move(1, 1, 1)", "INTERSECTING"),
+        ("box(10, 10, 0.002)", "box(10, 10, 0.002) | rot(90, 0, 0) | move(0, 0, 5.001)", "CONTACT"),
+        ("box(10, 10, 0.002)", "box(10, 10, 0.002) | move(0, 0, 0.002)", "CONTACT"),
     ] {
         for (a, b) in [(a, b), (b, a)] {
             assert_eq!(word(&format!("a = {a}\nb = {b}\nclearance(a, b)")), want, "{a} and {b}");

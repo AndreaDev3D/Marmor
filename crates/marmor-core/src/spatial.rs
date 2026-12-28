@@ -991,17 +991,17 @@ fn has_deep_penetration(a: &Prepared, b: &Prepared, scale: f64) -> Penetration {
     }
 }
 
-/// Do two triangles pass through each other along a line longer than `eps`, with corners further
-/// than `eps` on both sides of either?
-fn cross_along_a_line(a: &[Vec3; 3], b: &[Vec3; 3], eps: f64) -> bool {
+/// The line longer than `eps` along which two triangles pass through each other, with corners
+/// further than `eps` on both sides of either.
+fn crossing_line(a: &[Vec3; 3], b: &[Vec3; 3], eps: f64) -> Option<[Vec3; 2]> {
     let normal = |t: &[Vec3; 3]| {
         let n = (t[1] - t[0]).cross(t[2] - t[0]);
         (n.len() > 1e-14).then(|| n.normalized())
     };
-    let (Some(na), Some(nb)) = (normal(a), normal(b)) else { return false };
+    let (na, nb) = (normal(a)?, normal(b)?);
     let line = na.cross(nb);
     if line.len() < 1e-6 {
-        return false;
+        return None;
     }
     let line = line.normalized();
     // Where the triangle meets the other's plane, as a stretch of that line.
@@ -1010,19 +1010,43 @@ fn cross_along_a_line(a: &[Vec3; 3], b: &[Vec3; 3], eps: f64) -> bool {
         if h.iter().copied().fold(f64::INFINITY, f64::fmin) > -eps || h.iter().copied().fold(f64::NEG_INFINITY, f64::fmax) < eps {
             return None;
         }
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        let (mut lo, mut hi, mut on) = (f64::INFINITY, f64::NEG_INFINITY, Vec3::ZERO);
         for (i, j) in [(0, 1), (1, 2), (2, 0)] {
             if (h[i] < 0.0) != (h[j] < 0.0) {
-                let at = t[i].lerp(t[j], h[i] / (h[i] - h[j])).dot(line);
-                (lo, hi) = (lo.fmin(at), hi.fmax(at));
+                on = t[i].lerp(t[j], h[i] / (h[i] - h[j]));
+                (lo, hi) = (lo.fmin(on.dot(line)), hi.fmax(on.dot(line)));
             }
         }
-        Some((lo, hi))
+        Some((lo, hi, on - line * on.dot(line)))
     };
-    match (stretch(a, nb, b[0]), stretch(b, na, a[0])) {
-        (Some(p), Some(q)) => p.1.fmin(q.1) - p.0.fmax(q.0) > eps,
-        _ => false,
-    }
+    let (p, q) = (stretch(a, nb, b[0])?, stretch(b, na, a[0])?);
+    let (lo, hi) = (p.0.fmax(q.0), p.1.fmin(q.1));
+    (hi - lo > eps).then(|| [p.2 + line * lo, p.2 + line * hi])
+}
+
+/// Do two solids cross where both are thinner than 1/1,000 of their size? Such an overlap is nowhere
+/// deep. Panels that meet at less than 30 degrees do not count: so do the facets of round parts that
+/// fit into each other.
+fn panels_cross(a: &Prepared, b: &Prepared, scale: f64) -> bool {
+    let thin = 1e-3 * scale;
+    let mut near: Vec<u32> = Vec::new();
+    // Is the other side of the part so close behind this point of a face?
+    let panel = |p: &Prepared, n: Vec3, at: Vec3| {
+        let (r, mut near) = (Vec3::new(thin, thin, thin), Vec::new());
+        p.bvh.query_overlap(&Aabb { min: at - r, max: at + r }, &mut near);
+        near.iter().any(|&i| {
+            let v = &p.tris[i as usize].v;
+            let to = closest_pt_on_tri(at, v[0], v[1], v[2]) - at;
+            p.normals[i as usize].is_some_and(|m| m.dot(n) < -0.5) && to.len() < thin && to.dot(n) < 0.0
+        })
+    };
+    a.tris.iter().enumerate().filter(|(_, t)| t.aabb.overlaps(&b.bb, 0.0)).any(|(k, t)| {
+        b.bvh.query_overlap(&t.aabb, &mut near);
+        near.iter().map(|&i| i as usize).any(|i| {
+            let (Some(n), Some(m)) = (a.normals[k], b.normals[i]) else { return false };
+            n.cross(m).len() > 0.5 && crossing_line(&t.v, &b.tris[i].v, thin).is_some_and(|[p, q]| panel(a, n, p.lerp(q, 0.5)) && panel(b, m, p.lerp(q, 0.5)))
+        })
+    })
 }
 
 /// Do two parts whose surfaces meet overlap, or do they only touch? The measure is that of
@@ -1038,7 +1062,7 @@ fn share_room(a: &Prepared, b: &Prepared) -> bool {
             return true;
         }
         let deep = |k: fn(Vec3) -> f64| k(a.bb.max).fmin(k(b.bb.max)) - k(a.bb.min).fmax(k(b.bb.min)) > 1e-4 * scale;
-        return deep(|v| v.x) && deep(|v| v.y) && deep(|v| v.z) && has_deep_penetration(a, b, scale) == Penetration::Deep;
+        return deep(|v| v.x) && deep(|v| v.y) && deep(|v| v.z) && has_deep_penetration(a, b, scale) == Penetration::Deep || panels_cross(a, b, scale);
     }
     let eps = (1e-4 * scale).fmax(1e-9);
     let mut near: Vec<u32> = Vec::new();
@@ -1047,16 +1071,31 @@ fn share_room(a: &Prepared, b: &Prepared) -> bool {
         near.iter().map(|&i| &b.tris[i as usize].v).any(|u| strict_piercing_witness(&t.v, u, eps, eps).or_else(|| strict_piercing_witness(u, &t.v, eps, eps)).is_some())
     });
     // Sheets may cross right along their edges. Then they still cross when one is shifted a little,
-    // to either side; two that only meet come apart on one of them.
-    let mut crosses = |by: Vec3| {
-        a.tris.iter().any(|t| {
+    // to either side, and at the same place. Two that only meet come apart on one of them, and one
+    // that fits between two walls crosses the one here and the other there.
+    let mut crossings = |by: Vec3| -> Vec<[Vec3; 2]> {
+        let mut out = Vec::new();
+        for t in &a.tris {
             let moved = t.v.map(|p| p + by);
             b.bvh.query_overlap(&Aabb { min: t.aabb.min + by, max: t.aabb.max + by }, &mut near);
-            near.iter().any(|&i| cross_along_a_line(&moved, &b.tris[i as usize].v, eps))
-        })
+            out.extend(near.iter().filter_map(|&i| crossing_line(&moved, &b.tris[i as usize].v, eps)));
+        }
+        out
     };
     let aside = Vec3::new(4.9, 3.1, 5.7) * eps;
-    let cuts = cuts || crosses(aside) && crosses(aside * -1.0);
+    let close = 3.0 * aside.len();
+    // Do two lines run side by side for longer than they were shifted?
+    let along = |p: &[Vec3; 2], q: &[Vec3; 2]| {
+        let way = (p[1] - p[0]).normalized();
+        let (lo, hi) = ((q[0] - p[0]).dot(way), (q[1] - p[0]).dot(way));
+        let (from, to) = (lo.fmin(hi).fmax(0.0), lo.fmax(hi).fmin((p[1] - p[0]).len()));
+        let at = |k: f64| q[0].lerp(q[1], (k - lo) / (hi - lo));
+        to - from > close && [from, to].into_iter().all(|k| (p[0] + way * k - at(k)).len() < close)
+    };
+    let cuts = cuts || {
+        let one = crossings(aside);
+        !one.is_empty() && crossings(aside * -1.0).iter().any(|q| one.iter().any(|p| along(p, q)))
+    };
     let within = |sheet: &Prepared, solid: &Prepared| {
         !solid.mesh.surface && sheet.tris.iter().map(|t| (t.v[0] + t.v[1] + t.v[2]) * (1.0 / 3.0)).any(|p| {
             solid.bb.overlaps(&Aabb { min: p, max: p }, 0.0) && solid.contains(p) && !solid.bvh.point_within_dist_sq(&solid.tris, p, eps * eps)
@@ -1141,12 +1180,10 @@ pub(crate) fn classify_prepared(a: &Prepared, b: &Prepared, grazing_ratio: f64) 
     let ov_y = bba.max.y.fmin(bbb.max.y) - bba.min.y.fmax(bbb.min.y);
     let ov_z = bba.max.z.fmin(bbb.max.z) - bba.min.z.fmax(bbb.min.z);
     let flush_eps = 1e-4 * scale;
-    if ov_x <= flush_eps || ov_y <= flush_eps || ov_z <= flush_eps {
-        return (ContactKind::FlushContact, 0.0, None);
-    }
-
-    match has_deep_penetration(a, b, scale) {
+    let flush = ov_x <= flush_eps || ov_y <= flush_eps || ov_z <= flush_eps;
+    match if flush { Penetration::None } else { has_deep_penetration(a, b, scale) } {
         Penetration::Deep => (ContactKind::Intersecting, 0.0, None),
+        _ if panels_cross(a, b, scale) => (ContactKind::Intersecting, 0.0, None),
         Penetration::Thin(at, in_a) => (ContactKind::FlushContact, 0.0, Some(ContactSliver { in_a, at, depth: (2e-4 * scale).fmax(1e-7) })),
         Penetration::None => (ContactKind::FlushContact, 0.0, None),
     }
