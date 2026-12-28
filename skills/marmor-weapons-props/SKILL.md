@@ -125,6 +125,14 @@ clearance(_pulled, frame)
 - **A grip comes from a table:** height, front, back, half width, squareness, one row per station, lofted. The same table grown by 2 mm, less itself shrunk, cut to an outline from the side, is a rubber pad that lies perfectly on the grip. Arms, forks and handles that change section on the way are easiest the same way, as a `polyhedron` of rings from a small script.
 - **Same axis, same part.** Mirror both sides of a lever into one part if they move together.
 
+**Try it on the figure before the last bake.** A grip that measures right can still be out of reach. With sockets on both sides a small script finds the pose, and the picture shows the rest. Done for a two-handed tool and for a rider on a hover quad, with a figure of 1.85 m:
+
+- **Unknowns:** the angles of back, shoulders, arms and hands, each inside a comfortable range, plus place and lean of the tool. For a rider the machine stands still, and hips and legs join in.
+- **Conditions:** the trigger hand equals its socket in place **and** direction. The second fist needs the place and the line of the bar only; it may roll round it. Boots: middle of the sole on the pad, sole level.
+- **A little weight pulls every angle to its resting value,** or arms come out straight and the back twisted. For the rider it was not enough: a lower limit for the lean of the back brought the elbows from 15 to 51 degrees.
+- `scipy.optimize.least_squares` with bounds and a dozen different starts, the lowest error wins. Write the angles out as `pose()` or as a clip, and hand them to the animator with the model.
+- **What to look at:** index finger beside the trigger, thumb round the grip, wrist clear of the stock, tank clear of the knees, backpack clear of the rack. Reach from shoulder to fist was 61 cm on that figure; a carry handle further away needs a turn of the back.
+
 ## 4. First Person: Pixels and Triangles
 
 **Texture.** At 1080p and 60 degrees from top to bottom, one centimetre covers `9.35 / distance in metres` pixels: 23 at 0.4 m, 62 at 0.15 m, where a rear sight sits while aiming; twice that at 4K. Artists of big shooters aim for **120 to 170 px per cm**, enough for 4K at the eye. What a 4096 px set gives in Marmor (one set for everything, measured): the sidearm above 96 px per cm, 48 at 2048 px. To get more where it counts:
