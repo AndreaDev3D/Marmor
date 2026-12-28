@@ -44,7 +44,13 @@
   full level of a game asset, where all levels used to lie in each other, and `parts=["head_*"]` chooses by name.
 - **Patterns along a tube:** `paint(pattern="weave", mapping="along", scale=0.002)` has one real size round and along,
   and closes round the tube. `scale=(u, v)` sets both by hand with `mapping="uv"`.
-- **Small things:** `join([a, b, c])` takes a list. The "bevel clamped" warning names the part and the line. A script may call its macros 16,384 times
+- **Paint on glass:** dust on a visor, mud on a windscreen or a sticker on a pane was lost in `bake()` and
+  `game_ready()` without a word. Painted see-through faces get a texture set of their own now, with the opacity in the
+  alpha channel: paint hides what lies behind it as far as it covers it. `smart_mat("glass", dirt=0.4)` works too.
+  See-through parts without paint come out as before.
+- **Small things:** `join([a, b, c])` takes a list. `game_ready(collision_tris=300)` limits the collision shape.
+  `load()` takes back a file of Marmor's own that holds an open skin, such as a grip pad. A full coat with
+  `blend="multiply"` straight on a `mat()` counted twice. `add` says when the added part loses its paint. The "bevel clamped" warning names the part and the line. A script may call its macros 16,384 times
   (2,048 before). Glowing parts show their colour in previews instead of white. "The result passes through itself" says
   where, also for `set_position`, `pose` and `shape_mix`. Formulas have `round(x)` (half away from zero) and `sign(x)`,
   and an unknown function in a formula lists the functions that work there instead of 200 modelling ops.

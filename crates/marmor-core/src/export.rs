@@ -227,6 +227,9 @@ fn apply_gltf_maps(
         }
         mat_exts.insert("KHR_materials_iridescence".into(), v);
     }
+    if let (Some(t), Some(v)) = (&maps.transmission_map, mat_exts.get_mut("KHR_materials_transmission")) {
+        v["transmissionTexture"] = info(t, images);
+    }
     if f.thickness > 0.0 {
         let mut v = serde_json::json!({"thicknessFactor": f.thickness as f64 * unit, "attenuationColor": f.tint});
         if f.tint_distance > 0.0 {

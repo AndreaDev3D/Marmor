@@ -34,7 +34,7 @@ pub(super) const CALLS: &[&str] = &["bake", "game_ready"];
 
 const BAKE_KEYS: &[&str] = &["resolution", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "ao_alone", "maps", "uv", "cage", "name", "from", "parts", "atlas", "focus", "focus_scale"];
 const GAME_KEYS: &[&str] = &[
-    "target_tris", "texture_size", "lods", "collision", "engine", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "ao_alone", "maps", "uv", "cage", "focus",
+    "target_tris", "texture_size", "lods", "collision", "collision_tris", "engine", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "ao_alone", "maps", "uv", "cage", "focus",
     "focus_scale", "ao_map", "ao_map_size", "ao_strength", "groups",
 ];
 
@@ -200,7 +200,7 @@ fn add_layers(p: &mut Parser, mesh: &mut PolyMesh, kw: &Kw, layers: Vec<Layer>, 
         let mut stack = m.paint.as_ref().map_or_else(Paint::default, |p| (**p).clone());
         stack.add(layers.clone(), under)?;
         // Previews of unbaked paint show the last coat that covers everything.
-        for l in layers.iter().filter(|l| l.masks.is_empty() && l.opacity > 0.999 && l.image.is_none()) {
+        for l in layers.iter().filter(|l| l.masks.is_empty() && l.opacity > 0.999 && l.image.is_none() && l.blend == Blend::Mix) {
             if let Some(c) = l.color.filter(|_| !m.has_textures()) {
                 let c = c.map(|v| if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.fpowf(1.0 / 2.4) - 0.055 });
                 m.color = [c[0], c[1], c[2], m.color[3]];
@@ -986,6 +986,10 @@ fn describe(what: &str, names: &[&str], r: &BakeReport, metres: f64) -> String {
     if r.misses > 0 {
         s.push_str(&format!(", {:.1} % of texels found no source surface (raise cage=)", r.misses as f64 * 100.0 / (r.misses + r.texels) as f64));
     }
+    if !r.glass.is_empty() {
+        let sides: Vec<String> = r.glass.iter().map(|g| format!("{0}x{0}", g.0)).collect();
+        s.push_str(&format!(", paint on {} see-through face(s) -> {} px with its opacity", r.glass.iter().map(|g| g.1).sum::<usize>(), sides.join(" and ")));
+    }
     if r.skipped_faces > 0 {
         s.push_str(&format!(", {} see-through face(s) keep their material", r.skipped_faces));
     }
@@ -1005,7 +1009,16 @@ fn bake_part(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, ctx: &str) -
     let from = kw.get("from").map(|v| v.as_mesh(ctx)).transpose()?;
     let source = from.as_ref().map(|m| vec![m]);
     let posed = o.ao_pose.as_deref().map(|w| marmor_core::shape_keys::in_shape(from.as_ref().unwrap_or(mesh), w)).transpose().map_err(|e| format!("{ctx}: ao_pose: {e}"))?;
-    let out = bake::bake(&[mesh], source.as_deref(), &[], &posed.iter().collect::<Vec<_>>(), &o, &mut p.scene.bake_masks).map_err(|e| format!("{ctx}: {e}"))?;
+    let posed: Vec<&PolyMesh> = posed.iter().collect();
+    let lost = bake::hides_paint(mesh) || source.iter().flatten().chain([&mesh]).any(|m| source.is_some() && bake::has_painted_glass(m));
+    if lost {
+        p.scene.push_warning(hidden_paint(ctx, "this part"));
+    }
+    let out = match &source {
+        Some(s) => bake::bake(&[mesh], Some(s), &[], &posed, &o, &mut p.scene.bake_masks),
+        None => bake::bake_painted(&[mesh], &[], &posed, &o, &mut p.scene.bake_masks),
+    };
+    let out = out.map_err(|e| format!("{ctx}: {e}"))?;
     let metres = p.scene.unit.meters_per_unit();
     p.scene.push_note(describe("part", &["the part"], &out.report, metres));
     out.meshes.into_iter().next().ok_or_else(|| format!("{ctx}: nothing was baked"))
@@ -1080,6 +1093,7 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
             let names = if list.is_empty() { p.scene.part_names() } else { list.clone() };
             let atlas = flag(&kw, "atlas", true, ctx)?;
             warn_painted_sheets(p, &names, ctx);
+            warn_hidden_paint(p, &names, ctx);
             if !atlas && kw.contains_key("focus") {
                 return Err(format!("{ctx}: focus= shares one texture between parts; with atlas=false every part has its own"));
             }
@@ -1124,6 +1138,7 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
                 target_tris: whole(&kw, "target_tris", 8000, 50, 2_000_000, ctx)?,
                 lods,
                 collision: text(&kw, "collision", ctx)?.map_or(Ok(engine.usual_collision()), Collision::parse).map_err(|e| format!("{ctx}: {e}"))?,
+                collision_tris: kw.contains_key("collision_tris").then(|| whole(&kw, "collision_tris", 300, 4, 100_000, ctx)).transpose()?,
                 remove_hidden: flag(&kw, "remove_hidden", false, ctx)?,
                 keep_source: flag(&kw, "keep_source", false, ctx)?,
                 bake: bake_options(p, &kw, "texture_size", 2048, "asset", ctx)?,
@@ -1135,6 +1150,7 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
             let list = part_list(&kw, None, ctx)?;
             let old = p.scene.part_names();
             warn_painted_sheets(p, if list.is_empty() { &old } else { &list }, ctx);
+            warn_hidden_paint(p, if list.is_empty() { &old } else { &list }, ctx);
             let (made, report) = game_ready::game_ready(p.scene, &list, &o).map_err(|e| format!("{ctx}: {e}"))?;
             p.scene.push_note(report);
             for n in old.iter().filter(|n| p.scene.get_part(n).is_err()) {
@@ -1155,6 +1171,19 @@ fn warn_painted_sheets(p: &mut Parser, names: &[String], ctx: &str) {
     if !hit.is_empty() {
         let list = if hit.len() > 5 { format!("{} and {} more", hit[..5].join(", "), hit.len() - 5) } else { hit.join(", ") };
         p.scene.push_warning(format!("{ctx}: {list} wear(s) a shared sheet with paint over it, so those faces are baked and lose the sheet's sharpness; paint the sheet's own part before tile_sheet()/trim_sheet(), or put the dirt or sign on a thin part of its own"));
+    }
+}
+
+fn hidden_paint(ctx: &str, whose: &str) -> String {
+    format!("{ctx}: the paint on {whose} is not shown where the part wears a cut-out picture or a see-through one that several faces share, nor on glass with from=; paint the picture itself, or bake without from=")
+}
+
+/// Cards share one picture, so paint on some of them has no place in it. Say so.
+fn warn_hidden_paint(p: &mut Parser, names: &[String], ctx: &str) {
+    let hit: Vec<&str> = names.iter().filter(|n| p.scene.get_part(n).is_ok_and(|m| bake::hides_paint(m))).map(String::as_str).collect();
+    if !hit.is_empty() {
+        let list = if hit.len() > 5 { format!("{} and {} more", hit[..5].join(", "), hit.len() - 5) } else { hit.join(", ") };
+        p.scene.push_warning(hidden_paint(ctx, &list));
     }
 }
 

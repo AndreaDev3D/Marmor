@@ -650,10 +650,12 @@ pub fn preset(name: &str, o: &Settings, t: Tag) -> Result<(Material, Vec<Layer>)
     layers.extend(edge_wear(t, wear_width, wear, 0.7, bare, primer, l * 0.0004));
     layers.extend(dirt(t, l * 0.03, dirty, 0.85, 0.45, None));
     layers.extend(dust(t, l * 0.08, dusty, Vec3::Z, None));
-    // Glass, water and lamps are drawn from their values and are never baked.
-    let bare_values = mat.transmission > 0.0 || mat.color[3] < 1.0 || matches!(key, "neon");
-    if bare_values {
+    // Lamps are drawn from their values and are never baked. Glass and water carry only the dirt
+    // and scratches that were asked for.
+    if matches!(key, "neon") {
         layers.clear();
+    } else if mat.transmission > 0.0 || mat.color[3] < 1.0 {
+        layers.retain(|l| l.weathering);
     }
     Ok((mat, layers))
 }

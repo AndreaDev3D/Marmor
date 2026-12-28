@@ -97,7 +97,8 @@ bake(resolution=1024)
 - **Fine mechanics stay clean.** Hinges, pins and finger links get grey paint and a little dirt, no rust: at that size every spot reads as noise.
 - **`bottom` is measured on the whole part.** To tint only a nozzle or a foot, paint it before you `add(..., material_mode="transfer")` it.
 - **Stains and bands:** `paint(..., mask="bottom")`, `mask="cavities"`, or a list such as `mask=["noise", "not up"]`, which needs all of them.
-- **Patterns on round parts** need `mapping="cylindrical"`.
+- **Patterns on round parts** need `mapping="cylindrical"`. On a bent `tube()` (braid, sleeving, knurl) take `mapping="along"`: `scale=` is then one real size round and along, and the pattern closes.
+- **Dust and stickers on glass** are ordinary paint: `mat("visor", color="#1F2D33", alpha=0.7) | dust(0.4) | text_decal("O2", size=1)`. A coat with `opacity=0.9` is nearly solid; for a soft tint use `blend="multiply"` or `opacity=0.2`.
 - **Signs:** `face=` with a position (right, up) from the middle of that face, or a point (x, y, z) on a round part. The log warns when lettering is wider than its face.
 - **Join, then paint**, or paint each piece and join with `add(b, material_mode="transfer")`. A plain `add(b)` gives `b` the paint of the target. A cut made after joining shows the first piece's colour inside every hole, so cut each piece first.
 - **At most 8 positions per part:** paint added, part moved, paint added again counts as two. Keep the part still and place the layers instead.

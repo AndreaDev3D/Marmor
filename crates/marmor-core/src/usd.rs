@@ -581,7 +581,12 @@ impl Writer<'_> {
         let key = format!("{tinted}:{}", crate::export::gltf_material_dedup_key(mat));
         let i = self.materials.iter().position(|m| m.key == key).unwrap_or_else(|| {
             let name = unique(&mut self.material_names, &mat.name);
-            self.materials.push(Written { key, name, mat: mat.clone(), tinted });
+            let mut mat = mat.clone();
+            if let Some((old, t)) = mat.maps.as_ref().and_then(|x| Some((x, x.colour_with_clear_places(mat.transmission)?))) {
+                let maps = MaterialMaps { base_color: Some(Arc::new(t)), transmission_map: None, ..(**old).clone() };
+                (mat.maps, mat.transmission) = (Some(Arc::new(maps)), 0.0);
+            }
+            self.materials.push(Written { key, name, mat, tinted });
             self.materials.len() - 1
         });
         format!("{ROOT}/Materials/{}", self.materials[i].name)

@@ -1285,6 +1285,16 @@ pub struct Look {
     pub height: f64,
     /// Clear coat: strength and roughness.
     pub coat: [f32; 2],
+    /// Opacity of the material below the paint, and the share of it that no paint covers.
+    pub alpha: f32,
+    pub bare: f32,
+}
+
+impl Look {
+    /// Paint hides what lies behind glass as far as it covers it.
+    pub fn opacity(&self) -> f32 {
+        1.0 - (1.0 - self.alpha) * self.bare
+    }
 }
 
 impl Layer {
@@ -1346,6 +1356,10 @@ impl Paint {
             let mix = |x: f32, y: f32| x + (y - x) * k;
             if let Some(c) = tint.filter(|_| l.color.is_none()).or(l.color) {
                 look.color = std::array::from_fn(|i| mix(look.color[i], l.blend.over(look.color[i], c[i])));
+                // The other ways to blend tint what lies below, so glass stays as clear as it was.
+                if l.blend == Blend::Mix {
+                    look.bare *= 1.0 - k;
+                }
             }
             if let Some(m) = l.metallic {
                 look.metallic = mix(look.metallic, m);
@@ -1576,6 +1590,19 @@ pub fn repaint(mesh: &mut PolyMesh, faces: Option<&[usize]>, mut edit: impl FnMu
         mesh.faces[fi].mat_id = id;
     }
     Ok(())
+}
+
+/// Does paint of the part follow its UVs (a braid on a tube)?
+pub fn follows_uvs(m: &PolyMesh) -> bool {
+    fn by_uv(m: &Mask) -> bool {
+        match m {
+            Mask::Pattern { mapping, .. } | Mask::Pick { mapping, .. } => *mapping == Mapping::Uv,
+            Mask::Not(m) => by_uv(m),
+            _ => false,
+        }
+    }
+    let of = |p: &Paint| p.layers.iter().any(|l| l.masks.iter().any(by_uv) || l.image.as_ref().is_some_and(|i| i.1 == Mapping::Uv));
+    m.materials.iter().filter_map(|x| x.paint.as_ref()).any(|p| of(p))
 }
 
 /// Is anything on the part painted but not baked?

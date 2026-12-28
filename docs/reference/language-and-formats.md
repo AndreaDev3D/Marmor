@@ -1073,6 +1073,7 @@ can = box(1, 0.6, 1.4) | bevel(all, 0.04, 2)
 - **Strokes:** `stroke=[(x,y,z), ...]` paints along a path with `radius=` and `falloff=`; `stroke=[[...], [...]]` takes several paths in one layer. A fourth number per point scales the radius. The distance counts in space, so a thin line needs points on the surface: `snap=true` moves them there and fills in long stretches, for cracks, stripes and seams on rounded or subdivided parts.
 - **Decals:** `position=(right, up)` counts from the middle of `face`. On a round part leave out `face` and give a point `(x, y, z)` on the surface. Built in: `hazard_stripes`, `warning`, `high_voltage`, `radiation`, `arrow`, `chevrons`, `circle`, `ring`, `cross`, `panel`, `frame`, `barcode`, `gauge`, `vent`.
 - **Order:** later layers cover earlier ones. `weathered=true` puts a `paint` or decal under the weathering instead of on top.
+- **Glass and other see-through parts** are painted like any other: dust on a visor, mud on a windscreen, a sticker on a pane, `smart_mat("glass", dirt=0.4, scratches=0.3)`. Paint hides what lies behind it as far as it covers it: `opacity=0.9` on glass with `alpha=0.3` leaves 7 % to see through. `blend="multiply"` and the other blends only tint, and the glass stays as clear as it was. The preview of an unbaked part shows none of it, as with all paint.
 - **Joined pieces** take the target's material and paint. `add(b, material_mode="transfer")` keeps each piece's own.
 - **Sizes** default to a share of the part's diagonal. `seed=` changes the random pattern and nothing else.
 - Bevel hard edges before painting; a perfectly sharp edge has no face to show wear in the preview.
@@ -1108,6 +1109,8 @@ low = box(2, 0.3, 1.4) | bake(from=high, resolution=512)
 del("high")
 ```
 
+**Paint on glass:** see-through faces with paint get a texture set of their own, `atlas_glass`, for each kind of glass (transmission, `ior`, light effects), as fine as the texture of the other parts. Its base colour has the opacity in the alpha channel, and the `.glb` blends it (`alphaMode: "BLEND"`). `transmission` and `ior` stay on the material, and a `Transmission` image keeps light from passing through the paint. The log says `paint on 52 see-through face(s) -> 512x512 px with its opacity`. In `game_ready` each group has its own, and the part stays one separate mesh. See-through faces without paint keep their material, as ever. Paint is not shown on cut-out pictures (`alpha_mode="mask"`) and on see-through pictures that several faces share, such as leaves and hair cards, nor with `from=`; a warning names the parts.
+
 `mesh_maps(show="curvature")` puts one map on the part so that you can look at it: `curvature`, `ao`, `thickness`, `position`, `normal`, `id` or `height`.
 
 `game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision="convex", name="asset")` replaces the scene with `asset_LOD0`, `asset_LOD1`, ... and `asset_collision`, and reports triangles, draw calls, texture memory and how well the outline matches the original.
@@ -1141,7 +1144,7 @@ game_ready(target_tris=600, texture_size=512, lods=[1.0, 0.4], name="drum")
 ```
 
 - Each LOD has its own, smaller textures. Previews and merged exports show LOD0 only; `.glb` with `--scene` holds every LOD and the collision shape as separate nodes.
-- `collision` is `"convex"`, `"convex_parts"` (one hull per part), `"box"` or `"none"`.
+- `collision` is `"convex"`, `"convex_parts"` (one hull per part), `"box"` or `"none"`. A part takes up to 60 triangles and the single hull 124; `collision_tris=300` sets a limit for the whole shape. Where that is too little for a hull per part, neighbours share one, those first whose common hull adds the least room.
 - `engine=` names the collision shapes as that engine reads them on import, and leaves the lower levels to engines that make their own. What you write out in `lods=` and `collision=` comes first.
 
   | `engine=` | Collision shapes | Usual `lods` |
@@ -1156,7 +1159,7 @@ game_ready(target_tris=600, texture_size=512, lods=[1.0, 0.4], name="drum")
 - To switch level, show every node whose name ends in the same `_LODn`, on the body and the moving parts alike. All parts of one level share one texture set.
 - In the `.glb` one node named after the asset holds the LODs, the collision shape, the glass and the moving parts. A joint to a merged part hangs on that node.
 - `cage=` is how far the bake looks for the original surface. Set it small (`0.004` for a car in metres) when surfaces lie close behind each other. Lower LODs look further by themselves.
-- Glass and other see-through parts keep their mesh and material, and cast no occlusion on what is behind or inside them.
+- Glass and other see-through parts keep their mesh and material (paint on them becomes a picture, see above), and cast no occlusion on what is behind or inside them.
 - **Ambient occlusion map:** when parts wear [shared sheets](#tiles-trim-sheets-and-texel-density), the corners and contacts of the whole model are baked into one small image on a second UV set, where every face has its own place. The `.glb` reads it through `occlusionTexture.texCoord = 1`; an engine can use the same UVs for baked light. A sheet's own fine occlusion moves into its colour. Baked props keep the occlusion of their atlas, and a moving part shades only itself.
   - `ao_map=false` leaves it out. `ao_map_size=` sets its side (64 to 4096, at most 2048 on the server and in WASM); by default it aims at 32 px per metre and takes up to 2048 px. Lower LODs get smaller ones.
   - `ao_strength=1` (0 to 1) says how much of it shows, `ao_distance=` how far away a surface still shades: a fifth of the model by default, and at most 2.5 m.

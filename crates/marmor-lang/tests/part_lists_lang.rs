@@ -167,6 +167,6 @@ many = join([_a | move(x, 0, 0) for x in range(4)])
     assert_eq!(facts(&s, "pipe"), facts(&s, "list"));
     assert_eq!(facts(&s, "pipe"), facts(&s, "two"));
     assert_eq!(facts(&s, "many").1, 4);
-    let e = eval("a = join([1, 2])").err().expect("no parts");
+    let e = eval("a = join([1, 2])").expect_err("no parts");
     assert!(e.contains("requires target mesh as first argument"), "{e}");
 }

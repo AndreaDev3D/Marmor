@@ -223,14 +223,14 @@ fn draw(fb: &mut Framebuffer, piece: &Piece, t: &RenderTri, v: &View<'_>, vp: (i
         return;
     }
     if let Some(tex) = &t.tex {
-        let s = TexShade { lights: v.lights, weights, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, gloss: t.gloss };
+        let s = TexShade { lights: v.lights, weights, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, trans: t.trans, gloss: t.gloss };
         let area = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() * 0.5;
         let p = t.verts.map(|i| v.mesh.verts[i]);
         let real = (p[1] - p[0]).cross(p[2] - p[0]).len() * 0.5;
         // UV area of a screen pixel one unit away, facing the camera. A tilted surface packs more
         // into a pixel; half of that is left to the averaging, as a game's anisotropic filter does.
         let facing = (p[0] - v.eye).normalized().dot(t.face_n).abs().fmax(0.2) as f32;
-        let unit: [f32; 5] = std::array::from_fn(|k| {
+        let unit: [f32; 6] = std::array::from_fn(|k| {
             let [a, b, c] = tex.uv_of(k);
             area(a, b, c) / real.fmax(1e-300) as f32 / (focal * focal) / facing.sqrt()
         });

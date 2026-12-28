@@ -1066,10 +1066,13 @@ impl<'a> Scene<'a> {
     /// Opacity, see-through share and colour of a hit: all that a shadow needs.
     fn openness(&self, t: &Tri, b: [f32; 3]) -> (f32, f32, Rgb) {
         let m = &self.mats[t.mat];
-        let (mut alpha, mut base) = (m.alpha, t.base);
+        let (mut alpha, mut base, mut trans) = (m.alpha, t.base, m.trans);
         if let (Some(maps), Some(tex)) = (&m.maps, &t.tex) {
+            let uv: [f32; 2] = std::array::from_fn(|k| tex.uv[0][k] * b[0] + tex.uv[1][k] * b[1] + tex.uv[2][k] * b[2]);
+            if let Some(img) = &maps.transmission_map {
+                trans *= img.sample(uv, 1)[0];
+            }
             if let Some(img) = &maps.base_color {
-                let uv: [f32; 2] = std::array::from_fn(|k| tex.uv[0][k] * b[0] + tex.uv[1][k] * b[1] + tex.uv[2][k] * b[2]);
                 let c = img.sample(uv, 1);
                 alpha *= c[3];
                 base = mul(base, lin3([c[0], c[1], c[2]]));
@@ -1080,7 +1083,7 @@ impl<'a> Scene<'a> {
                 AlphaMode::Blend => {}
             }
         }
-        (alpha, m.trans * (1.0 - m.metal), base)
+        (alpha, trans * (1.0 - m.metal), base)
     }
 
     /// What is left of light on its way from `o` along `d`, through glass and cut-outs.

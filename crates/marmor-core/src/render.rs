@@ -747,7 +747,7 @@ fn render_views_rgb(
                         lights.shade(n.normalized() * flip, OPAQUE_LIGHT, t.base, [0.0; 3], t.emissive)
                     });
                 } else if let Some(tex) = &t.tex {
-                    let s = TexShade { lights: &lights, weights: OPAQUE_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, gloss: t.gloss };
+                    let s = TexShade { lights: &lights, weights: OPAQUE_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, trans: t.trans, gloss: t.gloss };
                     tex.draw(&mut fb, [p0, p1, p2], *vp, true, &s);
                 } else if t.is_smooth {
                     let shade = |nv: Vec3| lights.shade(nv * flip, OPAQUE_LIGHT, t.base, [0.0; 3], t.emissive);
@@ -795,7 +795,7 @@ fn render_views_rgb(
                             continue;
                         }
                         if let Some(tex) = &t.tex {
-                            let s = TexShade { lights: &lights, weights: TRANSLUCENT_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, gloss: t.gloss };
+                            let s = TexShade { lights: &lights, weights: TRANSLUCENT_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, trans: t.trans, gloss: t.gloss };
                             tex.draw(&mut fb, [p0, p1, p2], *vp, false, &s);
                             continue;
                         }
@@ -845,6 +845,11 @@ fn render_views_rgb(
     })
 }
 
+/// Glass and water that let light through are translucent in the preview too.
+fn seen_through(alpha: f32, trans: f32) -> f32 {
+    if trans > 1e-4 && alpha >= 0.995 { (1.0 - 0.72 * trans).clamp(0.12, 0.95) } else { alpha }
+}
+
 /// One triangle of the picture, with everything needed to shade it.
 struct RenderTri {
     verts: [usize; 3],
@@ -855,6 +860,8 @@ struct RenderTri {
     emissive: [f32; 3],
     gloss: [f32; 2],
     alpha: f32,
+    /// Transmission, where the material has an image of it.
+    trans: f32,
     double_sided: bool,
     /// Drawn in the back-to-front pass, without depth writes.
     blended: bool,
@@ -903,16 +910,15 @@ fn collect(mesh: &PolyMesh, style: &ViewStyle) -> (Vec<RenderTri>, Vec<(usize, u
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = mesh.face_normal(fi);
         face_normals.push(n);
+        let mut through = 0.0;
         let (base_rgb, emissive_rgb, alpha, double_sided) =
             if let Some(mat) = mesh.materials.get(f.mat_id as usize) {
                 let raw_a = mat.color[3].clamp(0.0, 1.0);
                 let trans = mat.transmission.clamp(0.0, 1.0);
-                // Show transmissive glass/water as translucent in the software preview too.
-                let eff_a = if trans > 1e-4 && raw_a >= 0.995 {
-                    (1.0 - 0.72 * trans).clamp(0.12, 0.95)
-                } else {
-                    raw_a
-                };
+                // Where an image tells how much light passes, each pixel decides.
+                let mapped = mat.maps.as_ref().is_some_and(|x| x.transmission_map.is_some());
+                let eff_a = if mapped { raw_a } else { seen_through(raw_a, trans) };
+                through = if mapped { trans } else { 0.0 };
                 let em_s = mat.emissive_strength.fmax(0.0);
                 (
                     [mat.color[0], mat.color[1], mat.color[2]],
@@ -959,6 +965,7 @@ fn collect(mesh: &PolyMesh, style: &ViewStyle) -> (Vec<RenderTri>, Vec<(usize, u
                     emissive: emissive_rgb,
                     gloss: mesh.materials.get(f.mat_id as usize).map_or([0.0, 0.5], |m| [m.metallic, m.roughness]),
                     alpha,
+                    trans: through,
                     double_sided,
                     blended: is_trans,
                     tex: TriTex::new(mesh, second_uvs, fi, [ca, cb, cc]),
@@ -985,6 +992,7 @@ fn collect(mesh: &PolyMesh, style: &ViewStyle) -> (Vec<RenderTri>, Vec<(usize, u
                     emissive: emissive_rgb,
                     gloss: mesh.materials.get(f.mat_id as usize).map_or([0.0, 0.5], |m| [m.metallic, m.roughness]),
                     alpha,
+                    trans: through,
                     double_sided,
                     blended: is_trans,
                     tex: TriTex::new(mesh, second_uvs, fi, tri_corners),
@@ -1184,9 +1192,9 @@ impl TriTex {
     }
 
     /// The images in the order [`Self::at`] reads them.
-    fn slots(&self) -> [Option<&std::sync::Arc<crate::texture::Texture>>; 5] {
+    fn slots(&self) -> [Option<&std::sync::Arc<crate::texture::Texture>>; 6] {
         let m = &*self.maps;
-        [&m.base_color, &m.normal, &m.occlusion, &m.emissive, &m.metallic_roughness].map(Option::as_ref)
+        [&m.base_color, &m.normal, &m.occlusion, &m.emissive, &m.metallic_roughness, &m.transmission_map].map(Option::as_ref)
     }
 
     /// The corner UVs slot `k` is read at.
@@ -1195,7 +1203,7 @@ impl TriTex {
     }
 
     /// Colour and opacity at barycentric weights `b`; `read(k, uv)` samples the colour, normal,
-    /// occlusion, emissive and metal-roughness image (`k` 0 to 4). `None`: cut out.
+    /// occlusion, emissive, metal-roughness and transmission image (`k` 0 to 5). `None`: cut out.
     fn at(&self, [b0, b1, b2]: [f32; 3], s: &TexShade<'_>, read: impl Fn(usize, [f32; 2]) -> Option<[f32; 4]>) -> Option<[f32; 4]> {
         let m = &*self.maps;
         let mix = |c: [[f32; 2]; 3]| std::array::from_fn(|k| c[0][k] * b0 + c[1][k] * b1 + c[2][k] * b2);
@@ -1203,9 +1211,12 @@ impl TriTex {
         let read = |k: usize| read(k, if k == 2 { self.uv2.map_or(uv, mix) } else { uv });
         {
             let c = read(0).unwrap_or([1.0; 4]);
-            let alpha = c[3] * s.alpha;
+            let mut alpha = c[3] * s.alpha;
             if matches!(m.alpha, crate::texture::AlphaMode::Mask(cut) if alpha < cut) {
                 return None;
+            }
+            if s.trans > 0.0 {
+                alpha = seen_through(alpha, s.trans * read(5).map_or(1.0, |t| t[0]));
             }
             let mut n = (s.normals[0] * b0 as f64 + s.normals[1] * b1 as f64 + s.normals[2] * b2 as f64).normalized();
             if let Some(t) = read(1) {
@@ -1242,6 +1253,7 @@ struct TexShade<'a> {
     base: [f32; 3],
     emissive: [f32; 3],
     alpha: f32,
+    trans: f32,
     /// Metallic and roughness factors of the material.
     gloss: [f32; 2],
 }

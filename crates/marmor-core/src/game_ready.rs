@@ -97,6 +97,9 @@ pub struct GameOptions {
     /// Share of the budget per level; the first is LOD0.
     pub lods: Vec<f64>,
     pub collision: Collision,
+    /// About the most triangles the collision shape may have (`None`: 60 for each part, 124 for one
+    /// hull). Where there are too many parts for it, neighbours share a hull.
+    pub collision_tris: Option<usize>,
     /// Leave out parts no ray from outside reaches.
     pub remove_hidden: bool,
     pub keep_source: bool,
@@ -374,6 +377,46 @@ fn small_hull(points: &[Vec3], corners: usize, op: u32) -> Result<PolyMesh, Stri
     crate::hull::convex_hull_points(&pts, op).or_else(|_| crate::hull::convex_hull_points(points, op)).map(|m| m.triangulated())
 }
 
+/// Join the hulls whose common hull adds the least room, until `most` are left.
+fn fewer_hulls(hulls: Vec<PolyMesh>, most: usize, op: u32) -> Result<Vec<PolyMesh>, String> {
+    // With many parts the first joins go by their boxes, which is quick.
+    const FEW: usize = 80;
+    let mut sets: Vec<Vec<Vec3>> = hulls.into_iter().map(|h| h.verts).collect();
+    while sets.len() > most.max(1) {
+        let exact = sets.len() <= FEW;
+        let room = |p: &[Vec3]| -> f64 {
+            if exact {
+                return small_hull(p, 32, op).map_or(0.0, |h| h.signed_volume().abs());
+            }
+            let mut b = Aabb::empty();
+            p.iter().for_each(|v| b.include(*v));
+            let s = b.size();
+            s.x * s.y * s.z
+        };
+        let until = if exact { most.max(1) } else { most.max(FEW) };
+        let mut own: Vec<f64> = sets.iter().map(|p| room(p)).collect();
+        let both = |sets: &[Vec<Vec3>], i: usize, j: usize| [&sets[i][..], &sets[j][..]].concat();
+        let n = sets.len();
+        let mut more: Vec<Vec<f64>> = bake::parallel(n, |i| (0..i).map(|j| room(&both(&sets, i, j)) - own[i] - own[j]).collect());
+        let mut left: Vec<usize> = (0..n).collect();
+        while left.len() > until {
+            let pairs = left.iter().flat_map(|&i| left.iter().filter(move |&&j| j < i).map(move |&j| (i, j)));
+            let Some((i, j)) = pairs.min_by(|a, b| more[a.0][a.1].total_cmp(&more[b.0][b.1])) else { break };
+            sets[j] = match small_hull(&both(&sets, i, j), 32, op) {
+                Ok(h) => h.verts,
+                Err(_) => both(&sets, i, j),
+            };
+            own[j] = room(&sets[j]);
+            left.retain(|&k| k != i);
+            for &k in left.iter().filter(|&&k| k != j) {
+                more[k.max(j)][k.min(j)] = room(&both(&sets, k, j)) - own[k] - own[j];
+            }
+        }
+        sets = left.into_iter().map(|i| std::mem::take(&mut sets[i])).collect();
+    }
+    sets.iter().map(|p| small_hull(p, 32, op)).collect()
+}
+
 fn box_mesh(b: &Aabb, op: u32) -> Result<PolyMesh, String> {
     let c: Vec<Vec3> = (0..8).map(|i| Vec3::new(if i & 1 == 0 { b.min.x } else { b.max.x }, if i & 2 == 0 { b.min.y } else { b.max.y }, if i & 4 == 0 { b.min.z } else { b.max.z })).collect();
     crate::hull::convex_hull_points(&c, op).map(|m| m.triangulated())
@@ -408,6 +451,57 @@ fn materials_used(m: &PolyMesh) -> usize {
     m.faces.iter().map(|f| f.mat_id).collect::<std::collections::BTreeSet<_>>().len()
 }
 
+type Named = (String, Arc<PolyMesh>);
+
+/// Paint on glass becomes a picture before the levels are made, for each group its own. Returns a
+/// line for the log and the size of the images.
+fn paint_on_glass(scene: &mut Scene, names: &[String], o: &GameOptions, diag: f64, stands: &dyn Fn(&str) -> Option<Arc<PolyMesh>>, fixed: &mut [Named], moving: &mut [Named]) -> Result<(String, f64), String> {
+    let (mut said, mut images) = (Vec::new(), std::collections::BTreeMap::new());
+    for g in 0..=o.groups.len() {
+        let of = |g: usize| -> Vec<Named> { names.iter().filter(|n| home(&o.groups, n) == g).filter_map(|n| Some((n.clone(), Arc::clone(scene.get_part(n).ok()?)))).collect() };
+        let own = of(g);
+        let painted: Vec<bool> = own.iter().map(|(_, m)| bake::has_painted_glass(m)).collect();
+        if !painted.contains(&true) {
+            continue;
+        }
+        // As for the opaque parts: the main mesh shades the groups, and they shade only themselves.
+        let beside = if g == 0 { Vec::new() } else { of(0) };
+        let group = g.checked_sub(1).map(|i| &o.groups[i]);
+        let mut b = o.bake.clone();
+        b.name = group.map_or_else(|| o.name.clone(), |g| format!("{}_{}", o.name, g.name));
+        if let Some(s) = group.and_then(|g| g.texture_size) {
+            (b.resolution, b.grow) = if b.grow > 0 { (s.min(bake::DRAFT_SIDE), s) } else { (s, 0) };
+        }
+        let list: Vec<&str> = own.iter().map(|p| p.0.as_str()).collect();
+        b.focus.retain(|f| list.contains(&f.as_str()));
+        b.focus_on(&list)?;
+        if !b.ao_alone.is_empty() {
+            b.circles = own.iter().chain(&beside).map(|p| b.circle(&p.0)).collect();
+        }
+        if !o.groups.is_empty() {
+            b.ao_distance.get_or_insert(diag * 0.2);
+        }
+        let posed: Vec<Arc<PolyMesh>> = own.iter().chain(&beside).filter_map(|p| stands(&p.0)).collect();
+        let refs = |v: &[Named]| -> Vec<Arc<PolyMesh>> { v.iter().map(|p| Arc::clone(&p.1)).collect() };
+        let (targets, context) = (refs(&own), refs(&beside));
+        let out = bake::glass(&targets.iter().map(|m| &**m).collect::<Vec<_>>(), &context.iter().map(|m| &**m).collect::<Vec<_>>(), &posed.iter().map(|m| &**m).collect::<Vec<_>>(), &b, &mut MaskCache::default())?;
+        let Some(out) = out else { continue };
+        let on: Vec<&str> = list.iter().zip(&painted).filter(|p| *p.1).map(|p| *p.0).collect();
+        said.push(format!("{} px for {}", out.report.glass.iter().map(|g| format!("{0}x{0}", g.0)).collect::<Vec<_>>().join(" and "), on.join(", ")));
+        for (((n, _), m), _) in own.iter().zip(out.meshes).zip(&painted).filter(|p| *p.1) {
+            for t in m.materials.iter().filter(|x| bake::is_see_through(x)).filter_map(|x| x.maps.as_ref()).flat_map(|x| x.textures()) {
+                images.insert(t.key(), t.size().map_or(0, |s| s.0 * s.1 * 4));
+            }
+            match fixed.iter_mut().chain(moving.iter_mut()).find(|p| p.0 == *n) {
+                Some(p) => p.1 = Arc::new(m),
+                None => scene.redress_part(n, m).map_err(|e| e.to_string())?,
+            }
+        }
+    }
+    let line = if said.is_empty() { String::new() } else { format!("; paint on see-through parts, with its opacity: {}", said.join("; ")) };
+    Ok((line, images.values().sum::<usize>() as f64 * 4.0 / 3.0))
+}
+
 /// Build the asset in `scene`. Returns the names of the new parts and a short report.
 pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Result<(Vec<String>, String), String> {
     if !(50..=2_000_000).contains(&o.target_tris) {
@@ -439,6 +533,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         return Err("there is no opaque part to build an asset from".into());
     }
     o.bake.check_alone(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
+    let diag = whole.aabb().size().len();
+    let pose = o.bake.ao_pose.as_deref().map(|w| scene.in_pose(w).map_err(|e| format!("ao_pose: {e}"))).transpose()?;
+    let stands = |n: &str| pose.as_ref().and_then(|s| s.get_part(n).ok()).map(Arc::clone);
+    let (glass_line, glass_bytes) = paint_on_glass(scene, &names, o, diag, &stands, &mut fixed, &mut moving)?;
     // Hair and leaves of one piece: a mesh for each level instead of one for each part.
     let mut sets: Vec<cards::Set> = Vec::new();
     let glass: Vec<(String, Arc<PolyMesh>)> = clear.iter().filter(|n| scene.part_rig(n).is_none()).filter_map(|n| Some((n.clone(), Arc::clone(scene.get_part(n).ok()?)))).collect();
@@ -452,7 +550,6 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let of_sets: Vec<Vec<(&str, &PolyMesh)>> = sets.iter().map(|s| s.parts.iter().filter_map(|n| glass.iter().find(|p| p.0 == *n)).map(|(n, m)| (n.as_str(), &**m)).collect()).collect();
     clear.retain(|n| !sets.iter().any(|s| s.parts.contains(n)));
     check_groups(o, &names, &fixed.iter().chain(&moving).map(|p| p.0.as_str()).collect::<Vec<_>>(), &sets)?;
-    let diag = whole.aabb().size().len();
     let timed = timing::stage("game_ready: find hidden parts");
     // A group can be taken off: only the main mesh and the group itself cover its parts.
     let around = |meshes: &[(&str, Arc<PolyMesh>)]| -> Vec<crate::bvh::TriBvh> {
@@ -467,8 +564,6 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let solid: Vec<(&str, Arc<PolyMesh>)> = fixed.iter().chain(&moving).map(|(n, m)| (n.as_str(), Arc::clone(m))).collect();
     let bvhs = around(&solid);
     let mut hidden: Vec<String> = fixed.iter().filter(|(n, m)| !visible(m, &bvhs[home(&o.groups, n)], diag)).map(|p| p.0.clone()).collect();
-    let pose = o.bake.ao_pose.as_deref().map(|w| scene.in_pose(w).map_err(|e| format!("ao_pose: {e}"))).transpose()?;
-    let stands = |n: &str| pose.as_ref().and_then(|s| s.get_part(n).ok()).map(Arc::clone);
     if pose.is_some() && !hidden.is_empty() {
         // Teeth behind closed lips are there to be seen when the mouth opens.
         let bvhs = around(&solid.iter().filter_map(|(n, _)| Some((*n, stands(n)?))).collect::<Vec<_>>());
@@ -537,7 +632,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     });
     let mut lod0_tris = 0;
     let mut cards_line: Vec<String> = sets.iter().map(|s| format!("{} ({} part(s))", s.name, s.parts.len())).collect();
-    let mut texture_bytes = 0.0;
+    let mut texture_bytes = glass_bytes;
     let mut draws = 0;
     for (li, share) in o.lods.iter().enumerate() {
         // A model already under the budget still gets lighter levels: shares of what it has.
@@ -742,7 +837,8 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             points(&mut still.iter().copied()).into_iter().for_each(|p| b.include(p));
             hulls.push(box_mesh(&b, op)?);
         }
-        Collision::Convex => hulls.push(small_hull(&points(&mut still.iter().copied()), 64, op)?),
+        // A hull of n corners has at most 2n - 4 triangles; engines take up to 255 corners.
+        Collision::Convex => hulls.push(small_hull(&points(&mut still.iter().copied()), o.collision_tris.map_or(64, |t| (t / 2 + 2).clamp(4, 255)), op)?),
         Collision::ConvexParts => {
             for (m, n) in still.iter().zip(&names_of_parts) {
                 match small_hull(&m.verts, 32, op) {
@@ -754,6 +850,12 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             }
             if hulls.is_empty() {
                 return Err("collision=\"convex_parts\": every part is flat, so there is no solid to collide with; use collision=\"none\"".into());
+            }
+            if let Some(most) = o.collision_tris {
+                // Fewer than 28 triangles make a poor hull: then rather fewer hulls.
+                hulls = fewer_hulls(hulls, most / 28, op)?;
+                let corners = (most / hulls.len() / 2 + 2).clamp(4, 32);
+                hulls = hulls.iter().map(|h| small_hull(&h.verts, corners, op)).collect::<Result<_, _>>()?;
             }
             if !o.engine.names_hulls() {
                 let mut all = PolyMesh::new();
@@ -842,6 +944,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     if !o.groups.is_empty() {
         report.push_str(&format!("; {} meshes with textures of their own: {}", groups_line.len(), groups_line.join(", ")));
     }
+    report.push_str(&glass_line);
     report.push_str(&ao_line);
     report.push_str(&rig_line);
     report.push_str(&key_line);

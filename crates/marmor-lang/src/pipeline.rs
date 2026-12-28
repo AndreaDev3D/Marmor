@@ -3307,7 +3307,13 @@ impl<'a> Parser<'a> {
                     Some(m) if m != "index" && m != "index_based" => {
                         return Err(format!("{ctx}: material_mode must be \"index\" (Blender's default) or \"transfer\" (got \"{m}\")"))
                     }
-                    _ => tools.iter_mut().for_each(|t| index_based_materials(&mesh, t)),
+                    _ => {
+                        use marmor_core::paint::{is_painted, follows_uvs};
+                        if kind == BoolOp::Union && tools.iter().any(|t| is_painted(t) && !is_painted(&mesh) || follows_uvs(t) && !follows_uvs(&mesh)) {
+                            self.scene.push_note(format!("{ctx}: the added part takes this part's material, so its own paint is gone; add(..., material_mode=\"transfer\") keeps it"));
+                        }
+                        tools.iter_mut().for_each(|t| index_based_materials(&mesh, t));
+                    }
                 }
                 let placements = if let Some(at) = kw.get("at") {
                     let pts = at.as_vec3_list(&ctx)?;

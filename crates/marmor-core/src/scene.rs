@@ -1224,7 +1224,7 @@ impl Scene {
             let rest = self.parts.keys().filter(|k| !names.contains(k));
             o.circles = names.iter().map(|n| o.circle(n)).chain(meshes[parts..].iter().map(|_| 0)).chain(rest.map(|n| o.circle(n))).collect();
         }
-        let out = crate::bake::bake(&targets, None, &context, &posed, &o, &mut self.bake_masks)?;
+        let out = crate::bake::bake_painted(&targets, &context, &posed, &o, &mut self.bake_masks)?;
         for (k, m) in out.meshes.into_iter().enumerate() {
             if k < parts {
                 let ptr = Arc::clone(&meshes[k]);

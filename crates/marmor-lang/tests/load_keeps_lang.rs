@@ -143,3 +143,13 @@ fn a_game_asset_loads_as_what_one_sees_close_up() {
     let e = loaded(glb, "p = load(\"x.glb\", parts=\"wheel\")").err().expect("no such part");
     assert!(e.contains("no part of the file fits 'wheel'") && e.contains("LOD1"), "{e}");
 }
+
+#[test]
+fn an_open_skin_of_a_game_asset_comes_back_as_a_surface() {
+    let (_, glb) = file_of("body = box(1, 1, 1) | mat(color=\"#885522\")\npad = grid(0.4, 0.4, nx=2, ny=2, at=(0,0,0.51)) | mat(color=\"#335577\")\ngame_ready(target_tris=400, texture_size=64, lods=[1.0], name=\"kit\", ao_rays=0)");
+    let (p, text) = loaded(glb.clone(), "p = load(\"x.glb\") | move(0, 0, 1)").expect("our own file");
+    assert!(p.surface && text.contains("kind=surface"), "{text}");
+    // A solid with a hole from another tool is still a mistake.
+    let other = loaded(changed(&glb, 0, |j| j["asset"]["generator"] = "another tool".into()), "p = load(\"x.glb\")");
+    assert!(other.is_err());
+}

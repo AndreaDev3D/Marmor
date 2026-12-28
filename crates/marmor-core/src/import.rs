@@ -584,6 +584,7 @@ fn glb_material_maps(mval: &Value, images: &mut GlbImages<'_>) -> Option<(Materi
     // Colour and roughness of the sheen are one image here.
     maps.sheen_map = slot(sheen.and_then(|c| c.get("sheenColorTexture")));
     maps.iridescence_map = slot(film.and_then(|c| c.get("iridescenceTexture")));
+    maps.transmission_map = slot(ext("KHR_materials_transmission").and_then(|c| c.get("transmissionTexture")));
     maps.normal_strength = num(mval.get("normalTexture"), "scale", 1.0);
     maps.ao_strength = num(mval.get("occlusionTexture"), "strength", 1.0);
     maps.clearcoat = num(cc, "clearcoatFactor", 0.0);
@@ -802,7 +803,9 @@ pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMes
     let mats_arr = gltf.get("materials").and_then(|v| v.as_array());
 
     // Build node world transforms -> (mesh_idx, world_matrix) starting from active scene roots
-    let mut mesh_instances: Vec<(String, (usize, [[f64; 4]; 4]))> = Vec::new();
+    // The name of the node, its mesh and where it stands.
+    type Placed = (usize, [[f64; 4]; 4]);
+    let mut mesh_instances: Vec<(String, Placed)> = Vec::new();
     if let Some(nodes) = gltf.get("nodes").and_then(|v| v.as_array()) {
         let mut stack: Vec<(usize, [[f64; 4]; 4], usize)> = Vec::new();
         let active_scene_idx = gltf.get("scene").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
@@ -1160,7 +1163,13 @@ pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMes
     }
     // Several parts of a scene, or a group of `game_ready`, are one part here, whose shells may lie
     // in each other: what Marmor has written comes back in.
-    out.attrs.touching = gen.starts_with("marmor") && passes_through_itself(&out);
+    let ours = gen.starts_with("marmor");
+    // Grip pads and cards are open skins there, and so is the part that holds one.
+    if ours {
+        let inv = crate::invariants::MeshInvariants::compute(&out);
+        out.surface = inv.boundary_edges > 0 && inv.is_valid_surface();
+    }
+    out.attrs.touching = ours && passes_through_itself(&out);
     Ok(out)
 }
 
