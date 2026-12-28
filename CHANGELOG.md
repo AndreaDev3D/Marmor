@@ -71,6 +71,10 @@
   table. Overlaps show their depth, there and in the lint, which lists the deepest first. `touching("mount_*", "hull")`
   tells the lint that parts sink into each other on purpose. `clearance_sweep("door", "hull_*")` turns or slides a
   jointed part through its limits, with what hangs on it, and says how near it comes and where, or where it touches.
+- **A skill for hair, and what a hero character taught:** `marmor skills hair` covers hair cards, brows and lashes. The
+  skills for characters, faces, hard surfaces, texturing, engines, props and vehicles have the lessons of a rigged
+  astronaut with a face, a two-handed tool, a cargo drone and a hover quad, all tried in Unity: cloth folds and tailored
+  UVs, pouches and hoses on bones of their own, a Humanoid avatar straight from the file, and textures as files.
 - **Unity gets no sheen:** `game_ready(engine="unity")` leaves out `KHR_materials_sheen` and its images, which glTFast
   loads but does not show, and `unity.textures` has no sheen file any more. Other engines get it as before.
 - **Files name the version that wrote them:** `.glb`, `.obj`, `.mtl`, `.stl` and `.step` said "marmor-core 0.4" in
