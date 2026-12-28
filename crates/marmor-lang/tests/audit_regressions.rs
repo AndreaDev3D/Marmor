@@ -58,12 +58,11 @@ fn glb_cyclic_and_diamond_dag_return_err_quickly() {
         r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"children":[0,0]}],"meshes":[],"accessors":[],"bufferViews":[]}"#,
         &[],
     );
-    // Measured as work, not wall time (a wall-clock bound failed under machine load): the
-    // reader stops at its node-visit budget, so both graphs end after a fixed number of visits.
-    // Without the budget the cycle (cut only at depth 64) and the 40-level diamond chain
-    // (2^40 paths) would not finish at all.
+    // The reader asks for a tree before it walks: a node with two parents, or one that is its own,
+    // ends the import. Without that the cycle and the 40-level diamond chain (2^40 paths) would
+    // not finish at all. The message is tested, not wall time, which failed under machine load.
     let err = read_glb_bytes(&cyclic).expect_err("cyclic GLB must be rejected");
-    assert!(err.contains("traversal budget"), "cyclic GLB: {err}");
+    assert!(err.contains("not a tree"), "cyclic GLB: {err}");
 
     let nodes: Vec<String> = (0..40)
         .map(|i| format!(r#"{{"children":[{},{}]}}"#, i + 1, i + 1))
@@ -77,7 +76,7 @@ fn glb_cyclic_and_diamond_dag_return_err_quickly() {
         &[],
     );
     let err = read_glb_bytes(&diamond).expect_err("diamond DAG GLB must be rejected");
-    assert!(err.contains("traversal budget"), "diamond DAG GLB: {err}");
+    assert!(err.contains("not a tree"), "diamond DAG GLB: {err}");
 }
 
 #[test]

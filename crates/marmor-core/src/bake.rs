@@ -2040,7 +2040,7 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                         let mut occ = masks.read(&masks.occlusion, c.island, sx, sy, side);
                         let mut texel = None;
                         if held[c.target as usize] {
-                            texel = (!atlas.own.blocks).then(|| ([(x as f32 + 0.5) / side as f32, 1.0 - (y as f32 + 0.5) / side as f32], side));
+                            texel = (!atlas.own.blocks).then_some(([(x as f32 + 0.5) / side as f32, 1.0 - (y as f32 + 0.5) / side as f32], side));
                             occ = occ.fmax(src.held_shade(t, sb, texel));
                         }
                         let foot = c.foot / grid as f64;
