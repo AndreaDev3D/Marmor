@@ -48,10 +48,12 @@ impl Gltf {
     }
 }
 
-/// `name` as a file name that every system takes, Windows too.
+/// `name` as a file name that every system takes, Windows too, at most 100 bytes long.
 fn file_name(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).collect();
-    let s = s.trim_start().trim_end_matches([' ', '.']);
+    let s = s.trim_start();
+    let end = s.char_indices().map(|(i, c)| i + c.len_utf8()).take_while(|&end| end <= 100).last().unwrap_or(0);
+    let s = s[..end].trim_end_matches([' ', '.']);
     let device = s.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
     let numbered = |p: &str| device.strip_prefix(p).is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit());
     match s {
@@ -322,6 +324,10 @@ mod tests {
         let named = |n: &str, k: u8| Arc::new(Texture::from_grey(n, 1, 1, &[k]));
         let list = [named("hull_AO", 0), named("Hull_ao", 1), named("a/b:c", 2), named("con", 3), named("Lpt1.old", 4), named(" .. ", 5), named("hull_ao_2", 6), named("comet", 7)];
         assert_eq!(image_files(&list, &|_, _| true), ["hull_AO.png", "Hull_ao_2.png", "a_b_c.png", "_con.png", "_Lpt1.old.png", "image.png", "hull_ao_2_2.png", "comet.png"]);
+        // Cut between two letters, never within one.
+        let long = |end: &str| named(&format!("{}{end}", "\u{e4}b".repeat(90)), 0);
+        let cut = "\u{e4}b".repeat(33);
+        assert_eq!(image_files(&[long("x"), long("y")], &|_, _| true), [format!("{cut}.png"), format!("{cut}_2.png")]);
         assert_eq!(image_uri("Lack #2 \u{e4}.png"), "Textures/Lack%20%232%20%C3%A4.png");
     }
 }

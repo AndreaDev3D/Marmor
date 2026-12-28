@@ -1760,7 +1760,7 @@ marmor eval --scene --out model/crate.gltf crate.marmor     # crate.gltf, crate.
 
 Unity's glTFast keeps the images inside a `.glb` uncompressed: no *Max Size*, no compression, 21 MB for each 2048 px image. Images that are files go through the engine's own texture importer. Everything else is as in the `.glb`: nodes, levels, bones, clips, shape keys.
 
-- Two images of one name become `name.png` and `name_2.png`, also where the names differ only in upper and lower case. Characters that Windows refuses in a file name become `_`.
+- Two images of one name become `name.png` and `name_2.png`, also where the names differ only in upper and lower case. Characters that Windows refuses in a file name become `_`, and a name is cut after 100 bytes.
 - Files that the export did not make stay: your own pictures, and those of another `.gltf` in the folder. An image that would replace one gets another name (`paint_2.png`); a foreign `name.bin` stops the export. The `.gltf` lists the images it made in `asset.extras.marmor_files`, and the next export replaces only those. When one of the files cannot be written, the model that was there stays whole.
 - An image that `mat()` packs is called after the material: `arm_orm.png` for `mat("arm", roughness_map=...)`.
 - `load()` reads `.glb`, not `.gltf`. Bytes alone (npm, WASM, the HTTP server) cannot hold several files and refuse `.gltf`; use `.glb` there.
