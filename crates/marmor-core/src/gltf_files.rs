@@ -232,23 +232,26 @@ fn replace_all(files: &[(PathBuf, &[u8])]) -> Result<(), String> {
     let jobs: Vec<(PathBuf, PathBuf, PathBuf, &[u8])> = files
         .iter()
         .map(|&(ref p, bytes)| {
-            let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+            let p = std::fs::canonicalize(p).ok().filter(|_| p.is_symlink()).unwrap_or_else(|| p.clone());
             (beside(&p, "new"), beside(&p, "old"), p, bytes)
         })
         .collect();
+    // A file that another program is reading cannot be renamed over, but often written.
+    let put = |from: &Path, to: &Path| std::fs::rename(from, to).or_else(|_| std::fs::copy(from, to).map(drop));
+    let same = |a: &Path, b: &Path| std::fs::read(a).is_ok_and(|a| std::fs::read(b).is_ok_and(|b| a == b));
     let mut placed = 0;
     let mut work = || -> Result<(), String> {
         for (new, old, p, bytes) in &jobs {
             std::fs::write(new, bytes).map_err(|e| fail(p, e))?;
             match std::fs::symlink_metadata(p) {
                 Ok(m) if m.permissions().readonly() => return Err(format!("cannot write '{}': it is read-only", p.display())),
-                Ok(_) => std::fs::hard_link(p, old).or_else(|_| std::fs::copy(p, old).map(drop)).map_err(|e| fail(p, e))?,
+                Ok(_) => std::fs::copy(p, old).map(drop).map_err(|e| fail(p, e))?,
                 Err(_) => {}
             }
         }
         for (new, _, p, _) in &jobs {
-            std::fs::rename(new, p).map_err(|e| fail(p, e))?;
             placed += 1;
+            put(new, p).map_err(|e| fail(p, e))?;
         }
         Ok(())
     };
@@ -256,8 +259,9 @@ fn replace_all(files: &[(PathBuf, &[u8])]) -> Result<(), String> {
     let mut lost = Vec::new();
     if done.is_err() {
         for (_, old, p, _) in &jobs[..placed] {
-            let back = if old.exists() { std::fs::rename(old, p) } else { std::fs::remove_file(p) };
-            if back.is_err() && old.exists() {
+            if !old.exists() {
+                let _ = std::fs::remove_file(p);
+            } else if !same(old, p) && put(old, p).is_err() {
                 lost.push(old.clone());
             }
         }
