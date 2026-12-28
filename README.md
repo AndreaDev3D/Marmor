@@ -81,7 +81,7 @@ More for agents: [`AGENTS.md`](AGENTS.md), [`llms.txt`](llms.txt), and a [gramma
 - **Pictures.** A preview in about 12 ms, photographs with soft light, reflections and glass, `.gif` films and drawings with dimensions, all on the CPU.
 - **Files.** Out: `.glb`, `.gltf`, `.usdz`, `.usda`, `.step` (flat faces), `.3mf`, `.stl`, `.obj`, `.svg`, `.png`, `.gif`, and `.blend` with Blender installed. In: `.glb`, `.obj`, `.stl`.
 
-The npm version does the same, with textures up to 2048 px and without separate texture folders.
+The npm version does the same, with textures up to 2048 px, and without separate texture folders and `.gltf`.
 
 ## Measured
 

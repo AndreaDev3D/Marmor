@@ -210,7 +210,7 @@ _high = _leg | subsurf(4)
 leg = _leg | subsurf(1) | smooth() | rig() | bake(from=_high, resolution=1024)
 _shell = revolve([(6.6,25), (8,24.6), (8.8,26), (9,31), (8.6,36), (7.6,38.4), (6.4,38.6), (7,36), (7.2,31), (6.8,27), (6.6,25)], segs=8)
 _shell_high = _shell | subsurf(4) | smooth() | mat("shell", color="#8F8776", roughness=0.6)
-  | paint("#AEA592", mask="noise", scale=9, softness=0.6, opacity=0.7) | paint("#241D18", stroke=[(5.3,-5.6,37), (6.2,-5.3,34), (5.3,-6.4,31), (5.9,-5.9,27)], radius=0.5, falloff=0.6, height=-0.2)
+  | paint("#AEA592", mask="noise", scale=9, softness=0.6, opacity=0.7) | paint("#241D18", stroke=[(5.3,-5.6,37), (6.2,-5.3,34), (5.3,-6.4,31), (5.9,-5.9,27)], radius=0.5, falloff=0.6, height=-0.2, snap=true)
 shell = _shell | subsurf(1) | smooth() | vgroup("upper") | rig() | bake(from=_shell_high, resolution=512)
 game_ready(target_tris=6000, texture_size=1024, name="limb")
 ```
