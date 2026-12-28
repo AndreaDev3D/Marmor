@@ -198,9 +198,9 @@ fn wrong_half(m: &PolyMesh) -> f64 {
         let image = maps.base_color.as_ref().expect("an image").image().expect("pixels");
         let n = f.uvs.len() as f32;
         let uv = f.uvs.iter().fold([0.0; 2], |s, q| [s[0] + q[0] / n, s[1] + q[1] / n]);
-        let x = ((uv[0] * image.width as f32) as usize).min(image.width as usize - 1);
-        let y = (((1.0 - uv[1]) * image.height as f32) as usize).min(image.height as usize - 1);
-        let px = &image.rgba[(y * image.width as usize + x) * 4..][..3];
+        let x = ((uv[0] * image.width as f32) as usize).min(image.width - 1);
+        let y = (((1.0 - uv[1]) * image.height as f32) as usize).min(image.height - 1);
+        let px = &image.rgba[(y * image.width + x) * 4..][..3];
         let z = m.face_centroid(fi).z;
         all += m.face_area(fi);
         if (px[0] > px[2]) != (z > 0.0) && z.abs() > 0.02 {

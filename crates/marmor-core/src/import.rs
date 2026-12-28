@@ -854,7 +854,9 @@ fn glb_nodes(gltf: &Value) -> Result<Vec<Hung>, String> {
     // Build node world transforms -> (mesh_idx, world_matrix) starting from active scene roots
     let mut mesh_instances: Vec<Hung> = Vec::new();
     if let Some(nodes) = gltf.get("nodes").and_then(|v| v.as_array()) {
-        let mut stack: Vec<(usize, [[f64; 4]; 4], usize, Option<usize>)> = Vec::new();
+        // A node, where the one above it stands, how deep it hangs, and the one above.
+        type Next = (usize, [[f64; 4]; 4], usize, Option<usize>);
+        let mut stack: Vec<Next> = Vec::new();
         let active_scene_idx = gltf.get("scene").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         if let Some(root_nodes) = gltf
             .get("scenes")
@@ -1124,18 +1126,18 @@ fn read_glb_nodes(images: &mut GlbImages, nodes: &[Placed], opts: &ImportOptions
             // The UV set the texture reads; without a texture the first, for one that comes later.
             let uvs: Option<Vec<[f32; 2]>> = Some(mat_slot.and_then(|s| uv_sets.get(&s)).copied().unwrap_or(0))
                 .and_then(|set| prim.get("attributes")?.get(format!("TEXCOORD_{set}"))?.as_u64())
-                .and_then(|a| read_glb_uvs(&gltf, bin, a as usize))
+                .and_then(|a| read_glb_uvs(gltf, bin, a as usize))
                 .filter(|v| v.len() == pos_count);
             let uvs2: Option<Vec<[f32; 2]>> = mat_slot
                 .filter(|s| out.materials.get(*s as usize).is_some_and(|m| m.maps.as_ref().is_some_and(|x| x.occlusion_uv2)))
                 .and_then(|_| prim.get("attributes")?.get("TEXCOORD_1")?.as_u64())
-                .and_then(|a| read_glb_uvs(&gltf, bin, a as usize))
+                .and_then(|a| read_glb_uvs(gltf, bin, a as usize))
                 .filter(|v| v.len() == pos_count);
 
             let normals: Option<Vec<Vec3>> = prim
                 .get("attributes")
                 .and_then(|a| a.get("NORMAL")?.as_u64())
-                .and_then(|a| read_glb_normals(&gltf, bin, a as usize))
+                .and_then(|a| read_glb_normals(gltf, bin, a as usize))
                 .filter(|v| v.len() == pos_count)
                 .map(|v| {
                     let turned = v.into_iter().map(|n| mat4_transform_normal(&world_m, n));
