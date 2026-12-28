@@ -252,6 +252,8 @@ fn dense_sheets_that_cross_at_a_shallow_angle_overlap() {
     let flat = |n: usize| format!("grid(2,2,{n},{n})");
     let turned = |n: usize, z: &str| format!("grid(2,2,{n},{n}) | rotate(0,0,13) | set_position(\"(x, y, {z})\")");
     let soft = "set_position(\"(x, y, z + 0.1*sin(2*x)*cos(2*y))\")";
+    let layers = format!("{0} | join({0} | move(0, 0, 0.2))", flat(10));
+    let waves = |n: usize, z: &str| format!("grid(1.6,1,{n},4) | set_position(\"(x, y, {z})\")");
     for (s, t) in [
         (flat(40), turned(40, "0.02*(x+0.333)")),
         (flat(100), turned(100, "0.02*(x+0.333)")),
@@ -259,6 +261,10 @@ fn dense_sheets_that_cross_at_a_shallow_angle_overlap() {
         // Neither side is a matter of who comes first.
         (flat(1), turned(100, "0.02*(x+0.133)")),
         (turned(100, "0.02*(x+0.133)"), flat(1)),
+        // One of two layers.
+        (layers.clone(), turned(100, "0.02*(x+0.333)")),
+        (turned(100, "0.2 + 0.02*(x+0.333)"), layers.clone()),
+        (waves(64, "0.21*abs(2*(x*2.5 - floor(x*2.5+0.5)))"), layers.clone()),
     ] {
         let text = said(&s, &t);
         assert!(text.contains("INTERSECTING"), "{s} and {t}: {text}");
@@ -269,6 +275,10 @@ fn dense_sheets_that_cross_at_a_shallow_angle_overlap() {
         (flat(100), turned(100, "0.3*x*x")),
         (flat(100), turned(100, "0.3*max(x,0)*max(x,0)")),
         (format!("{} | {soft}", flat(30)), format!("grid(1.3,1.1,111,97) | rotate(0,0,31) | {soft}")),
+        // It fits between two layers, and touches both.
+        (layers.clone(), waves(24, "0.2*abs(2*(x*2.5 - floor(x*2.5+0.5)))")),
+        (waves(24, "0.2*abs(2*(x*2.5 - floor(x*2.5+0.5)))"), layers.clone()),
+        (layers, waves(80, "0.2*min((x*2.5 - floor(x*2.5))/0.3, (1 - x*2.5 + floor(x*2.5))/0.7)")),
         // It lies on the other and goes down behind its edge.
         ("grid(1,1,50,50)".into(), "grid(3,1,151,50) | set_position(\"(x, y, 0.1*max(0.2-x,0) - 0.4*max(x-0.51,0))\")".into()),
     ] {

@@ -1113,8 +1113,8 @@ struct Net {
     end_points: Vec<bool>,
     /// How far each triangle may lie from the smooth surface it stands for, to be on the safe side.
     bend: Vec<f64>,
-    /// All triangles face the same side of the sheet.
-    one_sided: bool,
+    /// The pieces that hang together by edges of two triangles: their triangles, and whether all of these face the same side.
+    pieces: Vec<(Vec<u32>, bool)>,
 }
 
 impl Net {
@@ -1138,7 +1138,9 @@ impl Net {
                 edges.entry((a.min(b), a.max(b))).or_default().push((t as u32, k as u8));
             }
         }
-        let mut net = Net { ends: vec![0; corners.len()], end_points: vec![false; points.len()], bend: vec![0.0; corners.len()], one_sided: true, corners, points };
+        let mut net = Net { ends: vec![0; corners.len()], end_points: vec![false; points.len()], bend: vec![0.0; corners.len()], pieces: Vec::new(), corners, points };
+        use crate::invariants::{dsu_find, dsu_union};
+        let (mut joined, mut turned): (Vec<u32>, Vec<u32>) = ((0..net.corners.len() as u32).collect(), Vec::new());
         for (&(a, b), on) in &edges {
             let &[(t, k), (u, j)] = on.as_slice() else {
                 for &(t, k) in on {
@@ -1147,7 +1149,10 @@ impl Net {
                 (net.end_points[a as usize], net.end_points[b as usize]) = (true, true);
                 continue;
             };
-            net.one_sided &= net.corners[t as usize][k as usize] != net.corners[u as usize][j as usize];
+            dsu_union(&mut joined, t, u);
+            if net.corners[t as usize][k as usize] == net.corners[u as usize][j as usize] {
+                turned.push(t);
+            }
             if let (Some(n), Some(m)) = (p.normals[t as usize], p.normals[u as usize]) {
                 let angle = (n - m).len();
                 for t in [t, u] {
@@ -1158,26 +1163,72 @@ impl Net {
                 }
             }
         }
+        let mut number = vec![u32::MAX; joined.len()];
+        for t in 0..joined.len() as u32 {
+            let k = &mut number[dsu_find(&mut joined, t) as usize];
+            if *k == u32::MAX {
+                *k = net.pieces.len() as u32;
+                net.pieces.push((Vec::new(), true));
+            }
+            net.pieces[*k as usize].0.push(t);
+        }
+        for t in turned {
+            net.pieces[number[dsu_find(&mut joined, t) as usize] as usize].1 = false;
+        }
         net
     }
 }
 
-/// Does the sheet `na` pass from one side of the sheet `b` to the other, at however shallow an angle
+/// Does the sheet `a` pass from one side of the sheet `b` to the other, at however shallow an angle
 /// and with however small faces? Then a zone of it that lies on `b`, within `eps`, has neighbours on
-/// both sides. Sheets that only meet, or stand for the same curved surface, have none.
-fn passes_through(na: &Net, b: &Prepared, nb: &Net, eps: f64) -> bool {
-    if !nb.one_sided {
-        return false;
-    }
+/// both sides. Sheets that only meet, or stand for the same curved surface, have none. Each connected
+/// piece of `b` is judged by itself: what fits between two layers is above the one and below the other.
+fn passes_through(a: &Prepared, na: &Net, b: &Prepared, nb: &Net, eps: f64) -> bool {
     let mut bend = vec![0.0f64; na.points.len()];
     for (c, &k) in na.corners.iter().zip(&na.bend) {
         c.iter().for_each(|&v| bend[v as usize] = bend[v as usize].fmax(k));
     }
-    // 0 on `b`, 1 and -1 off it, `None` past its border or at a sharp fold.
-    let sides: Vec<Option<i8>> = crate::par::each(na.points.len(), |i| {
-        let p = na.points[i];
-        let (d2, t, on) = b.bvh.nearest(&b.tris, p);
-        let n = b.normals.get(t).copied().flatten()?;
+    let most = bend.iter().copied().fold(0.0, f64::fmax);
+    let (mut near, mut slot) = (Vec::new(), vec![0u32; na.points.len()]);
+    nb.pieces.iter().filter(|p| p.1).any(|(piece, _)| {
+        // The triangles of `a` within reach of the piece, their points, and the place of each of these.
+        let mut bb = Aabb::empty();
+        for t in piece.iter().map(|&t| &b.tris[t as usize].aabb) {
+            bb.include(t.min);
+            bb.include(t.max);
+        }
+        let reach = eps + piece.iter().map(|&t| nb.bend[t as usize]).fold(0.0, f64::fmax);
+        let pad = Vec3::splat(reach + most);
+        a.bvh.query_overlap(&Aabb { min: bb.min - pad, max: bb.max + pad }, &mut near);
+        near.retain(|&t| {
+            let own = na.corners[t as usize].iter().map(|&v| bend[v as usize]).fold(0.0, f64::fmax);
+            a.tris[t as usize].aabb.overlaps(&bb, reach + own)
+        });
+        let mut points: Vec<u32> = near.iter().flat_map(|&t| na.corners[t as usize]).collect();
+        points.sort_unstable();
+        points.dedup();
+        points.iter().enumerate().for_each(|(i, &v)| slot[v as usize] = i as u32);
+        let faces: Vec<[u32; 3]> = near.iter().map(|&t| na.corners[t as usize].map(|v| slot[v as usize])).collect();
+        !faces.is_empty() && crosses_piece(na, &points, &faces, &bend, b, nb, piece, eps)
+    })
+}
+
+/// [`passes_through`] for one connected piece of `b`, and the `faces` of the sheet `na` near it: each
+/// corner is the place of its point in `points`.
+#[expect(clippy::too_many_arguments, reason = "two sheets, the part of each that counts, and what is measured on them")]
+fn crosses_piece(na: &Net, points: &[u32], faces: &[[u32; 3]], bend: &[f64], b: &Prepared, nb: &Net, piece: &[u32], eps: f64) -> bool {
+    let own: Option<(Vec<FastTri>, SpatialBvh)> = (piece.len() < b.tris.len()).then(|| {
+        let tris: Vec<FastTri> = piece.iter().map(|&t| FastTri::new(b.tris[t as usize].v)).collect();
+        let bvh = SpatialBvh::build(&tris);
+        (tris, bvh)
+    });
+    let (tris, bvh) = own.as_ref().map_or((&b.tris, &b.bvh), |(t, v)| (t, v));
+    // 0 on the piece, 1 and -1 off it, `None` past its border or at a sharp fold.
+    let side = |i: usize| -> Option<i8> {
+        let (p, bend) = (na.points[points[i] as usize], bend[points[i] as usize]);
+        let (d2, t, on) = bvh.nearest(tris, p);
+        let t = *piece.get(t)? as usize;
+        let n = b.normals[t]?;
         let (v, c) = (&b.tris[t].v, &nb.corners[t]);
         let past = (0..3).any(|k| {
             let (from, way) = (v[k], v[(k + 1) % 3] - v[k]);
@@ -1186,16 +1237,17 @@ fn passes_through(na: &Net, b: &Prepared, nb: &Net, eps: f64) -> bool {
             edge && (from + way * along - on).len() < 1e-3 * eps || corner && (from - on).len() < 1e-3 * eps
         });
         let (d, h) = (d2.sqrt(), (p - on).dot(n));
-        match (past, d <= eps + bend[i] + nb.bend[t]) {
+        match (past, d <= eps + bend + nb.bend[t]) {
             (true, _) => None,
             (_, true) => Some(0),
             _ if h.abs() < 0.5 * d => None,
             _ => Some(if h > 0.0 { 1 } else { -1 }),
         }
-    });
+    };
+    let sides: Vec<Option<i8>> = crate::par::runs(points.len(), 256, |r| r.map(side).collect::<Vec<_>>()).concat();
     use crate::invariants::{dsu_find, dsu_union};
-    let mut zones: Vec<u32> = (0..na.points.len() as u32).collect();
-    let edges = || na.corners.iter().flat_map(|c| [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])]);
+    let mut zones: Vec<u32> = (0..points.len() as u32).collect();
+    let edges = || faces.iter().flat_map(|c| [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])]);
     for (v, w) in edges().filter(|&(v, w)| sides[v as usize] == Some(0) && sides[w as usize] == Some(0)) {
         dsu_union(&mut zones, v, w);
     }
@@ -1267,7 +1319,7 @@ fn share_room(a: &Prepared, b: &Prepared) -> bool {
     }
     a.mesh.surface && b.mesh.surface && {
         let (na, nb) = (Net::new(a), Net::new(b));
-        passes_through(&na, b, &nb, eps) || passes_through(&nb, a, &na, eps)
+        passes_through(a, &na, b, &nb, eps) || passes_through(b, &nb, a, &na, eps)
     }
 }
 
