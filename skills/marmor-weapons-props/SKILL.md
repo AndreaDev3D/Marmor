@@ -132,6 +132,10 @@ clearance(_pulled, frame)
 - **A little weight pulls every angle to its resting value,** or arms come out straight and the back twisted. For the rider it was not enough: a lower limit for the lean of the back brought the elbows from 15 to 51 degrees.
 - `scipy.optimize.least_squares` with bounds and a dozen different starts, the lowest error wins. Write the angles out as `pose()` or as a clip, and hand them to the animator with the model.
 - **What to look at:** index finger beside the trigger, thumb round the grip, wrist clear of the stock, tank clear of the knees, backpack clear of the rack. Reach from shoulder to fist was 61 cm on that figure; a carry handle further away needs a turn of the back.
+- **Aiming a rifle across the body:** muzzle 62 degrees to the side and 7 down, grip 38 cm in front of the spine and 23 cm below the shoulders, chest turned a quarter of the way after it. The hand under the fore-end has its thumb side along the barrel and its palm rolled up by 38 degrees, fingers bent 40, 48 and 24. Feet 85 cm apart, toes turned out by 40, hips 17 cm lower. Give leaning to the side four times the weight of the other angles, or the figure tips after the muzzle.
+- **A pistol in both hands:** grip at arm's length (65 cm), 5 cm above the shoulders, hips turned 22 degrees away from the line of fire. The second fist lies 3.0 cm to the left, 3.4 in front and 3.8 below the first, its palm rolled up by 38 degrees, fingers a little open (56, 58, 30): it cups the first hand and nothing sinks in.
+- **Twist belongs in the hand, not in the elbow.** Allow the lower arm 40 degrees about its own axis and give the hand the rest; a cuff on a bone of its own hides it.
+- **Try poses on a light copy:** only LOD0, all pictures at 512 px. Ours went from 320 to 21 MB, and a trial from minutes to 12 seconds. Take the full file for the last picture only.
 
 ## 4. First Person: Pixels and Triangles
 

@@ -147,6 +147,8 @@ done
 
 Export the baked model once as `.glb` and photograph a script that only loads it: `model = load("model.glb")`. Then no picture waits for the bake.
 
+**Two finished models in one picture share one budget:** 128 million pixels of textures for the scene. Over it, images are left out with a warning, and the model that came last turns dark and flat. A 4096 px image counts 16.8 million, so give a figure and its bike copies with smaller normal and ORM images, and read the messages of the run.
+
 ## 7. A Render as a Fault Finder
 
 | You see | It is | Fix |
