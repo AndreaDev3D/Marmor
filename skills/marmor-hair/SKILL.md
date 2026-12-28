@@ -83,10 +83,10 @@ hair_3 = _flat | set_position("path(floor(x), x - floor(x) - 0.5, 1 - y, 0.05, -
 
 For the picture, take `color_map="strip.png", alpha_mode="mask", alpha_cutoff=0.35` in place of `color` (paths start at the script's folder).
 
-- **`_hull` gives the normals.** Cards that keep their own normals sparkle and show every edge. Mix 0.9 for all that lies on the head, 0.3 for cards turned round or on edge: at 0.6 those turn black.
+- **`_hull` gives the normals.** Cards that keep their own normals sparkle and show every edge. Mix 0.9 for all that lies on the head, 0.3 for cards turned round: at 0.6 those turn black.
 - **5 to 10 rows per card**, closer where the path bends. Two quads across with a slightly raised middle for wide and free cards, one for the rest.
 - **6 to 10 times as long as wide.** To shorten a card cut the root end of the picture, never the tip.
-- **A free lock needs an underside and a side:** a card turned round 0.17 cm below it, and on the fringe one more on edge (rolled by about 60 degrees), or the lock is a line in profile and black from below.
+- **A free lock needs an underside:** a card turned round 0.17 cm below it, or it is black from below. No cards on edge to give it a side: whoever stands on their back sees them black. We tried, and took them all out again.
 
 ### Layers of a short cut
 
@@ -137,6 +137,7 @@ Test every pair of cards (does an edge of one go through a triangle of the other
 | Noodles, kinks | Rows evenly spaced | More rows where it bends |
 | Saw teeth at the nape | Wide cards end on the line | Stop them 0.35 cm inside, thin strokes over the line |
 | Black fuzz on the skyline | Locks that point at the viewer | No lifted tips in front of the crown |
+| Black, blunt tufts on the crown, from the front | At eye height one looks under every card that lies flat or rises over the crown; a turned card below is in the shade too | Make each crown card an arch, more bent than the head: root low, highest in the middle, tip 0.2 to 0.35 cm down again. Layers close together (base at 0.75, middle at 0.9 of the hair's height), roll below 7 degrees, nothing on edge. Then a few thin cards over the crest |
 | Lines round the cards | The studio view draws outlines on open sheets | Judge in `iso+photo=24` |
 | White rim | White under the transparent part | Hair colour everywhere |
 
