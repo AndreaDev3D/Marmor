@@ -54,6 +54,14 @@ fn covers(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], sign: f32, px: f32, py: f32)
     edge_fn(p1, p2, px, py) * sign >= -1e-4 && edge_fn(p2, p0, px, py) * sign >= -1e-4 && edge_fn(p0, p1, px, py) * sign >= -1e-4
 }
 
+/// Whether a triangle of an outward-wound solid shows its back on the screen, where y runs down.
+/// The two triangles of a bent quad may face different ways, whatever the normal of the quad says:
+/// where one of them is left out by that normal, the background shows through a closed mesh.
+#[inline]
+fn shows_back([p0, p1, p2]: [[f32; 3]; 3]) -> bool {
+    (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]) > 0.0
+}
+
 struct Framebuffer {
     w: usize,
     h: usize,
@@ -725,10 +733,14 @@ fn render_views_rgb(
                 ((by0.fmax(by1)).ceil() as i32 + 2).min(vp.3),
             );
 
+            // Turned away from the camera (cam.fwd points into scene).
+            let mirrored = cam.right.cross(cam.up).dot(cam.fwd) * frame.sx * frame.sy > 0.0;
+            let turned_away = |t: &RenderTri| t.face_n.dot(cam.fwd) > 0.05 && shows_back(t.verts.map(|v| proj_verts[v])) != mirrored;
+
             let mut translucent_indices: Vec<(f32, usize)> = Vec::new();
             for (ti, t) in tris.iter().enumerate() {
-                // Backface cull on outward-wound solids unless double_sided (cam.fwd points into scene)
-                let back_facing = t.face_n.dot(cam.fwd) > 0.05;
+                // Backface cull on outward-wound solids unless double_sided
+                let back_facing = turned_away(t);
                 if back_facing && !t.double_sided {
                     continue;
                 }
@@ -786,7 +798,7 @@ fn render_views_rgb(
                     let vp = &(vp.0, y0, vp.2, (y0 + BLEND_ROWS).min(vp.3));
                     for &(_, ti) in &translucent_indices {
                         let t = &tris[ti];
-                        let back_facing = t.face_n.dot(cam.fwd) > 0.05;
+                        let back_facing = turned_away(t);
                         let flip = if back_facing { -1.0 } else { 1.0 };
                         let p0 = proj_verts[t.verts[0]];
                         let p1 = proj_verts[t.verts[1]];
@@ -814,7 +826,7 @@ fn render_views_rgb(
             }
 
             if style.wire != Wire::None {
-                let seen = tris.iter().filter(|t| t.double_sided || t.face_n.dot(cam.fwd) <= 0.05);
+                let seen = tris.iter().filter(|t| t.double_sided || !turned_away(t));
                 let shapes = seen.map(|t| (t.verts.map(|v| proj_verts[v]), if style.wire == Wire::Triangles { 7 } else { t.sides }));
                 overlay::draw_mesh_lines(&mut fb, shapes, *vp, style.over as f32, |z| z + 5e-5);
             }
@@ -2415,6 +2427,9 @@ fn parse_mode(s: &str, eye: bool) -> Result<(MeasuredMode, ViewStyle), String> {
         if let Ok(m) = MeasuredMode::parse(one) {
             return if eye && m == MeasuredMode::Mask { Err("mode mask needs a measured camera (view + scale)".into()) } else { Ok((m, style)) };
         }
+    }
+    if let Some((look, clip)) = s.split_once('@') {
+        return Err(format!("the moment of a clip goes with the view, not with the mode: view \"iso+{look}@{clip}\", also beside eye and look"));
     }
     for w in words.into_iter().filter(|w| !matches!(w.to_ascii_lowercase().as_str(), "shaded" | "shade" | "studio")) {
         style.add(w).map_err(|e| if e.starts_with("unknown overlay") { format!("unknown render mode '{w}' (expected shaded, mask{}, or {STYLE_NAMES})", if eye { ", blur" } else { "" }) } else { e })?;

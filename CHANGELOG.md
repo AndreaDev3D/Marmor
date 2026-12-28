@@ -23,15 +23,18 @@
   accessors, as Blender's own exporter does). The keys of a head with 35 of them on 4 levels take 2.3 MB instead of
   37 MB. Nothing is rounded; Blender, three.js and Unity's glTFast read them.
 - **Fuller textures (your baked images change):** the islands of a new atlas are laid out by their outline instead of
-  the box around them, so bent hoses nest and small pieces fill the gaps. Real models use 50 to 65 % of the image
-  instead of 20 to 37 %, which gives them about 1.4 times as many texels per metre. The paint takes a second pair of
-  samples only where the first two differ, so most bakes take about as long as before (up to 15 % more); a model of
-  thousands of thin pieces, whose image was only a fifth full, takes a third longer. `padding=` is now the gap between
-  two islands, as the manual says; it was twice that.
+  the box around them, so bent hoses nest and small pieces fill the gaps. Real models use 54 to 62 % of the image
+  instead of 20 to 37 %, which gives them about 1.3 times as many texels per metre; a motorcycle of 5,800 thin pieces
+  uses 34 % instead of 21 %. The paint takes a second pair of samples only where the first two differ, so most bakes
+  take about as long as before (up to 15 % more). `padding=` is now the gap between two islands, as the manual says; it
+  was twice that. The default gap is 1/256 of the side: 8 px at 2048, where it was 17. That keeps neighbours apart in
+  the smaller images down to 40 % of the size, about as far as each level of detail is used. More islands than an
+  image can hold are refused at once.
 - **Your own UVs stay:** a part whose UVs come from a UV op or a loaded file keeps that layout in a bake of the whole
   scene and in `game_ready()`, where every part used to be unwrapped again. Alone in its group it keeps every texel of
-  the texture it already has, and its lower levels wear the same images: the simplifier holds the UV seams. Beside
-  other parts the layout is packed as one block. The log says `own UVs kept` or why not; `uv="unwrap"` is the old way.
+  the texture it already has, and its lower levels wear the same images: the simplifier holds the UV seams. A level too
+  light to hold them gets a texture of its own. Beside other parts the layout is packed as one block. The log says
+  `own UVs kept` or why not; `uv="unwrap"` is the old way.
 - **`uv_rectify(faces=, region=)` for tailored parts:** a sleeve, a trouser leg or a strap that is one grid of quads
   between its seams becomes a straight rectangle that fills the region you give it. No quad's skew spreads, as it does
   from the active quad of `follow_active_quads`.
@@ -39,9 +42,13 @@
   names parts that move against the rest, such as shoulder pads on a sleeve. They shade only themselves.
 - **A loaded `.glb` looks as it does in its file:** `load()` ignored the normals in it and shaded with 30 degrees, so a
   soft part came back with hard dark triangles. It keeps them now, as Blender does. It also takes files of up to 256 MB
-  (32 MB before), and files whose shells lie in each other when Marmor wrote them.
-- **Look at a finished model:** `marmor render crate.glb --out look.png` works without a script. `load()` reads only the
-  full level of a game asset, where all levels used to lie in each other, and `parts=["head_*"]` chooses by name.
+  (32 MB before), and files whose shells lie in each other or side by side when Marmor wrote them.
+- **Look at a finished model:** `marmor render crate.glb --out look.png` works without a script, and so do `eval`,
+  `draw` and `lint`, which know the parts of the file by their names. `load()` reads only the full level of a game
+  asset, where all levels used to lie in each other, and `parts=["head_*"]` chooses by name.
+- **No light slivers in previews:** a quad that is not flat is drawn as two triangles. Where a surface turns away from
+  the camera one of them can still face it, but it was left out with the quad's normal, and the background showed
+  through a closed mesh. Each triangle now speaks for itself.
 - **Patterns along a tube:** `paint(pattern="weave", mapping="along", scale=0.002)` has one real size round and along,
   and closes round the tube. `scale=(u, v)` sets both by hand with `mapping="uv"`.
 - **Paint on glass:** dust on a visor, mud on a windscreen or a sticker on a pane was lost in `bake()` and
@@ -55,7 +62,9 @@
   loads but does not show, and `unity.textures` has no sheen file any more. Other engines get it as before.
 - **Files name the version that wrote them:** `.glb`, `.obj`, `.mtl`, `.stl` and `.step` said "marmor-core 0.4" in
   every release since. They say "Marmor" and the real version now.
-- **Small things:** `join([a, b, c])` takes a list. `game_ready(collision_tris=300)` limits the collision shape.
+- **Small things:** `join([a, b, c])` takes a list, and `add([a, b], c)` a list and more parts. `revolve` says when an
+  open ring profile became a solid disc. `set_normals_from_faces` and its sisters count the normals that changed, and say
+  why when none did. `game_ready(collision_tris=300)` limits the collision shape.
   `load()` takes back a file of Marmor's own that holds an open skin, such as a grip pad. A full coat with
   `blend="multiply"` straight on a `mat()` counted twice. `add` says when the added part loses its paint. `intersect` and `cut` no longer claim an overlap that is not there when
   one part stands in the opening of a U-shaped one. `fill_slits` in a reference fit closes narrow slits and leaves real

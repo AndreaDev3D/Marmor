@@ -53,6 +53,14 @@ Authoritative specification for Marmor's two modeling dialects, semantic selecto
 ### Clearances of many parts
 
 ```text
+hull = box(4, 1, 1)
+frame = box(2, 1, 0.1, at=(0, 0, -1.55))
+wing_L = box(1, 2, 0.1, at=(0, -1.5, 0.2))
+wing_R = box(1, 2, 0.1, at=(0, 1.6, 0.2))
+leg_L = box(0.1, 0.1, 0.9, at=(-0.8, 0, -1.05))
+leg_R = box(0.1, 0.1, 0.9, at=(0.8, 0, -1.05))
+mount_1 = box(0.2, 0.2, 0.2, at=(0, 0, 0.55))
+
 clearance("wing_*", "hull")              # every wing against the hull
 clearance(["leg_L", "leg_R"], "frame")   # a list of names, or of parts
 clearance("leg_*")                       # each against each
@@ -1106,8 +1114,8 @@ bake(resolution=512)
 |---|---|
 | `resolution=1024` | Pixels a side, 64 to 8192. At most 2048 on the server and in WASM. |
 | `parts=["a", "b"]`, `atlas=true` | Which parts; `atlas=false` makes a texture set per part (statement only). |
-| `uv="auto"` | A single part keeps its UVs when they fit inside the square without overlaps. Of several parts, those whose UVs come from a UV op or a loaded file keep them: just as they are when they share the square without overlaps, else each layout is packed as one block beside the new islands of the others. The log says `own UVs kept`, or why a part was unwrapped again. `"keep"` insists on them as they are, `"unwrap"` always makes new ones. Where a layout stays as it is, an image of the same size is taken over texel by texel, and the shade in its occlusion image stays. |
-| `samples=4`, `padding=` | Samples per texel (1, 4, 9 or 16; of the 4, two are enough where they look alike) and texels between islands: 1/256 of the side by default, and half of that when a model has so many thin pieces that the gaps would take most of the image (never less than 4). |
+| `uv="auto"` | A single part keeps its UVs when they fit inside the square without overlaps. Of several parts, those whose UVs come from a loaded file or an op that lays them out (`unwrap`, `uv_project`, `uv_rectify`, `uv_fit`, `pack_islands` and so on) keep them: just as they are when they share the square without overlaps, else each layout is packed as one block beside the new islands of the others. The log says `own UVs kept`, or why a part was unwrapped again. `"keep"` insists on them as they are, `"unwrap"` always makes new ones. Where a layout stays as it is, an image of the same size is taken over texel by texel, and the shade in its occlusion image stays. |
+| `samples=4`, `padding=` | Samples per texel (1, 4, 9 or 16; of the 4, two are enough where they look alike) and texels between islands: 1/256 of the side by default (8 at 2048, never less than 4), so that neighbours do not mix in the smaller images an engine uses from afar. A model of thousands of thin strips gets sharper paint with less. It is rounded up to steps of 4 at 2048 px and of 8 at 4096. |
 | `ao_rays=24`, `ao_distance=` | Occlusion quality, and how far away a surface still shades. |
 | `ao_pose="talk:0.45"` | The pose that shade is measured in: a clip at a time in seconds, or a shape key at full (`"jawOpen"`) or at a value (`"jawOpen:0.6"`). A mouth baked shut stays black when it opens, and so does the frame behind a closed door. The model itself stays as it is. On one part: shape keys only. |
 | `ao_alone=["pad_*", "pouch_*"]` | Parts that move against the others: armour pads, pouches, a lid. The parts that fit one entry (`*` stands for any letters) shade each other, and nothing else; nothing shades them either. Without it a pad leaves a black patch on the sleeve when the arm comes down. Give left and right, or parts that move apart, an entry each. For a bake of the scene and `game_ready`. |
@@ -1769,4 +1777,4 @@ A bone or part whose name has characters that USD does not allow (`arm.L`) is wr
 
 Import (`load("path.glb|obj|stl", yup=, weld=, parts=)`): of a game asset with levels only the full level is read, without its lower levels and collision shapes; `parts=["crate_LOD1"]` or `parts=["head_*"]` chooses parts of a `.glb` by name. The vertices keep the file's order (an OBJ's `v` lines that faces use, in turn; a GLB's POSITION accessors, primitive by primitive), so a part read twice from files of one topology lines up vertex for vertex (`shape_key(from=)`), and an OBJ written by Marmor reads back with the same indices. Points closer than 1e-5 are welded into one vertex by default (the first of them in the file); `weld=false` keeps every point of an OBJ or GLB (an OBJ whose seams repeat points then stays open there), and a number is the weld distance (scene units). An STL stores each triangle's corners apart and is always welded.
 
-A loaded part looks as it does in its file. Where the normals of a `.glb` are Marmor's own shading (flat, `smooth()` or the usual 30 degrees, to within 1 degree), the part takes that setting and later edits shade as usual. Other normals of a `.glb`, and `vn` on every corner of an `.obj`, become custom normals, as in Blender; `flat() | smooth()` drops them and shades anew. A `.glb` may be 256 MB (its JSON 32 MB, an `.obj` or `.stl` 32 MB). A file whose shells lie in each other is refused as one part, except one that Marmor wrote (several parts of a scene, or a group of `game_ready`): it comes back in to be painted, moved and exported; a boolean on it still needs clean shells.
+A loaded part looks as it does in its file. Where the normals of a `.glb` are Marmor's own shading (flat, `smooth()` or the usual 30 degrees, to within 1 degree), the part takes that setting and later edits shade as usual. Other normals of a `.glb`, and `vn` on every corner of an `.obj`, become custom normals, as in Blender; `flat() | smooth()` drops them and shades anew. A `.glb` may be 256 MB (its JSON 32 MB, an `.obj` or `.stl` 32 MB). A file whose shells lie in each other is refused as one part, except one that Marmor wrote (several parts of a scene, or a group of `game_ready`): it comes back in to be painted, moved and exported; a boolean on it still needs clean shells. In a file that Marmor wrote only points of the same part are welded, so parts that lie flush stay two bodies.

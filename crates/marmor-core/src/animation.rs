@@ -786,9 +786,9 @@ fn moment(what: &str) -> Result<(&str, Option<f64>), String> {
     }
 }
 
-/// Is there a pose at `t`? A looped clip has one at any time.
+/// Is there a pose at `t`? A looped clip has one at any time. An end of 1.6666 s may be called 1.67.
 fn in_time(name: &str, (end, looped): (f64, bool), t: f64) -> Result<(), String> {
-    if t > end + 1e-6 && !looped {
+    if t > end + 0.01 && !looped {
         return Err(format!("clip '{name}' is {end} s long, so it has no pose at {t} s"));
     }
     Ok(())

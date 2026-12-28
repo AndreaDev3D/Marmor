@@ -2,7 +2,7 @@
 //! Shows what a preview from far away hides, above all how blurred a texture is up close.
 
 use super::overlay::{self, ViewStyle, Wire};
-use super::{collect, Framebuffer, Marks, RenderTri, StudioLights, TexShade, TriTex, OPAQUE_LIGHT, TRANSLUCENT_LIGHT};
+use super::{collect, shows_back, Framebuffer, Marks, RenderTri, StudioLights, TexShade, TriTex, OPAQUE_LIGHT, TRANSLUCENT_LIGHT};
 use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -107,8 +107,10 @@ pub(super) fn render(mesh: &PolyMesh, cam: &EyeCamera, style: &mut ViewStyle, ma
     let mut pieces: Vec<Piece> = Vec::new();
     for (ti, t) in tris.iter().enumerate() {
         let p = t.verts.map(|v| mesh.verts[v] - cam.eye);
+        // Where the quad is bent, each piece says for itself which side it shows.
         let away = p[0].dot(t.face_n) >= 0.0;
-        if away && !t.double_sided && !t.blended {
+        let own = (p[1] - p[0]).cross(p[2] - p[0]);
+        if away && !t.double_sided && !t.blended && p[0].dot(own) > 1e-3 * p[0].len() * own.len() {
             continue;
         }
         let mut poly: Vec<Corner> = (0..3).map(|k| Corner { at: Vec3::new(p[k].dot(right), p[k].dot(up), p[k].dot(fwd)), b: std::array::from_fn(|i| f64::from(i == k)) }).collect();
@@ -130,7 +132,11 @@ pub(super) fn render(mesh: &PolyMesh, cam: &EyeCamera, style: &mut ViewStyle, ma
         for i in 1..poly.len() - 1 {
             let c = [&poly[0], &poly[i], &poly[i + 1]];
             let sides = (0..3).filter(|&k| on_side(c[k], c[(k + 1) % 3])).fold(0u8, |m, k| m | 1 << k);
-            pieces.push(Piece { tri: ti, p: c.map(screen), w: c.map(weights), sides, away });
+            let p = c.map(screen);
+            let away = away && shows_back(p);
+            if !away || t.double_sided || t.blended {
+                pieces.push(Piece { tri: ti, p, w: c.map(weights), sides, away });
+            }
         }
     }
 
