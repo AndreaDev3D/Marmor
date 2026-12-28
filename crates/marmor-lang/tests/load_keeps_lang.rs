@@ -172,6 +172,15 @@ fn parts_that_lie_flush_come_back_as_two_bodies() {
     next.insert_asset("x.obj", obj);
     run(&mut next, "p = load(\"x.obj\")").expect("the .obj");
     assert_eq!(next.get_part("p").expect("p").verts.len(), 32);
+    // An .stl holds one mesh, and its shells may share walls as well.
+    let mut whole = PolyMesh::clone(all[0].1);
+    all[1..].iter().for_each(|p| whole.append_mesh(p.1));
+    let stl = marmor_core::export::write_stl_binary_bytes(&whole).expect("an .stl");
+    let mut next = Scene::new();
+    next.strict_manifold = true;
+    next.insert_asset("x.stl", stl);
+    run(&mut next, "p = load(\"x.stl\")").expect("the .stl");
+    assert_eq!(next.get_part("p").expect("p").verts.len(), 32);
     // A file of another program is one skin: its points are welded.
     let other = changed(&glb, 0, |j| j["asset"]["generator"] = "x".into());
     let mut next = Scene::new();

@@ -408,10 +408,14 @@ pub fn read_stl_bytes_opts(bytes: &[u8], weld: f64) -> Result<PolyMesh, String> 
             if mesh.faces.is_empty() {
                 return Err("binary STL contained no valid triangles".into());
             }
-            if bytes.starts_with(b"Marmor") {
+            let ours = bytes.starts_with(b"Marmor");
+            if ours {
                 take_apart(&mut mesh);
             }
             ensure_outward_winding_if_closed(&mut mesh);
+            if ours {
+                welcome_back(&mut mesh);
+            }
             return Ok(mesh);
         }
     }
