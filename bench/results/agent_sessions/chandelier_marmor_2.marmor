@@ -1,0 +1,51 @@
+# Wrought-iron chandelier, Z-up, metres. Bottom finial at z=0, ceiling at z=1.2
+def iron(p) = p | mat("iron", color=(0.11,0.105,0.1), metallic=0.8, roughness=0.55)
+_r8 = [(0,0,45*i) for i in range(8)]
+_o8 = [(0,0,0) for i in range(8)]
+
+# ---------- central turned column ----------
+column = revolve(spline([(0,0.0),(0.006,0.004),(0.016,0.03),(0.03,0.065),(0.04,0.09),(0.036,0.112),(0.02,0.13),(0.03,0.148),(0.03,0.162),(0.019,0.175),(0.017,0.2),(0.04,0.214),(0.06,0.236),(0.062,0.256),(0.05,0.274),(0.024,0.29),(0.019,0.33),(0.02,0.37),(0.035,0.39),(0.064,0.418),(0.076,0.448),(0.072,0.472),(0.05,0.494),(0.026,0.508),(0.019,0.53),(0.018,0.556),(0.03,0.568),(0.03,0.584),(0.016,0.594),(0,0.598)], segs=2), segs=36) | iron()
+
+# hanging eye on top of the column (in the XZ plane)
+eye = tube([(0.012*cos(i*pi/12), 0, 0.612 + 0.012*sin(i*pi/12)) for i in range(25)], r=0.0042) | iron()
+
+# ---------- chain of separate links ----------
+lr = 0.005
+lw = 0.03
+lh = 0.065
+_lpath = [((lw/2)*cos(i*pi/10), 0, (lh/2 - lw/2) + (lw/2)*sin(i*pi/10)) for i in range(11)] + [((lw/2)*cos(i*pi/10), 0, -(lh/2 - lw/2) + (lw/2)*sin(i*pi/10)) for i in range(10, 21)] + [(lw/2, 0, lh/2 - lw/2)]
+_link = tube(_lpath, r=lr) | iron()
+link_c0 = 0.6133 + lh/2
+pitch = lh - 2*lr - 0.0015
+chain = inst(_link, at=[(0,0,link_c0 + pitch*i) for i in range(9)], rot=[(0,0,90 if i%2==0 else 0) for i in range(9)])
+
+# ---------- ceiling plate with hook ----------
+hook = tube([(0.016*cos(i*pi/12), 0, 1.1113 + 0.016*sin(i*pi/12)) for i in range(25)], r=0.0045) | iron()
+canopy = revolve(spline([(0,1.13),(0.008,1.13),(0.012,1.136),(0.02,1.146),(0.05,1.16),(0.08,1.174),(0.095,1.185)], segs=3) + [(0.1,1.19),(0.1,1.2),(0,1.2)], segs=48) | iron()
+
+# ---------- S-shaped arms ----------
+ar = 0.011
+ex = 0.45
+ez = 0.335
+_main = spline([(0.03,0,0.455),(0.1,0,0.457),(0.17,0,0.435),(0.222,0,0.37),(0.245,0,0.29),(0.285,0,0.225),(0.345,0,0.205),(0.405,0,0.225),(0.44,0,0.27),(ex,0,0.31),(ex,0,ez)], segs=8)
+_arm = tube(_main, r=ar) | iron()
+# lower scroll from the lower collar curling up under the arm
+_sc = [(0.17 + (0.042 - 0.028*i/36)*cos((-90 + 560*i/36)*pi/180), 0, 0.30 + (0.042 - 0.028*i/36)*sin((-90 + 560*i/36)*pi/180)) for i in range(37)]
+_scroll = tube(join_paths([(0.04,0,0.258),(0.1,0,0.258)], spline([(0.1,0,0.258),(0.15,0,0.258),(0.17,0,0.258)], segs=4), _sc), r=[0.009, 0.008, 0.006]) | iron()
+arms = inst(_arm, at=_o8, rot=_r8)
+scrolls = inst(_scroll, at=_o8, rot=_r8)
+
+# ---------- tie ring ----------
+ring = torus(0.345, 0.008, at=(0,0,0.205)) | iron()
+
+# ---------- drip pan, cup, candle, flame ----------
+_pan = revolve([(0,ez-0.004),(0.03,ez-0.004),(0.048,ez+0.006),(0.054,ez+0.014),(0.05,ez+0.015),(0.044,ez+0.009),(0.028,ez+0.002),(0,ez+0.002)], segs=32) | move(ex,0,0) | iron()
+_cup = revolve([(0,ez+0.001),(0.012,ez+0.001),(0.017,ez+0.01),(0.019,ez+0.03),(0.021,ez+0.036),(0.0185,ez+0.037),(0,ez+0.037)], segs=32) | move(ex,0,0) | iron()
+_candle = revolve([(0,ez+0.03),(0.0135,ez+0.03),(0.0135,ez+0.155),(0.012,ez+0.159),(0.008,ez+0.157),(0,ez+0.155)], segs=32) | move(ex,0,0) | mat("wax", color=(0.93,0.89,0.8), metallic=0, roughness=0.45)
+_wick = cyl(0.0012, 0.012, segs=8, z0=ez+0.153) | move(ex,0,0) | mat("wick", color=(0.05,0.04,0.03), metallic=0, roughness=0.9)
+_flame = revolve(spline([(0,ez+0.16),(0.006,ez+0.165),(0.0075,ez+0.175),(0.005,ez+0.19),(0,ez+0.205)], segs=3), segs=16) | move(ex,0,0) | mat("flame", color=(1.0,0.75,0.35), emissive=(1.0,0.62,0.22), emissive_strength=4, roughness=0.5)
+pans = inst(_pan, at=_o8, rot=_r8)
+cups = inst(_cup, at=_o8, rot=_r8)
+candles = inst(_candle, at=_o8, rot=_r8)
+wicks = inst(_wick, at=_o8, rot=_r8)
+flames = inst(_flame, at=_o8, rot=_r8)

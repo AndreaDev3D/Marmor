@@ -1,0 +1,75 @@
+# Gothic throne - Z up, front faces -Y, metres
+def t1(a, r) = acos((r - a) / r)
+def ax(a, r, t) = a - r + r * cos(t)
+def archpts(a, r, zs, zb, n) = [(-a, zb), (a, zb)] + [(ax(a, r, t1(a, r) * i / n), zs + r * sin(t1(a, r) * i / n)) for i in range(n + 1)] + [(-ax(a, r, t1(a, r) * i / n), zs + r * sin(t1(a, r) * i / n)) for i in range(n - 1, -1, -1)]
+def arc3(a, r, zs, y, n, cx=0) = [(cx - ax(a, r, t1(a, r) * i / n), y, zs + r * sin(t1(a, r) * i / n)) for i in range(0, n)] + [(cx + ax(a, r, t1(a, r) * i / n), y, zs + r * sin(t1(a, r) * i / n)) for i in range(n, -1, -1)]
+def oak(p) = p | mat("oak", color=(0.19, 0.105, 0.055), roughness=0.55)
+def gold(p) = p | mat("gold", color=(1.0, 0.76, 0.33), metallic=1, roughness=0.28)
+def velvet(p) = p | mat("velvet", color=(0.5, 0.03, 0.05), roughness=0.85)
+
+yb = 0.29
+lx = 0.385
+post_bands = box(0.083, 0.083, 0.018, at=[(sx * lx, yb, z) for sx in [-1, 1] for z in [0.30, 1.30]] + [(sx * lx, -0.29, 0.30) for sx in [-1, 1]]) | gold()
+stretcher = box(0.07, 0.58, 0.04, at=[(-lx, 0, 0.16), (lx, 0, 0.16)]) | bevel("top_rim", 0.006) | oak()
+stretcher_x = box(0.70, 0.04, 0.04, at=(0, 0, 0.16)) | bevel("top_rim", 0.006) | oak()
+
+# ---------- plinth ----------
+plinth = box(0.88, 0.76, 0.05, z0=0) | bevel("top_rim", 0.012, segs=1) | oak()
+plinth_trim = box(0.885, 0.765, 0.012, z0=0.012) | gold()
+plinth_top = box(0.84, 0.72, 0.02, z0=0.05) | bevel("top_rim", 0.008) | oak()
+
+# ---------- legs and back posts ----------
+legs = box(0.07, 0.07, 0.30, at=[(-lx, -0.29, 0.22), (lx, -0.29, 0.22)]) | bevel("vertical", 0.006) | oak()
+posts = box(0.075, 0.075, 1.56, at=[(-lx, yb, 0.85), (lx, yb, 0.85)]) | bevel("vertical", 0.006) | oak()
+feet = box(0.09, 0.09, 0.03, at=[(-lx, -0.29, 0.085), (lx, -0.29, 0.085), (-lx, yb, 0.085), (lx, yb, 0.085)]) | bevel("top_rim", 0.008) | gold()
+
+# ---------- pinnacles ----------
+caps = box(0.1, 0.1, 0.04, at=[(-lx, yb, 1.65), (lx, yb, 1.65)]) | bevel("all", 0.006) | gold()
+shafts = box(0.062, 0.062, 0.13, at=[(-lx, yb, 1.735), (lx, yb, 1.735)]) | oak()
+_sh_cut = box(0.02, 0.2, 0.08, at=(0, 0, 1.74)) | add(box(0.2, 0.02, 0.08, at=(0, 0, 1.74)))
+shafts = shafts | cut(_sh_cut, at=[(-lx, yb, 0), (lx, yb, 0)])
+spires = cone(r0=0.06, r1=0.0, h=0.2, segs=4, z0=1.80, rot=(0, 0, 45), at=[(-lx, yb, 1.80), (lx, yb, 1.80)]) | oak()
+spire_band = box(0.07, 0.07, 0.012, at=[(-lx, yb, 1.80), (lx, yb, 1.80)]) | gold()
+crockets = icosphere(subdivs=2, r=0.011, at=[(sx * lx + ex * (0.042 - 0.042 * k / 4), yb + ey * (0.042 - 0.042 * k / 4), 1.83 + 0.2 * k / 4) for sx in [-1, 1] for ex, ey in [(1, 1), (1, -1), (-1, 1), (-1, -1)] for k in [0.5, 1.5, 2.5]]) | gold()
+finials = icosphere(subdivs=3, r=0.02, at=[(-lx, yb, 1.98), (lx, yb, 1.98)]) | gold()
+
+# ---------- seat ----------
+seat = box(0.84, 0.66, 0.11, at=(0, -0.02, 0.415)) | bevel("top_rim", 0.01) | oak()
+_blind = extrude2d(archpts(0.04, 0.06, 0.39, 0.375, 6), -0.01, 0.01) | rot(90, 0, 0)
+seat = seat | cut(_blind, at=[(x, -0.35, 0) for x in [-0.27, -0.09, 0.09, 0.27]])
+seat_trim = box(0.846, 0.666, 0.012, at=(0, -0.02, 0.366)) | gold()
+seat_cushion = box(0.72, 0.58, 0.09, at=(0, -0.05, 0.505)) | bevel("all", 0.035, segs=4) | velvet()
+
+# ---------- arms ----------
+ar_x = 0.40
+arms = box(0.075, 0.63, 0.05, at=[(-ar_x, -0.045, 0.69), (ar_x, -0.045, 0.69)]) | bevel("top_rim", 0.012, segs=3) | oak()
+scrolls = cyl(0.045, 0.085, segs=32, axis=x, at=[(-ar_x, -0.36, 0.69), (ar_x, -0.36, 0.69)]) | bevel("all", 0.006) | oak()
+rosettes = cyl(0.028, 0.012, segs=24, axis=x, at=[(-ar_x - 0.044, -0.36, 0.69), (ar_x + 0.044, -0.36, 0.69)]) | bevel("all", 0.004) | gold()
+_sup = revolve([(0.0, 0.47), (0.03, 0.47), (0.03, 0.49), (0.02, 0.50), (0.018, 0.52), (0.028, 0.55), (0.032, 0.575), (0.026, 0.60), (0.016, 0.625), (0.02, 0.64), (0.03, 0.65), (0.03, 0.67), (0.0, 0.67)], segs=24)
+supports = _sup | move(-ar_x, -0.30, 0) | add(_sup | move(ar_x, -0.30, 0)) | oak()
+sup_rings = torus(0.029, 0.005, at=[(-ar_x, -0.30, 0.575), (ar_x, -0.30, 0.575)]) | gold()
+
+# ---------- back panel with pointed arch and tracery ----------
+_outer = archpts(0.35, 0.5, 1.38, 0.47, 20)
+_open = archpts(0.27, 0.40, 1.34, 1.27, 20)
+back = extrude2d(_outer, -0.03, 0.03, holes=[_open]) | rot(90, 0, 0) | move(0, yb, 0) | oak()
+_lan_o = archpts(0.125, 0.18, 1.43, 1.20, 12)
+_lan_i = archpts(0.1, 0.15, 1.43, 1.22, 12)
+_lan = extrude2d(_lan_o, -0.02, 0.02, holes=[_lan_i]) | rot(90, 0, 0)
+tracery = _lan | move(-0.135, yb, 0) | add(_lan | move(0.135, yb, 0))
+tracery = tracery | add(pipe(0.075, 0.055, 0.04) | rot(90, 0, 0) | move(0, yb, 1.62))
+tracery = tracery | add(pipe(0.03, 0.02, 0.04) | rot(90, 0, 0) | move(0, yb, 1.665))
+tracery = tracery | add(pipe(0.03, 0.02, 0.04) | rot(90, 0, 0) | move(0, yb, 1.575))
+tracery = tracery | add(pipe(0.03, 0.02, 0.04) | rot(90, 0, 0) | move(-0.045, yb, 1.62))
+tracery = tracery | add(pipe(0.03, 0.02, 0.04) | rot(90, 0, 0) | move(0.045, yb, 1.62))
+tracery = tracery | oak()
+arch_trim = tube(arc3(0.27, 0.40, 1.34, yb - 0.03, 20), r=0.008) | gold()
+outer_trim = tube(arc3(0.35, 0.5, 1.38, yb - 0.03, 20), r=0.009) | gold()
+_cn = 20
+back_crockets = icosphere(subdivs=2, r=0.014, at=[(sg * ax(0.35, 0.5, t1(0.35, 0.5) * i / _cn) + sg * 0.012 * cos(t1(0.35, 0.5) * i / _cn), yb, 1.38 + 0.5 * sin(t1(0.35, 0.5) * i / _cn) + 0.012 * sin(t1(0.35, 0.5) * i / _cn)) for sg in [-1, 1] for i in [4, 8, 12, 16]]) | gold()
+apex_spire = cone(r0=0.035, r1=0.0, h=0.11, segs=4, rot=(0, 0, 45), z0=1.835, at=(0, yb, 1.835)) | oak()
+apex_ball = icosphere(subdivs=3, r=0.017, at=(0, yb, 1.95)) | gold()
+
+# ---------- back cushion ----------
+back_cushion = box(0.6, 0.07, 0.64, at=(0, yb - 0.065, 0.92)) | bevel("all", 0.03, segs=4) | velvet()
+buttons = icosphere(subdivs=2, r=0.011, at=[(x, yb - 0.1, z) for x in [-0.15, 0.15] for z in [0.75, 1.05]] + [(0, yb - 0.1, 0.9)] + [(x, -0.1, 0.551) for x in [-0.18, 0.0, 0.18]]) | gold()

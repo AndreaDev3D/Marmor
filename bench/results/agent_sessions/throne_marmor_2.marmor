@@ -1,0 +1,59 @@
+w = 0.37
+s = 1.25
+by = 0.30
+def ax(t) = -w + 2*w*cos(t*pi/180)
+def az(t) = s + 2*w*sin(t*pi/180)
+_arcR = [(ax(t), az(t)) for t in [0,6,12,18,24,30,36,42,48,54]]
+_arcL = [(-ax(t), az(t)) for t in [54,48,42,36,30,24,18,12,6,0]]
+_outline = [(-w, 0.5), (w, 0.5)] + _arcR + [(0, s + w*sqrt(3))] + _arcL
+def lan(cx, hw, z0, sp) = [(cx-hw, z0), (cx+hw, z0)] + [(cx - hw + 2*hw*cos(t*pi/180), sp + 2*hw*sin(t*pi/180)) for t in [0,10,20,30,40,50]] + [(cx, sp + hw*sqrt(3))] + [(cx + hw - 2*hw*cos(t*pi/180), sp + 2*hw*sin(t*pi/180)) for t in [50,40,30,20,10,0]]
+_l1 = lan(-0.15, 0.065, 1.27, 1.46)
+_l2 = lan(0.15, 0.065, 1.27, 1.46)
+_l3 = lan(0.0, 0.05, 1.27, 1.50)
+_qf = [(0.085*(0.72+0.28*abs(cos(2*a*pi/180)))*cos(a*pi/180), 1.70 + 0.085*(0.72+0.28*abs(cos(2*a*pi/180)))*sin(a*pi/180)) for a in range(0,360,10)]
+back_panel = extrude2d(_outline, z0=-0.022, z1=0.022, holes=[_l1, _l2, _l3, _qf]) | rot(90,0,0) | move(0, by, 0) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+
+_tpts = [(ax(t), by-0.03, az(t)) for t in [0,6,12,18,24,30,36,42,48,54,60]]
+arch_trim_r = tube(_tpts, r=0.012, cap="round") | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3) | smooth()
+arch_trim_l = tube([(-p[0], p[1], p[2]) for p in _tpts], r=0.012, cap="round") | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3) | smooth()
+qf_ring = torus(R=0.075, r=0.01) | rot(90,0,0) | move(0, by-0.024, 1.70) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3) | smooth()
+spring_rail = box(0.74, 0.035, 0.035) | move(0, by-0.03, 1.25) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3)
+apex_finial = cone(r0=0.035, r1=0, h=0.10, segs=4) | rot(0,0,45) | move(0, by, 1.89) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+apex_ball = sphere(r=0.022) | move(0, by, 2.0) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3) | smooth()
+
+plinth = box(1.0, 0.82, 0.07) | bevel(top_rim, 0.015) | move(0, 0.0, 0.035) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+plinth_trim = box(1.012, 0.832, 0.018) | move(0, 0, 0.045) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3)
+
+leg_fl = box(0.085, 0.085, 0.35) | bevel(vertical, 0.008) | move(-0.41, -0.30, 0.265) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+leg_fr = box(0.085, 0.085, 0.35) | bevel(vertical, 0.008) | move(0.41, -0.30, 0.265) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+post_l = box(0.09, 0.09, 1.68) | bevel(vertical, 0.008) | move(-0.41, by, 0.93) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+post_r = box(0.09, 0.09, 1.68) | bevel(vertical, 0.008) | move(0.41, by, 0.93) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+pin_cap_l = box(0.12, 0.12, 0.04) | move(-0.41, by, 1.79) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3)
+pin_cap_r = box(0.12, 0.12, 0.04) | move(0.41, by, 1.79) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3)
+pin_l = cone(r0=0.075, r1=0, h=0.19, segs=4) | rot(0,0,45) | move(-0.41, by, 1.81) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+pin_r = cone(r0=0.075, r1=0, h=0.19, segs=4) | rot(0,0,45) | move(0.41, by, 1.81) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+pin_ball_l = sphere(r=0.02) | move(-0.41, by, 2.0) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3) | smooth()
+pin_ball_r = sphere(r=0.02) | move(0.41, by, 2.0) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3) | smooth()
+pin_band_l = box(0.1, 0.1, 0.03) | move(-0.41, by, 1.35) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3)
+pin_band_r = box(0.1, 0.1, 0.03) | move(0.41, by, 1.35) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3)
+
+seat = box(0.90, 0.72, 0.07) | bevel(top_rim, 0.012) | move(0, -0.01, 0.475) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+apron = box(0.76, 0.03, 0.09) | move(0, -0.33, 0.395) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+apron_trim = box(0.92, 0.74, 0.018) | move(0, -0.01, 0.445) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3)
+stretcher = box(0.74, 0.05, 0.05) | move(0, -0.30, 0.16) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+stretcher_s = box(0.05, 0.6, 0.05) | move(-0.41, 0.0, 0.16) | mirror(x) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+
+seat_cushion = box(0.76, 0.60, 0.10) | bevel(all, 0.04, segs=4) | move(0, -0.04, 0.56) | mat("velvet", color=(0.45,0.02,0.04), metallic=0, roughness=0.85) | smooth()
+back_cushion = box(0.64, 0.08, 0.66) | bevel(all, 0.035, segs=4) | move(0, by-0.062, 0.92) | mat("velvet", color=(0.45,0.02,0.04), metallic=0, roughness=0.85) | smooth()
+
+_turn = [(0.0,0.0),(0.032,0.0),(0.032,0.02),(0.022,0.03),(0.018,0.05),(0.03,0.075),(0.03,0.09),(0.016,0.12),(0.014,0.15),(0.024,0.17),(0.024,0.185),(0.03,0.195),(0.03,0.215),(0.0,0.215)]
+arm_sup_l = revolve(_turn, segs=24) | move(-0.41, -0.27, 0.51) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55) | smooth(angle=50)
+arm_sup_r = revolve(_turn, segs=24) | move(0.41, -0.27, 0.51) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55) | smooth(angle=50)
+ring_l = torus(R=0.03, r=0.006) | move(-0.41, -0.27, 0.6) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3) | smooth()
+ring_r = torus(R=0.03, r=0.006) | move(0.41, -0.27, 0.6) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3) | smooth()
+arm_l = box(0.09, 0.62, 0.045) | bevel(all, 0.01, segs=2) | move(-0.41, 0.0, 0.745) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+arm_r = box(0.09, 0.62, 0.045) | bevel(all, 0.01, segs=2) | move(0.41, 0.0, 0.745) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55)
+scroll_l = cyl(r=0.045, h=0.1, segs=24, axis=x) | move(-0.41, -0.31, 0.73) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55) | smooth(angle=40)
+scroll_r = cyl(r=0.045, h=0.1, segs=24, axis=x) | move(0.41, -0.31, 0.73) | mat("oak", color=(0.16,0.09,0.045), metallic=0, roughness=0.55) | smooth(angle=40)
+rosette_l = cyl(r=0.03, h=0.012, segs=24, axis=x) | move(-0.466, -0.31, 0.73) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3) | smooth(angle=40)
+rosette_r = cyl(r=0.03, h=0.012, segs=24, axis=x) | move(0.466, -0.31, 0.73) | mat("gold", color=(0.85,0.64,0.25), metallic=1, roughness=0.3) | smooth(angle=40)

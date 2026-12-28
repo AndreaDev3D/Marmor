@@ -1,5 +1,7 @@
 # Extended Benchmark Report: 12 Recent (Late-2026) Models Across 9 Labs & Reasoning-Effort Scaling
 
+> **Newest test (28 December 2026): [whole agent sessions](#6-whole-agent-sessions-bpy-and-marmor-080-28-december-2026).** Sections 1 to 4 are older, use short tasks of at most three API calls, and were run by the original author on Forma 0.4.
+
 ## 1. Scope & Methodology
 All models tested are recent **Sept–Dec 2026** releases spanning **9 distinct labs** (Anthropic, Google, OpenAI, Tencent, Alibaba/Qwen, Z.ai, DeepSeek, xAI, Mistral) and multiple size tiers (flagship, mid-tier, flash/mini). Every model is evaluated head-to-head on stock headless **Blender 5.3.0 (`bpy`)** vs. **`Marmor-Pipe`** on the 6-task cross-category benchmark (`flange_plate`, `pipe_tee`, `beveled_enclosure`, `hex_nut`, `subdiv_mug`, `pedestal_bowl`), up to 3 turns each, verified independently with `trimesh` + `scipy` (Chamfer, Hausdorff-99, Generalized Winding Number Volumetric IoU, watertight/0-non-manifold checks).
 
@@ -92,3 +94,64 @@ Verified across **100 diverse 3D models & assemblies** spanning `um`/`mm`/`cm`/`
 | **Layer A `marmor lint` (28-model Track D suite)** | — | **0% FPR · 100% Recall** | **0 extra tokens** on clean `--critique` |
 
 Raw results: [`bench/results/stress_matrix_100.json`](../bench/results/stress_matrix_100.json).
+
+---
+
+## 6. Whole Agent Sessions: `bpy` and Marmor 0.8.0 (28 December 2026)
+
+Sections 2 and 3 measure short exchanges: one part with exact dimensions, at most three API calls, no tools and no pictures. An agent at work is different. It reads a manual, writes a script, runs it, looks at renders and corrects them, and every turn sends the whole conversation again. This test measures that, because output tokens alone say little about the bill.
+
+![All 18 models in the same scene and light: three runs with Blender on the left, three with Marmor on the right, for the goblet, the chandelier and the throne](../bench/results/agent_sessions/models.jpg)
+
+### 6.1 Method
+
+- **Three objects** from written briefs: a silver goblet with gold ornaments, a wrought-iron chandelier with candles, a gothic throne. Every brief asks for a size in metres, at most 60,000 triangles, closed parts and a `.glb` file.
+- **18 fresh sessions**: three per object and tool. Each is a new headless Claude Code agent (Claude Opus 5.5, medium effort) in an empty folder, with the same brief, the same allowed commands and the same tools for files and pictures. The only difference is one paragraph that names the tool: `bpy` in Blender 5.1.0, or the `marmor` 0.8.0 program and its built-in manual. An agent stops when it is satisfied.
+- **Weighted tokens** are the cost divided by the price of one new input token, at list prices of $4 (input), $8 (cache write), $0.20 (cache read) and $20 (output) per million.
+- **Checks outside both tools**: `trimesh` reads each `.glb` and counts triangles, open edges and parts.
+- **Blind comparison**: Blender photographs every model in one neutral scene from four sides. Fresh sessions of two models (Claude Opus 5.5 and Claude Sonnet 5.6) compare run 1 with run 1, 2 with 2 and 3 with 3 without knowing the tools, each pair in both orders: 36 judgements.
+
+### 6.2 Tokens and cost (medians)
+
+| Object | Tool | Turns | New input + cache writes | Cache reads | Output (thinking) | Failed calls | Weighted tokens | Cost |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Goblet | `bpy` | 20 | 28,085 | 255,006 | 16,172 (5,363) | 1 | 151,225 | $0.60 |
+| Goblet | Marmor | 22 | 30,566 | 301,865 | 9,215 (3,806) | 3 | 122,275 | $0.49 |
+| Chandelier | `bpy` | 15 | 29,225 | 184,909 | 17,392 (7,177) | 1 | 156,375 | $0.63 |
+| Chandelier | Marmor | 36 | 41,768 | 591,460 | 15,126 (6,178) | 5 | 188,700 | $0.75 |
+| Throne | `bpy` | 21 | 40,534 | 343,972 | 21,774 (9,249) | 1 | 221,400 | $0.89 |
+| Throne | Marmor | 22 | 43,509 | 451,583 | 14,040 (6,290) | 2 | 179,775 | $0.72 |
+
+Mean of all nine sessions: 174,481 weighted tokens and $0.70 with `bpy`, 164,044 and $0.66 with Marmor. A permutation test on the cost gives p = 0.61, so **these runs show no difference in cost**. Marmor scripts are 2.6 times shorter (5,900 characters against 15,100) and the sessions write a third fewer output tokens. More turns, more cache reads and about 26,000 characters of manual per session use that up.
+
+Sessions took 233 s with `bpy` and 155 s with Marmor on average. Three ran at a time on a busy PC, so take the times as rough.
+
+### 6.3 The models
+
+| | `bpy` | Marmor |
+|---|---:|---:|
+| Preferred: goblet (12 judgements, 1 equal) | **9** | 2 |
+| Preferred: chandelier (12 judgements, 1 equal) | **10** | 1 |
+| Preferred: throne (12 judgements) | **12** | 0 |
+| Mean score of 10: follows the brief | **9.0** | 8.5 |
+| Mean score of 10: shape | **7.7** | 7.0 |
+| Mean score of 10: detail | **7.6** | 5.9 |
+| Mean score of 10: finish | **7.2** | 6.5 |
+| Models with open edges | 2 of 9 | **0 of 9** |
+| Models over 60,000 triangles | **0 of 9** | 1 of 9 (78,656) |
+
+**The judges clearly preferred the Blender models.** The reason given most often is detail: the Marmor agents stopped at a plainer model. Real faults were visible facets on turned parts, leaves standing off the bowl, and gold balls that float above one throne.
+
+### 6.4 What cost the Marmor agents turns
+
+Comments written with `//`, Python slices such as `points[1:-1]`, a material applied to the result of `inst()`, `--help` after a command, and chain links whose rounded ends almost meet were all refused. The report did not give the total number of triangles, and nothing warned about a part that touches no other. These points are being worked on for the next version.
+
+### 6.5 Limits
+
+- Written briefs only. No agent got a reference picture, and nothing here says how the two compare when a model must match one.
+- One agent model, one effort level, three objects, three runs each. That is enough to see the gap in the judging, but not a small difference in cost.
+- The judges are language models, not people, and one of them is the model that built the objects.
+- The author of the test also maintains Marmor. The briefs and the program are public, so it can be repeated: [`bench/eval_agent_sessions.py`](../bench/eval_agent_sessions.py).
+- In both groups about one command per session was refused by the test's own safety rules, mostly `sed -i`.
+
+Raw records of all sessions and judgements: [`bench/results/agent_sessions.jsonl`](../bench/results/agent_sessions.jsonl); `python bench/eval_agent_sessions.py table` prints the tables. The 18 final scripts: [`bench/results/agent_sessions/`](../bench/results/agent_sessions).

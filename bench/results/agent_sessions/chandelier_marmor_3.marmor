@@ -1,0 +1,42 @@
+units("m")
+
+# ---------- central turned column ----------
+column = revolve([(0,0),(0.006,0.004),(0.018,0.02),(0.028,0.045),(0.026,0.065),(0.014,0.085),(0.012,0.10),(0.021,0.113),(0.021,0.125),(0.013,0.137),(0.015,0.18),(0.021,0.22),(0.03,0.25),(0.055,0.28),(0.066,0.305),(0.066,0.36),(0.05,0.382),(0.022,0.40),(0.016,0.42),(0.026,0.437),(0.026,0.452),(0.014,0.468),(0.013,0.54),(0.022,0.558),(0.025,0.578),(0.015,0.598),(0,0.604)], segs=40) | smooth(angle=70) | mat("iron", color=(0.075,0.07,0.068), metallic=0.8, roughness=0.5)
+
+# hanging eye on top of the column
+eye = torus(R=0.016, r=0.0045) | rot(90,0,0) | move(0,0,0.623) | smooth() | mat("iron", color=(0.075,0.07,0.068), metallic=0.8, roughness=0.5)
+
+# ---------- S arm with scrolls (built along +X, copied 8x) ----------
+_main = tube(spline([(0.05,0,0.335),(0.13,0,0.315),(0.21,0,0.25),(0.29,0,0.205),(0.37,0,0.235),(0.425,0,0.31),(0.44,0,0.37),(0.44,0,0.405)], segs=10), r=0.008)
+_n1 = 32
+_s1 = tube([(0.105 + (0.06 - 0.045*t/_n1)*cos((90 - 400*t/_n1)*pi/180), 0, 0.262 + (0.06 - 0.045*t/_n1)*sin((90 - 400*t/_n1)*pi/180)) for t in range(_n1+1)], r=0.006, cap="round")
+_n2 = 32
+_s2 = tube([(0.30 + (0.05 - 0.038*t/_n2)*cos((95 + 400*t/_n2)*pi/180), 0, 0.152 + (0.05 - 0.038*t/_n2)*sin((95 + 400*t/_n2)*pi/180)) for t in range(_n2+1)], r=0.006, cap="round")
+_arm = _main | add(_s1) | add(_s2) | smooth(angle=50) | mat("iron", color=(0.075,0.07,0.068), metallic=0.8, roughness=0.5)
+arms = inst(_arm, at=[(0,0,0) for i in range(8)], rot=[(0,0,45*i) for i in range(8)], name="arm")
+
+# ---------- drip pans, sockets, candles, flames ----------
+_pan = revolve([(0,0.393),(0.012,0.392),(0.045,0.402),(0.053,0.414),(0.05,0.417),(0.043,0.408),(0.012,0.401),(0,0.401)], segs=40) | add(cyl(r=0.017, h=0.032, z0=0.398, segs=32)) | move(0.44,0,0) | smooth(angle=70) | mat("iron", color=(0.075,0.07,0.068), metallic=0.8, roughness=0.5)
+pans = inst(_pan, at=[(0,0,0) for i in range(8)], rot=[(0,0,45*i) for i in range(8)], name="pan")
+
+_candle = revolve([(0,0.405),(0.0115,0.405),(0.0115,0.518),(0.009,0.523),(0,0.522)], segs=32) | move(0.44,0,0) | smooth(angle=70) | mat("wax", color=(0.92,0.87,0.76), metallic=0, roughness=0.65)
+candles = inst(_candle, at=[(0,0,0) for i in range(8)], rot=[(0,0,45*i) for i in range(8)], name="candle")
+
+_wick = cyl(r=0.0012, h=0.01, z0=0.52, segs=8) | move(0.44,0,0) | mat("wick", color=(0.03,0.025,0.02), metallic=0, roughness=0.9)
+wicks = inst(_wick, at=[(0,0,0) for i in range(8)], rot=[(0,0,45*i) for i in range(8)], name="wick")
+
+_flame = revolve([(0,0.524),(0.004,0.527),(0.0065,0.535),(0.0055,0.546),(0.003,0.556),(0,0.566)], segs=24) | move(0.44,0,0) | smooth() | mat("flame", color=(1.0,0.75,0.35), emissive=(1.0,0.55,0.15), metallic=0, roughness=0.4)
+flames = inst(_flame, at=[(0,0,0) for i in range(8)], rot=[(0,0,45*i) for i in range(8)], name="flame")
+
+# ---------- tie ring ----------
+ring = torus(R=0.295, r=0.007) | move(0,0,0.19) | smooth() | mat("iron", color=(0.075,0.07,0.068), metallic=0.8, roughness=0.5)
+
+# ---------- chain of separate links ----------
+_link = tube(rect_path(0.028, 0.06, r=0.014, segs=8), r=0.0045) | rot(90,0,0) | smooth() | mat("iron", color=(0.075,0.07,0.068), metallic=0.8, roughness=0.5)
+_z0 = 0.659
+_pitch = 0.0515
+chain = inst(_link, at=[(0,0,_z0 + _pitch*i) for i in range(10)], rot=[(0,0,90*((i+1)%2)) for i in range(10)], name="link")
+
+# ---------- ceiling plate with hook ----------
+plate = revolve([(0,1.17),(0.03,1.17),(0.06,1.175),(0.09,1.185),(0.11,1.19),(0.11,1.2),(0,1.2)], segs=48) | smooth(angle=70) | mat("iron", color=(0.075,0.07,0.068), metallic=0.8, roughness=0.5)
+hook = torus(R=0.014, r=0.0045) | rot(90,0,0) | move(0,0,1.158) | smooth() | mat("iron", color=(0.075,0.07,0.068), metallic=0.8, roughness=0.5)

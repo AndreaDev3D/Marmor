@@ -18,6 +18,7 @@ Independent geometric verification, LLM benchmark harnesses, and archived evalua
 | `gate_verify.py` | End-to-end automated verification gate across all 12 canonical geometries, MCP token budget, binary footprint, and fuzz suite. |
 | `verify_tier1_parity.py` | Parity checks for deformers, curves, LSCM UV packing, QEM decimation, and Surface Nets remeshing against Blender. |
 | `eval_baseline.py` / `eval_ablation.py` / `eval_matrix.py` | Multi-model LLM evaluation harnesses (`bpy` vs `Marmor-Pipe` / `Marmor-DSL`). |
+| `eval_agent_sessions.py` / `agent_sessions_shoot.py` | Whole agent sessions: fresh Claude Code agents build the same objects with `bpy` and with Marmor (`run`), other agents compare neutral photographs blind (`judge`), and `table` prints the results. Costs real money: about $12 for 18 sessions and $3.50 for the judging. |
 
 Run scripts directly from the repository root (e.g. `python3 bench/gate_verify.py`).
 

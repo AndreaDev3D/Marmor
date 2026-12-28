@@ -1,0 +1,44 @@
+# Ornate medieval goblet, metres, Z-up, base on z=0
+bowl = revolve([(0,0.097),(0.010,0.0985),(0.020,0.103),(0.029,0.111),(0.036,0.121),(0.0415,0.134),(0.0448,0.150),(0.0465,0.168),(0.047,0.188),(0.0465,0.206),(0.0458,0.2125),(0.0430,0.2125),(0.0437,0.205),(0.0442,0.188),(0.0437,0.168),(0.042,0.151),(0.0388,0.137),(0.033,0.126),(0.025,0.118),(0.014,0.1135),(0,0.112)], segs=96) | mat("silver", color=(0.92,0.92,0.94), metallic=1, roughness=0.18) | smooth(angle=40)
+
+rim = revolve([(0.0423,0.2105),(0.0478,0.2105),(0.0488,0.2135),(0.0486,0.2172),(0.0472,0.2198),(0.0440,0.2200),(0.0426,0.2180),(0.0423,0.2140)], segs=96) | cut(cyl(r=0.0424, h=0.03, segs=96), at=(0,0,0.215)) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.22) | smooth(angle=50)
+
+# gold bands framing the decoration
+band_top = torus(R=0.0472, r=0.0013) | move(0,0,0.181) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.22) | smooth()
+band_low = torus(R=0.0418, r=0.0012) | move(0,0,0.1385) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.22) | smooth()
+
+# turned stem with collars
+stem = revolve([(0,0.020),(0.0140,0.020),(0.0140,0.024),(0.0100,0.026),(0.0075,0.030),(0.0062,0.038),(0.0058,0.046),(0.0062,0.052),(0.0062,0.070),(0.0058,0.076),(0.0062,0.084),(0.0080,0.090),(0.0110,0.094),(0.0140,0.097),(0.0140,0.100),(0,0.100)], segs=64) | mat("silver", color=(0.92,0.92,0.94), metallic=1, roughness=0.18) | smooth(angle=40)
+
+collar_low = revolve([(0.0055,0.0505),(0.0090,0.0505),(0.0098,0.0525),(0.0090,0.0545),(0.0055,0.0545)], segs=64) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.22) | smooth(angle=50)
+collar_high = revolve([(0.0055,0.0675),(0.0090,0.0675),(0.0098,0.0695),(0.0090,0.0715),(0.0055,0.0715)], segs=64) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.22) | smooth(angle=50)
+
+# knop: lobed gilt ball in the middle of the stem
+knop = sphere(r=0.0135) | scale(1,1,0.72) | move(0,0,0.061) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.22) | smooth()
+_lobe = sphere(r=0.0042) | scale(1,1,1.5) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.22) | smooth()
+knop_lobes = inst(_lobe, at=[(0.0118*cos(k*pi/4),0.0118*sin(k*pi/4),0.061) for k in range(8)])
+
+# round stepped foot
+foot = revolve([(0,0),(0.056,0),(0.0565,0.002),(0.0555,0.0045),(0.050,0.0055),(0.048,0.0075),(0.047,0.0095),(0.041,0.0105),(0.038,0.0125),(0.0375,0.0145),(0.031,0.0155),(0.026,0.0170),(0.020,0.0195),(0.016,0.0215),(0,0.0215)], segs=96) | mat("silver", color=(0.92,0.92,0.94), metallic=1, roughness=0.18) | smooth(angle=40)
+foot_rim = revolve([(0.0550,0.0005),(0.0585,0.0005),(0.0592,0.0030),(0.0585,0.0055),(0.0550,0.0055)], segs=96) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.22) | smooth(angle=50)
+foot_bead = torus(R=0.0378, r=0.0012) | move(0,0,0.0135) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.22) | smooth()
+
+# six gem settings and cabochon rubies, on the bowl at z=0.164
+_set = revolve([(0,-0.003),(0.0078,-0.003),(0.0080,0.0012),(0.0072,0.0030),(0.0056,0.0030),(0.0054,0.0012),(0,0.0012)], segs=32) | rot(0,90,0) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.22) | smooth(angle=50)
+_prong = sphere(r=0.0012) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.22) | smooth()
+_gem = sphere(r=0.0062) | scale(0.6,1,1) | rot(0,0,0) | move(0.0022,0,0) | mat("ruby", color=(0.62,0.02,0.05), metallic=0, roughness=0.06, transmission=0.3) | smooth()
+gem_settings = inst(_set, at=[(0.0458*cos(k*pi/3),0.0458*sin(k*pi/3),0.164) for k in range(6)], rot=[(0,0,k*60) for k in range(6)])
+gems = inst(_gem, at=[(0.0458*cos(k*pi/3),0.0458*sin(k*pi/3),0.164) for k in range(6)], rot=[(0,0,k*60) for k in range(6)])
+_pr = [(0.0490*cos(k*pi/3+d*0.1),0.0490*sin(k*pi/3+d*0.1),0.164+e*0.0045) for k in range(6) for d,e in zip([-1,1,-1,1],[1,1,-1,-1])]
+prongs = inst(_prong, at=_pr)
+
+# small gilt studs between the gems
+_stud = sphere(r=0.0019) | scale(0.6,1,1) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.22) | smooth()
+studs = inst(_stud, at=[(0.0466*cos(k*pi/3+pi/6),0.0466*sin(k*pi/3+pi/6),0.164) for k in range(6)], rot=[(0,0,k*60+30) for k in range(6)])
+
+# band of raised leaves below the gems
+_leafpts = [(0.0092*cos(a*pi/12), 0.0040*sin(a*pi/12)*(abs(sin(a*pi/12))**0.4)) for a in range(24)]
+_leaf = extrude2d(_leafpts, -0.0008, 0.0012) | bevel(top_rim, 0.0007, segs=2) | rot(0,90,0) | rot(0,12,0) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.25) | smooth(angle=60)
+_rib = sphere(r=0.0007) | scale(1,1,10) | rot(0,12,0) | mat("gold", color=(1.0,0.77,0.34), metallic=1, roughness=0.25) | smooth()
+ribs = inst(_rib, at=[(0.0452*cos(k*pi/8),0.0452*sin(k*pi/8),0.1475) for k in range(16)], rot=[(0,0,k*22.5) for k in range(16)])
+leaves = inst(_leaf, at=[(0.0441*cos(k*pi/8),0.0441*sin(k*pi/8),0.1475) for k in range(16)], rot=[(0,0,k*22.5) for k in range(16)])
