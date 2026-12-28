@@ -216,6 +216,6 @@ crawler
 | `game_ready` says islands do not fit | Thousands of tiny parts | `texture_size=2048`, also for drafts |
 | Lint reports overlaps only after `game_ready` | The first level was reduced | `target_tris` above the model's own count |
 | Fins behind a grille cost most of the texture | Every hidden strip gets its share | `focus` on what is seen, or fewer, deeper fins |
-| A screen, label or lens is there in LOD0 and gone from LOD1 on | It lay in a pocket of 2 or 3 mm, and the simplifier closed the pocket above it | Lay it on the flat face on a dark bezel plate a little larger than itself, its top 0.5 mm above everything round it. Tried: readable in all four levels |
+| A screen, label or lens is there in LOD0 and gone from LOD1 on | It lay in a pocket of 2 or 3 mm, and the simplifier closed the pocket above it | Lay it on the flat face on a dark bezel plate a little larger than itself, its top 0.5 mm above everything round it. Tried: readable in all four levels. A coarse level lifts a flat face by up to 1.5 mm: on a vehicle of 2.3 m with 21,000 triangles in LOD2 it took a glass slab standing 4.5 mm proud |
 | Lowest level in shreds | Too few triangles for many small parts | `lods=[1.0, 0.5, 0.3]`, or no joint on tiny parts |
 | The door is shut for the player | A hull closes the opening | `collision="convex_parts"`, frame as separate boxes |

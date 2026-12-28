@@ -81,6 +81,8 @@ bake(resolution=1024)
 
 - **Paint chips that look real** are two strokes along the same ragged zigzag: a dark one, then a thinner light grey one on top. `falloff=0.1` gives a hard edge, 1 a soft stain. Hang chips from an edge. Three sharp ones beat an even haze of `edge_wear`.
 - **Rust runs** down from bolts, hinges and seams: `rust(source="tag:bolts", length=)`.
+- **Rust starts somewhere.** At an edge, a screw, a seam or a chip it is widest and darkest, and it fades away from there. Marks that begin in the open middle of a panel read as brush strokes. Two layers: a soft cloud at the source (opacity 0.35, `falloff=1`), then a few runs of 1 to 3 mm with a dark start. Runs only on steep faces and straight down; a bonnet or a wing top gets the stain at its edge and nothing else.
+- **Rust stops above a warning band.** Soft strokes smear crisp stripes. Short stretched noise at the lower edge of a panel reads as grass.
 - **Rust that looks sprayed on,** as in most concept drawings, is fine speckle that thickens towards the bottom. Stack layers with a small `scale`; one layer with a large `scale` looks like camouflage:
 
 ```marmor
@@ -140,6 +142,7 @@ bake(resolution=1024)
 ```
 
   Scratches are dark on light metal and light (`#8F9191`) on dark. Rust under a bolt is three thin lines of unequal length, never one block.
+- **A flake with a solid edge, for close views.** Bundles of random strokes look hatched from near. Let the depth of the chip wander along the edge (an envelope times a few sines), fill it with rows closer together than the stroke is wide, and draw the bare metal where the depth is one row more. Try the outline in a small drawing first; it saves a bake.
 - **A chip is a bundle of cuts, not a blot.** Noise inside one thick stroke makes shapes that look like handwriting. Paint a brown patch, a smaller one of bare metal inside it, and five to seven thin straight strokes beside them, all in one direction, 2 to 5 cm long on a helmet, `radius=0.075, falloff=0.4`. Put them where something would hit: on edges, beside screws. Rust that ran down gets `stretch=(1,1,4)` in its noise, so it draws lines instead of clouds.
 - **Settle texels before paint.** Decide which parts share a picture and how many texels a centimetre gets, then try the paint on one plate at that size. A painted line needs two texels of width or it breaks up.
 - **Shadows painted into cloth need a fold under them.** A soft brown stroke in the valley of a real fold makes it deeper; the same stroke on flat cloth is a stain.
@@ -237,7 +240,7 @@ In the `bake:` line, `covering` should be over 45 %; `uv="unwrap"` makes new UVs
 
 ## 8. Check It
 
-1. **One large picture**, `--view iso --size 1024` (MCP: `view: "iso", size: 1024`), next to the reference. The four-view preview is too small for texture. Compare: overall brightness, amount of rust, where it sits, lettering.
+1. **One large picture**, `--view iso --size 1024` (MCP: `view: "iso", size: 1024`), next to the reference. The four-view preview is too small for texture. Compare: overall brightness, amount of rust, where it sits, lettering. Settle colours with numbers: the median of a small patch on the sheet and on a `photo` picture of the same scale. Dark greys come out at about 0.8 of the painted value, so paint `#58585C` for a `#4A4A4E`.
 2. **The part people look at most**, from close by: `marmor render --scene --eye 0,-1.2,1.4 --look 0,0,1.2 --size 1280x720 --out close.png model.marmor`. The same with `--mode blur` colours every pixel: green is sharp, red is blurred.
 3. **The log:** `not baked yet`, `wider than its face` and `do not fit` are real faults.
 4. `mesh_maps(show="curvature")` in a copy of the script shows where wear will settle; `show="ao"` shows where dirt will.

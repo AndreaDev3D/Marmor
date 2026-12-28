@@ -233,6 +233,12 @@ vent = box(0.44, 0.3, 0.03, z0=-0.018) | bevel(vertical, 0.02, 3) | bevel(top_ri
 
 **Look at a cut before you believe a gap.** `intersect(box(20, 0.4, 30))` through door, frame and seal, each in its own colour, showed in one picture a door 1 mm larger than its hole and a seal that closed the whole doorway. From outside both looked perfect.
 
+**A tone line across a side that should be flat** is a shallow fold, here of 7 degrees, with each half shaded flat. A small bevel only draws a second line. Give the skin soft normals before the pockets are cut (section 3), so that they run over the whole height of both faces.
+
+**Two chamfered housings that plug into each other leave a triangular hole at the corner.** End the chamfer before the joint and let a shoulder carry the outline of the outer one through.
+
+**A scoop that runs out into the hull** is one cut whose floor rises into the skin at the open end. A sunk plate with a frame needs a gap and a seam that nobody can explain.
+
 **A black hole beside a panel is a missing part,** not a shading fault. A folded cover with two screws and a grommet for the hose costs 700 triangles.
 
 ## 7. High to Low
@@ -310,6 +316,7 @@ fittings = flange() | rot(0, 90, 0) | move(-0.21, 0.3, 0.17) | join(flange() | m
 6. `marmor render --scene --view front --scale 200 --size 800x800 --mode mask --out mask.png`: you can still tell what it is.
 7. Every part is held by something you can point at.
 8. **From angles nobody uses:** along each face, from below, from behind. A mark on a knob hung 2 mm in the air and never showed from the front.
+9. **Lint once more after the last small change.** A new chamfer had put 19 cm² of a motor cup 0.18 mm in front of the bore it sits in; no picture showed it. Let such a bore end in the middle of the wall that hides it.
 
 | You see | Cause | Fix |
 |---|---|---|
