@@ -203,7 +203,7 @@ pub struct Scene {
     part_groups: BTreeMap<String, String>,
     /// Pivots, parent links and joints (export-time only; geometry stays in world space).
     pub(crate) part_rigs: BTreeMap<String, crate::rig::PartRig>,
-    instances: BTreeMap<String, Vec<SceneInstance>>,
+    pub(crate) instances: BTreeMap<String, Vec<SceneInstance>>,
     scalars: BTreeMap<String, f64>,
     last_modified: Option<String>,
     snapshots: BTreeMap<String, SceneSnapshot>,
@@ -1400,6 +1400,11 @@ impl Scene {
         crate::rig::collision_of(name).is_some_and(|s| crate::rig::has_full_level(s, self.parts.keys().map(|n| (n.as_str(), self.part_groups.get(n).map(String::as_str))))) || crate::rig::lower_level(name).is_some_and(full) || self.is_level_of_moving_part(name)
     }
 
+    /// Every part by name but lower levels and collision shapes ([`Scene::is_secondary`]).
+    pub(crate) fn full_parts(&self) -> impl Iterator<Item = (&str, &PolyMesh)> {
+        self.parts.iter().filter(|(n, _)| !self.is_secondary(n)).map(|(n, p)| (n.as_str(), p.mesh.as_ref()))
+    }
+
     /// The images of every textured material as files for an engine (see
     /// [`crate::texture::profile_files`]); a material used by several parts is written once.
     pub fn texture_files(&self, profile: crate::texture::Profile) -> Vec<(String, Vec<u8>)> {
@@ -1714,6 +1719,22 @@ impl Scene {
         self.instances.insert(name, entries);
         self.revision += 1;
         Ok(count)
+    }
+
+    /// The part, the places and the group of one instance set, as [`Scene::add_instances`] takes them.
+    pub fn instance_set(&self, name: &str) -> Option<(PolyMesh, Vec<Trs>, Option<String>)> {
+        let set = self.instances.get(name)?;
+        let first = set.first()?;
+        Some(((*first.mesh).clone(), set.iter().map(|i| i.trs).collect(), first.group.clone()))
+    }
+
+    /// Triangles an engine draws for the whole scene, every copy counted, without lower levels of
+    /// detail (`_LOD1` and up) and collision shapes.
+    pub fn triangles_drawn(&self) -> usize {
+        let tris = |m: &PolyMesh| m.faces.iter().map(|f| f.verts.len().saturating_sub(2)).sum::<usize>();
+        let parts: usize = self.full_parts().map(|(_, m)| tris(m)).sum();
+        let copies: usize = self.instances.values().filter_map(|set| set.first().map(|i| tris(&i.mesh) * set.len())).sum();
+        parts + copies
     }
 
     /// Total number of lightweight scene instances currently registered across all instance sets.
@@ -2222,11 +2243,12 @@ impl Scene {
         } else {
             format!(" insts={}", self.total_instance_count())
         };
+        let tris = self.triangles_drawn();
         lines[0] = if self.unit == Unit::default() {
-            format!("{status} [{elapsed_ms:.2}ms] parts={}{inst_suffix}", self.parts.len())
+            format!("{status} [{elapsed_ms:.2}ms] parts={}{inst_suffix} tris={tris}", self.parts.len())
         } else {
             format!(
-                "{status} [{elapsed_ms:.2}ms] parts={}{inst_suffix} unit={}",
+                "{status} [{elapsed_ms:.2}ms] parts={}{inst_suffix} unit={} tris={tris}",
                 self.parts.len(),
                 self.unit
             )
@@ -2467,6 +2489,8 @@ impl Scene {
             };
             findings.push(LintFinding { severity: LintSeverity::Warn, code: code.into(), part, message });
         }
+
+        findings.extend(self.floating_parts(opts.grazing_ratio));
 
         // Rig links to parts that do not exist are exported at the scene root.
         for (name, rig) in &self.part_rigs {

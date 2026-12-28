@@ -150,6 +150,7 @@ pub mod edge_create;
 pub mod face_restore;
 pub mod ring_interp;
 pub mod shell_contact;
+mod floating;
 pub mod socket;
 pub mod spin;
 pub mod texel;

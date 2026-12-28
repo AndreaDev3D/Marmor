@@ -27,11 +27,11 @@ EOF
 You get a watertight model, a four-view picture, a drawing with dimensions, and a report short enough for an agent to read:
 
 ```text
-OK [6.92ms] parts=1
-- flange: V=265 F=546 WT=ok NM=0 B=0 g=5 vol=2.576 bbox=[-2.00,-1.00,-0.20]..[2.00,1.00,0.20] size=[4.00,2.00,0.40]
+OK [25.82ms] parts=1 tris=676
+- flange: V=330 F=175 WT=ok NM=0 B=0 g=5 vol=2.576 bbox=[-2.00,-1.00,-0.20]..[2.00,1.00,0.20] size=[4.00,2.00,0.40]
 ```
 
-`WT=ok` means watertight, `NM=0 B=0` no faulty or open edges, `g=5` five holes. With `--strict`, a step that cannot give a closed solid fails with the reason, and nothing changes.
+`tris` is what an engine draws, `WT=ok` means watertight, `NM=0 B=0` no faulty or open edges, `g=5` five holes. With `--strict`, a step that cannot give a closed solid fails with the reason, and nothing changes.
 
 The native program is faster and makes larger textures. Take it from [Releases](https://github.com/AndreaDev3D/Marmor/releases) or build it:
 

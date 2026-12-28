@@ -873,6 +873,16 @@ pub(crate) fn clearance_prepared(a: &Prepared, b: &Prepared) -> ClearanceReport 
     }
 }
 
+/// The gap between two parts and the two points where it is smallest; 0 when one holds a piece of
+/// the other.
+pub(crate) fn gap_between(a: &Prepared, b: &Prepared) -> (f64, Vec3, Vec3) {
+    let tree = (b.tris.len() > 24 && a.tris.len() > 8).then_some(&b.bvh);
+    let (d2, pa, pb) = closest_surfaces_with_bvh(&a.tris, &b.tris, tree, &b.bb);
+    let holds = |x: &Prepared, y: &Prepared| !x.mesh.surface && x.holds_a_piece_of(y);
+    let inside = d2 > 0.0 && a.bb.overlaps(&b.bb, 0.0) && (holds(a, b) || holds(b, a));
+    (if inside { 0.0 } else { d2.sqrt() }, pa, pb)
+}
+
 /// Closest distance between the faces of two meshes (no inside/outside test, so it suits open
 /// surfaces; `0` when the faces touch or cross).
 pub fn face_distance(a: &PolyMesh, b: &PolyMesh) -> f64 {

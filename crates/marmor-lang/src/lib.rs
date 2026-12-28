@@ -121,7 +121,7 @@ pub const SPEC_PIPE_GBNF: &str = include_str!("../../../grammar/marmor_pipe.gbnf
 /// Concise reference for Marmor-Pipe (~1,150 o200k tokens; `marmor spec` prints it and the MCP `eval`
 /// description carries it). Advanced topics load on demand via `spec_topic`.
 pub const SPEC_PIPE: &str = r#"Marmor-Pipe (Z-up, watertight, default m; scalars persist):
-name = expr | op (multi-line |; _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n) if i%2==0]; [e for i,(x,y) in enumerate(l)]; zip(a,b); l[i]; [..]+[..]; a if x>0 else b; math +-*/%//** sqrt sin cos tan asin acos atan atan2 abs pi random(seed) rand(lo,hi,seed) noise(x,y,z) voronoi(x,y,z); last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
+name = expr | op (multi-line |; _tmp local; del("name"); def f(a=1)=expr; [e for i in range(n) if i%2==0]; [e for i,(x,y) in enumerate(l)]; zip(a,b); l[i] l[1:-1] l[::-1]; [..]+[..]; # comment; a if x>0 else b; math +-*/%//** sqrt sin cos tan asin acos atan atan2 abs pi random(seed) rand(lo,hi,seed) noise(x,y,z) voronoi(x,y,z); last exports; pass --scene (CLI) or scene=true (MCP) to export/render ALL parts).
 Prims (at=(x,y,z)|[...], z0=Z, rot=(rx,ry,rz)):
 box(sx=2,sy,sz) cyl(r=1,h=2,segs=32,axis=z) [6:90-k*60deg] cone(r0=1,r1=0,h=2) sphere(r=1) icosphere(r=1,subdivs=2) torus(R=1,r=0.25) (Blender defaults and UVs) pipe(ro,ri,h)
 revolve([(r,z),...],segs=32,angle=360) extrude2d([(x,y),...],z0,z1,holes=) loft([(z,[(x,y),...]),...],segs=,t=0,exact=) sheet([[(x,y,z),...],...],t=0.02,closed=false,uv=false) gear(z,m=,h=,bore=)
@@ -498,8 +498,22 @@ pub fn spec_topic(topic: &str) -> Result<&'static str, String> {
         "baking" | "bake" | "game_ready" | "mesh_maps" => Ok(SPEC_TOPIC_BAKING),
         "tiling" | "sheets" | "trim" | "texel" => Ok(SPEC_TOPIC_TILING),
         "materials_list" | "material_list" | "smart_materials" | "presets" => Ok(materials_list()),
-        other => Err(format!("unknown spec topic '{other}' (valid: {})", SPEC_TOPICS.join(", "))),
+        other => op_usage_hint(other)
+            .or_else(|| line_about(other))
+            .ok_or_else(|| format!("unknown spec topic '{other}' (valid: {}, or the name of an op)", SPEC_TOPICS.join(", "))),
     }
+}
+
+/// The first line of the reference, then of the topics, that shows how `op(` is called: agents ask
+/// for `--topic revolve` as readily as for `--topic curves`.
+fn line_about(op: &str) -> Option<&'static str> {
+    let call = format!("{op}(");
+    let shows = |l: &str| l.match_indices(&call).any(|(i, _)| !l[..i].ends_with(|c: char| c.is_alphanumeric() || c == '_'));
+    if op.is_empty() || !op.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    let topics = SPEC_TOPICS.iter().filter_map(|t| spec_topic(t).ok());
+    std::iter::once(SPEC_PIPE).chain(topics).flat_map(str::lines).find(|l| shows(l))
 }
 
 /// `marmor spec --topic topo`: edit-mode topology tools (loop cuts, slides, ...).

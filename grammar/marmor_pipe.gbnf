@@ -12,8 +12,9 @@ pipe-call  ::= pipe-op "(" ws-nl arg-list? ws-nl ")"
 
 add-expr   ::= mul-expr (ws ("+" | "-") ws mul-expr)*
 mul-expr   ::= unary-expr (ws ("*" | "//" | "/" | "%") ws unary-expr)*
-unary-expr ::= ("+" | "-") ws unary-expr | atom (ws "[" ws-nl expr ws-nl "]")* (ws "**" ws unary-expr)?
+unary-expr ::= ("+" | "-") ws unary-expr | atom (ws "[" ws-nl (expr | slice) ws-nl "]")* (ws "**" ws unary-expr)?
 
+slice      ::= expr? ws ":" ws expr? (ws ":" ws expr?)?
 cond       ::= cond-and (sp "or" sp cond-and)*
 cond-and   ::= cond-test (sp "and" sp cond-test)*
 cond-test  ::= "not" sp cond-test | "(" ws-nl cond ws-nl ")" | add-expr (ws ("<=" | "<" | ">=" | ">" | "==" | "!=") ws add-expr)*

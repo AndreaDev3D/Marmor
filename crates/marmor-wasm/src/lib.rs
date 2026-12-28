@@ -361,6 +361,7 @@ pub extern "C" fn marmor_session_sync_status(id: u32) -> u32 {
 }
 
 /// Run deterministic Layer A craftsmanship lint + pairwise contact graph; returns JSON report with `text`.
+/// `include_raw_box`: 1 also names raw boxes; 2 only looks for parts that hang in the air.
 #[no_mangle]
 pub extern "C" fn marmor_session_lint(id: u32, include_raw_box: u32) -> u32 {
     STATE.with(|st| {
@@ -369,10 +370,10 @@ pub extern "C" fn marmor_session_lint(id: u32, include_raw_box: u32) -> u32 {
             return s.set_err(format!("invalid session id {id}"));
         };
         let opts = marmor_core::LintOptions {
-            include_raw_box: include_raw_box != 0,
+            include_raw_box: include_raw_box == 1,
             ..Default::default()
         };
-        let rep = scene.lint(opts);
+        let rep = if include_raw_box == 2 { scene.lint_floating() } else { scene.lint(opts) };
         let payload = json!({
             "clean": rep.clean,
             "findings": rep.findings,

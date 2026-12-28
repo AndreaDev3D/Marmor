@@ -304,7 +304,7 @@ export class MarmorSession {
   /** Return revision & render/export staleness status. */
   syncStatus(): MarmorSyncStatus;
   /** Run deterministic Layer A geometric craftsmanship lint & assembly contact graph. */
-  lint(opts?: { includeRawBox?: boolean }): MarmorLintReport;
+  lint(opts?: { includeRawBox?: boolean; onlyFloating?: boolean }): MarmorLintReport;
   /** Copy-on-write snapshot control: `checkpoint`, `rollback`, `undo`, or `reset`. */
   tx(action: "checkpoint" | "rollback" | "undo" | "reset", tag?: string): string;
   /** Export a part to `.glb`, `.usdz`, `.usda`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, or `.png` bytes. */

@@ -92,6 +92,17 @@
   (2,048 before). Glowing parts show their colour in previews instead of white. "The result passes through itself" says
   where, also for `set_position`, `pose` and `shape_mix`. Formulas have `round(x)` (half away from zero) and `sign(x)`,
   and an unknown function in a formula lists the functions that work there instead of 200 modelling ops.
+- **What new agents stumble over** (found in 18 whole sessions, see the
+  [benchmark report](docs/EXTENDED_BENCHMARK_REPORT.md#6-whole-agent-sessions-bpy-and-marmor-080-28-december-2026)):
+  `//` starts a comment, also between two lines of a pipe. Lists have Python's slices (`points[1:-1]`, `points[::-1]`).
+  A look after the copies works: `inst(...) | mat(...) | smooth()`. A chain link whose straight sides are all but gone
+  builds. `--help` after a command prints the help, and `marmor spec --topic revolve` explains one operation.
+- **`tris=` in the first line of every report:** the triangles an engine draws, copies included, without lower levels
+  and collision shapes.
+- **`FLOATING_PART`:** a build of a whole scene says when a piece touches nothing, what is nearest, and the move that
+  seats it. Pins with clearance, chain links, jointed parts and objects of their own are left out.
+- **The critique that comes with a build is short:** four findings of each kind and a count of the rest. A throne of
+  overlapping parts printed 60 lines at every step. `marmor lint` and `inspect({lint: true})` still list them all.
 
 ## 0.8.0 (December 2026)
 

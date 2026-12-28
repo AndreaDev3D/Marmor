@@ -62,11 +62,11 @@ marmor lint --json script.marmor
 
 Example compact diagnostic returned to the agent (~85 tokens):
 ```text
-OK [6.92ms] parts=1
-- flange: V=265 F=546 WT=ok NM=0 B=0 g=5 vol=2.576 bbox=[-2.00,-1.00,-0.20]..[2.00,1.00,0.20] size=[4.00,2.00,0.40]
-  tags: back(2) bottom(196) front(2) left(2) right(2) side(146) top(196)
+OK [25.82ms] parts=1 tris=676
+- flange: V=330 F=175 WT=ok NM=0 B=0 g=5 vol=2.576 bbox=[-2.00,-1.00,-0.20]..[2.00,1.00,0.20] size=[4.00,2.00,0.40]
+  tags: back(1) bool:cut(160) bottom(5) front(1) left(1) right(1) side(160) top(6)
 diff: +flange (vol=2.576)
-query: section(part, z=0.000): loops=6 area=6.4393 perim=21.4096 xy=[-2.000,-1.000]..[2.000,1.000] size=[4.000,2.000]
+query: section(flange, z=0.000): loops=6 area=6.4393 perim=21.4096 xy=[-2.000,-1.000]..[2.000,1.000] size=[4.000,2.000]
 ```
 
 ---
@@ -74,7 +74,7 @@ query: section(part, z=0.000): loops=6 area=6.4393 perim=21.4096 xy=[-2.000,-1.0
 ## 3. Token-Efficient Agent Loop
 
 1. **Batch Into 1 Turn With Fused `eval(out=[...])`**: Write the complete part or assembly parametrically and pass `out: ["preview.png", "assembly.glb", "blueprint.svg"]` (with `scene: true`, `view: "iso"|"quad"`) directly to `eval` to build, render, and export in a single tool call (`6.0 -> 1.0` median turns). Use persistent scalars, `def name(p1, p2=default) = expr` macros, `[expr for i in range(n) if i % 2 == 0]` and `for i, (x, y) in enumerate(points)` list comprehensions, `gear(...)`, and `tan`/`atan`/`atan2`. Prefix temporary helpers with `_` (`_tmp = ...`); use `del("name")` to remove stale parts.
-2. **Verify Invariants, Contacts & Critique**: Check `WT=ok NM=0 B=0`, `size=[x,y,z]`, `vol`, and Euler genus `g` in the delta-first diff (on >2-part edits, unchanged healthy parts collapse to one line). Use `inspect({ part: "name" })` to drill into one part (-82% tokens) or `inspect({ lint: true })` / CLI `--critique` to detect floating shells, paper-thin walls, grazing gaps, and volumetric part interpenetration (0 extra tokens on clean builds).
+2. **Verify Invariants, Contacts & Critique**: Check `WT=ok NM=0 B=0`, `size=[x,y,z]`, `vol`, and Euler genus `g` in the delta-first diff (on >2-part edits, unchanged healthy parts collapse to one line). Use `inspect({ part: "name" })` to drill into one part (-82% tokens) or `inspect({ lint: true })` / CLI `--critique` to detect floating shells, paper-thin walls, grazing gaps, and volumetric part interpenetration (0 extra tokens on clean builds). `tris=` counts what an engine draws. A `FLOATING_PART` line comes with every scene build: that piece touches nothing, and the line gives the move that seats it.
 3. **Skip Routine Checkpoints & Watch `sync:` Staleness**: `eval(strict=true)` auto-rolls back on any error or non-manifold result. Only call `tx(action="checkpoint", tag="v1")` before genuinely exploratory edits. If `sync: rev=rN render=rM(stale) export=rM(stale)` appears after an edit, re-export before finishing.
 4. **Save Into `output/<asset-name>/`**: Keep the script, the exported model, `preview.png`, any other renders and the user's reference pictures (`reference/`) together in that folder of the user's project from the first build on, not in a temp folder, and name the folder when you finish.
 5. **Preview Multi-Part Assemblies Cleanly**: Render a `quad` (`Front / Right / Top / Iso`) or single (`iso`/`front`/`top`) studio preview via `eval(out=["preview.png"], scene=true, view="iso")` or `export(paths=["preview.png", "scene.glb"], scene=true)` with zero GPU. `scene: true` renders all named scene parts together with their materials — do not boolean-merge a dummy assembly just to preview.

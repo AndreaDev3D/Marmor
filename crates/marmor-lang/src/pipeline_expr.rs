@@ -64,6 +64,26 @@ fn kind(v: &Val) -> &'static str {
     }
 }
 
+/// `items[from:to:step]` as Python has it: bounds past the ends are cut to them, `step` may be negative.
+fn slice(items: Vec<Val>, [from, to, step]: [Option<i64>; 3]) -> Result<Val, String> {
+    let n = items.len() as i64;
+    let step = step.unwrap_or(1);
+    if step == 0 {
+        return Err("a slice cannot have a step of 0".into());
+    }
+    // The places a bound can take: 0..=n going up, -1..=n-1 going down.
+    let (low, high) = if step > 0 { (0, n) } else { (-1, n - 1) };
+    let bound = |b: Option<i64>, open: i64| b.map_or(open, |b| if b < 0 { b + n } else { b }.clamp(low, high));
+    let (mut k, end) = if step > 0 { (bound(from, 0), bound(to, n)) } else { (bound(from, n - 1), bound(to, -1)) };
+    let mut items: Vec<Option<Val>> = items.into_iter().map(Some).collect();
+    let mut out = Vec::new();
+    while if step > 0 { k < end } else { k > end } {
+        out.extend(items[k as usize].take());
+        k = k.saturating_add(step);
+    }
+    Ok(Val::List(out))
+}
+
 impl Parser<'_> {
     /// The first token from `at` on, outside brackets opened after `at`, that `stop` accepts or
     /// that ends the expression around it (`,`, a closing bracket, the end of the line).
@@ -190,9 +210,25 @@ impl Parser<'_> {
             return Err(format!("{ctx}: only a list has entries, this is {}", kind(&of)));
         };
         self.bump();
-        let i = whole_int(self.parse_pipe()?.as_num(&ctx)?, &ctx)?;
-        self.expect(&Tok::RBracket)?;
         let n = items.len() as i64;
+        // Python's slice: `[from:to:step]`, each of them optional.
+        let mut part: [Option<i64>; 3] = [None; 3];
+        let mut colons = 0;
+        while !matches!(self.peek(), Tok::RBracket) {
+            if matches!(self.peek(), Tok::Colon) && colons < 2 {
+                self.bump();
+                colons += 1;
+            } else if part[colons].is_none() {
+                part[colons] = Some(whole_int(self.parse_pipe()?.as_num(&ctx)?, &ctx)?);
+            } else {
+                break;
+            }
+        }
+        self.expect(&Tok::RBracket)?;
+        if colons > 0 {
+            return slice(items, part).map_err(|e| format!("{ctx}: {e}"));
+        }
+        let i = part[0].ok_or(format!("{ctx}: which entry? The first is [0], the last [-1]"))?;
         let k = if i < 0 { i + n } else { i };
         if k < 0 || k >= n {
             return Err(format!("{ctx}: entry {i} of a list of {n}"));

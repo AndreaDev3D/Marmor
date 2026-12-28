@@ -278,7 +278,7 @@ async function main() {
       await writeFile(drawPath, svgData);
     }
 
-    const lintRep = critique ? session.lint({ includeRawBox }) : null;
+    const lintRep = critique ? session.lint({ includeRawBox }) : exportScene && !asJson && !draft ? session.lint({ onlyFloating: true }) : null;
     if (isLintCmd) {
       if (asJson) {
         process.stdout.write(JSON.stringify(lintRep) + "\n");

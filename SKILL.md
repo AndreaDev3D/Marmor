@@ -93,7 +93,7 @@ Minimize round-trips and output tokens by treating `Marmor-Pipe` as a parametric
 - **Parametric helpers:**
   - Persistent scalars across MCP `eval` calls (`m = 2.0`, `h = 8.0`; rolled back by `tx`).
   - Macros: `def name(p1, p2=default) = expr`; with a part as first parameter also as `part | name(p2)`
-  - Lists as in Python: `[expr for i in range(n)]` (`range(stop)`, `range(start, stop)`, `range(start, stop, step)`), `for x, y in points`, `for i, (x, y) in enumerate(points)`, `for a, b in zip(l, m)`, several `for` in one list, `if i % 2 == 0` at the end, `points[i]`, `points + [(1, 0)]`.
+  - Lists as in Python: `[expr for i in range(n)]` (`range(stop)`, `range(start, stop)`, `range(start, stop, step)`), `for x, y in points`, `for i, (x, y) in enumerate(points)`, `for a, b in zip(l, m)`, several `for` in one list, `if i % 2 == 0` at the end, `points[i]`, `points[1:-1]`, `points[::-1]`, `points + [(1, 0)]`.
   - A choice: `0.4 if i % 2 == 0 else 0.6`, also between whole parts and inside `expr="..."`. Comparisons work only after `if`; everywhere else they are selectors and stand in quotes.
   - Local mesh helpers: `_tmp = ...` stays local to the script and is excluded from `scene.parts` and `scene: true` exports.
   - Delete named part: `del("name")`.

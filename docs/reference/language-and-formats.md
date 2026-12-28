@@ -73,6 +73,7 @@ clearance_sweep("door", "wing_*")        # how near the open door comes to a win
 - Names stand in quotes, and `*` stands for any letters. Several pairs give one table: overlaps first, the deepest on top, then pairs that touch, then the gaps, the smallest on top. The value is the smallest distance, 0 when parts touch or overlap.
 - The depth of an overlap is how far the deepest point of one part lies under the surface of the other, to about 5 %.
 - `clearance_sweep(part, others="*", steps=12)` turns or slides a jointed part through the `limits` of its joint, together with everything that hangs on it (no other joint moves, and its parent stays as it is modelled), and measures it against the other parts by the same rules. There is one line for each of them: the nearest approach and the angle (or the way in model units) where it is, or every stretch on which they touch or overlap, with the greatest depth. Between two steps the nearest approach and the ends of a stretch are looked for more closely; a thin part that passes between two steps needs more of them. A turning joint without limits, or with more than a turn between them, makes one full turn. The value is the smallest distance.
+- The lint names pieces that touch nothing though they belong to a larger object, with the move that seats them: `FLOATING_PART: ball: touches nothing; post is nearest, 0.0600 away: move(0.0000, 0.0000, -0.0600) brings them together`. Every build of a whole scene (`--scene`, MCP `eval`) looks for them. Loose pieces inside one part and `inst()` copies count each for itself. Left out: a gap below 2 % of the piece's own size, what something holds from two opposite sides (a pin in its bore, a chain link), what stands on the ground at z = 0, what is half as large as the largest object or further away than a quarter of its size, and parts with a `joint` or a parent.
 - `touching(a, b="*", depth=)` tells the lint (`--critique`, `marmor lint`) that parts overlap on purpose, like brackets sunk into a hull. They are counted instead of reported. With `depth=`, an overlap deeper than that is still reported.
 - `intersect` stops the script when two parts have nothing in common. To ask whether they do, use `clearance`.
 
@@ -767,8 +768,11 @@ As in Python, wherever a value is expected:
 | Several loops, the last the fastest | `[(x, y) for x in range(4) for y in range(3)]` |
 | Only some | `[(i, 0) for i in range(12) if i % 3 != 0]` |
 | An entry, from the end when negative | `points[0]`, `points[-1]` |
+| Without the first and the last; every other one; backwards | `points[1:-1]`, `points[::2]`, `points[::-1]` |
 | Joined | `[(0,0), (1,0)] + arc`, `radii + [0.5]` |
 | One of two | `0.4 if i % 2 == 0 else 0.6`, `bolt if n > 4 else rivet`, `displace(1, expr="0.05 if z > 0 else 0")` |
+
+A comment starts with `#`, or with `//` where no number stands before it (`7 // 2` is a division).
 
 Comparisons (`<`, `<=`, `>`, `>=`, `==`, `!=`, `and`, `or`, `not`) exist only after `if`. Everywhere else they are [selectors](#extended-selectors-faces-edges-and-vertices) and stand in quotes: `delete("z > 5")`. The branch that is not taken is not computed. `%` takes the sign of its second number, `//` rounds down, `**` is a power. A list comprehension makes at most 8,192 steps per script, one `range` at most 512.
 

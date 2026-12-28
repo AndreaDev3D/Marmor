@@ -120,6 +120,13 @@ _n = path_length(_path)
 
 Seams between parts, screws where something is held, a rubber foot under everything that stands, vents where it gets hot, a label at the back, a hinge that could turn, a cable that comes from somewhere. Ask of every part: how was it made, how is it fastened, how is it opened? Then model that.
 
+**A short script is a first pass, not the result.** In a blind comparison (goblet, chandelier, throne; December 2026) models from Marmor lost to longer Blender scripts mostly because they stopped earlier. When the big shapes stand, look at them close up and add a second pass:
+
+- **Every plain area gets a job:** a moulding, a row of beads, an inlay, carving, studs, a second step in the profile. Rows cost one line with `at=[...]`, `radial` or `inst`.
+- **Round things that fill the picture need `segs=64` to `96`** and `smooth()`. At the default 32 the outline of a bowl or a column shows its corners. `tris=` in the report says what is left of the budget.
+- **Ornaments follow the surface they sit on.** A flat leaf on a round bowl stands off at both ends: bend it, or build it in pieces, and sink it in by a few percent. `FLOATING_PART` in the report names a piece that touches nothing and gives the move that seats it.
+- **Dark is not black.** Iron, oak and leather below about 0.12 in every channel lose their shape in any light. Start at 0.2 to 0.3 and let roughness do the rest.
+
 Sizes that are often wrong: M3 screw head 5.5 mm, USB-C 9 x 3.2 mm, key travel 2 to 4 mm, door handle 1.05 m above the floor, table 0.74 m, seat 0.45 m, wheel nut 17 to 21 mm across the flats.
 
 ## 10. For 3D Printing
@@ -131,7 +138,7 @@ Sizes that are often wrong: M3 screw head 5.5 mm, USB-C 9 x 3.2 mm, key travel 2
 | Check | Good |
 |---|---|
 | Every part line | `WT=ok NM=0`; `size=` is what you planned |
-| `--critique` (MCP: `inspect({lint: true})`) | No `PART_INTERSECTION` except parts meant to sink in, no `Z_FIGHT`, no `FLOATING_SHELL` you did not intend |
+| `--critique` (MCP: `inspect({lint: true})`) | No `PART_INTERSECTION` except parts meant to sink in, no `Z_FIGHT`, no `FLOATING_SHELL` and no `FLOATING_PART` you did not intend |
 | `clearance(a, b)` for everything that opens or slides | `CLEAR` |
 | `--view quad`, then `iso` at 1000 px | Compare with the picture or the plan |
 | `--view iso+wire` | No fans across curved faces: `marmor-topology` skill |

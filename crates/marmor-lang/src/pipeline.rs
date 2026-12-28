@@ -70,6 +70,8 @@ enum Tok {
     LBracket,
     RBracket,
     Comma,
+    /// `:` inside brackets, of a slice `[1:-1]`.
+    Colon,
     Eq,
     Pipe,
     Plus,
@@ -98,6 +100,7 @@ impl Tok {
             Tok::LBracket => "'['".into(),
             Tok::RBracket => "']'".into(),
             Tok::Comma => "','".into(),
+            Tok::Colon => "':'".into(),
             Tok::Eq => "'='".into(),
             Tok::Pipe => "'|'".into(),
             Tok::Plus => "'+'".into(),
@@ -160,8 +163,16 @@ fn unquoted_comparison_error(chars: &[char], i: usize, line: usize) -> String {
     format!("line {line}: unexpected character '{c}': coordinate selectors are strings, write {example}{combine}")
 }
 
+/// `// words`, the comment of most other languages: `//` where no division can stand, that is
+/// anywhere but after a value.
+fn slash_comment(chars: &[char], i: usize, before: Option<&Tok>) -> bool {
+    chars[i] == '/'
+        && chars.get(i + 1) == Some(&'/')
+        && !matches!(before, Some(Tok::Ident(_) | Tok::Num(_) | Tok::Str(_) | Tok::RParen | Tok::RBracket))
+}
+
 fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
-    let mut out = Vec::new();
+    let mut out: Vec<(Tok, usize)> = Vec::new();
     let chars: Vec<char> = src.chars().collect();
     let mut i = 0;
     let mut line = 1usize;
@@ -178,7 +189,7 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             line += 1;
             continue;
         }
-        if c == '#' {
+        if c == '#' || slash_comment(&chars, i, out.last().map(|t| &t.0)) {
             while i < chars.len() && chars[i] != '\n' {
                 i += 1;
             }
@@ -196,7 +207,7 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
                         i += 1;
                     } else if chars[i] == ' ' || chars[i] == '\t' || chars[i] == '\r' {
                         i += 1;
-                    } else if chars[i] == '#' {
+                    } else if chars[i] == '#' || chars[i] == '/' && chars.get(i + 1) == Some(&'/') {
                         while i < chars.len() && chars[i] != '\n' {
                             i += 1;
                         }
@@ -235,6 +246,7 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, String> {
             '[' => { depth += 1; out.push((Tok::LBracket, line)); i += 1; }
             ']' => { depth -= 1; out.push((Tok::RBracket, line)); i += 1; }
             ',' => { out.push((Tok::Comma, line)); i += 1; }
+            ':' if depth > 0 => { out.push((Tok::Colon, line)); i += 1; }
             '=' => { out.push((Tok::Eq, line)); i += 1; }
             '|' => { out.push((Tok::Pipe, line)); i += 1; }
             '+' => { out.push((Tok::Plus, line)); i += 1; }
@@ -1435,6 +1447,8 @@ struct Parser<'a> {
     uv_unset_parts: Vec<(String, usize, Vec<String>)>,
     /// How many `inst` sets without `name=` each part has had in this script.
     inst_unnamed: HashMap<String, usize>,
+    /// The set the last `inst` call placed, and the token after the call: a pipe there means its copies.
+    last_inst: Option<(String, usize)>,
 }
 
 impl<'a> Parser<'a> {
@@ -1774,6 +1788,7 @@ impl<'a> Parser<'a> {
         let res = (|| {
             let mut cur = self.parse_add()?;
             while matches!(self.peek(), Tok::Pipe) {
+                let placed = self.last_inst.take().filter(|(_, end)| *end == self.pos);
                 self.bump();
                 let line = self.line();
                 let op_name = match self.bump() {
@@ -1781,6 +1796,11 @@ impl<'a> Parser<'a> {
                     other => return Err(format!("line {line}: expected op name after '|', got {}", other.describe())),
                 };
                 let (pos_args, kw_args) = self.parse_call_args()?;
+                if let Some((set, _)) = placed {
+                    self.pipe_into_copies(&set, &op_name, pos_args, kw_args, line)?;
+                    self.last_inst = Some((set, self.pos));
+                    continue;
+                }
                 // Wire forms: spin / fill / extrude_edges / extrude_verts / bridge on a path (pipeline_topo.rs).
                 // `part | paint_it(2)`: the script's own macro, the piped value as its first argument.
                 if YIELDING.contains(&op_name.as_str()) || !PIPE_OP_NAMES.contains(&op_name.as_str()) && allowed_pipe_kwargs(&op_name).is_none() {
@@ -1812,6 +1832,27 @@ impl<'a> Parser<'a> {
         })();
         self.leave();
         res
+    }
+
+    /// `inst(part, at=[...]) | mat(...)`: the look goes onto the one part that all copies share.
+    fn pipe_into_copies(&mut self, set: &str, op_name: &str, pos: Vec<Val>, kw: HashMap<String, Val>, line: usize) -> Result<(), String> {
+        let Some((proto, transforms, group)) = self.scene.instance_set(set) else {
+            return Err(format!("line {line}: pipe into '{op_name}': the copies '{set}' are gone"));
+        };
+        let own = (!PIPE_OP_NAMES.contains(&op_name)).then(|| self.macros.get(op_name).cloned()).flatten();
+        let part = if let Some(mdef) = own {
+            let mut args = pos;
+            args.insert(0, Val::Mesh(proto));
+            self.eval_macro_call(op_name, mdef, args, kw, line)?.as_mesh(&format!("line {line}: | {op_name}() on the copies of inst()"))?
+        } else if matches!(op_name, "mat" | "material" | "color" | "smooth" | "flat") {
+            self.apply_pipe_op(proto, op_name, pos, kw, line)?
+        } else {
+            return Err(format!(
+                "line {line}: | {op_name}(): inst() has already placed the copies. Put | {op_name}(...) on the part before inst(), and use at=, rot= and scale= of inst() to move them (after inst() only mat, color, smooth and flat)"
+            ));
+        };
+        self.scene.add_instances(set, part, transforms, group).map_err(|e| format!("line {line}: | {op_name}(): {e}"))?;
+        Ok(())
     }
 
     fn parse_add(&mut self) -> Result<Val, String> {
@@ -2673,6 +2714,7 @@ impl<'a> Parser<'a> {
                         )
                     })
                     .collect();
+                self.last_inst = Some((inst_name.clone(), self.pos));
                 let added = self
                     .scene
                     .add_instances(inst_name, proto, transforms, grp)
@@ -2897,8 +2939,23 @@ impl<'a> Parser<'a> {
                 warn_if_clamped(self.scene, "tube", "segs", segs, 6, 64);
                 let closed = kw.get("closed").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false);
                 let caps = tube_caps(&kw, &ctx)?;
-                marmor_core::primitives::make_tube_capped(&pts, r, segs, closed, caps, op_id)
-                    .map_err(|e| format!("{ctx}: {e}"))?
+                match marmor_core::primitives::make_tube_capped(&pts, r, segs, closed, caps, op_id) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        // A round link whose straight sides are all but gone (rect_path with r just
+                        // under half its width) has two points in one place: one point does.
+                        // A path that ends on its first point is a loop, as in make_tube_capped.
+                        let closed = closed || pts.len() > 2 && (pts[0] - pts[pts.len() - 1]).len() <= 1e-6 * r;
+                        let fewer = merge_close_points(&pts, closed, 0.1 * r);
+                        let dropped = pts.len() - fewer.len();
+                        let again = (dropped > 0).then(|| marmor_core::primitives::make_tube_capped(&fewer, r, segs, closed, caps, op_id).ok()).flatten();
+                        let m = again.ok_or(format!("{ctx}: {e}"))?;
+                        self.scene.push_note(format!(
+                            "{ctx}: {dropped} path point(s) lay closer than a tenth of the radius to the next one, too close to bend there; each such pair is now one point"
+                        ));
+                        m
+                    }
+                }
             }
             "extrude2d" => {
                 let pts = kw
@@ -4451,6 +4508,25 @@ fn pivot_spec_arg(at: Option<&Val>, pos: &[Val], ctx: &str) -> Result<marmor_cor
     }
 }
 
+/// The path with every run of points closer than `gap` to each other drawn together to its middle.
+fn merge_close_points(pts: &[Vec3], closed: bool, gap: f64) -> Vec<Vec3> {
+    let mut out: Vec<(Vec3, f64)> = Vec::new();
+    for &p in pts {
+        match out.last_mut() {
+            Some((sum, n)) if (*sum / *n - p).len() < gap => (*sum, *n) = (*sum + p, *n + 1.0),
+            _ => out.push((p, 1.0)),
+        }
+    }
+    if closed && out.len() > 1 {
+        let ((a, n), (b, m)) = (out[0], out[out.len() - 1]);
+        if (a / n - b / m).len() < gap {
+            out.pop();
+            out[0] = (a + b, n + m);
+        }
+    }
+    out.into_iter().map(|(sum, n)| sum / n).collect()
+}
+
 /// Tube end caps: `cap=` for both ends (`flat`, `round`, or a number = rounded-rim fillet radius,
 /// or a 2-list `(start, end)`), overridden per end by `cap_start=` / `cap_end=`.
 fn tube_caps(
@@ -4557,6 +4633,7 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
         missed_strokes: Vec::new(),
         uv_unset_parts: Vec::new(),
         inst_unnamed: HashMap::default(),
+        last_inst: None,
     };
     p.run()
 }

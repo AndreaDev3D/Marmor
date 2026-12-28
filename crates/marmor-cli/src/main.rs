@@ -94,7 +94,7 @@ fn print_help() {
 fn main() {
     marmor_core::power::full_speed();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+    if args.is_empty() || args[0] == "help" || args.iter().any(|a| a == "-h" || a == "--help") {
         print_help();
         return;
     }
@@ -855,7 +855,7 @@ fn main() {
                 };
                 Some(scene.lint(opts))
             } else {
-                None
+                (export_scene && !as_json && !scene.draft).then(|| scene.lint_floating())
             };
             if is_lint_cmd {
                 let rep = lint_report.expect("is_lint_cmd forces critique = true");

@@ -121,3 +121,13 @@ fn a_gltf_in_place_of_a_script_is_named_and_not_parsed() {
     }
     let _ = std::fs::remove_file(&file);
 }
+
+#[test]
+fn every_command_answers_help() {
+    // Agents ask `marmor eval --help` first; "unknown flag '--help'" cost them a turn.
+    for args in [&["--help"][..], &["eval", "--help"], &["render", "-h"], &["spec", "--help"], &["skills", "--help"], &["inspect", "--help"]] {
+        let (code, stdout, stderr) = run_marmor(args, "");
+        assert_eq!(code, 0, "{args:?}: {stderr}");
+        assert!(stdout.contains("USAGE:"), "{args:?}: {stdout}");
+    }
+}

@@ -40,14 +40,15 @@ npx marmor-3d eval bracket.marmor
 Marmor runs with strict manifold checking enabled by default and prints a compact observation:
 
 ```text
-OK [7.81ms] parts=1
+OK [0.84ms] parts=1 tris=12
 - bracket: V=8 F=6 WT=ok NM=0 B=0 g=0 vol=3.200 bbox=[-2.00,-1.00,-0.20]..[2.00,1.00,0.20] size=[4.00,2.00,0.40]
   tags: back(1) bottom(1) front(1) left(1) right(1) top(1)
 diff: +bracket (vol=3.200)
 ```
 
-Notice four fields in that line:
+Notice five fields in that report:
 
+- `tris`: the triangles an engine draws, copies included.
 - `WT=ok`: the mesh is watertight (closed solid with zero holes).
 - `NM=0`: zero non-manifold edges.
 - `B=0`: zero open boundary edges.
@@ -80,11 +81,11 @@ npx marmor-3d eval bracket.marmor \
 Marmor validates the resulting solid and prints the updated invariants plus the cross-section query:
 
 ```text
-OK [189.23ms] parts=1
+OK [85.92ms] parts=1 tris=688
 - bracket: V=336 F=520 WT=ok NM=0 B=0 g=5 vol=2.677 bbox=[-2.00,-1.00,-0.20]..[2.00,1.00,0.20] size=[4.00,2.00,0.40]
-  tags: bevel(520) bottom(176) hole(160) side(8) top(176)
+  tags: back(1) bevel(4) bool:cut(160) bottom(176) front(1) left(1) right(1) side(160) +1 more
 diff: +bracket (vol=2.677)
-query: section(part, z=0.000): loops=6 area=6.6914 perim=19.8738 xy=[-2.000,-1.000]..[2.000,1.000] size=[4.000,2.000]
+query: section(bracket, z=0.000): loops=6 area=6.6914 perim=19.8738 xy=[-2.000,-1.000]..[2.000,1.000] size=[4.000,2.000]
 ```
 
 Confirm what just happened:
@@ -124,9 +125,9 @@ npx marmor-3d eval bracket-mm.marmor --out bracket-mm.3mf
 Marmor confirms `unit=mm` in the header and embeds `unit="millimeter"` inside the `.3mf` package:
 
 ```text
-OK [65.88ms] parts=1 unit=mm
+OK [71.65ms] parts=1 unit=mm tris=688
 - bracket: V=336 F=520 WT=ok NM=0 B=0 g=5 vol=21980.009 bbox=[-40.00,-20.00,-4.00]..[40.00,20.00,4.00] size=[80.00,40.00,8.00]
-  tags: bevel(520) bottom(176) hole(160) side(8) top(176)
+  tags: back(1) bevel(4) bool:cut(160) bottom(176) front(1) left(1) right(1) side(160) +1 more
 diff: +bracket (vol=21980.009)
 ```
 

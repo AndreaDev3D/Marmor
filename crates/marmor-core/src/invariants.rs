@@ -494,6 +494,9 @@ impl MeshInvariants {
 /// all of them stay in [`LintReport::contacts`]).
 const MAX_CONTACTS_SHOWN: usize = 64;
 
+/// Findings of one kind that [`LintReport::critique_text`] writes out.
+const MAX_CRITIQUE_PER_CODE: usize = 4;
+
 /// Severity of a deterministic Layer A craftsmanship lint finding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -562,12 +565,23 @@ pub struct LintReport {
 
 impl LintReport {
     /// Compact critique string for `--critique` / `eval` output: returns `None` (0 tokens!) when clean.
+    /// It comes with every build, so it names the first [`MAX_CRITIQUE_PER_CODE`] findings of each
+    /// kind and counts the rest: a throne of overlapping parts has 60 of one kind.
     pub fn critique_text(&self) -> Option<String> {
         if self.findings.is_empty() {
             return None;
         }
-        let mut lines = Vec::with_capacity(self.findings.len());
+        let mut lines = Vec::new();
+        let mut kinds: Vec<(&str, usize)> = Vec::new();
         for f in &self.findings {
+            let k = kinds.iter().position(|k| k.0 == f.code).unwrap_or_else(|| {
+                kinds.push((&f.code, 0));
+                kinds.len() - 1
+            });
+            kinds[k].1 += 1;
+            if kinds[k].1 > MAX_CRITIQUE_PER_CODE {
+                continue;
+            }
             lines.push(format!(
                 "lint[{}|{}]: {}: {}",
                 f.severity.as_str(),
@@ -575,6 +589,11 @@ impl LintReport {
                 f.part,
                 f.message
             ));
+        }
+        let rest: Vec<String> =
+            kinds.iter().filter(|k| k.1 > MAX_CRITIQUE_PER_CODE).map(|k| format!("+{} {}", k.1 - MAX_CRITIQUE_PER_CODE, k.0)).collect();
+        if !rest.is_empty() {
+            lines.push(format!("lint: {} more (a full lint lists them all)", rest.join(", ")));
         }
         Some(lines.join("\n"))
     }

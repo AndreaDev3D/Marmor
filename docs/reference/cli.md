@@ -28,7 +28,7 @@ Marmor ships two command-line executables backed by the same `marmor-lang` and `
 | `--unit`, `-u <m\|cm\|mm\|um\|in\|ft>` | `m` | Yes | Yes | Set initial scene model unit before evaluating script. |
 | `--strict` | Enabled | Yes | Yes | Enforce watertightness, zero non-manifold edges, finite vertices, and non-degenerate volume. |
 | `--no-strict` | Disabled | Yes | Yes | Disable strict invariant rejection and exit code `3`. |
-| `--critique` | Disabled | Yes | Yes | Append deterministic craftsmanship lint & assembly contact diagnostics. |
+| `--critique` | Disabled | Yes | Yes | Append deterministic craftsmanship lint & assembly contact diagnostics: up to four findings of each kind, and a count of the rest (`marmor lint` lists all). Parts that touch nothing (`FLOATING_PART`) are named with `--scene` also without this flag. |
 | `--no-cache` | Disabled | Yes | No | Bake again, even if the same bake was kept from an earlier run. See [kept bakes](#kept-bakes). |
 | `--draft` | Disabled | Yes | Yes | Trial build: every baked texture at 512 px (larger only where the UV islands do not fit), one sample per pixel, few shadow rays. The script stays as it is; leave the flag out for the files you deliver. |
 | `--timings` | Disabled | Yes | No | Print the slowest lines and operations of the script to stderr. |
