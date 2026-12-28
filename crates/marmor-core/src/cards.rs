@@ -136,13 +136,17 @@ fn solid(m: &PolyMesh) -> f64 {
     if all > 0.0 { (hides / all).clamp(0.1, 0.9) } else { 0.6 }
 }
 
-/// A place on the head: how much of it there is, the cards that lie over it (once most of them are
-/// gone, only those left), how many there were, and how many are left.
+/// A place on the head: how much of it there is, how many cards lay over it, and how many are left.
 struct Spot {
     size: f64,
-    under: Vec<u32>,
     all: usize,
     left: usize,
+}
+
+/// A number that sorts like `x`.
+fn sorts_like(x: f64) -> u64 {
+    let b = x.to_bits();
+    if b >> 63 == 1 { !b } else { b | 1 << 63 }
 }
 
 /// Leaves cards out until one fewer would be below `want` triangles: always the one that covers
@@ -152,7 +156,7 @@ struct Spot {
 fn thin(cards: &[Card], all: &PolyMesh, card_of: &[usize], want: usize) -> Vec<Option<f64>> {
     let bvh = TriBvh::build(all);
     let near = 0.25 * (cards.iter().map(|c| c.area).sum::<f64>() / cards.len() as f64).sqrt();
-    let mut spots: Vec<Spot> = crate::par::each(all.faces.len(), |f| {
+    let lie: Vec<(Spot, Vec<u32>)> = crate::par::each(all.faces.len(), |f| {
         let p = all.face_centroid(f);
         let (r, mut found) = (Vec3::new(near, near, near), Vec::new());
         bvh.query_aabb(&Aabb { min: p - r, max: p + r }, 0.0, &mut found);
@@ -161,26 +165,29 @@ fn thin(cards: &[Card], all: &PolyMesh, card_of: &[usize], want: usize) -> Vec<O
         under.sort_unstable();
         under.dedup();
         // Where four cards lie on each other, each has a quarter of the ground.
-        Spot { size: all.face_area(f) / under.len() as f64, all: under.len(), left: under.len(), under }
+        (Spot { size: all.face_area(f) / under.len() as f64, all: under.len(), left: under.len() }, under)
     });
     let mut over: Vec<Vec<u32>> = vec![Vec::new(); cards.len()];
-    spots.iter().enumerate().for_each(|(k, s)| s.under.iter().for_each(|&c| over[c as usize].push(k as u32)));
-    // What a spot loses with one of its `left` cards. Under so many layers that the ground is not
-    // seen one more or less makes no difference, which spares deep layers most of the work.
+    lie.iter().enumerate().for_each(|(k, (_, under))| under.iter().for_each(|&c| over[c as usize].push(k as u32)));
+    let mut spots: Vec<Spot> = lie.into_iter().map(|x| x.0).collect();
+    // A spot of `left` cards loses `size * solid * (1 - solid)^(left - 1)` with one of them. Under a
+    // hundred layers that is next to nothing, but it still tells the crown from its rim, which has
+    // half as many: so it is the logarithm that counts. Per triangle of the card.
     let solid = solid(all);
-    let deep = ((1e-3f64).fln() / (1.0 - solid).fln()).ceil() as usize;
-    let share: Vec<f64> = std::iter::successors(Some(solid), |x| Some(x * (1.0 - solid))).take(deep + 1).collect();
-    let share = |left: usize| share[(left - 1).min(deep)];
-    let lost = |s: &Spot| s.size * share(s.left);
-    let mut loss: Vec<f64> = over.iter().map(|o| o.iter().map(|&k| lost(&spots[k as usize])).sum()).collect();
-    // The next to go is first. A card's loss only grows, so an old entry is put right when it comes up.
-    let rank = |c: usize, loss: f64| ((loss / cards[c].tris.max(1) as f64).fmax(0.0).to_bits(), c);
-    let mut queue: BTreeSet<(u64, usize)> = (0..cards.len()).map(|c| rank(c, loss[c])).collect();
+    let through = (1.0 - solid).fln();
+    let dim: Vec<f64> = std::iter::successors(Some(1.0), |x| Some(x * (1.0 - solid))).take_while(|x| *x > 1e-18).collect();
+    let rank = |c: usize, spots: &[Spot]| {
+        let least = over[c].iter().map(|&k| spots[k as usize].left).min().unwrap_or(0);
+        let lost: f64 = over[c].iter().map(|&k| &spots[k as usize]).map(|s| s.size * dim.get(s.left - least).copied().unwrap_or(0.0)).sum();
+        (sorts_like(least as f64 * through + (lost / cards[c].tris.max(1) as f64).fmax(1e-300).fln()), c)
+    };
+    // The next to go is first. What a card costs only grows, so it is measured again when it comes up.
+    let mut queue: BTreeSet<(u64, usize)> = crate::par::each(cards.len(), |c| rank(c, &spots)).into_iter().collect();
     let mut left: usize = cards.iter().map(|c| c.tris).sum();
     let mut stays = vec![true; cards.len()];
     while queue.len() > 1 {
         let Some(first) = queue.pop_first() else { break };
-        let now = rank(first.1, loss[first.1]);
+        let now = rank(first.1, &spots);
         if now > first && queue.first().is_some_and(|n| *n < now) {
             queue.insert(now);
             continue;
@@ -191,16 +198,7 @@ fn thin(cards: &[Card], all: &PolyMesh, card_of: &[usize], want: usize) -> Vec<O
         }
         left -= cards[gone].tris;
         stays[gone] = false;
-        for s in over[gone].iter().map(|&k| k as usize) {
-            let s = &mut spots[s];
-            let before = lost(s);
-            s.left -= 1;
-            if s.left > 0 && s.left <= deep {
-                s.under.retain(|&c| stays[c as usize]);
-                let more = lost(s) - before;
-                s.under.iter().for_each(|&c| loss[c as usize] += more);
-            }
-        }
+        over[gone].iter().for_each(|&k| spots[k as usize].left -= 1);
     }
     let mut kept = all.clone();
     let mut at = 0;

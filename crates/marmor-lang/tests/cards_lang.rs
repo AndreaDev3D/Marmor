@@ -76,3 +76,25 @@ fn a_group_may_be_hair_alone_and_without_groups_nothing_changes() {
     let e = ready(", groups=[(\"glass\", [\"helmet_visor\"])]").map(|r| r.1).expect_err("a visor is no set of cards");
     assert!(e.contains("no part is left for 'glass'") && e.contains("no set of cards"), "{e}");
 }
+
+/// Under many layers every card costs next to nothing, and one on the rim lies over fewer places:
+/// the outer columns must not go before the crown is thinned.
+#[test]
+fn deep_layers_keep_their_rim() {
+    let (s, _) = run("hair_1 = grid(0.02, 0.3, nx=1, ny=8) | array(40, (0.025,0,0)) | array(20, (0,0,0.001)) | mat(\"strands\", color=\"#553311\", alpha_mode=\"mask\")\n\
+        skull = sphere(0.1) | move(0,0,-1)\n\
+        game_ready(target_tris=9000, texture_size=64, lods=[1.0,0.5], name=\"hero\", collision=\"none\", ao_rays=1, samples=1, groups=[(\"hair\",[\"hair_*\"])])")
+    .expect("an asset");
+    let level = |k: usize| {
+        let m = s.get_part(&format!("hero_hair_LOD{k}")).expect("a level");
+        let cards = marmor_core::separate::split_shells(m);
+        // How many cards are left of each column.
+        let mut columns = [0; 40];
+        cards.iter().for_each(|c| columns[(c.aabb().center().x / 0.025).round() as usize] += 1);
+        (m.aabb().size().x, columns)
+    };
+    let ((full, _), (half, columns)) = (level(0), level(1));
+    assert!((full - half).abs() < 0.01, "{half} m wide instead of {full}");
+    let (least, most) = (columns.iter().min().expect("columns"), columns.iter().max().expect("columns"));
+    assert!(*least > 0 && *most <= 3 * least, "{columns:?}");
+}
