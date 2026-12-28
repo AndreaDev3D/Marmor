@@ -190,6 +190,19 @@ fn parts_that_share_corners_in_one_mesh_come_apart_again() {
     assert!((p.signed_volume() - 1.108).abs() < 1e-5, "{text}");
 }
 
+/// Images of one file read several times are there once, and the limit is that of the scene.
+#[test]
+fn the_same_image_is_held_once_and_all_images_count() {
+    let (_, glb) = file_of("a = box(1,1,1) | smart_mat(\"steel\")\nbake(resolution=64, ao_rays=2)");
+    let mut s = Scene::new();
+    s.insert_asset("x.glb", glb);
+    run(&mut s, "p = load(\"x.glb\")\nq = load(\"x.glb\") | move(3, 0, 0)").expect("two of them");
+    run(&mut s, "r = load(\"x.glb\") | move(6, 0, 0)").expect("a third");
+    let colour = |n: &str| s.get_part(n).expect(n).materials.iter().find_map(|m| m.maps.as_ref()?.base_color.clone()).expect("a colour image");
+    assert!(std::sync::Arc::ptr_eq(&colour("p"), &colour("q")) && std::sync::Arc::ptr_eq(&colour("p"), &colour("r")));
+    assert!(colour("p").image().is_some());
+}
+
 /// Of a file with more images than may be decoded the colours come first, so that no part is white.
 #[test]
 fn colours_are_read_before_other_images_and_what_is_left_out_is_named() {

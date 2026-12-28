@@ -9,7 +9,7 @@ use serde_json::Value;
 use smallvec::SmallVec;
 use crate::hash::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 /// A `.glb` may be larger: most of it is images, which are counted in pixels (`GlbImages`). Its
@@ -41,13 +41,21 @@ pub struct ImportOptions {
     /// The parts of a `.glb` to read, by name (`*` for any letters). None: all, but of a game asset
     /// only what one sees close up, not its lower levels and its collision shapes.
     pub parts: Vec<String>,
-    /// Pixels of a `.glb`'s images to decode at most.
+    /// Pixels of images to decode at most, those of `known` among them.
     pub pixels: usize,
+    /// Images there are already: one that the file has too is shared.
+    pub known: Vec<Arc<Texture>>,
 }
 
 thread_local! {
     static LEFT_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNSEEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static READ: std::cell::RefCell<Vec<Weak<Texture>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The images the last `.glb` brought that were not in [`ImportOptions::known`].
+pub(crate) fn images_read() -> Vec<Weak<Texture>> {
+    READ.with(|r| r.take())
 }
 
 /// Which images of the last `.glb` were too many to be decoded, as a warning.
@@ -62,7 +70,7 @@ pub fn left_out() -> usize {
 
 impl Default for ImportOptions {
     fn default() -> Self {
-        Self { yup: None, weld: Some(WELD_DISTANCE), parts: Vec::new(), pixels: crate::texture::MAX_LIVE_PIXELS_SANDBOX }
+        Self { yup: None, weld: Some(WELD_DISTANCE), parts: Vec::new(), pixels: crate::texture::MAX_LIVE_PIXELS_SANDBOX, known: Vec::new() }
     }
 }
 
@@ -560,9 +568,9 @@ fn textures_of(v: &Value, out: &mut Vec<u64>) {
 }
 
 impl<'a> GlbImages<'a> {
-    /// The images of `nodes`, of which at most `most` pixels are decoded: the colours of every
+    /// The images of `nodes`, of which at most `opts.pixels` are decoded: the colours of every
     /// material before anything else, for without them a part is white.
-    fn new(gltf: &'a Value, bin: &'a [u8], nodes: &[Placed], most: usize) -> Self {
+    fn new(gltf: &'a Value, bin: &'a [u8], nodes: &[Placed], opts: &ImportOptions) -> Self {
         let at = |key: &str, i: usize| gltf.get(key).and_then(|a| a.get(i));
         let index = |v: &Value, key: &str| v.get(key).and_then(Value::as_u64).map(|i| i as usize);
         let mut materials: Vec<usize> = nodes.iter().filter_map(|n| at("meshes", n.0)?.get("primitives")?.as_array()).flatten().filter_map(|p| index(p, "material")).collect();
@@ -582,12 +590,18 @@ impl<'a> GlbImages<'a> {
             let off = index(view, "byteOffset").unwrap_or(0);
             Some((img.get("name").and_then(Value::as_str).unwrap_or("texture"), bin.get(off..off.checked_add(index(view, "byteLength")?)?)?))
         };
-        let mut left = most;
+        let pixels = |t: &Arc<Texture>| t.size().map_or(0, |(w, h)| w * h);
+        let same: Vec<Option<&Arc<Texture>>> = sources.iter().map(|&i| bytes(i).and_then(|(_, b)| opts.known.iter().filter(|t| t.bytes == b).max_by_key(|t| pixels(t)))).collect();
+        let mut left = opts.pixels.saturating_sub(opts.known.iter().map(pixels).sum());
         let mut unseen: Vec<&str> = Vec::new();
         let decode: Vec<bool> = sources
             .iter()
-            .map(|&i| {
+            .zip(&same)
+            .map(|(&i, same)| {
                 let Some((name, b)) = bytes(i) else { return false };
+                if same.is_some_and(|t| t.size().is_some()) {
+                    return false;
+                }
                 let Some(px) = crate::texture::importable_pixels(b) else { return false };
                 let fits = px <= left;
                 if fits { left -= px } else { unseen.push(name) }
@@ -596,9 +610,13 @@ impl<'a> GlbImages<'a> {
             .collect();
         if !unseen.is_empty() {
             let more = if unseen.len() > 6 { format!(" and {} more", unseen.len() - 6) } else { String::new() };
-            UNSEEN.with(|u| *u.borrow_mut() = Some(format!("the file has more than {} megapixels of images; not shown and not baked, only kept: {}{more} (parts=[...] reads a part of the file)", most >> 20, unseen[..unseen.len().min(6)].join(", "))));
+            UNSEEN.with(|u| *u.borrow_mut() = Some(format!("more than {} megapixels of images in the scene; not shown and not baked, only kept: {}{more} (parts=[...] reads a part of the file)", opts.pixels >> 20, unseen[..unseen.len().min(6)].join(", "))));
         }
-        let read = crate::par::each(sources.len(), |k| bytes(sources[k]).and_then(|(name, b)| Texture::imported(name, b.to_vec(), decode[k])).map(Arc::new));
+        let read = crate::par::each(sources.len(), |k| match same[k] {
+            Some(t) if !decode[k] => Some(Arc::clone(t)),
+            _ => bytes(sources[k]).and_then(|(name, b)| Texture::imported(name, b.to_vec(), decode[k])).map(Arc::new),
+        });
+        READ.with(|r| *r.borrow_mut() = read.iter().flatten().filter(|t| !opts.known.iter().any(|k| Arc::ptr_eq(k, t))).map(Arc::downgrade).collect());
         Self { gltf, bin, read: sources.into_iter().zip(read).collect() }
     }
 
@@ -804,7 +822,7 @@ fn wanted(all: Vec<Hung>, parts: &[String]) -> Result<Vec<(String, Placed)>, Str
 pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMesh, String> {
     let (gltf, bin) = open_glb(bytes)?;
     let nodes: Vec<Placed> = wanted(glb_nodes(&gltf)?, &opts.parts)?.into_iter().map(|n| n.1).collect();
-    let out = read_glb_nodes(&GlbImages::new(&gltf, bin, &nodes, opts.pixels), &nodes, opts)?;
+    let out = read_glb_nodes(&GlbImages::new(&gltf, bin, &nodes, opts), &nodes, opts)?;
     if out.faces.is_empty() {
         return Err("GLB contained no triangle meshes".into());
     }
@@ -817,7 +835,7 @@ pub fn read_glb_parts(bytes: &[u8], opts: &ImportOptions) -> Result<Vec<(String,
     let (gltf, bin) = open_glb(bytes)?;
     unseen_images();
     let nodes = wanted(glb_nodes(&gltf)?, &opts.parts)?;
-    let images = GlbImages::new(&gltf, bin, &nodes.iter().map(|n| n.1).collect::<Vec<_>>(), opts.pixels);
+    let images = GlbImages::new(&gltf, bin, &nodes.iter().map(|n| n.1).collect::<Vec<_>>(), opts);
     let mut out: Vec<(String, PolyMesh)> = Vec::new();
     let mut taken: HashMap<String, usize> = HashMap::default();
     let mut faces = 0;

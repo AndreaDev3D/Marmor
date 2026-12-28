@@ -581,6 +581,20 @@ impl TextureCache {
         self.live.iter().filter_map(|w| w.upgrade()?.size()).map(|(w, h)| w * h).sum()
     }
 
+    /// Every texture the scene holds, for [`crate::import::ImportOptions::known`]. Those that only
+    /// wait here for a later `mat()` go when they would take the room of a model.
+    pub(crate) fn known(&mut self, limit: usize) -> Vec<Arc<Texture>> {
+        if self.live_pixels() > limit / 2 {
+            self.map.clear();
+        }
+        self.live.iter().filter_map(Weak::upgrade).collect()
+    }
+
+    /// Count the images of a model with the scene's own.
+    pub(crate) fn adopt(&mut self, new: Vec<Weak<Texture>>) {
+        self.live.extend(new);
+    }
+
     fn derive(&mut self, key: String, make: impl FnOnce() -> Texture) -> Arc<Texture> {
         match self.map.get(&key) {
             Some(t) => Arc::clone(t),

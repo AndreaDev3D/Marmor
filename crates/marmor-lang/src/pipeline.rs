@@ -3063,7 +3063,7 @@ impl<'a> Parser<'a> {
                 };
                 let m = self
                     .scene
-                    .load_asset_mesh_opts(path_or_key, &marmor_core::import::ImportOptions { yup, weld, parts, ..Default::default() })
+                    .load_model_mesh(path_or_key, &marmor_core::import::ImportOptions { yup, weld, parts, ..Default::default() })
                     .map_err(|e| format!("{ctx}: {e}"))?;
                 let n = marmor_core::import::left_out();
                 if n > 0 {

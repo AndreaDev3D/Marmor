@@ -485,7 +485,16 @@ impl Scene {
         Ok(mesh)
     }
 
-    /// Pixels of the images of one file that may be decoded.
+    /// [`Self::load_asset_mesh_opts`] for a part of this scene: an image the scene has already is
+    /// shared, and the limit is that of all images together.
+    pub fn load_model_mesh(&mut self, path_or_key: &str, opts: &crate::import::ImportOptions) -> Result<PolyMesh, String> {
+        let known = self.textures.known(self.most_pixels());
+        let mesh = self.load_asset_mesh_opts(path_or_key, &crate::import::ImportOptions { known, ..opts.clone() });
+        self.textures.adopt(crate::import::images_read());
+        mesh
+    }
+
+    /// Pixels of the images of a scene that may be decoded.
     fn most_pixels(&self) -> usize {
         if self.allow_fs_import { crate::texture::MAX_LIVE_PIXELS } else { crate::texture::MAX_LIVE_PIXELS_SANDBOX }
     }
@@ -505,11 +514,12 @@ impl Scene {
     /// Open a finished model: every mesh of a `.glb` becomes a part under its own name, an `.obj` or
     /// `.stl` the one part `model`. Lower levels and collision shapes stay out, as in `load()`.
     pub fn open_model(&mut self, path_or_key: &str) -> Result<(), String> {
-        let opts = crate::import::ImportOptions { pixels: self.most_pixels(), ..Default::default() };
+        let opts = crate::import::ImportOptions { pixels: self.most_pixels(), known: self.textures.known(self.most_pixels()), ..Default::default() };
         let is_glb = Path::new(path_or_key).extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
         let parts = if is_glb {
             let bytes = self.read_asset_bytes(path_or_key, "model", crate::import::MAX_GLB_BYTES as u64)?;
             let mut parts = crate::import::read_glb_parts(&bytes, &opts)?;
+            self.textures.adopt(crate::import::images_read());
             parts.iter_mut().for_each(|(_, m)| self.settle_loaded(m, true));
             parts
         } else {
