@@ -511,6 +511,14 @@ pub fn mix(mesh: &PolyMesh, values: &[(String, f64)]) -> Result<PolyMesh, String
     Ok(out)
 }
 
+/// The word for the model as it is, among poses. A shape key of that name comes first.
+pub const REST: &str = "rest";
+
+/// The part in each shape of `ao_pose=`; `None` for [`REST`].
+pub fn in_shapes(mesh: &PolyMesh, list: &[String]) -> Result<Vec<Option<PolyMesh>>, String> {
+    list.iter().map(|w| if w == REST && !live_keys(mesh).contains(w) { Ok(None) } else { in_shape(mesh, w).map(Some) }).collect()
+}
+
 /// The part in the shape that `jawOpen` (at full) or `jawOpen:0.6` names.
 pub fn in_shape(mesh: &PolyMesh, what: &str) -> Result<PolyMesh, String> {
     let (name, value) = match what.rsplit_once(':') {

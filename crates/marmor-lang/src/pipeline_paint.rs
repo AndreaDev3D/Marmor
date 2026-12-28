@@ -112,8 +112,8 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "text_decal" => "text_decal(\"FUEL-09\", face=\"front\", font=\"stencil\"|\"plain\"|\"file.ttf\", size=letter height, position=(0,0), rotation=0, color=, wear=0, weathered=false)",
         "serial" => "serial(\"IND-0842\", face=\"front\", size=, position=) (small stencilled text, lower right by default)",
         "mesh_maps" => "mesh_maps(curvature=true, ao=true, thickness=false, position=false, normal=false, id=false, resolution=1024, show=\"curvature\")",
-        "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, ao_pose=\"clip:0.5\"|\"shape key\", maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true, focus=[\"screen\"], focus_scale=3, ao_alone=[\"pouch_*\"])",
-        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", collision_tris=300, name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\", ao_alone=[\"pouch_*\"], uv=\"unwrap\")",
+        "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, ao_pose=\"clip:0.5\"|\"shape key\"|\"rest\"|[...], maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true, focus=[\"screen\"], focus_scale=3, ao_alone=[\"pouch_*\"])",
+        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", collision_tris=300, name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\"|\"rest\"|[...], ao_alone=[\"pouch_*\"], uv=\"unwrap\")",
         _ => return None,
     })
 }
@@ -949,7 +949,10 @@ pub(super) fn bake_options(p: &Parser, kw: &Kw, size_key: &str, size: usize, nam
     if kw.contains_key("ao_distance") {
         o.ao_distance = Some(length(kw, "ao_distance", 1.0, ctx)?);
     }
-    o.ao_pose = text(kw, "ao_pose", ctx)?.map(str::to_string);
+    o.ao_pose = names(kw.get("ao_pose"), "ao_pose", ctx).map_err(|_| format!("{ctx}: ao_pose is a pose or a list of them, e.g. \"open:0.5\" or [\"rest\", \"open:0.5\"]"))?;
+    if o.ao_pose.len() > 8 {
+        return Err(format!("{ctx}: ao_pose takes at most 8 poses (got {})", o.ao_pose.len()));
+    }
     o.ao_alone = names(kw.get("ao_alone"), "ao_alone", ctx)?;
     if kw.contains_key("cage") {
         o.cage = Some(length(kw, "cage", 1.0, ctx)?);
@@ -1061,15 +1064,15 @@ fn bake_part(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, ctx: &str) -
     let o = bake_options(p, &kw, "resolution", 1024, "baked", ctx)?;
     let from = kw.get("from").map(|v| v.as_mesh(ctx)).transpose()?;
     let source = from.as_ref().map(|m| vec![m]);
-    let posed = o.ao_pose.as_deref().map(|w| marmor_core::shape_keys::in_shape(from.as_ref().unwrap_or(mesh), w)).transpose().map_err(|e| format!("{ctx}: ao_pose: {e}"))?;
-    let posed: Vec<&PolyMesh> = posed.iter().collect();
+    let poses = marmor_core::shape_keys::in_shapes(from.as_ref().unwrap_or(mesh), &o.ao_pose).map_err(|e| format!("{ctx}: ao_pose: {e}"))?;
+    let poses: Vec<Vec<&PolyMesh>> = poses.iter().map(|m| m.iter().collect()).collect();
     let lost = bake::hides_paint(mesh) || source.iter().flatten().chain([&mesh]).any(|m| source.is_some() && bake::has_painted_glass(m));
     if lost {
         p.scene.push_warning(hidden_paint(ctx, "this part"));
     }
     let out = match &source {
-        Some(s) => bake::bake(&[mesh], Some(s), &[], &posed, &o, &mut p.scene.bake_masks),
-        None => bake::bake_painted(&[mesh], &[], &posed, &o, &mut p.scene.bake_masks),
+        Some(s) => bake::bake(&[mesh], Some(s), &[], &poses, &o, &mut p.scene.bake_masks),
+        None => bake::bake_painted(&[mesh], &[], &poses, &o, &mut p.scene.bake_masks),
     };
     let out = out.map_err(|e| format!("{ctx}: {e}"))?;
     let metres = p.scene.unit.meters_per_unit();

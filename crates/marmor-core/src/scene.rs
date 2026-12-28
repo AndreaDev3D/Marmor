@@ -1300,13 +1300,12 @@ impl Scene {
         // Parts left out still cast occlusion.
         let context: Vec<Arc<PolyMesh>> = self.parts.iter().filter(|(k, _)| !names.contains(k)).map(|(_, p)| Arc::clone(&p.mesh)).collect();
         // The same parts in the same order as they stand in the pose; copies stay as they are.
-        let pose = o.ao_pose.as_deref().map(|w| self.in_pose(w).map_err(|e| format!("ao_pose: {e}"))).transpose()?;
-        let posed: Vec<Arc<PolyMesh>> = pose.iter().flat_map(|s| {
-            let part = |k: &String| Arc::clone(&s.parts[k].mesh);
+        let poses = self.in_poses(&o.ao_pose)?;
+        let poses: Vec<Vec<&PolyMesh>> = poses.iter().map(|s| s.as_ref().map_or_else(Vec::new, |s| {
+            let part = |k: &String| &*s.parts[k].mesh;
             let rest = self.parts.keys().filter(|k| !names.contains(k)).map(part);
-            names.iter().map(part).chain(meshes[parts..].iter().cloned()).chain(rest).collect::<Vec<_>>()
-        }).collect();
-        let posed: Vec<&PolyMesh> = posed.iter().map(|m| &**m).collect();
+            names.iter().map(part).chain(meshes[parts..].iter().map(|m| &**m)).chain(rest).collect()
+        })).collect();
         let targets: Vec<&PolyMesh> = meshes.iter().map(|m| &**m).collect();
         let context: Vec<&PolyMesh> = context.iter().map(|m| &**m).collect();
         let mut o = o.clone();
@@ -1316,7 +1315,7 @@ impl Scene {
             let rest = self.parts.keys().filter(|k| !names.contains(k));
             o.circles = names.iter().map(|n| o.circle(n)).chain(meshes[parts..].iter().map(|_| 0)).chain(rest.map(|n| o.circle(n))).collect();
         }
-        let out = crate::bake::bake_painted(&targets, &context, &posed, &o, &mut self.bake_masks)?;
+        let out = crate::bake::bake_painted(&targets, &context, &poses, &o, &mut self.bake_masks)?;
         for (k, m) in out.meshes.into_iter().enumerate() {
             if k < parts {
                 let ptr = Arc::clone(&meshes[k]);

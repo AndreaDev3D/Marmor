@@ -492,9 +492,14 @@ fn materials_used(m: &PolyMesh) -> usize {
 
 type Named = (String, Arc<PolyMesh>);
 
+/// A part as it stands in a pose; `None` at rest.
+fn stands(pose: &Option<Scene>, name: &str) -> Option<Arc<PolyMesh>> {
+    pose.as_ref()?.get_part(name).ok().map(Arc::clone)
+}
+
 /// Paint on glass becomes a picture before the levels are made, for each group its own. Returns a
 /// line for the log and the size of the images.
-fn paint_on_glass(scene: &mut Scene, names: &[String], o: &GameOptions, diag: f64, stands: &dyn Fn(&str) -> Option<Arc<PolyMesh>>, fixed: &mut [Named], moving: &mut [Named]) -> Result<(String, f64), String> {
+fn paint_on_glass(scene: &mut Scene, names: &[String], o: &GameOptions, diag: f64, poses: &[Option<Scene>], fixed: &mut [Named], moving: &mut [Named]) -> Result<(String, f64), String> {
     let (mut said, mut images) = (Vec::new(), std::collections::BTreeMap::new());
     for g in 0..=o.groups.len() {
         let of = |g: usize| -> Vec<Named> { names.iter().filter(|n| home(&o.groups, n) == g).filter_map(|n| Some((n.clone(), o.engine.dress(scene.get_part(n).ok()?)))).collect() };
@@ -520,10 +525,11 @@ fn paint_on_glass(scene: &mut Scene, names: &[String], o: &GameOptions, diag: f6
         if !o.groups.is_empty() {
             b.ao_distance.get_or_insert(diag * 0.2);
         }
-        let posed: Vec<Arc<PolyMesh>> = own.iter().chain(&beside).filter_map(|p| stands(&p.0)).collect();
+        let posed: Vec<Vec<Arc<PolyMesh>>> = poses.iter().map(|s| own.iter().chain(&beside).filter_map(|p| stands(s, &p.0)).collect()).collect();
+        let posed: Vec<Vec<&PolyMesh>> = posed.iter().map(|p| p.iter().map(|m| &**m).collect()).collect();
         let refs = |v: &[Named]| -> Vec<Arc<PolyMesh>> { v.iter().map(|p| Arc::clone(&p.1)).collect() };
         let (targets, context) = (refs(&own), refs(&beside));
-        let out = bake::glass(&targets.iter().map(|m| &**m).collect::<Vec<_>>(), &context.iter().map(|m| &**m).collect::<Vec<_>>(), &posed.iter().map(|m| &**m).collect::<Vec<_>>(), &b, &mut MaskCache::default())?;
+        let out = bake::glass(&targets.iter().map(|m| &**m).collect::<Vec<_>>(), &context.iter().map(|m| &**m).collect::<Vec<_>>(), &posed, &b, &mut MaskCache::default())?;
         let Some(out) = out else { continue };
         let on: Vec<&str> = list.iter().zip(&painted).filter(|p| *p.1).map(|p| *p.0).collect();
         said.push(format!("{} px for {}", out.report.glass.iter().map(|g| format!("{0}x{0}", g.0)).collect::<Vec<_>>().join(" and "), on.join(", ")));
@@ -577,9 +583,8 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     }
     o.bake.check_alone(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
     let diag = whole.aabb().size().len();
-    let pose = o.bake.ao_pose.as_deref().map(|w| scene.in_pose(w).map_err(|e| format!("ao_pose: {e}"))).transpose()?;
-    let stands = |n: &str| pose.as_ref().and_then(|s| s.get_part(n).ok()).map(Arc::clone);
-    let (glass_line, glass_bytes) = paint_on_glass(scene, &names, o, diag, &stands, &mut fixed, &mut moving)?;
+    let poses = scene.in_poses(&o.bake.ao_pose)?;
+    let (glass_line, glass_bytes) = paint_on_glass(scene, &names, o, diag, &poses, &mut fixed, &mut moving)?;
     // Hair and leaves of one piece: a mesh for each level instead of one for each part.
     let mut sets: Vec<cards::Set> = Vec::new();
     let glass: Vec<(String, Arc<PolyMesh>)> = clear.iter().filter(|n| scene.part_rig(n).is_none()).filter_map(|n| Some((n.clone(), o.engine.dress(scene.get_part(n).ok()?)))).collect();
@@ -607,10 +612,13 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let solid: Vec<(&str, Arc<PolyMesh>)> = fixed.iter().chain(&moving).map(|(n, m)| (n.as_str(), Arc::clone(m))).collect();
     let bvhs = around(&solid);
     let mut hidden: Vec<String> = fixed.iter().filter(|(n, m)| !visible(m, &bvhs[home(&o.groups, n)], diag)).map(|p| p.0.clone()).collect();
-    if pose.is_some() && !hidden.is_empty() {
-        // Teeth behind closed lips are there to be seen when the mouth opens.
-        let bvhs = around(&solid.iter().filter_map(|(n, _)| Some((*n, stands(n)?))).collect::<Vec<_>>());
-        hidden.retain(|n| !stands(n).is_some_and(|m| visible(&m, &bvhs[home(&o.groups, n)], diag)));
+    // Teeth behind closed lips are there to be seen when the mouth opens.
+    for pose in poses.iter().filter(|p| p.is_some()) {
+        if hidden.is_empty() {
+            break;
+        }
+        let bvhs = around(&solid.iter().filter_map(|(n, _)| Some((*n, stands(pose, n)?))).collect::<Vec<_>>());
+        hidden.retain(|n| !stands(pose, n).is_some_and(|m| visible(&m, &bvhs[home(&o.groups, n)], diag)));
     }
     drop(timed);
     if o.remove_hidden {
@@ -651,7 +659,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let layouts: Vec<Option<Result<(), String>>> = bake::parallel(parts.len(), |i| if o.bake.uv == UvMode::Unwrap { None } else { bake::own_layout(source[i]) });
     // The texture that all levels of a piece wear when every part of it keeps its layout.
     let mut skins: Vec<Option<crate::mesh::Material>> = vec![None; pieces.len()];
-    let posed: Vec<Option<Arc<PolyMesh>>> = names_of_parts.iter().map(|n| stands(n)).collect();
+    let posed: Vec<Vec<Option<Arc<PolyMesh>>>> = poses.iter().map(|s| names_of_parts.iter().map(|n| stands(s, n)).collect()).collect();
     // One skeleton for all pieces: each gets every bone, in the same order.
     let still: Vec<(&str, &PolyMesh)> = fixed.iter().map(|(n, m)| (n.as_str(), &**m)).chain(of_sets.iter().flatten().copied()).collect();
     let (bones, loose) = crate::armature::shared_bones(&still)?;
@@ -720,7 +728,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             // each other, or a dark stain would stay where a helmet was taken off.
             let beside: Vec<usize> = if piece.group.is_some() { pieces.iter().filter(|p| p.group.is_none()).flat_map(|p| p.parts.iter().copied()).collect() } else { Vec::new() };
             let context: Vec<&PolyMesh> = beside.iter().map(|&i| source[i]).collect();
-            let posed: Vec<&PolyMesh> = piece.parts.iter().chain(&beside).filter_map(|&i| posed[i].as_deref()).collect();
+            let posed: Vec<Vec<&PolyMesh>> = posed.iter().map(|s| piece.parts.iter().chain(&beside).filter_map(|&i| s[i].as_deref()).collect()).collect();
             let mut b = o.bake.clone();
             if let Some(s) = piece.group.and_then(|g| g.texture_size) {
                 // A trial build may grow to the size that was asked for.

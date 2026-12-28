@@ -42,6 +42,9 @@
   from the active quad of `follow_active_quads`.
 - **Loose parts leave no black patch:** `ao_alone=["armour_pad_*", "belt_pouch_*"]` in `bake()` and `game_ready()`
   names parts that move against the rest, such as shoulder pads on a sleeve. They shade only themselves.
+- **Shade in several poses:** `ao_pose=["rest", "bend:1"]` in `bake()` and `game_ready()` measures each pose and
+  keeps the lightest value, so shade stays only where it is dark in all of them: no black patch under a strap that
+  slides, none in the hollow of the knee. `"rest"` is the model as it stands; one pose works as before.
 - **A loaded `.glb` looks as it does in its file:** `load()` ignored the normals in it and shaded with 30 degrees, so a
   soft part came back with hard dark triangles. It keeps them now, as Blender does. It also takes files of up to 256 MB
   (32 MB before), and files whose shells lie in each other or side by side when Marmor wrote them. Bones do not count

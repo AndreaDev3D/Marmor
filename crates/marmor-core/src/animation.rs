@@ -735,6 +735,12 @@ impl Scene {
         Ok(crate::render::encode_png_rgb_bytes(2 * half as u32, 2 * half as u32, &rgb))
     }
 
+    /// The scene in each pose of `ao_pose=`; `None` for `rest`, the model as it is.
+    pub(crate) fn in_poses(&self, list: &[String]) -> Result<Vec<Option<Scene>>, String> {
+        let own_key = |n: &str| self.part_names().iter().filter_map(|p| self.get_part(p).ok()).any(|m| crate::shape_keys::live_keys(m).iter().any(|k| k == n));
+        list.iter().map(|w| if w == crate::shape_keys::REST && !own_key(w) { Ok(None) } else { self.in_pose(w).map(Some) }).collect::<Result<_, _>>().map_err(|e| format!("ao_pose: {e}"))
+    }
+
     /// The scene in a pose: a moment of a clip (`talk:0.5`), or a shape key at full (`jawOpen`) or
     /// at a value (`jawOpen:0.6`) on every part that has it.
     pub(crate) fn in_pose(&self, what: &str) -> Result<Scene, String> {

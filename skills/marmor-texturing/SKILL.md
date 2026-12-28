@@ -139,7 +139,7 @@ Either one is the **last** statement. Until then previews show plain colours and
 - **Work small, finish large.** `--draft` (MCP: `draft: true`) keeps every texture at 512 px without touching the script. The final 2048 or 4096 px bake runs once.
 - **How large?** Look at `px per unit` in the `bake:` line. In a game sharpness starts at `935 / (pixels per metre)` metres: 300 px per m is fine for a car seen from 3 m, not for a radio in the player's hands.
 - **`ao_distance=`** is how far one surface shades another. Set about 0.25 m for car interiors, or they turn black.
-- **`ao_pose=`** measures shade in another pose: `"open:0.5"` is the clip `open` at half a second, `"jawOpen"` a shape key. For whatever opens in the game: doors, drawers, hatches, mouths. Baked shut, their insides stay black.
+- **`ao_pose=`** measures shade in another pose: `"open:0.5"` is the clip `open` at half a second, `"jawOpen"` a shape key. For whatever opens in the game: doors, drawers, hatches, mouths. Baked shut, their insides stay black. A list keeps the lightest value of all its poses: `ao_pose=["rest", "bend:1"]` for a figure, so that neither a strap at rest nor the calf in the hollow of a bent knee leaves a black patch.
 - **`cage=`** is how far the bake looks for a surface. With layers close behind each other (lettering, panels over a shell) use 0.004 m, or a part shows the colour of what lies behind it.
 
 **From high to low:** paint and model the detail on one mesh, then read it onto a simple one in the same place.
