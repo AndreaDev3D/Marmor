@@ -53,7 +53,7 @@ Exposed tools (4 tools, ~1,700 `o200k` tokens total, Native = WASM parity; optio
 - `eval` — Run transactional `Marmor-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
 - `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "bevel"|"deform"|"curves"|"uv"|"remesh"|"scene"|"surface"|"fit"|"edit"|"modifiers"|"topo"|"procedural"|"sculpt"|"attributes"|"materials"|"painting"|"baking"|"tiling"|"materials_list"`).
 - `tx` — Instant copy-on-write state control: `checkpoint`, `rollback`, `undo`, `reset`.
-- `export` — Export to `.glb`, `.usdz`, `.usda`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (studio render), `.gif` (a turn of the model, or a clip playing), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`, with `+wire` for the mesh over the picture (`"iso+wire"`), `+tris`, `+clay`, `+density` or `+photo` (a photograph with real light, reflections and glass, in seconds), and `camera: {eye, look, fov, size}` for a first-person picture.
+- `export` — Export to `.glb`, `.gltf` (images as files), `.usdz`, `.usda`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (studio render), `.gif` (a turn of the model, or a clip playing), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`, with `+wire` for the mesh over the picture (`"iso+wire"`), `+tris`, `+clay`, `+density` or `+photo` (a photograph with real light, reflections and glass, in seconds), and `camera: {eye, look, fov, size}` for a first-person picture.
 
 ### Option B — CLI (single-shot Unix pipes)
 Use either the compiled native binary (`marmor`) or the cross-platform npm CLI (`npx -y marmor-3d`):
@@ -263,7 +263,7 @@ mug = _body | add(_handle)
 ## 7. Troubleshooting & Best Practices
 
 - **Through-cuts:** Always make cutting cylinders/boxes taller than the target solid (e.g., cut a `0.4`-thick plate with a `1.0`-tall cylinder) to avoid grazing coplanar ambiguity.
-- **Overlapping joins:** When joining two solids with `add()` (like a bolt head + thread or mug body + handle), overlap them slightly (`0.02` units) rather than kissing at an exact zero-thickness plane.
+- **Joins:** `add()` joins faces that lie flush on each other, and closes gaps the size of a rounding error. Round parts (a handle on a mug) must reach into each other a little, and parts that meet only along an edge or at a corner are refused. Join many at once: `add([a, b, c])`.
 - **Bevel order:** Apply `bevel(vertical, w)` *before* `shell(t)` when hollowing an enclosure so inner and outer walls stay clean and uniform.
 - **Batch multi-hole cuts:** Pass a coordinate list (or comprehension `[... for i in range(n)]`) to `cut(cyl(r, h), at=...)` instead of chaining separate `cut()` calls — it is faster and produces cleaner topology.
 - **Keep scenes clean:** Prefix intermediate meshes with `_` (`_cut`, `_body`) so only final parts enter `scene.parts`, or remove stale parts with `del("name")`.

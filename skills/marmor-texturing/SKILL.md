@@ -172,7 +172,8 @@ bake(resolution=1024)
 - **Fine mechanics stay clean.** Hinges, pins and finger links get grey paint and a little dirt, no rust: at that size every spot reads as noise.
 - **`bottom` is measured on the whole part.** To tint only a nozzle or a foot, paint it before you `add(..., material_mode="transfer")` it.
 - **Stains and bands:** `paint(..., mask="bottom")`, `mask="cavities"`, or a list such as `mask=["noise", "not up"]`, which needs all of them.
-- **Patterns on round parts** need `mapping="cylindrical"`.
+- **Patterns on round parts** need `mapping="cylindrical"`. On a bent `tube()` (braid, sleeving, knurl) take `mapping="along"`: `scale=` is then one real size round and along, and the pattern closes.
+- **Dust and stickers on glass** are ordinary paint: `mat("visor", color="#1F2D33", alpha=0.7) | dust(0.4) | text_decal("O2", size=1)`. A coat with `opacity=0.9` is nearly solid; for a soft tint use `blend="multiply"` or `opacity=0.2`.
 - **Signs:** `face=` with a position (right, up) from the middle of that face, or a point (x, y, z) on a round part. The log warns when lettering is wider than its face.
 - **Join, then paint**, or paint each piece and join with `add(b, material_mode="transfer")`. A plain `add(b)` gives `b` the paint of the target. A cut made after joining shows the first piece's colour inside every hole, so cut each piece first.
 - **At most 8 positions per part:** paint added, part moved, paint added again counts as two. Keep the part still and place the layers instead.
@@ -215,7 +216,7 @@ Either one is the **last** statement. Until then previews show plain colours and
 - **Work small, finish large.** `--draft` (MCP: `draft: true`) keeps every texture at 512 px without touching the script. The final 2048 or 4096 px bake runs once.
 - **How large?** Look at `px per unit` in the `bake:` line. In a game sharpness starts at `935 / (pixels per metre)` metres: 300 px per m is fine for a car seen from 3 m, not for a radio in the player's hands.
 - **`ao_distance=`** is how far one surface shades another. Set about 0.25 m for car interiors, or they turn black.
-- **`ao_pose=`** measures shade in another pose: `"open:0.5"` is the clip `open` at half a second, `"jawOpen"` a shape key. For whatever opens in the game: doors, drawers, hatches, mouths. Baked shut, their insides stay black.
+- **`ao_pose=`** measures shade in another pose: `"open:0.5"` is the clip `open` at half a second, `"jawOpen"` a shape key. For whatever opens in the game: doors, drawers, hatches, mouths. Baked shut, their insides stay black. A list keeps the lightest value of all its poses: `ao_pose=["rest", "bend:1"]` for a figure, so that neither a strap at rest nor the calf in the hollow of a bent knee leaves a black patch.
 - **`cage=`** is how far the bake looks for a surface. With layers close behind each other (lettering, panels over a shell) use 0.004 m, or a part shows the colour of what lies behind it.
 
 **From high to low:** paint and model the detail on one mesh, then read it onto a simple one in the same place.

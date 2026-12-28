@@ -54,6 +54,14 @@ fn covers(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3], sign: f32, px: f32, py: f32)
     edge_fn(p1, p2, px, py) * sign >= -1e-4 && edge_fn(p2, p0, px, py) * sign >= -1e-4 && edge_fn(p0, p1, px, py) * sign >= -1e-4
 }
 
+/// Whether a triangle of an outward-wound solid shows its back on the screen, where y runs down.
+/// The two triangles of a bent quad may face different ways, whatever the normal of the quad says:
+/// where one of them is left out by that normal, the background shows through a closed mesh.
+#[inline]
+fn shows_back([p0, p1, p2]: [[f32; 3]; 3]) -> bool {
+    (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]) > 0.0
+}
+
 struct Framebuffer {
     w: usize,
     h: usize,
@@ -725,10 +733,14 @@ fn render_views_rgb(
                 ((by0.fmax(by1)).ceil() as i32 + 2).min(vp.3),
             );
 
+            // Turned away from the camera (cam.fwd points into scene).
+            let mirrored = cam.right.cross(cam.up).dot(cam.fwd) * frame.sx * frame.sy > 0.0;
+            let turned_away = |t: &RenderTri| t.face_n.dot(cam.fwd) > 0.05 && shows_back(t.verts.map(|v| proj_verts[v])) != mirrored;
+
             let mut translucent_indices: Vec<(f32, usize)> = Vec::new();
             for (ti, t) in tris.iter().enumerate() {
-                // Backface cull on outward-wound solids unless double_sided (cam.fwd points into scene)
-                let back_facing = t.face_n.dot(cam.fwd) > 0.05;
+                // Backface cull on outward-wound solids unless double_sided
+                let back_facing = turned_away(t);
                 if back_facing && !t.double_sided {
                     continue;
                 }
@@ -744,13 +756,13 @@ fn render_views_rgb(
                 if let Some(texels) = &t.checker {
                     overlay::draw_checker(&mut fb, [p0, p1, p2], *vp, texels, style.square, |b| {
                         let n = t.corner_n[0] * b[0] as f64 + t.corner_n[1] * b[1] as f64 + t.corner_n[2] * b[2] as f64;
-                        lights.shade(n.normalized() * flip, OPAQUE_LIGHT, t.base, t.emissive)
+                        lights.shade(n.normalized() * flip, OPAQUE_LIGHT, t.base, [0.0; 3], t.emissive)
                     });
                 } else if let Some(tex) = &t.tex {
-                    let s = TexShade { lights: &lights, weights: OPAQUE_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, gloss: t.gloss };
+                    let s = TexShade { lights: &lights, weights: OPAQUE_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, trans: t.trans, gloss: t.gloss };
                     tex.draw(&mut fb, [p0, p1, p2], *vp, true, &s);
                 } else if t.is_smooth {
-                    let shade = |nv: Vec3| lights.shade(nv * flip, OPAQUE_LIGHT, t.base, t.emissive);
+                    let shade = |nv: Vec3| lights.shade(nv * flip, OPAQUE_LIGHT, t.base, [0.0; 3], t.emissive);
                     fb.raster_tri_gouraud(
                         p0,
                         p1,
@@ -763,7 +775,7 @@ fn render_views_rgb(
                 } else {
                     // Same lighting as the smooth path, so a flat face and a smooth face with the
                     // same normal get the same colour (no false step beside hardened bevels).
-                    let c = lights.shade(t.face_n * flip, OPAQUE_LIGHT, t.base, t.emissive);
+                    let c = lights.shade(t.face_n * flip, OPAQUE_LIGHT, t.base, [0.0; 3], t.emissive);
                     let col = [c[0] as u8, c[1] as u8, c[2] as u8];
                     fb.raster_tri(p0, p1, p2, col, *vp);
                 }
@@ -786,7 +798,7 @@ fn render_views_rgb(
                     let vp = &(vp.0, y0, vp.2, (y0 + BLEND_ROWS).min(vp.3));
                     for &(_, ti) in &translucent_indices {
                         let t = &tris[ti];
-                        let back_facing = t.face_n.dot(cam.fwd) > 0.05;
+                        let back_facing = turned_away(t);
                         let flip = if back_facing { -1.0 } else { 1.0 };
                         let p0 = proj_verts[t.verts[0]];
                         let p1 = proj_verts[t.verts[1]];
@@ -795,11 +807,11 @@ fn render_views_rgb(
                             continue;
                         }
                         if let Some(tex) = &t.tex {
-                            let s = TexShade { lights: &lights, weights: TRANSLUCENT_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, gloss: t.gloss };
+                            let s = TexShade { lights: &lights, weights: TRANSLUCENT_LIGHT, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, trans: t.trans, gloss: t.gloss };
                             tex.draw(&mut fb, [p0, p1, p2], *vp, false, &s);
                             continue;
                         }
-                        let shade = |nv: Vec3| lights.shade(nv * flip, TRANSLUCENT_LIGHT, t.base, t.emissive);
+                        let shade = |nv: Vec3| lights.shade(nv * flip, TRANSLUCENT_LIGHT, t.base, [0.0; 3], t.emissive);
                         let (c0, c1, c2) = if t.is_smooth {
                             (shade(t.corner_n[0]), shade(t.corner_n[1]), shade(t.corner_n[2]))
                         } else {
@@ -814,7 +826,7 @@ fn render_views_rgb(
             }
 
             if style.wire != Wire::None {
-                let seen = tris.iter().filter(|t| t.double_sided || t.face_n.dot(cam.fwd) <= 0.05);
+                let seen = tris.iter().filter(|t| t.double_sided || !turned_away(t));
                 let shapes = seen.map(|t| (t.verts.map(|v| proj_verts[v]), if style.wire == Wire::Triangles { 7 } else { t.sides }));
                 overlay::draw_mesh_lines(&mut fb, shapes, *vp, style.over as f32, |z| z + 5e-5);
             }
@@ -845,6 +857,11 @@ fn render_views_rgb(
     })
 }
 
+/// Glass and water that let light through are translucent in the preview too.
+fn seen_through(alpha: f32, trans: f32) -> f32 {
+    if trans > 1e-4 && alpha >= 0.995 { (1.0 - 0.72 * trans).clamp(0.12, 0.95) } else { alpha }
+}
+
 /// One triangle of the picture, with everything needed to shade it.
 struct RenderTri {
     verts: [usize; 3],
@@ -855,6 +872,8 @@ struct RenderTri {
     emissive: [f32; 3],
     gloss: [f32; 2],
     alpha: f32,
+    /// Transmission, where the material has an image of it.
+    trans: f32,
     double_sided: bool,
     /// Drawn in the back-to-front pass, without depth writes.
     blended: bool,
@@ -903,16 +922,15 @@ fn collect(mesh: &PolyMesh, style: &ViewStyle) -> (Vec<RenderTri>, Vec<(usize, u
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = mesh.face_normal(fi);
         face_normals.push(n);
+        let mut through = 0.0;
         let (base_rgb, emissive_rgb, alpha, double_sided) =
             if let Some(mat) = mesh.materials.get(f.mat_id as usize) {
                 let raw_a = mat.color[3].clamp(0.0, 1.0);
                 let trans = mat.transmission.clamp(0.0, 1.0);
-                // Show transmissive glass/water as translucent in the software preview too.
-                let eff_a = if trans > 1e-4 && raw_a >= 0.995 {
-                    (1.0 - 0.72 * trans).clamp(0.12, 0.95)
-                } else {
-                    raw_a
-                };
+                // Where an image tells how much light passes, each pixel decides.
+                let mapped = mat.maps.as_ref().is_some_and(|x| x.transmission_map.is_some());
+                let eff_a = if mapped { raw_a } else { seen_through(raw_a, trans) };
+                through = if mapped { trans } else { 0.0 };
                 let em_s = mat.emissive_strength.fmax(0.0);
                 (
                     [mat.color[0], mat.color[1], mat.color[2]],
@@ -959,6 +977,7 @@ fn collect(mesh: &PolyMesh, style: &ViewStyle) -> (Vec<RenderTri>, Vec<(usize, u
                     emissive: emissive_rgb,
                     gloss: mesh.materials.get(f.mat_id as usize).map_or([0.0, 0.5], |m| [m.metallic, m.roughness]),
                     alpha,
+                    trans: through,
                     double_sided,
                     blended: is_trans,
                     tex: TriTex::new(mesh, second_uvs, fi, [ca, cb, cc]),
@@ -985,6 +1004,7 @@ fn collect(mesh: &PolyMesh, style: &ViewStyle) -> (Vec<RenderTri>, Vec<(usize, u
                     emissive: emissive_rgb,
                     gloss: mesh.materials.get(f.mat_id as usize).map_or([0.0, 0.5], |m| [m.metallic, m.roughness]),
                     alpha,
+                    trans: through,
                     double_sided,
                     blended: is_trans,
                     tex: TriTex::new(mesh, second_uvs, fi, tri_corners),
@@ -1184,9 +1204,9 @@ impl TriTex {
     }
 
     /// The images in the order [`Self::at`] reads them.
-    fn slots(&self) -> [Option<&std::sync::Arc<crate::texture::Texture>>; 5] {
+    fn slots(&self) -> [Option<&std::sync::Arc<crate::texture::Texture>>; 6] {
         let m = &*self.maps;
-        [&m.base_color, &m.normal, &m.occlusion, &m.emissive, &m.metallic_roughness].map(Option::as_ref)
+        [&m.base_color, &m.normal, &m.occlusion, &m.emissive, &m.metallic_roughness, &m.transmission_map].map(Option::as_ref)
     }
 
     /// The corner UVs slot `k` is read at.
@@ -1195,7 +1215,7 @@ impl TriTex {
     }
 
     /// Colour and opacity at barycentric weights `b`; `read(k, uv)` samples the colour, normal,
-    /// occlusion, emissive and metal-roughness image (`k` 0 to 4). `None`: cut out.
+    /// occlusion, emissive, metal-roughness and transmission image (`k` 0 to 5). `None`: cut out.
     fn at(&self, [b0, b1, b2]: [f32; 3], s: &TexShade<'_>, read: impl Fn(usize, [f32; 2]) -> Option<[f32; 4]>) -> Option<[f32; 4]> {
         let m = &*self.maps;
         let mix = |c: [[f32; 2]; 3]| std::array::from_fn(|k| c[0][k] * b0 + c[1][k] * b1 + c[2][k] * b2);
@@ -1203,9 +1223,12 @@ impl TriTex {
         let read = |k: usize| read(k, if k == 2 { self.uv2.map_or(uv, mix) } else { uv });
         {
             let c = read(0).unwrap_or([1.0; 4]);
-            let alpha = c[3] * s.alpha;
+            let mut alpha = c[3] * s.alpha;
             if matches!(m.alpha, crate::texture::AlphaMode::Mask(cut) if alpha < cut) {
                 return None;
+            }
+            if s.trans > 0.0 {
+                alpha = seen_through(alpha, s.trans * read(5).map_or(1.0, |t| t[0]));
             }
             let mut n = (s.normals[0] * b0 as f64 + s.normals[1] * b1 as f64 + s.normals[2] * b2 as f64).normalized();
             if let Some(t) = read(1) {
@@ -1225,7 +1248,8 @@ impl TriTex {
                 n * s.flip,
                 s.weights,
                 std::array::from_fn(|k| base[k] * occ * (1.0 - 0.85 * metal)),
-                std::array::from_fn(|k| s.emissive[k] * em[k] + occ * shine * (metal * base[k] + (1.0 - metal) * 0.05)),
+                std::array::from_fn(|k| occ * shine * (metal * base[k] + (1.0 - metal) * 0.05)),
+                std::array::from_fn(|k| s.emissive[k] * em[k]),
             );
             Some([rgb[0], rgb[1], rgb[2], alpha])
         }
@@ -1241,6 +1265,7 @@ struct TexShade<'a> {
     base: [f32; 3],
     emissive: [f32; 3],
     alpha: f32,
+    trans: f32,
     /// Metallic and roughness factors of the material.
     gloss: [f32; 2],
 }
@@ -1291,16 +1316,19 @@ impl StudioLights {
     /// function for flat, smooth and translucent faces: equal normals give equal colours. Key and
     /// fill are Lambert terms (a face turned away from a light gets none of it), so a face turned
     /// away from the key falls to ambient + sky/ground hemisphere + fill and stays readable.
-    fn shade(&self, n: Vec3, w: LightWeights, base: [f32; 3], emissive: [f32; 3]) -> [f32; 3] {
+    /// `shine` is what the surface reflects; `glow` is its own light, and where that is too bright for
+    /// the picture it keeps its colour (a red lamp is red, not white).
+    fn shade(&self, n: Vec3, w: LightWeights, base: [f32; 3], shine: [f32; 3], glow: [f32; 3]) -> [f32; 3] {
         let ndotk = n.dot(self.key_dir).fmax(0.0);
         let ndotf = n.dot(self.fill_dir).fmax(0.0);
         let hemi = 0.5 + 0.5 * n.z;
         let lum = (w.ambient + 0.16 * hemi + w.key * ndotk + 0.18 * ndotf) as f32;
-        [
-            ((base[0] * lum + emissive[0]) * 255.0).clamp(0.0, 255.0),
-            ((base[1] * lum + emissive[1]) * 255.0).clamp(0.0, 255.0),
-            ((base[2] * lum + emissive[2]) * 255.0).clamp(0.0, 255.0),
-        ]
+        let mut rgb: [f32; 3] = std::array::from_fn(|k| base[k] * lum + shine[k] + glow[k]);
+        if glow.iter().any(|g| *g > 0.0) {
+            let most = rgb[0].fmax(rgb[1]).fmax(rgb[2]).fmax(1.0);
+            rgb = rgb.map(|v| v / most);
+        }
+        rgb.map(|v| (v * 255.0).clamp(0.0, 255.0))
     }
 }
 
@@ -2399,6 +2427,9 @@ fn parse_mode(s: &str, eye: bool) -> Result<(MeasuredMode, ViewStyle), String> {
         if let Ok(m) = MeasuredMode::parse(one) {
             return if eye && m == MeasuredMode::Mask { Err("mode mask needs a measured camera (view + scale)".into()) } else { Ok((m, style)) };
         }
+    }
+    if let Some((look, clip)) = s.split_once('@') {
+        return Err(format!("the moment of a clip goes with the view, not with the mode: view \"iso+{look}@{clip}\", also beside eye and look"));
     }
     for w in words.into_iter().filter(|w| !matches!(w.to_ascii_lowercase().as_str(), "shaded" | "shade" | "studio")) {
         style.add(w).map_err(|e| if e.starts_with("unknown overlay") { format!("unknown render mode '{w}' (expected shaded, mask{}, or {STYLE_NAMES})", if eye { ", blur" } else { "" }) } else { e })?;

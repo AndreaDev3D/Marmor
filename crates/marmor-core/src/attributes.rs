@@ -243,8 +243,8 @@ pub struct Attributes {
     /// Vertex groups whose weights are locked (Blender's per-group Lock).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub vgroup_locks: Vec<String>,
-    /// Posed with `contact=true`: skin may press into skin, so the scene keeps the part although
-    /// it passes through itself.
+    /// Posed with `contact=true` (skin may press into skin), or read from a file Marmor wrote whose
+    /// shells lie in each other: the scene keeps the part although it passes through itself.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub touching: bool,
 }

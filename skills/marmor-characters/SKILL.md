@@ -348,6 +348,17 @@ game_ready(target_tris=8000, texture_size=512, lods=[1.0, 0.4], cage=0.25, ao_di
 
 `game_ready` keeps one skeleton for all levels (the walker: 8,000 and 3,190 triangles, 9 bones). Set `target_tris` above the model's own count and the first level keeps its loops.
 
+**What comes off or needs its own material becomes a group:**
+
+```text
+game_ready(target_tris=30000, texture_size=2048, name="hero", engine="unity",
+  groups=[("head", ["head_*", "eye_*"], 2048, 0.35), ("helmet", ["helmet_*"], 1024), ("gear", ["strap_*", "pouch_*"], 1024)])
+```
+
+`hero_head_LOD0`, `hero_helmet_LOD0` and so on are meshes with their own textures on the one skeleton; the rest is `hero_LOD0`. Shape keys stay on the head, which keeps the file small. The numbers are the side of the textures and the share of the triangles. Name parts by piece from the start (`head_skull`, `helmet_visor`), then `*` finds them.
+
+**Hair as cards:** two sheets of one part may not cross, so sort the cards into parts `head_hair_1`, `head_hair_2`, ... in which none do, all with the same `mat("hair", color_map="strands.png", alpha_mode="mask", double_sided=true)`. With `groups=` they come out as one mesh for each level, and lower levels drop whole cards. Put `("hair", ["head_hair_*"])` before the head's group: then a helmet can hide the hair, and brows and lashes stay on the face.
+
 Below that count it bends the joints while it simplifies, so elbows and knees keep their edges: an arm of 90 triangles bent by 100 degrees kept 86 % of its volume, against 52 % when only the straight arm was looked at. **Write the clips before `game_ready`**; it looks at them as well. Then bend the lowest level by hand once: `arm_LOD2 | pose("LeftLowerArm", (0, 0, -100))`.
 
 | Where | Triangles | Bones |

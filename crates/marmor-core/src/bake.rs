@@ -21,10 +21,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub mod ao;
+mod layout;
 mod unfold;
 
 /// Smallest and largest texture side.
 pub const MIN_SIDE: usize = 16;
+/// The smallest texture for paint on glass, unless a smaller one was asked for.
+const LEAST_GLASS: usize = 128;
 /// Largest texture of a trial build ([`crate::scene::Scene::draft`]).
 pub const DRAFT_SIDE: usize = 512;
 pub const MAX_SIDE: usize = 8192;
@@ -89,8 +92,11 @@ impl MapKind {
 /// How the target gets its UVs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UvMode {
-    /// Keep a single part's UVs when they are inside the unit square and do not overlap.
+    /// Keep a single part's UVs when they are inside the unit square and do not overlap, and of
+    /// several parts those that bring a layout of their own ([`PolyMesh::own_uvs`]).
     Auto,
+    /// Keep only the layouts of parts that bring one; the caller has looked at them ([`own_layout`]).
+    Own,
     /// Keep them or fail.
     Keep,
     /// Always unwrap again.
@@ -113,9 +119,16 @@ pub struct BakeOptions {
     pub rays: u32,
     /// Farthest an occluder counts (`None`: a fifth of the scene's diagonal).
     pub ao_distance: Option<f64>,
-    /// The pose that occlusion is measured in: a clip at a time (`talk:0.5`) or a shape key
-    /// (`jawOpen`). Callers that know the scene hand the posed parts to [`bake`].
-    pub ao_pose: Option<String>,
+    /// The poses that occlusion is measured in: a clip at a time (`talk:0.5`), a shape key
+    /// (`jawOpen`) or `rest`. Of several the lightest value counts, so that shade stays only where
+    /// it is dark in all of them. Callers that know the scene hand the posed parts to [`bake`].
+    pub ao_pose: Vec<String>,
+    /// Parts that move against the others (`*` stands for any letters): the parts that fit one entry
+    /// shade each other and nothing else, and nothing else shades them.
+    pub ao_alone: Vec<String>,
+    /// The set each target and then each context part shades with, 0 for the common one; filled in
+    /// from `ao_alone` by the callers that know the part names (empty: all 0).
+    pub circles: Vec<usize>,
     /// Extra maps to keep next to the glTF ones.
     pub maps: Vec<MapKind>,
     pub uv: UvMode,
@@ -132,6 +145,8 @@ pub struct BakeOptions {
     pub tile: [f64; 3],
     /// Where the source has a gap the texture is cut out instead of filled.
     pub cutout: bool,
+    /// Bake the painted faces of this glass, their opacity included, instead of the opaque ones.
+    pub glass: Option<Glass>,
 }
 
 impl BakeOptions {
@@ -143,11 +158,57 @@ impl BakeOptions {
         self.boost = names.iter().map(|n| if self.focus.iter().any(|f| f == n) { self.focus_scale } else { 1.0 }).collect();
         Ok(())
     }
+
+    /// The set that a part shades with: 0 for the common one, else that of its entry in `ao_alone`.
+    pub(crate) fn circle(&self, part: &str) -> usize {
+        self.ao_alone.iter().position(|w| crate::game_ready::fits(w, part)).map_or(0, |i| i + 1)
+    }
+
+    /// Refuse an entry of `ao_alone` that none of `parts` fits.
+    pub(crate) fn check_alone(&self, parts: &[&str]) -> Result<(), String> {
+        match self.ao_alone.iter().find(|w| !parts.iter().any(|n| crate::game_ready::fits(w, n))) {
+            Some(w) => Err(format!("ao_alone: no part fits '{w}' (parts: {})", parts.join(", "))),
+            None => Ok(()),
+        }
+    }
 }
 
 impl Default for BakeOptions {
     fn default() -> Self {
-        Self { name: "atlas".into(), resolution: 1024, grow: 0, padding: None, samples: 4, rays: 24, ao_distance: None, ao_pose: None, maps: Vec::new(), uv: UvMode::Auto, cage: None, paired: false, focus: Vec::new(), focus_scale: 3.0, boost: Vec::new(), tile: [0.0; 3], cutout: false }
+        Self { name: "atlas".into(), resolution: 1024, grow: 0, padding: None, samples: 4, rays: 24, ao_distance: None, ao_pose: Vec::new(), ao_alone: Vec::new(), circles: Vec::new(), maps: Vec::new(), uv: UvMode::Auto, cage: None, paired: false, focus: Vec::new(), focus_scale: 3.0, boost: Vec::new(), tile: [0.0; 3], cutout: false, glass: None }
+    }
+}
+
+/// What a bake did with the UV layouts that its parts brought along.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OwnUvs {
+    /// The targets that kept theirs.
+    pub kept: Vec<usize>,
+    /// They were packed beside other islands, each layout as one block at another size.
+    pub blocks: bool,
+    /// The targets that were unwrapped again, and why.
+    pub again: Vec<(usize, String)>,
+}
+
+impl OwnUvs {
+    /// For the log: ", own UVs kept"; empty when no part brought any. `names`: of the targets.
+    pub fn note(&self, names: &[&str]) -> String {
+        let list = |ids: &[usize]| {
+            let of = |ids: &[usize]| ids.iter().map(|&i| names.get(i).copied().unwrap_or("part")).collect::<Vec<_>>().join(", ");
+            if ids.len() > 4 { format!("{} and {} more", of(&ids[..3]), ids.len() - 3) } else { of(ids) }
+        };
+        let mut s = match (self.kept.is_empty(), self.blocks) {
+            (true, _) => String::new(),
+            (_, false) => ", own UVs kept".into(),
+            (_, true) => format!(", own UVs kept, packed as one block each: {}", list(&self.kept)),
+        };
+        let mut left = &self.again[..];
+        while let Some((_, why)) = left.first() {
+            let n = left.iter().take_while(|a| a.1 == *why).count();
+            s.push_str(&format!(", own UVs of {} repacked because {why}", list(&left[..n].iter().map(|a| a.0).collect::<Vec<_>>())));
+            left = &left[n..];
+        }
+        s
     }
 }
 
@@ -167,6 +228,9 @@ pub struct BakeReport {
     pub skipped_faces: usize,
     /// Height map: the distance from black to white, in model units. Middle grey is the surface.
     pub height: Option<f64>,
+    pub own: OwnUvs,
+    /// Paint on see-through faces: the side and the number of faces of each texture set.
+    pub glass: Vec<(usize, usize)>,
 }
 
 impl BakeReport {
@@ -236,6 +300,54 @@ pub(crate) use crate::par::each as parallel;
 /// See-through materials keep their own look: one opaque texture cannot stand in for them.
 pub fn is_see_through(m: &Material) -> bool {
     m.transmission > 1e-3 || m.color[3] < 0.999 || m.maps.as_ref().is_some_and(|x| x.alpha != crate::texture::AlphaMode::Opaque)
+}
+
+/// What a see-through material keeps when the paint on it becomes a picture. Its colour, roughness
+/// and opacity go into the texture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glass {
+    transmission: f32,
+    ior: f32,
+    double_sided: bool,
+    finish: Finish,
+}
+
+impl Glass {
+    /// `None` for what is opaque or has no paint, and for cut-out pictures.
+    fn of(m: &Material) -> Option<Self> {
+        let holes = m.maps.as_ref().is_some_and(|x| matches!(x.alpha, crate::texture::AlphaMode::Mask(_)));
+        (is_layered(m) && !holes && is_see_through(m)).then(|| Self { transmission: m.transmission, ior: m.ior, double_sided: m.double_sided, finish: m.maps.as_ref().map(|x| x.finish).unwrap_or_default() })
+    }
+}
+
+fn is_layered(m: &Material) -> bool {
+    m.paint.as_ref().is_some_and(|p| !p.layers.is_empty())
+}
+
+fn faces_with(m: &PolyMesh, material: usize) -> Vec<usize> {
+    let last = m.materials.len().max(1) - 1;
+    (0..m.faces.len()).filter(|&f| (m.faces[f].mat_id as usize).min(last) == material).collect()
+}
+
+/// For each material of `m`: is it glass whose paint becomes a picture? Leaves and hair cards that
+/// share one see-through picture are not, as paint on one of them cannot change the others.
+fn glasses(m: &PolyMesh) -> Vec<Option<Glass>> {
+    let alone = |i: usize, x: &Material| {
+        let pictured = x.maps.as_ref().is_some_and(|q| q.base_color.is_some() && q.alpha != crate::texture::AlphaMode::Opaque);
+        !pictured || uvs_usable(m, &faces_with(m, i)).is_ok()
+    };
+    m.materials.iter().enumerate().map(|(i, x)| Glass::of(x).filter(|_| alone(i, x))).collect()
+}
+
+/// Has the part glass whose paint becomes a picture (see [`glass`])?
+pub fn has_painted_glass(m: &PolyMesh) -> bool {
+    glasses(m).iter().enumerate().any(|(i, g)| g.is_some() && !faces_with(m, i).is_empty())
+}
+
+/// Does the part wear paint that no bake shows, on a see-through picture?
+pub fn hides_paint(m: &PolyMesh) -> bool {
+    let lost = |(i, x): (usize, &Material)| is_layered(x) && is_see_through(x) && !faces_with(m, i).is_empty() && glasses(m)[i].is_none();
+    m.materials.iter().enumerate().any(lost)
 }
 
 /// A surface of a shared sheet (tiles, trims) with nothing painted over it.
@@ -330,6 +442,21 @@ struct Tri {
     relief: u32,
 }
 
+impl Tri {
+    fn uv_at(&self, b: [f64; 3]) -> [f32; 2] {
+        std::array::from_fn(|k| (0..3).map(|c| self.uv[c][k] * b[c] as f32).sum())
+    }
+}
+
+/// The texel of a bake that keeps the part's layout: its middle in UVs, and the side of the image.
+/// An image of that size is read there, texel for texel, so that nothing gets softer.
+type Texel = ([f32; 2], usize);
+
+fn read(t: &Texture, uv: [f32; 2], texel: Option<Texel>) -> [f32; 4] {
+    let same = texel.filter(|(at, side)| t.size() == Some((*side, *side)) && (0..2).all(|k| (at[k] - uv[k]).abs() * *side as f32 <= 0.75));
+    t.sample(same.map_or(uv, |s| s.0), 0)
+}
+
 /// The painted model: every triangle of every item, with its materials.
 struct Surface {
     tris: Vec<Tri>,
@@ -350,18 +477,25 @@ struct Surface {
     tile: [f64; 3],
 }
 
-/// The triangles of a [`Surface`] in the pose that occlusion is measured in, corner by corner.
+/// The source of a bake and then its context as they stand in each pose that occlusion is measured
+/// in. A pose without parts is the model as it is, and so is a list without poses.
+pub type Poses<'a> = [Vec<&'a PolyMesh>];
+
+/// The triangles of a [`Surface`] in one pose that occlusion is measured in, corner by corner.
 struct Posed {
     tris: Vec<([Vec3; 3], [Vec3; 3])>,
-    /// Those that cast shadows, with the rest of the scene.
-    occluders: TriBvh,
+    /// Those that cast shadows, with the rest of the scene, per set of parts that shade each other.
+    occluders: Vec<TriBvh>,
 }
 
 impl Posed {
-    /// `items`: what the surface was built from; `posed`: the same and then the context, posed.
-    fn build(items: &[&PolyMesh], posed: &[&PolyMesh]) -> Result<Self, String> {
-        let (mut tris, mut solid) = (Vec::new(), PolyMesh::new());
-        for (m, there) in items.iter().zip(posed) {
+    /// `items`: what the surface was built from; `posed`: the same and then the context, posed;
+    /// `circles`: the set each of those shades with.
+    fn build(items: &[&PolyMesh], posed: &[&PolyMesh], circles: &[usize]) -> Result<Self, String> {
+        let set = |k: usize| circles.get(k).copied().unwrap_or(0);
+        let (mut tris, mut solids) = (Vec::new(), vec![PolyMesh::new(); circles.iter().max().map_or(1, |m| m + 1)]);
+        for (k, (m, there)) in items.iter().zip(posed).enumerate() {
+            let solid = &mut solids[set(k)];
             if m.verts.len() != there.verts.len() || m.faces.len() != there.faces.len() {
                 return Err("ao_pose: a part has other faces in the pose".into());
             }
@@ -381,10 +515,10 @@ impl Posed {
                 }
             }
         }
-        for m in posed.iter().skip(items.len()) {
-            solid.append_mesh(without_glass(m).as_ref().unwrap_or(m));
+        for (k, m) in posed.iter().enumerate().skip(items.len()) {
+            solids[set(k)].append_mesh(without_glass(m).as_ref().unwrap_or(m));
         }
-        Ok(Self { tris, occluders: TriBvh::build(&solid) })
+        Ok(Self { tris, occluders: solids.iter().map(TriBvh::build).collect() })
     }
 }
 
@@ -403,8 +537,13 @@ fn bare_look(m: &Material) -> Look {
         emissive: [e[0], e[1], e[2]].map(|v| v * m.emissive_strength),
         height: 0.0,
         coat: m.maps.as_ref().map_or([0.0; 2], |x| [x.clearcoat, x.clearcoat_roughness]),
+        alpha: c[3],
+        bare: 1.0,
     }
 }
+
+/// Keeps the colour of a texel that is wholly clear.
+const VEIL: f32 = 1e-4;
 
 /// What a texel carries besides colour, metal, roughness and relief, when a source material needs
 /// it: clear coat (strength, roughness), sheen (colour, roughness), iridescence.
@@ -525,7 +664,7 @@ impl Surface {
             n,
             rest: lerp3(&rest, b),
             rest_n: rn,
-            uv: std::array::from_fn(|k| (0..3).map(|c| t.uv[c][k] * b[c] as f32).sum()),
+            uv: t.uv_at(b),
             item: t.item,
             bounds: &self.bounds[t.item as usize],
             edges: &self.edges,
@@ -539,17 +678,25 @@ impl Surface {
         }
     }
 
-    /// The material's own values and textures, then its paint.
-    fn look(&self, t: &Tri, b: [f64; 3], n: Vec3, foot: f64, occlusion: f64) -> (Look, Vec3) {
+    /// The shade that a part's own occlusion image holds at a point.
+    fn held_shade(&self, t: &Tri, b: [f64; 3], texel: Option<Texel>) -> f64 {
+        let maps = self.mats[t.mat as usize].maps.as_ref().filter(|m| !m.occlusion_uv2);
+        maps.and_then(|m| Some(f64::from(1.0 - read(m.occlusion.as_ref()?, m.uv.apply(t.uv_at(b)), texel)[0]))).unwrap_or(0.0)
+    }
+
+    /// The material's own values and textures, then its paint. `texel`: see [`Texel`].
+    fn look(&self, t: &Tri, b: [f64; 3], n: Vec3, foot: f64, occlusion: f64, texel: Option<Texel>) -> (Look, Vec3) {
         let m = &self.mats[t.mat as usize];
         let mut look = self.looks[t.mat as usize];
         let mut n = n;
         if let Some(maps) = m.maps.as_ref().filter(|q| q.has_textures()) {
-            let uv: [f32; 2] = std::array::from_fn(|k| (0..3).map(|c| t.uv[c][k] * b[c] as f32).sum());
-            let uv = maps.uv.apply(uv);
-            let read = |x: &Option<Arc<Texture>>| x.as_ref().map(|x| x.sample(uv, 0));
+            let uv = maps.uv.apply(t.uv_at(b));
+            let read = |x: &Option<Arc<Texture>>| x.as_ref().map(|x| read(x, uv, texel));
             if let Some(c) = read(&maps.base_color) {
                 (0..3).for_each(|k| look.color[k] *= crate::export::srgb_to_linear(c[k]));
+                if maps.alpha == crate::texture::AlphaMode::Blend {
+                    look.alpha *= c[3];
+                }
             }
             if let Some(c) = read(&maps.metallic_roughness) {
                 look.roughness *= c[1];
@@ -613,6 +760,26 @@ struct Atlas {
     island: Vec<Vec<u32>>,
     islands: usize,
     unwrapped: bool,
+    own: OwnUvs,
+}
+
+/// Can the layout that a part brings along ([`PolyMesh::own_uvs`]) stay in a bake? `None` without one.
+pub fn own_layout(m: &PolyMesh) -> Option<Result<(), String>> {
+    let faces = baked_faces(m);
+    (m.own_uvs && !faces.is_empty()).then(|| uvs_usable(m, &faces))
+}
+
+/// The faces that go into the texture: not glass, nor what wears a shared sheet.
+fn baked_faces(m: &PolyMesh) -> Vec<usize> {
+    (0..m.faces.len()).filter(|&f| !material_of(m, f).is_some_and(is_kept)).collect()
+}
+
+fn faces_of_glass(m: &PolyMesh, g: Glass) -> Vec<usize> {
+    let of: Vec<bool> = glasses(m).into_iter().map(|x| x == Some(g)).collect();
+    if !of.contains(&true) {
+        return Vec::new();
+    }
+    (0..m.faces.len()).filter(|&f| of.get((m.faces[f].mat_id as usize).min(of.len().max(1) - 1)) == Some(&true)).collect()
 }
 
 fn uvs_usable(m: &PolyMesh, faces: &[usize]) -> Result<(), String> {
@@ -638,6 +805,12 @@ fn uvs_usable(m: &PolyMesh, faces: &[usize]) -> Result<(), String> {
     if islands > 64 && islands * 3 > faces.len() {
         return Err(format!("the UV map is in {islands} pieces for {} faces", faces.len()));
     }
+    // More area than the square has must overlap: copies of a part all lie on each other, and to
+    // compare every pair of them takes long.
+    let area: f64 = faces.iter().map(|&f| uv_area(&m.faces[f].uvs)).sum();
+    if area > 1.001 {
+        return Err(format!("the faces overlap in the UV map, whose area is {area:.1} times the square"));
+    }
     let (over, _) = crate::uv_tools::overlaps(m, Some(faces));
     if over.is_empty() { Ok(()) } else { Err(format!("{} faces overlap in the UV map", over.len())) }
 }
@@ -650,46 +823,145 @@ struct Island {
     low: [f64; 2],
 }
 
-fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, side: usize, pad: usize) -> Result<Atlas, String> {
-    if targets.len() == 1 && !matches!(o.uv, UvMode::Unwrap | UvMode::Given) {
-        match uvs_usable(targets[0], &faces[0]) {
-            Ok(()) => {
-                let m = targets[0];
-                let mut uvs = vec![None; m.faces.len()];
-                faces[0].iter().for_each(|&f| uvs[f] = Some(m.faces[f].uvs.clone()));
-                let islands = crate::marks::uv_islands(m);
-                let mut island = vec![0; m.faces.len()];
-                islands.iter().enumerate().for_each(|(i, fs)| fs.iter().for_each(|&f| island[f] = i as u32));
-                return Ok(Atlas { side, uvs: vec![uvs], island: vec![island], islands: islands.len(), unwrapped: false });
-            }
-            Err(e) if o.uv == UvMode::Keep => return Err(format!("uv=\"keep\": {e}")),
-            Err(_) => {}
+impl Island {
+    /// Add face `f` of target `k` with these UVs, `s` times as large.
+    fn take(&mut self, k: u32, f: usize, uv: &[[f32; 2]], s: f64) {
+        for (c, uv) in uv.iter().enumerate() {
+            self.corners.push((k, f as u32, c as u32));
+            self.pts.push([uv[0] as f64 * s, uv[1] as f64 * s]);
         }
-    } else if o.uv == UvMode::Given {
-        let uvs = targets.iter().zip(faces).map(|(m, fs)| { let mut v = vec![None; m.faces.len()]; fs.iter().for_each(|&f| v[f] = Some(m.faces[f].uvs.clone())); v }).collect();
-        let island = targets.iter().enumerate().map(|(k, m)| vec![k as u32; m.faces.len()]).collect();
-        return Ok(Atlas { side, uvs, island, islands: targets.len(), unwrapped: false });
-    } else if o.uv == UvMode::Keep {
-        return Err("uv=\"keep\" works for one part at a time; several parts share a new atlas".into());
     }
-    let per_target: Vec<Result<Vec<Island>, String>> = parallel(targets.len(), |k| unwrap_islands(targets[k], &faces[k], k as u32, o.boost.get(k).copied().unwrap_or(1.0)));
-    let mut islands = Vec::new();
+
+    fn measure(&mut self) {
+        let mut hi = [f64::NEG_INFINITY; 2];
+        self.low = [f64::INFINITY; 2];
+        for p in &self.pts {
+            for a in 0..2 {
+                self.low[a] = self.low[a].fmin(p[a]);
+                hi[a] = hi[a].fmax(p[a]);
+            }
+        }
+        self.size = [hi[0] - self.low[0], hi[1] - self.low[1]];
+    }
+}
+
+/// Do layouts of different targets lie over each other?
+fn layouts_cross(targets: &[&PolyMesh], faces: &[Vec<usize>]) -> bool {
+    let mut all = PolyMesh::new();
+    let (mut of, mut chosen) = (Vec::new(), Vec::new());
+    for (k, (m, fs)) in targets.iter().zip(faces).enumerate() {
+        chosen.extend(fs.iter().map(|f| f + of.len()));
+        all.append_mesh(m);
+        of.resize(all.faces.len(), k);
+    }
+    let islands = crate::marks::uv_islands(&all);
+    crate::uv_tools::overlaps(&all, Some(&chosen)).1.iter().any(|(a, b)| of[islands[*a][0]] != of[islands[*b][0]])
+}
+
+/// The layout that a part has, as one piece at the texel density of the others, and how much of
+/// the box around it is filled.
+fn block(m: &PolyMesh, faces: &[usize], k: u32, boost: f64) -> (Island, f64) {
+    let area3: f64 = faces.iter().map(|&f| m.face_area(f)).sum();
+    let area2: f64 = faces.iter().map(|&f| uv_area(&m.faces[f].uvs)).sum();
+    let s = if area2 > 1e-18 { (area3 / area2).sqrt() * boost } else { 0.0 };
+    let mut i = Island { corners: Vec::new(), pts: Vec::new(), size: [0.0; 2], low: [0.0; 2] };
+    for &f in faces {
+        i.take(k, f, &m.faces[f].uvs, s);
+    }
+    i.measure();
+    let fill = area2 * s * s / (i.size[0] * i.size[1]).fmax(1e-300);
+    (i, fill)
+}
+
+fn uv_area(uv: &[[f32; 2]]) -> f64 {
+    (0..uv.len()).map(|i| (uv[i], uv[(i + 1) % uv.len()])).map(|(p, q)| p[0] as f64 * q[1] as f64 - q[0] as f64 * p[1] as f64).sum::<f64>().abs() * 0.5
+}
+
+/// Least share of its box that a layout must fill to be packed as one block: a sparser one would
+/// make all the others smaller.
+const LEAST_BLOCK: f64 = 0.25;
+
+fn build_atlas(targets: &[&PolyMesh], faces: &[Vec<usize>], o: &BakeOptions, side: usize) -> Result<Atlas, String> {
+    let as_is = |own: OwnUvs, whole: bool| {
+        let uvs = targets.iter().zip(faces).map(|(m, fs)| { let mut v = vec![None; m.faces.len()]; fs.iter().for_each(|&f| v[f] = Some(m.faces[f].uvs.clone())); v }).collect();
+        let mut islands = 0;
+        let mut number = |m: &PolyMesh| {
+            let mut island = vec![islands as u32; m.faces.len()];
+            let list = if whole { vec![(0..m.faces.len()).collect()] } else { crate::marks::uv_islands(m) };
+            list.iter().enumerate().for_each(|(i, fs)| fs.iter().for_each(|&f| island[f] = (islands + i) as u32));
+            islands += list.len();
+            island
+        };
+        let island = targets.iter().map(|m| number(m)).collect();
+        Atlas { side, uvs, island, islands, unwrapped: false, own }
+    };
+    let mut own = OwnUvs::default();
+    match o.uv {
+        UvMode::Unwrap => {}
+        UvMode::Given => return Ok(as_is(own, true)),
+        _ => {
+            let one = targets.len() == 1;
+            for (k, (m, fs)) in targets.iter().zip(faces).enumerate().filter(|(_, (_, fs))| !fs.is_empty()) {
+                let asked = o.uv == UvMode::Keep || one && o.uv == UvMode::Auto;
+                if !asked && !m.own_uvs {
+                    continue;
+                }
+                match if o.uv == UvMode::Own { Ok(()) } else { uvs_usable(m, fs) } {
+                    Ok(()) => own.kept.push(k),
+                    Err(e) if o.uv == UvMode::Keep => return Err(if one { format!("uv=\"keep\": {e}") } else { format!("uv=\"keep\": part {} of {}: {e}", k + 1, targets.len()) }),
+                    Err(e) if m.own_uvs => own.again.push((k, e)),
+                    Err(_) => {}
+                }
+            }
+            if own.kept.len() == faces.iter().filter(|f| !f.is_empty()).count() && (one || !layouts_cross(targets, faces)) {
+                return Ok(as_is(own, false));
+            }
+            if o.uv == UvMode::Keep {
+                return Err("uv=\"keep\": the UVs of these parts lie over each other in one image; leave uv= out to pack each part's layout as one block".into());
+            }
+        }
+    }
+    let boost = |k: usize| o.boost.get(k).copied().unwrap_or(1.0);
+    own.blocks = true;
+    let mut held: Vec<Island> = Vec::new();
+    for k in std::mem::take(&mut own.kept) {
+        let (island, fill) = block(targets[k], &faces[k], k as u32, boost(k));
+        if fill < LEAST_BLOCK {
+            own.again.push((k, format!("its islands fill only {:.0} % of the box around them", fill * 100.0)));
+        } else {
+            own.kept.push(k);
+            held.push(island);
+        }
+    }
+    own.again.sort_by_key(|a| a.0);
+    let per_target: Vec<Result<Vec<Island>, String>> = parallel(targets.len(), |k| if own.kept.contains(&k) { Ok(Vec::new()) } else { unwrap_islands(targets[k], &faces[k], k as u32, boost(k)) });
+    let mut islands = held;
     for r in per_target {
         islands.extend(r?);
     }
     let mut side = side;
     loop {
-        let pad = if o.padding.is_some() { pad } else { default_padding(islands.len(), side) };
-        match place_islands(targets, faces, &islands, side, pad) {
+        match place_islands(targets, faces, &islands, side, o.padding) {
             Err(_) if side * 2 <= o.grow => side *= 2,
-            done => return done,
+            Err(e) => return Err(e),
+            Ok(mut a) => {
+                // A block has several islands, and shade must not run from one to the next.
+                for &k in &own.kept {
+                    for isl in crate::marks::uv_islands(targets[k]).iter().skip(1) {
+                        isl.iter().for_each(|&f| a.island[k][f] = a.islands as u32);
+                        a.islands += 1;
+                    }
+                }
+                a.own = own;
+                return Ok(a);
+            }
         }
     }
 }
 
 /// Pack `islands` and write down where every face went.
-fn place_islands(targets: &[&PolyMesh], faces: &[Vec<usize>], islands: &[Island], side: usize, pad: usize) -> Result<Atlas, String> {
-    let place = pack(islands, side, pad)?;
+fn place_islands(targets: &[&PolyMesh], faces: &[Vec<usize>], islands: &[Island], side: usize, gap: Option<usize>) -> Result<Atlas, String> {
+    let place = layout::lay_out(islands, targets, side, gap)?;
     let mut uvs: Vec<Vec<Option<Vec<[f32; 2]>>>> = targets
         .iter()
         .zip(faces)
@@ -711,7 +983,7 @@ fn place_islands(targets: &[&PolyMesh], faces: &[Vec<usize>], islands: &[Island]
             }
         }
     }
-    Ok(Atlas { side, uvs, island, islands: islands.len(), unwrapped: true })
+    Ok(Atlas { side, uvs, island, islands: islands.len(), unwrapped: true, own: OwnUvs::default() })
 }
 
 /// Unwrap the chosen faces and scale every island to `boost` times model units, longest side along x or y.
@@ -735,29 +1007,17 @@ fn unwrap_islands(m: &PolyMesh, faces: &[usize], k: u32, boost: f64) -> Result<V
                 continue;
             }
             area3 += w.face_area(f);
-            let a: f64 = (0..uv.len()).map(|i| (uv[i], uv[(i + 1) % uv.len()])).map(|(p, q)| p[0] as f64 * q[1] as f64 - q[0] as f64 * p[1] as f64).sum();
-            area2 += a.abs() * 0.5;
+            area2 += uv_area(uv);
         }
         let s = if area2 > 1e-18 { (area3 / area2).sqrt() * boost } else { 0.0 };
         let mut i = Island { corners: Vec::new(), pts: Vec::new(), size: [0.0; 2], low: [0.0; 2] };
         for &f in &isl {
-            for (c, uv) in w.faces[f].uvs.iter().enumerate() {
-                i.corners.push((k, f as u32, c as u32));
-                i.pts.push([uv[0] as f64 * s, uv[1] as f64 * s]);
-            }
+            i.take(k, f, &w.faces[f].uvs, s);
         }
         if i.pts.is_empty() {
             continue;
         }
-        let mut hi = [f64::NEG_INFINITY; 2];
-        i.low = [f64::INFINITY; 2];
-        for p in &i.pts {
-            for a in 0..2 {
-                i.low[a] = i.low[a].fmin(p[a]);
-                hi[a] = hi[a].fmax(p[a]);
-            }
-        }
-        i.size = [hi[0] - i.low[0], hi[1] - i.low[1]];
+        i.measure();
         out.push(i);
     }
     Ok(out)
@@ -829,104 +1089,6 @@ fn folds(m: &PolyMesh, isl: &[usize]) -> HashMap<usize, Vec<usize>> {
         }
     }
     out
-}
-
-struct Placement {
-    /// Texels per model unit.
-    scale: f64,
-    /// Lower-left pixel of each island and whether it is turned by 90 degrees.
-    at: Vec<(usize, usize, bool)>,
-}
-
-/// 1/256 of the side, and less when many small islands (bolts, treads) would spend more than an
-/// eighth of the texture on the gaps between them.
-fn default_padding(islands: usize, side: usize) -> usize {
-    let mut pad = (side / 256).max(2);
-    while pad > 2 && islands * (2 * pad + 1) * (2 * pad + 1) > side * side / 8 {
-        pad -= 1;
-    }
-    pad
-}
-
-/// Pack the islands' boxes at the largest common scale (skyline, tallest first), at least `pad`
-/// free pixels apart and from the border.
-fn pack(islands: &[Island], side: usize, pad: usize) -> Result<Placement, String> {
-    let area: f64 = islands.iter().map(|i| i.size[0] * i.size[1]).sum();
-    let longest = islands.iter().fold(0.0f64, |a, i| a.fmax(i.size[0]).fmax(i.size[1]));
-    if longest <= 0.0 {
-        return Err("the parts have no surface to unwrap".into());
-    }
-    let mut order: Vec<usize> = (0..islands.len()).collect();
-    order.sort_by(|&a, &b| {
-        let short = |i: usize| islands[i].size[0].fmin(islands[i].size[1]);
-        short(b).total_cmp(&short(a)).then(a.cmp(&b))
-    });
-    // Too fine a search is wasted: a try costs a full packing.
-    let (mut lo, mut hi) = (0.0, (side as f64 / longest).fmin(side as f64 / area.fmax(1e-300).sqrt()));
-    let mut best = None;
-    for _ in 0..14 {
-        let s = (lo + hi) * 0.5;
-        match skyline(islands, &order, side, pad, s) {
-            Some(at) => {
-                best = Some(Placement { scale: s, at });
-                lo = s;
-            }
-            None => hi = s,
-        }
-    }
-    best.ok_or_else(|| format!("{} UV islands with {pad} px padding do not fit in {side} px; use a larger resolution or less padding", islands.len()))
-}
-
-fn skyline(islands: &[Island], order: &[usize], side: usize, pad: usize, scale: f64) -> Option<Vec<(usize, usize, bool)>> {
-    let mut at = vec![(0, 0, false); islands.len()];
-    // Runs of (x, y, width) along the top of what is placed.
-    let mut sky: Vec<(usize, usize, usize)> = vec![(0, 0, side)];
-    for &i in order {
-        let px = |v: f64| (v * scale).ceil() as usize + 2 * pad + 1;
-        let (w, h) = (px(islands[i].size[0]), px(islands[i].size[1]));
-        let mut best: Option<(usize, usize, usize, bool)> = None;
-        for turned in [false, true] {
-            let (w, h) = if turned { (h, w) } else { (w, h) };
-            for s in 0..sky.len() {
-                let x = sky[s].0;
-                if x + w > side {
-                    break;
-                }
-                let mut y = 0;
-                for r in &sky[s..] {
-                    if r.0 >= x + w {
-                        break;
-                    }
-                    y = y.max(r.1);
-                }
-                if y + h <= side && best.is_none_or(|b| (y + h, x) < (b.0, b.1)) {
-                    best = Some((y + h, x, w, turned));
-                }
-            }
-        }
-        let (top, x, w, turned) = best?;
-        let h = if turned { px(islands[i].size[0]) } else { px(islands[i].size[1]) };
-        at[i] = (x + pad, top - h + pad, turned);
-        let mut next: Vec<(usize, usize, usize)> = Vec::with_capacity(sky.len() + 2);
-        let mut added = false;
-        for &(rx, ry, rw) in &sky {
-            let (a, b) = (rx, rx + rw);
-            if a < x {
-                next.push((a, ry, b.min(x) - a));
-            }
-            if !added && b > x {
-                next.push((x, top, w));
-                added = true;
-            }
-            if b > x + w {
-                let s = a.max(x + w);
-                next.push((s, ry, b - s));
-            }
-        }
-        next.dedup_by(|b, a| a.1 == b.1 && a.0 + a.2 == b.0 && { a.2 += b.2; true });
-        sky = next;
-    }
-    Some(at)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1118,54 +1280,119 @@ fn mask_key(cells: &[Cell], src: &Surface, occ: &[&PolyMesh], settings: [f64; 4]
     h
 }
 
-/// Occlusion and thickness over the atlas, at a reduced size.
-#[expect(clippy::too_many_arguments, reason = "one call site; the arguments are the bake's own locals")]
-fn ray_masks(cells: &[Cell], src: &Surface, occluders: &TriBvh, posed: Option<&Posed>, reach: f64, rays: u32, side: usize, full: usize, want_thickness: bool, over: &[TriBvh], cage: f64) -> MaskMap {
-    let k = side as f64 / full as f64;
-    let small: Vec<Cell> = cells
-        .iter()
-        .map(|c| Cell { p: c.p, n: c.n, tangent: c.tangent, px: c.px.map(|q| [q[0] * k, q[1] * k]), same: c.same, target: c.target, island: c.island, foot: c.foot / k })
-        .collect();
-    let rows = 8;
-    let bins = band_cells(&small, side, rows);
-    let parts = parallel(bins.len(), |bi| {
-        let y0 = bi * rows;
-        let y1 = (y0 + rows).min(side);
-        let mut out = vec![(f32::NAN, 1.0f32, u32::MAX); side * (y1 - y0)];
-        let mut inside = vec![f64::NEG_INFINITY; out.len()];
-        for &ci in &bins[bi] {
-            let c = &small[ci as usize];
-            let Some([a, b, r0, r1]) = c.span(side, y0, y1) else { continue };
-            for y in r0..r1 {
-                for x in a..b {
-                    let i = (y - y0) * side + x;
-                    let bc = c.bary(x as f64 + 0.5, y as f64 + 0.5);
-                    let m = bc[0].fmin(bc[1]).fmin(bc[2]);
-                    // A texel the triangle only grazes takes its nearest point.
-                    if inside[i] >= 0.0 || m <= inside[i] {
-                        continue;
+/// What a texel of the ray masks holds: occlusion (NaN: no part of a triangle, infinite: nothing to
+/// measure from), thickness, island.
+type Spot = (f32, f32, u32);
+
+/// The rays of a bake, the same from every texel in each pose.
+struct Rays<'a> {
+    /// The triangles at the size of the masks.
+    cells: Vec<Cell>,
+    src: &'a Surface,
+    over: &'a [TriBvh],
+    /// The set of each target, of the parts that shade each other.
+    circles: &'a [usize],
+    reach: f64,
+    rays: u32,
+    side: usize,
+    cage: f64,
+}
+
+/// What rays can hit: the parts at rest, one tree for each set, and the same in a pose, which
+/// counts first.
+#[derive(Clone, Copy)]
+struct World<'a> {
+    rest: Option<&'a [&'a TriBvh]>,
+    posed: Option<&'a Posed>,
+}
+
+impl Rays<'_> {
+    /// Occlusion and thickness over the atlas; with `gaps` only where that has nothing yet.
+    fn cast(&self, world: World<'_>, want_thickness: bool, gaps: Option<&[Spot]>) -> Vec<Spot> {
+        let Rays { cells: small, src, over, circles, reach, rays, side, cage } = self;
+        let (reach, rays, side, cage) = (*reach, *rays, *side, *cage);
+        let rows = 8;
+        let bins = band_cells(small, side, rows);
+        let parts = parallel(bins.len(), |bi| {
+            let y0 = bi * rows;
+            let y1 = (y0 + rows).min(side);
+            let mut out = vec![(f32::NAN, 1.0f32, u32::MAX); side * (y1 - y0)];
+            let mut inside = vec![f64::NEG_INFINITY; out.len()];
+            for &ci in &bins[bi] {
+                let c = &small[ci as usize];
+                let set = circles.get(c.target as usize).copied().unwrap_or(0);
+                let Some([a, b, r0, r1]) = c.span(side, y0, y1) else { continue };
+                for y in r0..r1 {
+                    for x in a..b {
+                        let i = (y - y0) * side + x;
+                        let bc = c.bary(x as f64 + 0.5, y as f64 + 0.5);
+                        let m = bc[0].fmin(bc[1]).fmin(bc[2]);
+                        // A texel the triangle only grazes takes its nearest point.
+                        if inside[i] >= 0.0 || m <= inside[i] || gaps.is_some_and(|g| g[y * side + x].0 != f32::INFINITY) {
+                            continue;
+                        }
+                        let Some(w) = (if m >= 0.0 { Some(bc) } else { c.nearest(x as f64 + 0.5, y as f64 + 0.5, 0.8) }) else { continue };
+                        let q = lerp3(&c.p, w);
+                        inside[i] = m;
+                        let n = lerp3(&c.n, w).normalized();
+                        let hit = c.same.map(|tri| Hit { tri, b: w }).or_else(|| project(src, over, c.target, q, n, cage, true));
+                        let q = if c.same.is_some() { q } else { hit.as_ref().map_or(q, |h| lerp3(&src.tris[h.tri as usize].p, h.b)) };
+                        let turn = paint::cell_rand(x as i64, y as i64, 1, 0xA0);
+                        let there = world.posed.zip(hit.as_ref()).map(|(s, h)| {
+                            let (p, n) = &s.tris[h.tri as usize];
+                            (&s.occluders[set], lerp3(p, h.b), lerp3(n, h.b).normalized())
+                        });
+                        let occ = match there.or_else(|| Some((world.rest?[set], q, n))) {
+                            None => f64::INFINITY,
+                            Some((solid, at, out_of)) if rays > 0 => geomask::occlusion(solid, at, out_of, reach, rays, turn),
+                            Some(_) => 0.0,
+                        };
+                        let th = if want_thickness { geomask::thickness(&src.bvh, q, n, reach, rays.max(8), turn) } else { 1.0 };
+                        out[i] = (occ as f32, th as f32, c.island);
                     }
-                    let Some(w) = (if m >= 0.0 { Some(bc) } else { c.nearest(x as f64 + 0.5, y as f64 + 0.5, 0.8) }) else { continue };
-                    let q = lerp3(&c.p, w);
-                    inside[i] = m;
-                    let n = lerp3(&c.n, w).normalized();
-                    let hit = c.same.map(|tri| Hit { tri, b: w }).or_else(|| project(src, over, c.target, q, n, cage, true));
-                    let q = if c.same.is_some() { q } else { hit.as_ref().map_or(q, |h| lerp3(&src.tris[h.tri as usize].p, h.b)) };
-                    let turn = paint::cell_rand(x as i64, y as i64, 1, 0xA0);
-                    let there = posed.zip(hit.as_ref()).map(|(s, h)| {
-                        let (p, n) = &s.tris[h.tri as usize];
-                        (&s.occluders, lerp3(p, h.b), lerp3(n, h.b).normalized())
-                    });
-                    let (solid, at, out_of) = there.unwrap_or((occluders, q, n));
-                    let occ = if rays > 0 { geomask::occlusion(solid, at, out_of, reach, rays, turn) } else { 0.0 };
-                    let th = if want_thickness { geomask::thickness(&src.bvh, q, n, reach, rays.max(8), turn) } else { 1.0 };
-                    out[i] = (occ as f32, th as f32, c.island);
                 }
             }
+            out
+        });
+        parts.into_iter().flatten().collect()
+    }
+}
+
+/// The shade over all poses: where one of them is open, none stays. Only one ray tree is there at a
+/// time, for they are what takes the memory. `rest` builds those of the model as it is.
+fn shade_in(rays: &Rays<'_>, poses: &Poses<'_>, items: &[&PolyMesh], rest: &dyn Fn() -> Vec<TriBvh>, want_thickness: bool) -> Result<Vec<Spot>, String> {
+    let at_rest = |posed: Option<&Posed>, want_thickness: bool, gaps: Option<&[Spot]>| {
+        let own = rest();
+        let trees: Vec<&TriBvh> = if own.is_empty() { vec![&rays.src.bvh] } else { own.iter().collect() };
+        rays.cast(World { rest: Some(&trees), posed }, want_thickness, gaps)
+    };
+    if let [] | [_] = poses {
+        let posed = poses.first().filter(|p| !p.is_empty()).map(|p| Posed::build(items, p, rays.circles)).transpose()?;
+        return Ok(at_rest(posed.as_ref(), want_thickness, None));
+    }
+    let mut out: Vec<Spot> = Vec::new();
+    for (k, pose) in poses.iter().enumerate() {
+        let next = if pose.is_empty() {
+            at_rest(None, want_thickness && k == 0, None)
+        } else {
+            rays.cast(World { rest: None, posed: Some(&Posed::build(items, pose, rays.circles)?) }, want_thickness && k == 0, None)
+        };
+        if k == 0 {
+            out = next;
+        } else {
+            out.iter_mut().zip(next).for_each(|(a, b)| a.0 = a.0.fmin(b.0));
         }
-        out
-    });
-    let flat: Vec<(f32, f32, u32)> = parts.into_iter().flatten().collect();
+    }
+    // Where a coarse level strays from the model there is no point to follow into a pose.
+    if out.iter().any(|s| s.0 == f32::INFINITY) {
+        let more = at_rest(None, false, Some(&out));
+        out.iter_mut().zip(more).filter(|(a, _)| a.0 == f32::INFINITY).for_each(|(a, b)| a.0 = b.0);
+    }
+    Ok(out)
+}
+
+/// The texels of a ray pass as masks, without the noise of the rays.
+fn soft_masks(flat: &[Spot], side: usize) -> MaskMap {
     let covered: Vec<bool> = flat.iter().map(|v| !v.0.is_nan()).collect();
     let near = nearest_covered(&covered, side, 6);
     let island: Vec<u32> = near.iter().map(|&s| if s == u32::MAX { s } else { flat[s as usize].2 }).collect();
@@ -1254,6 +1481,35 @@ fn nearest_covered(covered: &[bool], side: usize, reach: usize) -> Vec<u32> {
     from
 }
 
+/// One sample, as far as it tells whether a texel needs more of them.
+struct Shade {
+    color: [f32; 3],
+    emissive: [f32; 3],
+    other: [f32; 3],
+    opacity: f32,
+    normal: [f32; 3],
+    /// The paint's relief in texels, with the height over the target when a map of it is wanted.
+    height: f32,
+    /// 0 unless a map of it is wanted.
+    curvature: f32,
+}
+
+impl Shade {
+    /// `opacity`: 1 unless glass is baked. `rise`: the height over the target.
+    fn of(look: &Look, n: Vec3, occlusion: f64, foot: f64, opacity: f32, rise: f64, curvature: f32) -> Shade {
+        Shade { color: look.color, emissive: look.emissive, other: [look.metallic, look.roughness, occlusion as f32], opacity, normal: [n.x as f32, n.y as f32, n.z as f32], height: ((look.height + rise) / foot) as f32, curvature }
+    }
+
+    /// Close enough that two more samples would move their mean by a step or two of an 8-bit image.
+    /// Colours are compared by their share: the image holds dark ones in finer steps.
+    fn alike(&self, b: &Shade) -> bool {
+        let k = 0.1;
+        let light = |a: &[f32; 3], b: &[f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= k * a.fmax(*b).fmax(0.02));
+        let plain = |a: &[f32; 3], b: &[f32; 3], most: f32| a.iter().zip(b).all(|(a, b)| (a - b).abs() <= most);
+        light(&self.color, &b.color) && light(&self.emissive, &b.emissive) && plain(&self.other, &b.other, 0.5 * k) && plain(&self.normal, &b.normal, 0.5 * k) && (self.opacity - b.opacity).abs() <= 0.5 * k && (self.height - b.height).abs() <= 2.0 * k && (self.curvature - b.curvature).abs() <= k
+    }
+}
+
 /// Summed samples of one texel.
 #[derive(Clone, Copy, Default)]
 struct Acc {
@@ -1297,10 +1553,13 @@ impl Kept {
                 f.iter().flatten().for_each(|uv| p.singles(uv));
             }
         }
-        let BakeReport { resolution, islands, coverage, density, unwrapped, misses, texels, skipped_faces, height } = &self.report;
+        let BakeReport { resolution, islands, coverage, density, unwrapped, misses, texels, skipped_faces, height, own, glass: _ } = &self.report;
         [resolution, islands, misses, texels, skipped_faces].into_iter().for_each(|n| p.num(*n as u64));
         [*coverage, *density, height.unwrap_or(f64::NAN), f64::from(self.glow.unwrap_or(f32::NAN))].into_iter().for_each(|x| p.float(x));
         p.num(u64::from(*unwrapped));
+        [u64::from(own.blocks), own.kept.len() as u64, own.again.len() as u64].into_iter().for_each(|n| p.num(n));
+        own.kept.iter().for_each(|k| p.num(*k as u64));
+        own.again.iter().for_each(|(k, why)| { p.num(*k as u64); p.bytes(why.as_bytes()); });
         // A bake sets the images, the finish, the coat and the cut-out, and nothing else.
         let m = &self.maps;
         let Finish {
@@ -1308,7 +1567,11 @@ impl Kept {
         } = m.finish;
         [sheen, tint, specular_color].iter().for_each(|c| p.singles(c));
         p.singles(&[sheen_roughness, anisotropy, anisotropy_turn, iridescence, iridescence_ior, iridescence_thickness, thickness, tint_distance, specular, dispersion]);
-        p.singles(&[m.clearcoat, m.clearcoat_roughness, if let crate::texture::AlphaMode::Mask(at) = m.alpha { at } else { -1.0 }]);
+        p.singles(&[m.clearcoat, m.clearcoat_roughness, match m.alpha {
+            crate::texture::AlphaMode::Mask(at) => at,
+            crate::texture::AlphaMode::Opaque => -1.0,
+            crate::texture::AlphaMode::Blend => -2.0,
+        }]);
         let mut files: Vec<&Arc<Texture>> = Vec::new();
         let slots = Self::slots(&mut m.clone()).map(|s| s.clone());
         let place: Vec<u64> = slots
@@ -1350,7 +1613,11 @@ impl Kept {
         let (resolution, islands, misses, texels, skipped_faces) = (p.count()?, p.count()?, p.count()?, p.count()?, p.count()?);
         let (coverage, density, height, glow) = (p.float()?, p.float()?, p.float()?, p.float()?);
         let unwrapped = p.num()? == 1;
-        let report = BakeReport { resolution, islands, coverage, density, unwrapped, misses, texels, skipped_faces, height: (!height.is_nan()).then_some(height) };
+        let (blocks, kept, again) = (p.num()? == 1, p.count()?, p.count()?);
+        let kept = (0..kept).map(|_| p.count()).collect::<Option<Vec<_>>>()?;
+        let again = (0..again).map(|_| Some((p.count()?, std::str::from_utf8(p.bytes()?).ok()?.to_string()))).collect::<Option<Vec<_>>>()?;
+        let own = OwnUvs { kept, blocks, again };
+        let report = BakeReport { resolution, islands, coverage, density, unwrapped, misses, texels, skipped_faces, height: (!height.is_nan()).then_some(height), own, glass: Vec::new() };
         let (sheen, tint, specular_color) = (p.singles()?, p.singles()?, p.singles()?);
         let [sheen_roughness, anisotropy, anisotropy_turn, iridescence, iridescence_ior, iridescence_thickness, thickness, tint_distance, specular, dispersion] = p.singles()?;
         let finish = Finish {
@@ -1360,6 +1627,8 @@ impl Kept {
         let mut maps = MaterialMaps { finish, clearcoat, clearcoat_roughness, ..Default::default() };
         if cut >= 0.0 {
             maps.alpha = crate::texture::AlphaMode::Mask(cut);
+        } else if cut == -2.0 {
+            maps.alpha = crate::texture::AlphaMode::Blend;
         }
         let extra = (0..p.count()?).map(|_| Some(std::str::from_utf8(p.bytes()?).ok()?.to_string())).collect::<Option<Vec<_>>>()?;
         let place = (0..Self::SLOTS + extra.len()).map(|_| p.num()).collect::<Option<Vec<_>>>()?;
@@ -1377,62 +1646,178 @@ impl Kept {
         Some(Self { uvs, maps, glow: (!glow.is_nan()).then_some(glow as f32), report })
     }
 
-    const SLOTS: usize = 9;
+    const SLOTS: usize = 10;
 
     fn slots(m: &mut MaterialMaps) -> [&mut Option<Arc<Texture>>; Self::SLOTS] {
         [
             &mut m.base_color, &mut m.metallic_roughness, &mut m.occlusion, &mut m.normal, &mut m.emissive, &mut m.clearcoat_map, &mut m.clearcoat_roughness_map, &mut m.sheen_map,
-            &mut m.iridescence_map,
+            &mut m.iridescence_map, &mut m.transmission_map,
         ]
     }
 
-    /// The targets in their new clothes.
-    fn dress(self, targets: &[&PolyMesh], name: &str) -> Baked {
-        let material = Material {
+    /// The material that wears the images.
+    fn material(&self, name: &str) -> Material {
+        Material {
             name: name.to_string(),
             color: [1.0; 4],
             metallic: 1.0,
             roughness: 1.0,
             emissive: if self.glow.is_some() { [1.0; 3] } else { [0.0; 3] },
             emissive_strength: self.glow.unwrap_or(1.0),
-            double_sided: targets.iter().flat_map(|m| &m.materials).any(|m| m.double_sided),
-            maps: Some(Arc::new(self.maps)),
+            maps: Some(Arc::new(self.maps.clone())),
             ..Material::default()
+        }
+    }
+
+    /// The targets in their new clothes.
+    fn dress(self, targets: &[&PolyMesh], name: &str) -> Baked {
+        let material = Material {
+            double_sided: targets.iter().flat_map(|m| &m.materials).any(|m| m.double_sided),
+            ..self.material(name)
         };
+        // The layout of one part alone is its own from now on; a share of a common one is not.
+        let own = |m: &PolyMesh| if self.report.unwrapped { targets.len() == 1 } else { m.own_uvs || targets.len() == 1 };
         let meshes = targets.iter().zip(self.uvs).map(|(m, uvs)| {
-            let mut w = (*m).clone();
-            // Keep only the see-through materials that are still used, after the baked one.
-            let mut mats = vec![material.clone()];
-            let old = std::mem::take(&mut w.materials);
-            let mut remap: HashMap<usize, u16> = HashMap::default();
-            for (f, uv) in w.faces.iter_mut().zip(uvs) {
-                f.mat_id = if let Some(uv) = uv {
-                    f.uvs = uv;
-                    0
-                } else {
-                    let i = (f.mat_id as usize).min(old.len().max(1) - 1);
-                    *remap.entry(i).or_insert_with(|| {
-                        mats.push(Material { paint: None, ..old.get(i).cloned().unwrap_or_default() });
-                        (mats.len() - 1) as u16
-                    })
-                };
-            }
-            w.materials = mats;
-            paint::drop_spaces(&mut w);
+            let mut w = clothed(m, uvs, &material);
+            w.own_uvs = own(m);
             w
         });
         Baked { meshes: meshes.collect(), material, report: self.report }
     }
 }
 
+/// `m` with new UVs and `material` on the faces that have some.
+fn clothed(m: &PolyMesh, uvs: Vec<Option<Vec<[f32; 2]>>>, material: &Material) -> PolyMesh {
+    let mut w = m.clone();
+    // Keep only the see-through materials that are still used, after the baked one.
+    let mut mats = vec![material.clone()];
+    let old = std::mem::take(&mut w.materials);
+    let mut remap: HashMap<usize, u16> = HashMap::default();
+    for (f, uv) in w.faces.iter_mut().zip(uvs) {
+        f.mat_id = if let Some(uv) = uv {
+            f.uvs = uv;
+            0
+        } else {
+            let i = (f.mat_id as usize).min(old.len().max(1) - 1);
+            *remap.entry(i).or_insert_with(|| {
+                mats.push(Material { paint: None, ..old.get(i).cloned().unwrap_or_default() });
+                (mats.len() - 1) as u16
+            })
+        };
+    }
+    w.materials = mats;
+    paint::drop_spaces(&mut w);
+    w
+}
+
+/// A coarser level of a part whose texture is baked already: it has the same UV layout, so it wears
+/// the same images.
+pub fn dress_like(m: &PolyMesh, material: &Material) -> PolyMesh {
+    let mut uvs = vec![None; m.faces.len()];
+    baked_faces(m).into_iter().for_each(|f| uvs[f] = Some(m.faces[f].uvs.clone()));
+    clothed(m, uvs, material)
+}
+
 /// Bake `targets` into one texture set. `source`: the painted model to read (`None`: the targets
-/// themselves). `context`: further parts that cast occlusion. `posed`: the source and then the
-/// context in the pose that occlusion is measured in (empty: as they are). A bake that took a while is kept on
-/// disk when [`crate::cache`] is open, and found there the next time.
-pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&PolyMesh], posed: &[&PolyMesh], o: &BakeOptions, cache: &mut MaskCache) -> Result<Baked, String> {
+/// themselves). `context`: further parts that cast occlusion. `poses`: see [`Poses`]. A bake that
+/// took a while is kept on disk when [`crate::cache`] is open, and found there the next time.
+pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&PolyMesh], poses: &Poses<'_>, o: &BakeOptions, cache: &mut MaskCache) -> Result<Baked, String> {
+    Ok(kept_or_new(targets, source, context, poses, o, cache)?.dress(targets, &o.name))
+}
+
+/// [`bake`] parts as they are painted, glass included: paint on see-through faces goes into
+/// pictures of its own first, the rest into the common texture set.
+pub fn bake_painted(targets: &[&PolyMesh], context: &[&PolyMesh], poses: &Poses<'_>, o: &BakeOptions, cache: &mut MaskCache) -> Result<Baked, String> {
+    let Some(mut clear) = glass(targets, context, poses, o, cache)? else { return bake(targets, None, context, poses, o, cache) };
+    if clear.meshes.iter().all(|m| baked_faces(m).is_empty()) {
+        return Ok(clear);
+    }
+    let dressed: Vec<&PolyMesh> = clear.meshes.iter().collect();
+    let mut out = bake(&dressed, None, context, poses, o, cache)?;
+    out.report.skipped_faces -= clear.report.glass.iter().map(|g| g.1).sum::<usize>().min(out.report.skipped_faces);
+    out.report.glass = std::mem::take(&mut clear.report.glass);
+    Ok(out)
+}
+
+/// The targets with the paint on their see-through faces as pictures, whose alpha channel tells
+/// how much of what lies behind is hidden: one texture set for each kind of glass, as fine as the
+/// texture of the opaque faces. `None` when no such face is painted.
+pub fn glass(targets: &[&PolyMesh], context: &[&PolyMesh], poses: &Poses<'_>, o: &BakeOptions, cache: &mut MaskCache) -> Result<Option<Baked>, String> {
+    let mut kinds: Vec<Glass> = Vec::new();
+    for g in targets.iter().flat_map(|m| glasses(m)).flatten() {
+        if !kinds.contains(&g) {
+            kinds.push(g);
+        }
+    }
+    kinds.retain(|g| targets.iter().any(|m| !faces_of_glass(m, *g).is_empty()));
+    if kinds.is_empty() {
+        return Ok(None);
+    }
+    let area = |pick: &dyn Fn(&PolyMesh) -> Vec<usize>| -> f64 {
+        targets.iter().enumerate().map(|(k, m)| pick(m).into_iter().map(|f| m.face_area(f)).sum::<f64>() * o.boost.get(k).map_or(1.0, |b| b * b)).sum()
+    };
+    let solid = area(&baked_faces);
+    let mut meshes: Vec<PolyMesh> = targets.iter().copied().cloned().collect();
+    let mut out: Option<(Material, BakeReport)> = None;
+    let mut sets = Vec::new();
+    for (i, g) in kinds.iter().enumerate() {
+        let mut b = o.clone();
+        b.glass = Some(*g);
+        b.maps.retain(|k| *k == MapKind::Normal);
+        b.name = match (i, solid > 0.0) {
+            (0, false) => o.name.clone(),
+            (0, true) => format!("{}_glass", o.name),
+            _ => format!("{}_glass_{}", o.name, i + 1),
+        };
+        if solid > 0.0 {
+            let wanted = o.resolution as f64 * (area(&|m| faces_of_glass(m, *g)) / solid).sqrt();
+            b.resolution = (wanted.ceil() as usize).clamp(1, o.resolution).next_power_of_two().clamp(LEAST_GLASS.min(o.resolution), o.resolution);
+        }
+        b.grow = o.grow.max(o.resolution);
+        b.padding = o.padding.map(|p| (p * b.resolution).div_ceil(o.resolution));
+        let kept = kept_or_new(targets, None, context, poses, &b, cache)?;
+        let material = Material { transmission: g.transmission, ior: g.ior, double_sided: g.double_sided, ..kept.material(&b.name) };
+        sets.push((kept.report.resolution, kept.uvs.iter().flatten().flatten().count()));
+        for (m, uvs) in meshes.iter_mut().zip(kept.uvs) {
+            wear(m, uvs, &material);
+        }
+        out.get_or_insert((material, kept.report));
+    }
+    for m in &mut meshes {
+        if m.materials.iter().all(|x| x.paint.is_none()) {
+            paint::drop_spaces(m);
+        }
+    }
+    Ok(out.map(|(material, report)| Baked { meshes, material, report: BakeReport { glass: sets, skipped_faces: 0, ..report } }))
+}
+
+/// Give the faces of `m` that have new UVs `material`; the others stay as they are.
+fn wear(m: &mut PolyMesh, uvs: Vec<Option<Vec<[f32; 2]>>>, material: &Material) {
+    if uvs.iter().all(Option::is_none) {
+        return;
+    }
+    let new = m.materials.len() as u16;
+    m.materials.push(material.clone());
+    for (f, uv) in m.faces.iter_mut().zip(uvs) {
+        if let Some(uv) = uv {
+            (f.uvs, f.mat_id) = (uv, new);
+        }
+    }
+    let used: Vec<bool> = (0..m.materials.len()).map(|i| m.faces.iter().any(|f| (f.mat_id as usize).min(m.materials.len() - 1) == i)).collect();
+    let mut place = 0u16;
+    let to: Vec<u16> = used.iter().map(|u| { place += u16::from(*u); place.saturating_sub(1) }).collect();
+    let last = m.materials.len() - 1;
+    m.faces.iter_mut().for_each(|f| f.mat_id = to[(f.mat_id as usize).min(last)]);
+    let mut i = 0;
+    m.materials.retain(|_| { i += 1; used[i - 1] });
+}
+
+/// The bake as it was kept on disk, or a new one.
+fn kept_or_new(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&PolyMesh], poses: &Poses<'_>, o: &BakeOptions, cache: &mut MaskCache) -> Result<Kept, String> {
     let key = cache::key("bake", |k| {
         k.all(o);
-        for set in [targets, source.unwrap_or(&[]), context, posed] {
+        let poses = poses.iter().map(Vec::as_slice);
+        for set in [targets, source.unwrap_or(&[]), context].into_iter().chain(poses) {
             k.word(set.len() as u64);
             set.iter().for_each(|m| m.write_key(k));
         }
@@ -1441,20 +1826,20 @@ pub fn bake(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     if let Some(kept) = key.and_then(|k| cache::load("bake", k)) {
         let _timed = timing::stage("bake: read a kept one");
         if let Some(kept) = Kept::read(&kept, targets) {
-            return Ok(kept.dress(targets, &o.name));
+            return Ok(kept);
         }
     }
     let begun = key.map(|k| (k, std::time::Instant::now()));
-    let made = work_out(targets, source, context, posed, o, cache)?;
+    let made = work_out(targets, source, context, poses, o, cache)?;
     if let Some((k, t)) = begun {
         if t.elapsed().as_millis() > 150 {
             cache::save("bake", k, &made.write());
         }
     }
-    Ok(made.dress(targets, &o.name))
+    Ok(made)
 }
 
-fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&PolyMesh], posed: &[&PolyMesh], o: &BakeOptions, cache: &mut MaskCache) -> Result<Kept, String> {
+fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&PolyMesh], poses: &Poses<'_>, o: &BakeOptions, cache: &mut MaskCache) -> Result<Kept, String> {
     let side = o.resolution;
     if !(MIN_SIDE..=MAX_SIDE).contains(&side) {
         return Err(format!("resolution must be between {MIN_SIDE} and {MAX_SIDE} (got {side})"));
@@ -1466,16 +1851,15 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         16 => 4,
         n => return Err(format!("samples must be 1, 4, 9 or 16 per texel (got {n})")),
     };
-    let pad = o.padding.unwrap_or(2);
-    if pad * 8 > side {
+    if let Some(pad) = o.padding.filter(|pad| pad * 8 > side) {
         return Err(format!("padding {pad} is too large for a {side} px texture"));
     }
-    let faces: Vec<Vec<usize>> = targets.iter().map(|m| (0..m.faces.len()).filter(|&f| !material_of(m, f).is_some_and(is_kept)).collect()).collect();
+    let faces: Vec<Vec<usize>> = targets.iter().map(|m| o.glass.map_or_else(|| baked_faces(m), |g| faces_of_glass(m, g))).collect();
     if faces.iter().all(|f| f.is_empty()) {
         return Err("nothing to bake: every face is see-through (glass keeps its own material) or wears a shared sheet".into());
     }
     let mut at = timing::stage("bake: unwrap and pack");
-    let atlas = build_atlas(targets, &faces, o, side, pad)?;
+    let atlas = build_atlas(targets, &faces, o, side)?;
     let side = atlas.side;
     at.next("bake: read the source");
     let mut src = Surface::build(source.unwrap_or(targets), o.paired && source.is_some())?;
@@ -1527,39 +1911,53 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     at.next("bake: occlusion rays");
     // Ray masks, from the cache when only the paint changed.
     let reach = o.ao_distance.unwrap_or(src.diag * 0.2);
-    let mask_side = side.min(MASK_SIDE.max(side / 4));
+    // In a well filled image a texel of the mask lies on less of the surface: as many rays as for one
+    // filled to 30 % are enough.
+    let share = area2 / (side * side) as f64;
+    let mask_side = (side.min(MASK_SIDE.max(side / 4)) as f64 * (0.3 / share.fmax(0.3)).sqrt()).round() as usize;
     let want_thickness = o.maps.contains(&MapKind::Thickness);
     // Light passes through glass: what stands in a flask or behind a pane is not in its shade.
     let items = || source.unwrap_or(targets).iter().chain(context);
     let solid: Vec<Option<PolyMesh>> = items().map(|m| without_glass(m)).collect();
     let clear = solid.iter().any(Option::is_some);
     let occ_items: Vec<&PolyMesh> = items().zip(&solid).map(|(m, s)| s.as_ref().unwrap_or(m)).collect();
-    let shadows: Vec<&PolyMesh> = occ_items.iter().chain(posed).copied().collect();
+    let shadows: Vec<&PolyMesh> = occ_items.iter().chain(poses.iter().flatten()).copied().collect();
     let key = mask_key(&cells, &src, &shadows, [reach, o.rays as f64, mask_side as f64, cage]) ^ u64::from(want_thickness);
-    let posed = if posed.is_empty() { None } else { Some(Posed::build(source.unwrap_or(targets), posed)?) };
+    // Parts that shade only themselves: one tree for each set.
+    let sets = o.circles.iter().max().map_or(1, |m| m + 1);
+    let key = o.circles.iter().filter(|_| sets > 1).fold(key, |mut h, k| { fnv(&mut h, *k as u64); h });
+    let key = poses.iter().filter(|_| poses.len() > 1).fold(key, |mut h, p| { fnv(&mut h, p.len() as u64); h });
     let masks = match cache.entries.iter().find(|e| e.0 == key) {
         Some(e) => Arc::clone(&e.1),
         None => {
             // Kept for longer too: a change of paint alone needs no new rays.
             let disk = cache::key("rays", |k| k.word(key));
-            let found = disk.and_then(|k| cache::load("rays", k)).and_then(|b| MaskMap::unpack(&b));
-            let m = Arc::new(found.unwrap_or_else(|| {
-                let begun = disk.map(|k| (k, std::time::Instant::now()));
-                let own;
-                let occluders = if context.is_empty() && !clear {
-                    &src.bvh
-                } else {
-                    let mut all = PolyMesh::new();
-                    occ_items.iter().for_each(|m| all.append_mesh(m));
-                    own = TriBvh::build(&all);
-                    &own
-                };
-                let m = ray_masks(&cells, &src, occluders, posed.as_ref(), reach, o.rays, mask_side, side, want_thickness, &over, cage);
-                if let Some((k, _)) = begun.filter(|b| b.1.elapsed().as_millis() > 150) {
-                    cache::save("rays", k, &m.write());
+            let m = match disk.and_then(|k| cache::load("rays", k)).and_then(|b| MaskMap::unpack(&b)) {
+                Some(m) => m,
+                None => {
+                    let begun = disk.map(|k| (k, std::time::Instant::now()));
+                    let k = mask_side as f64 / side as f64;
+                    let small = cells
+                        .iter()
+                        .map(|c| Cell { p: c.p, n: c.n, tangent: c.tangent, px: c.px.map(|q| [q[0] * k, q[1] * k]), same: c.same, target: c.target, island: c.island, foot: c.foot / k })
+                        .collect();
+                    let rays = Rays { cells: small, src: &src, over: &over, circles: &o.circles, reach, rays: o.rays, side: mask_side, cage };
+                    let rest = || {
+                        if context.is_empty() && !clear && sets == 1 {
+                            return Vec::new();
+                        }
+                        let mut all = vec![PolyMesh::new(); sets];
+                        occ_items.iter().enumerate().for_each(|(k, m)| all[o.circles.get(k).copied().unwrap_or(0)].append_mesh(m));
+                        all.iter().map(TriBvh::build).collect()
+                    };
+                    let m = soft_masks(&shade_in(&rays, poses, source.unwrap_or(targets), &rest, want_thickness)?, mask_side);
+                    if let Some((k, _)) = begun.filter(|b| b.1.elapsed().as_millis() > 150) {
+                        cache::save("rays", k, &m.write());
+                    }
+                    m
                 }
-                m
-            }));
+            };
+            let m = Arc::new(m);
             cache.entries.push((key, Arc::clone(&m)));
             if cache.entries.len() > 6 {
                 cache.entries.remove(0);
@@ -1573,16 +1971,26 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     let curve_reach = src.diag * 0.012;
     let curve_items = source.unwrap_or(targets);
     let curve = o.maps.contains(&MapKind::Curvature).then(|| EdgeField::build(curve_items, &[(curve_reach, true), (curve_reach, false)]));
+    let tall = o.maps.contains(&MapKind::Height);
 
     let rows = 16;
     let bins = band_cells(&cells, side, rows);
     let misses = AtomicUsize::new(0);
-    let effects = Effects::of(&src.mats);
-    let bands: Vec<(Vec<Acc>, Vec<Extra>)> = parallel(bins.len(), |bi| {
+    let effects = match o.glass {
+        None => Effects::of(&src.mats),
+        Some(g) => Effects::of(&src.mats.iter().filter(|m| Glass::of(m) == Some(g)).cloned().collect::<Vec<_>>()),
+    };
+    // Parts whose own layout stayed keep the shade in their occlusion image, and their texels.
+    let held: Vec<bool> = targets.iter().enumerate().map(|(k, m)| m.own_uvs && atlas.own.kept.contains(&k)).collect();
+    let shaded = held.contains(&true) && src.mats.iter().any(|m| m.maps.as_ref().is_some_and(|x| x.occlusion.is_some() && !x.occlusion_uv2));
+    type Band = (Vec<Acc>, Vec<Extra>, Vec<[f32; 2]>);
+    let bands: Vec<Band> = parallel(bins.len(), |bi| {
         let y0 = bi * rows;
         let y1 = (y0 + rows).min(side);
         let mut out = vec![Acc { cell: u32::MAX, ..Acc::default() }; side * (y1 - y0)];
         let mut more: Vec<Extra> = vec![[0.0; 7]; if effects.is_some() { out.len() } else { 0 }];
+        // Of glass: the opacity, and the share without paint.
+        let mut veil: Vec<[f32; 2]> = vec![[0.0; 2]; if o.glass.is_some() { out.len() } else { 0 }];
         let mut missed = 0;
         // Triangles thinner than the gaps between samples. The free texels they touch are theirs
         // too: left empty, those would be filled with the colour of whatever is packed nearby.
@@ -1597,7 +2005,11 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
             for y in r0..r1 {
                 for x in xa..xb {
                     let a = &mut out[(y - y0) * side + x];
-                    for s in 0..if slim { 1 } else { grid * grid } {
+                    let mut first: Option<Shade> = None;
+                    for pick in 0..if slim { 1 } else { grid * grid } {
+                        // Of four samples two on a diagonal come first: where they look alike, that is
+                        // the texel.
+                        let s = if grid == 2 { [0, 3, 1, 2][pick] } else { pick };
                         let (mut sx, mut sy) = (x as f64 + ((s % grid) as f64 + 0.5) / grid as f64, y as f64 + ((s / grid) as f64 + 0.5) / grid as f64);
                         let mut b = c.bary(sx, sy);
                         if slim {
@@ -1625,17 +2037,35 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                         };
                         let t = &src.tris[tri as usize];
                         let sn = if c.same.is_some() { n } else { lerp3(&t.n, sb).normalized() };
-                        let occ = masks.read(&masks.occlusion, c.island, sx, sy, side);
+                        let mut occ = masks.read(&masks.occlusion, c.island, sx, sy, side);
+                        let mut texel = None;
+                        if held[c.target as usize] {
+                            texel = (!atlas.own.blocks).then(|| ([(x as f32 + 0.5) / side as f32, 1.0 - (y as f32 + 0.5) / side as f32], side));
+                            occ = occ.fmax(src.held_shade(t, sb, texel));
+                        }
                         let foot = c.foot / grid as f64;
-                        let (look, bent) = src.look(t, sb, sn, foot, occ);
+                        let (look, bent) = src.look(t, sb, sn, foot, occ, texel);
+                        let unpainted = bent;
                         // Fine relief does not need every sample.
                         let bent = if s == 0 || a.n == 0 || src.paint(t).is_some_and(|p| p.has_height()) && s % 2 == 0 { src.bend(t, sb, bent, c.foot, occ) } else { bent };
                         let tg = lerp3(&c.tangent.map(|v| Vec3::new(v[0] as f64, v[1] as f64, v[2] as f64)), b);
                         let tg = (tg - n * n.dot(tg)).normalized();
                         let bt = n.cross(tg) * c.tangent[0][3] as f64;
                         let local = [bent.dot(tg), bent.dot(bt), bent.dot(n)];
+                        // Of two samples the clearer one says less about the colour of their texel.
+                        let (opacity, weight) = if o.glass.is_some() { (look.opacity(), look.opacity() + VEIL) } else { (1.0, 1.0) };
+                        // What the other model adds to this one: a displacement map.
+                        let rise = if c.same.is_none() { (lerp3(&t.p, sb) - lerp3(&c.p, b)).dot(n) } else { 0.0 };
+                        let curvature = curve.as_ref().map_or(0.0, |f| {
+                            let q = lerp3(&t.p, sb);
+                            let e = |(d, s): (f64, f64)| s * (1.0 - d / curve_reach).fmax(0.0);
+                            (e(f.convex(q, sn, t.item, curve_reach)) - e(f.concave(q, sn, t.item, curve_reach))) as f32
+                        });
+                        let shade = Shade::of(&look, unpainted, occ, c.foot, opacity, if tall { rise } else { 0.0 }, curvature);
+                        let enough = grid == 2 && pick == 1 && first.as_ref().is_some_and(|f| f.alike(&shade));
+                        first.get_or_insert(shade);
                         (0..3).for_each(|k| {
-                            a.color[k] += look.color[k];
+                            a.color[k] += look.color[k] * weight;
                             a.emissive[k] += look.emissive[k];
                             a.normal[k] += local[k] as f32;
                         });
@@ -1644,23 +2074,22 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                             let v = [look.coat[0], look.coat[1], f.sheen[0], f.sheen[1], f.sheen[2], f.sheen_roughness, f.iridescence];
                             m.iter_mut().zip(v).for_each(|(m, v)| *m += v);
                         }
+                        if let Some(v) = veil.get_mut((y - y0) * side + x) {
+                            (v[0], v[1]) = (v[0] + opacity, v[1] + look.bare);
+                        }
                         a.mr[0] += look.metallic;
                         a.mr[1] += look.roughness;
                         a.occlusion += occ as f32;
                         a.height += look.height as f32;
-                        if c.same.is_none() {
-                            // What the other model adds to this one: a displacement map.
-                            a.height += (lerp3(&t.p, sb) - lerp3(&c.p, b)).dot(n) as f32;
-                        }
-                        if let Some(f) = &curve {
-                            let q = lerp3(&t.p, sb);
-                            let e = |(d, s): (f64, f64)| s * (1.0 - d / curve_reach).fmax(0.0);
-                            a.curvature += (e(f.convex(q, sn, t.item, curve_reach)) - e(f.concave(q, sn, t.item, curve_reach))) as f32;
-                        }
+                        a.height += rise as f32;
+                        a.curvature += curvature;
                         a.n += 1;
                         if a.cell == u32::MAX {
                             a.cell = ci;
                             a.tri = tri;
+                        }
+                        if enough {
+                            break;
                         }
                     }
                 }
@@ -1670,10 +2099,14 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
             }
         }
         misses.fetch_add(missed, Ordering::Relaxed);
-        (out, more)
+        (out, more, veil)
     });
-    let (accs, more): (Vec<Vec<Acc>>, Vec<Vec<Extra>>) = bands.into_iter().unzip();
-    let (accs, more): (Vec<Acc>, Vec<Extra>) = (accs.into_iter().flatten().collect(), more.into_iter().flatten().collect());
+    let (mut accs, mut more, mut veil): Band = Default::default();
+    for (a, m, v) in bands {
+        accs.extend(a);
+        more.extend(m);
+        veil.extend(v);
+    }
     let covered: Vec<bool> = accs.iter().map(|a| a.n > 0).collect();
     let texels = covered.iter().filter(|c| **c).count();
     if texels == 0 {
@@ -1702,7 +2135,20 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
     let mut height = None;
     let mean = |a: &Acc, v: f32| v / a.n.max(1) as f32;
     let mut maps = MaterialMaps { ..Default::default() };
-    let mut color = image(&|a| a.color.map(|v| byte(linear_to_srgb(mean(a, v)))));
+    let draw = |f: &(dyn Fn(usize) -> [u8; 4] + Sync)| -> RgbaImage {
+        let rgba: Vec<Vec<u8>> = parallel(near.len().div_ceil(side), |y| near[y * side..((y + 1) * side).min(near.len())].iter().flat_map(|&i| f((i as usize).min(accs.len() - 1))).collect());
+        RgbaImage { width: side, height: side, rgba: rgba.concat() }
+    };
+    let mut color = if o.glass.is_some() {
+        maps.alpha = crate::texture::AlphaMode::Blend;
+        draw(&|i| {
+            let (a, v) = (&accs[i], veil[i][0]);
+            let [r, g, b] = a.color.map(|c| byte(linear_to_srgb(c / (v + VEIL * a.n as f32).fmax(VEIL))));
+            [r, g, b, byte(mean(a, v))]
+        })
+    } else {
+        image(&|a| a.color.map(|v| byte(linear_to_srgb(mean(a, v)))))
+    };
     if o.cutout && covered.iter().any(|c| !c) {
         color.rgba.chunks_exact_mut(4).zip(&covered).filter(|(_, c)| !**c).for_each(|(p, _)| p[3] = 0);
         maps.alpha = crate::texture::AlphaMode::Mask(0.5);
@@ -1728,32 +2174,34 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         let of = |i: usize, k: usize| more[i][k] / accs[i].n.max(1) as f32;
         let span = |k: usize| (0..accs.len()).filter(|&i| covered[i]).map(|i| of(i, k)).fold((f32::INFINITY, f32::NEG_INFINITY), |r, v| (r.0.fmin(v), r.1.fmax(v)));
         let even = |ks: std::ops::Range<usize>| -> Option<Vec<f32>> { ks.map(span).map(|(lo, hi)| (hi - lo < 0.004).then_some(hi)).collect() };
-        let draw = |f: &(dyn Fn(usize) -> [u8; 4] + Sync)| -> Pixels {
-            let rgba: Vec<Vec<u8>> = parallel(near.len().div_ceil(side), |y| near[y * side..((y + 1) * side).min(near.len())].iter().flat_map(|&i| f((i as usize).min(accs.len() - 1))).collect());
-            Pixels::Color(RgbaImage { width: side, height: side, rgba: rgba.concat() })
-        };
         maps.finish = fx.finish;
         if fx.coat {
             (maps.clearcoat, maps.clearcoat_roughness) = (1.0, 1.0);
             match even(0..2) {
                 Some(v) => (maps.clearcoat, maps.clearcoat_roughness) = (v[0], v[1]),
-                None => made.push(("Clearcoat", draw(&|i| [byte(of(i, 0)), byte(of(i, 1)), 0, 255]))),
+                None => made.push(("Clearcoat", Pixels::Color(draw(&|i| [byte(of(i, 0)), byte(of(i, 1)), 0, 255])))),
             }
         }
         if fx.sheen {
             match even(2..6) {
                 Some(v) => (maps.finish.sheen, maps.finish.sheen_roughness) = ([v[0], v[1], v[2]], v[3]),
-                None => made.push(("Sheen", draw(&|i| {
+                None => made.push(("Sheen", Pixels::Color(draw(&|i| {
                     let c = |k| byte(linear_to_srgb(of(i, k)));
                     [c(2), c(3), c(4), byte(of(i, 5))]
-                }))),
+                })))),
             }
         }
         if fx.film {
             match even(6..7) {
                 Some(v) => maps.finish.iridescence = v[0],
-                None => made.push(("Iridescence", draw(&|i| { let v = byte(of(i, 6)); [v, v, v, 255] }))),
+                None => made.push(("Iridescence", Pixels::Color(draw(&|i| { let v = byte(of(i, 6)); [v, v, v, 255] })))),
             }
+        }
+    }
+    if let Some(g) = o.glass {
+        (maps.finish.thickness, maps.finish.tint, maps.finish.tint_distance) = (g.finish.thickness, g.finish.tint, g.finish.tint_distance);
+        if g.transmission > 1e-3 {
+            made.push(("Transmission", Pixels::Color(draw(&|i| { let v = byte(mean(&accs[i], veil[i][1])); [v, v, v, 255] }))));
         }
     }
     // Data maps.
@@ -1829,7 +2277,7 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         match made[i].0 {
             "BaseColor" if i == 0 => maps.base_color = Some(t),
             "ORM" if i == 1 => {
-                maps.occlusion = (o.rays > 0).then(|| Arc::clone(&t));
+                maps.occlusion = (o.rays > 0 || shaded).then(|| Arc::clone(&t));
                 maps.metallic_roughness = Some(t);
             }
             "Normal" => maps.normal = Some(t),
@@ -1837,6 +2285,7 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
             "Clearcoat" => (maps.clearcoat_map, maps.clearcoat_roughness_map) = (Some(Arc::clone(&t)), Some(t)),
             "Sheen" => maps.sheen_map = Some(t),
             "Iridescence" => maps.iridescence_map = Some(t),
+            "Transmission" => maps.transmission_map = Some(t),
             n => maps.extra.push((n.to_string(), t)),
         }
     }
@@ -1847,10 +2296,12 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         coverage: texels as f64 / (side * side) as f64,
         density: (area2 / area3.fmax(1e-300)).sqrt(),
         unwrapped: atlas.unwrapped,
+        own: atlas.own,
         misses: misses.into_inner(),
         texels,
         skipped_faces: targets.iter().zip(&faces).map(|(m, f)| m.faces.len() - f.len()).sum(),
         height,
+        glass: Vec::new(),
     };
     Ok(Kept { uvs: atlas.uvs, maps, glow: glow.then_some(strength), report })
 }

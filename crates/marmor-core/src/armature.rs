@@ -567,9 +567,8 @@ pub fn carry_rig(low: &mut PolyMesh, high: &PolyMesh) -> Result<(), String> {
     Ok(())
 }
 
-/// `out` was made by appending `parts` in this order: give it their bones, one per name, and all
-/// their weights. A part without bones follows the first bone; their names are returned.
-pub fn join_rigs(out: &mut PolyMesh, parts: &[(&str, &PolyMesh)]) -> Result<Vec<String>, String> {
+/// The bones of all `parts` as one skeleton, one bone per name, and the parts that have none.
+pub fn shared_bones(parts: &[(&str, &PolyMesh)]) -> Result<(Vec<Bone>, Vec<String>), String> {
     let mut bones: Vec<Bone> = Vec::new();
     let mut loose = Vec::new();
     for (n, m) in parts {
@@ -591,12 +590,18 @@ pub fn join_rigs(out: &mut PolyMesh, parts: &[(&str, &PolyMesh)]) -> Result<Vec<
             }
         }
     }
+    Ok((bones, loose))
+}
+
+/// `out` was made by appending `parts` in this order: give it the skeleton `bones` that they share
+/// (see [`shared_bones`]) and all their weights. A part without bones follows the first bone.
+pub fn join_rigs(out: &mut PolyMesh, parts: &[&PolyMesh], bones: &[Bone]) -> Result<(), String> {
     if bones.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let mut start = 0;
     let mut weights: Vec<Vec<(usize, f64)>> = vec![Vec::new(); bones.len()];
-    for (_, m) in parts {
+    for m in parts {
         if at::bones(m).is_empty() {
             weights[0].extend((0..m.verts.len()).map(|v| (start + v, 1.0)));
         }
@@ -613,8 +618,8 @@ pub fn join_rigs(out: &mut PolyMesh, parts: &[(&str, &PolyMesh)]) -> Result<Vec<
         list.iter().for_each(|&(v, w)| g.set(v, w));
         g.write(out);
     }
-    at::set_bones(out, bones);
-    Ok(loose)
+    at::set_bones(out, bones.to_vec());
+    Ok(())
 }
 
 /// When `to` is an affine image of `from` (a move, rotation, scale or mirror of the whole

@@ -23,6 +23,7 @@ function printHelp() {
       `  marmor-3d lint [--unit UNIT] [--strict|--no-strict] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n` +
       `  marmor-3d render [--scene] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n` +
       `  marmor-3d draw [--scene] --out blueprint.svg [file|-]\n` +
+      `  marmor-3d render | eval | draw | lint ... model.(glb|obj|stl)   a finished model instead of a script, as one part\n` +
       `  marmor-3d spec [--dialect pipe|compact] [--topic bevel|deform|curves|uv|remesh|scene|surface|fit|edit|modifiers|topo|procedural|sculpt|attributes|materials|painting|baking|tiling|materials_list] [--gbnf]\n` +
       `  marmor-3d skills [NAME] | skills --install [DIR]   (guides for AI agents: modeling, topology, uv, texturing, ...)\n` +
       `  marmor-3d mcp\n` +
@@ -40,7 +41,7 @@ function printHelp() {
       `  --size PX             Preview PNG size in pixels (default: 512)\n` +
       `  --draw SVG            Emit 3-view orthographic blueprint SVG (combine with --scene for full assembly)\n` +
       `  --unit, -u UNIT       Model unit: m|cm|mm|um|in|ft (default: m)\n` +
-      `  --strict/--no-strict  Enforce watertight manifold geometry (default: --strict)\n` +
+      `  --strict/--no-strict  Enforce watertight manifold geometry (default: --strict; a finished model: --no-strict)\n` +
       `  --draft               Trial build: every texture at most 512 px, quick shadows\n` +
       `  --critique            Run deterministic craftsmanship lint & assembly contact checks\n` +
       `  --json                Emit machine-readable JSON observation to stdout\n\n` +
@@ -142,7 +143,7 @@ async function main() {
   const isLintCmd = cmd === "lint";
   let dialect = "pipe";
   let unit = null;
-  let strict = true;
+  let strict = null;
   let draft = false;
   let critique = isLintCmd;
   let includeRawBox = false;
@@ -209,7 +210,11 @@ async function main() {
     usageErr("'marmor-3d draw' requires '--out blueprint.svg'");
   }
 
-  const src = !inFile || inFile === "-" ? await readStdin() : await readFile(inFile, "utf-8");
+  // A finished model instead of a script is opened as one part.
+  const model = /\.(glb|obj|stl)$/i.exec(inFile ?? "")?.[0].toLowerCase();
+  if (model) dialect = "pipe";
+  strict ??= !model;
+  const src = model ? `model = load("model${model}")` : !inFile || inFile === "-" ? await readStdin() : await readFile(inFile, "utf-8");
   // WASM has no file system: attach the mesh, font and image files the script names as session assets.
   async function preloadLocalAssets(session, code) {
     const re = /(?:\b(?:load|import)\s*\(\s*(?:(?:path|file)\s*=\s*)?|\b(?:bold_italic_|bold_|italic_)?font\s*=\s*|\b(?:(?:color|opacity|metallic|roughness|ao|orm|normal|emissive|clearcoat)_map|normal)\s*=\s*)["']([^"']+)["']/g;
@@ -234,7 +239,8 @@ async function main() {
         usageErr(err instanceof Error ? err.message : String(err));
       }
     }
-    await preloadLocalAssets(session, src);
+    if (model) session.insertAsset(`model${model}`, await readFile(inFile));
+    else await preloadLocalAssets(session, src);
     const obs = session.eval(src, { dialect, strict, draft });
 
     const partCount = Object.keys(obs.parts ?? {}).length;

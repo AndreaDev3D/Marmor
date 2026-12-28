@@ -294,14 +294,23 @@ fn store(mesh: &mut PolyMesh, n: Vec<Vec<Vec3>>) {
 /// Report of a custom-normal operation.
 #[derive(Debug, Clone, Default)]
 pub struct NormalsReport {
+    /// How many corner normals turned ([`TURNED_DEG`]).
     pub corners: usize,
     /// Largest angle (degrees) a corner normal turned.
     pub max_turn_deg: f64,
+    /// Why none of them did, where that is known.
+    pub because: Option<&'static str>,
 }
+
+/// A corner normal that turns less stays where it is: storing it in 16 bits moves it by up to that.
+const TURNED_DEG: f64 = 0.01;
 
 impl NormalsReport {
     pub fn summary(&self, op: &str) -> String {
-        format!("{op}: {} corner normal(s) set, largest turn {:.1}deg", self.corners, self.max_turn_deg)
+        if self.corners == 0 {
+            return format!("{op}: no normal changed{}", self.because.map_or(String::new(), |b| format!(": {b}")));
+        }
+        format!("{op}: {} corner normal(s) changed, largest turn {:.1}deg", self.corners, self.max_turn_deg)
     }
 }
 
@@ -561,7 +570,7 @@ fn finish_exact(mesh: &mut PolyMesh, before: &[Vec<Vec3>], after: Vec<Vec<Vec3>>
     for (a, b) in before.iter().zip(&after) {
         for (p, q) in a.iter().zip(b) {
             let t = p.dot(*q).clamp(-1.0, 1.0).facos().to_degrees();
-            if t > 1e-6 {
+            if t > TURNED_DEG {
                 rep.corners += 1;
             }
             rep.max_turn_deg = rep.max_turn_deg.fmax(t);
@@ -860,7 +869,11 @@ pub fn set_normals_from_faces(mesh: &mut PolyMesh, faces: &[usize], keep_sharp: 
             }
         }
     }
-    Ok(finish(mesh, &before, after))
+    let mut rep = finish(mesh, &before, after);
+    if keep_sharp && fan_set.is_empty() {
+        rep.because = Some("every edge of these faces is sharp, and keep_sharp=true stops there; smooth(angle=) first, or leave keep_sharp out");
+    }
+    Ok(rep)
 }
 
 /// Marked sharp edges plus open and non-manifold edges.
@@ -1276,7 +1289,7 @@ pub fn rotate_normals(mesh: &mut PolyMesh, angle_deg: f64, axis: Vec3, verts: Op
 /// normals is left as it is.
 pub fn flip_custom_normals(mesh: &mut PolyMesh, verts: Option<&[usize]>) -> Result<NormalsReport, String> {
     if marks::custom_normals_world(mesh).is_none() {
-        return Ok(NormalsReport::default());
+        return Ok(NormalsReport { because: Some("the part has no custom normals"), ..Default::default() });
     }
     let sel = sel_mask(mesh, verts);
     let before = mesh.compute_corner_normals();

@@ -451,6 +451,17 @@ fn height_maps_measure_what_the_high_part_adds() {
     assert!(notes(code).contains("black to white 8 mm"), "{}", notes(code));
 }
 
+/// Colour and normal are the same on a step and beside it: only the height tells that a texel on its
+/// edge needs all four samples.
+#[test]
+fn a_height_map_has_soft_steps() {
+    let s = run("high = box(100,100,10) | add(box(20,20,8, rot=(0,0,20), at=(0,0,5)))\n\
+        low = box(100,100,10) | bake(from=high, resolution=256, cage=6, ao_rays=0, maps=[\"height\"], uv=\"unwrap\")");
+    let img = extra(s.get_part("low").expect("low"), "Height").image().expect("decoded");
+    let count = |v: u8| img.rgba.chunks_exact(4).filter(|p| p[0].abs_diff(v) <= 1).count();
+    assert!(count(160) > 4 && count(223) > 4, "{} {} {}", count(160), count(191), count(223));
+}
+
 #[test]
 fn a_draft_keeps_the_script_and_shrinks_its_textures() {
     let code = "a = box(1,1,1) | smart_mat(\"steel\")\nb = box(1,1,1,at=(3,0,0)) | smart_mat(\"oak\")\ngame_ready(target_tris=200, texture_size=1024, name=\"crate\")";
@@ -474,6 +485,26 @@ fn collision_shapes_have_the_names_their_engine_reads() {
     // None of them is drawn over the model.
     let s = run(&format!("{parts}game_ready(target_tris=200, texture_size=64, name=\"crate\", ao_rays=4, engine=\"unreal\", collision=\"convex_parts\")"));
     assert_eq!(s.merged_scene_mesh().expect("scene").faces.len(), s.get_part("crate_LOD0").expect("LOD0").faces.len());
+}
+
+/// Unity's glTFast leaves sheen out but would load its pictures; every other engine gets it.
+#[test]
+fn an_asset_for_unity_brings_no_sheen() {
+    let parts = "seat = box(1,1,1) | mat(\"velvet\", color=\"#802020\", sheen=\"#FFCCCC\", sheen_roughness=0.4) | paint(\"#222222\", mask=\"top\")\n\
+        frame = box(1,1,1,at=(3,0,0)) | smart_mat(\"steel\")\n\
+        dome = sphere(0.5, at=(0, 0, 2)) | mat(\"shade\", color=\"#FFFFFF\", alpha=0.4, sheen=\"#FFFFFF\")\n";
+    let files = |args: &str| {
+        let s = run(&format!("{parts}game_ready(target_tris=200, texture_size=64, name=\"chair\", ao_rays=4{args})"));
+        let glb = String::from_utf8_lossy(&s.export_scene_glb_bytes(true).expect("a .glb")).into_owned();
+        let folder = |p| s.texture_files(p).into_iter().map(|f| f.0).filter(|f| f.contains("Sheen")).count();
+        (glb.contains("KHR_materials_sheen"), glb.matches("_Sheen").count(), folder(marmor_core::texture::Profile::Unity), folder(marmor_core::texture::Profile::Gltf))
+    };
+    assert_eq!(files(", engine=\"unity\""), (false, 0, 0, 0));
+    for other in ["", ", engine=\"three\"", ", engine=\"unreal\""] {
+        let (extension, pictures, unity, gltf) = files(other);
+        assert!(extension && pictures > 0 && gltf > 0, "{other}: {pictures} pictures, {gltf} files");
+        assert_eq!(unity, 0, "URP Lit has no sheen");
+    }
 }
 
 #[test]
@@ -944,6 +975,21 @@ fn a_snapped_stroke_lies_on_the_surface() {
 }
 
 #[test]
+fn a_stroke_that_misses_the_surface_is_a_warning() {
+    let told = |code: &str| notes(&format!("head = sphere(1, segs=32) | mat(color=\"#808080\") | paint(\"#AAAAAA\", mask=\"noise\") | {code}"));
+    let under = "paint(\"#FF0000\", stroke=[(0.9,0,0.2), (0.8,0.4,0), (0,0.9,0)], radius=0.1";
+    let text = told(&format!("{under})"));
+    assert!(text.contains("part 'head', layer 2: 100 % of the stroke's points") && text.contains("radius (0.1)") && text.contains("snap=true"), "{text}");
+    let over = told("paint(\"#FF0000\", stroke=[(2,0,0), (2,1,0)], radius=0.1)");
+    assert!(over.contains("the stroke does not reach the surface: it passes 1 away"), "{over}");
+    // Laid on the surface, wide enough, off it only at one end, or on its way to another part.
+    for ok in [format!("{under}, snap=true)"), under.replace("radius=0.1", "radius=0.9)"), "paint(\"#FF0000\", stroke=[(1,0,0), (0.924,0,0.383), (0.707,0,0.707), (0.75,0,0.9)], radius=0.1)".into(), "paint(\"#FF0000\", stroke=[(0,0,1), (0.383,0,0.924), (3,0,1), (6,0,1)], radius=0.1)".into()] {
+        let text = told(&ok);
+        assert!(!text.contains("of the stroke's points"), "{ok}: {text}");
+    }
+}
+
+#[test]
 fn a_picture_on_a_sheet_follows_its_own_uvs() {
     let grid = "[[(-1,-1,0),(0,-1,0.2),(1,-1,0)],[(-1,0,0),(0,0,0.4),(1,0,0)],[(-1,1,0),(0,1,0.2),(1,1,0)]]";
     let s = run(&format!("a = sheet({grid}, t=0.05, uv=true)"));
@@ -958,4 +1004,139 @@ fn a_picture_on_a_sheet_follows_its_own_uvs() {
         }
     }
     assert!(fails("a = sphere(1, calc_uvs=false) | paint(\"#FFFFFF\", pattern=\"grid\", mapping=\"uv\")").contains("UV"));
+}
+
+#[test]
+fn a_pattern_along_a_tube_has_one_size_round_and_along() {
+    use marmor_core::paint::{along, PatternKind};
+    // 0.628 round and 4 along: the map of the side is as wide as it is high.
+    let s = run("a = cyl(0.1, 4, 48)");
+    let m = s.get_part("a").expect("a");
+    let side: Vec<usize> = (0..m.faces.len()).filter(|&f| m.face_normal(f).z.abs() < 0.5).collect();
+    let (u, tall) = along(m, Some(&side), PatternKind::Checker, 0.05, 0.0).expect("UVs");
+    let high = side.iter().flat_map(|&f| m.faces[f].uvs.iter().map(|q| f64::from(q[1]))).fold([9.0f64, -9.0], |b, v| [b[0].fmin(v), b[1].fmax(v)]);
+    let (round, long) = (u * 2.0 * std::f64::consts::PI * 0.1, u * tall * 4.0 / (high[1] - high[0]));
+    assert!((round - 0.05).abs() < 0.005 && (long - 0.05).abs() < 0.001, "{round} {long}");
+    assert!((1.0 / u).fract().fmin(1.0 - (1.0 / u).fract()) < 1e-6, "{} repeats do not close", 1.0 / u);
+    // The same by hand, and in one word.
+    let part = |how: &str| run(&format!("a = cyl(0.1, 4, 48) | mat(color=\"#FFFFFF\") | paint(\"#000000\", pattern=\"checker\", {how}, faces=\"side\")\nbake(resolution=256)"));
+    let img = |s: &Scene| maps(s.get_part("a").expect("a")).base_color.as_ref().expect("a picture").image().expect("decoded").rgba.clone();
+    let (a, b) = (img(&part("mapping=\"along\", scale=0.05")), img(&part(&format!("mapping=\"uv\", scale=({u}, {})", u * tall))));
+    assert!(a == b && a.chunks(4).any(|p| p[0] < 40) && a.chunks(4).any(|p| p[0] > 200));
+    assert_eq!(img(&part("mapping=\"uv\", scale=0.05")), img(&part("mapping=\"uv\", scale=(0.05, 0.05)")));
+    for (code, say) in [
+        ("a = box(1,1,1) | paint(\"#000000\", pattern=\"dots\", scale=(0.1, 0.2))", "mapping=\"uv\""),
+        ("a = box(1,1,1,calc_uvs=false) | paint(\"#000000\", pattern=\"dots\", scale=0.1, mapping=\"along\")", "sheet(uv=true) bring some"),
+        ("a = box(1,1,1) | paint(\"#000000\", pattern=\"dots\", scale=0.1, mapping=\"round\")", "\"along\""),
+    ] {
+        let e = fails(code);
+        assert!(e.contains(say), "{e}");
+    }
+}
+
+const DUSTY: &str = "v = sphere(1, 24, rings=12) | mat(\"tint\", color=\"#1F2D33\", roughness=0.06, alpha=0.72) | paint(\"#A08060\", roughness=0.8, opacity=0.9, stroke=[(0,-1,0.1),(0,-1,-0.1)], radius=0.5)\n\
+    w = sphere(1, 24, rings=12) | move(4,0,0) | mat(\"clean\", color=\"#1F2D33\", roughness=0.05, transmission=0.4, alpha=0.62)\n\
+    k = box(3, 3, 0.4, at=(0,0,-3)) | mat(\"base\", color=\"#808080\") | paint(\"#224488\", mask=\"noise\", scale=0.5)\n";
+
+#[test]
+fn glass_shows_the_paint_that_lies_on_it() {
+    let s = run(&format!("{DUSTY}bake(resolution=512)"));
+    let (v, w) = (s.get_part("v").expect("v"), s.get_part("w").expect("w"));
+    let m = &v.materials[v.faces[0].mat_id as usize];
+    let x = m.maps.as_deref().expect("pictures");
+    assert_eq!((x.alpha, m.name.as_str(), m.transmission), (marmor_core::texture::AlphaMode::Blend, "atlas_glass", 0.0));
+    let img = |k: &Option<Arc<Texture>>| Arc::clone(k.as_ref().expect("an image"));
+    let color = img(&x.base_color);
+    // 0.72 where nothing lies on it, and 1 - 0.28 * 0.1 under the dust, in the colour of the dust.
+    let (dust, bare) = (at(v, &color, [0.0, -1.0, 0.0], [0.0, -1.0, 0.0]), at(v, &color, [0.0, 1.0, 0.0], [0.0, 1.0, 0.0]));
+    assert!(near(dust, [0x97, 0x79, 0x5C, 248], 6) && near(bare, [0x1F, 0x2D, 0x33, 184], 2), "{dust:?} {bare:?}");
+    let rough = img(&x.metallic_roughness);
+    let (a, b) = (at(v, &rough, [0.0, -1.0, 0.0], [0.0, -1.0, 0.0])[1], at(v, &rough, [0.0, 1.0, 0.0], [0.0, 1.0, 0.0])[1]);
+    assert!(a.abs_diff(185) < 6 && b.abs_diff(15) < 3, "{a} {b}");
+    // Glass without paint is what it was, to the last byte.
+    let plain = run("w = sphere(1, 24, rings=12) | move(4,0,0) | mat(\"clean\", color=\"#1F2D33\", roughness=0.05, transmission=0.4, alpha=0.62)");
+    let plain = plain.get_part("w").expect("w");
+    assert!(w.materials.iter().any(|m| *m == plain.materials[0]) && w.faces.iter().zip(&plain.faces).all(|(a, b)| a.uvs == b.uvs));
+    // The file blends it, and an engine's folder has the opacity beside the colour.
+    let glb = String::from_utf8_lossy(&s.export_scene_glb_bytes(true).expect("a .glb")).into_owned();
+    assert_eq!(glb.matches("\"alphaMode\":\"BLEND\"").count(), 2);
+    for p in ["unity", "unreal", "godot", "three"] {
+        let files = s.texture_files(marmor_core::texture::Profile::parse(p).expect(p));
+        let f = files.iter().find(|f| f.0 == "atlas_glass_BaseColor.png").unwrap_or_else(|| panic!("{p}: {:?}", files.iter().map(|f| &f.0).collect::<Vec<_>>()));
+        assert_eq!(f.1, color.bytes);
+    }
+    let text = notes(&format!("{DUSTY}bake(resolution=512)"));
+    assert!(text.contains("paint on 288 see-through face(s) -> 512x512 px with its opacity, 288 see-through face(s) keep their material"), "{text}");
+}
+
+#[test]
+fn glass_lets_no_light_through_its_paint() {
+    let pane = "box(1, 0.02, 1) | mat(\"pane\", color=\"#FFFFFF\", roughness=0.02, transmission=0.9, ior=1.4)";
+    let s = run(&format!("a = {pane} | paint(\"#806040\", stroke=[(0,-0.01,0)], radius=0.3) | bake(256)"));
+    let a = s.get_part("a").expect("a");
+    let (m, x) = (&a.materials[0], maps(a));
+    let (clear, color) = (x.transmission_map.as_ref().expect("a map"), x.base_color.as_ref().expect("a picture"));
+    assert_eq!((a.materials.len(), m.transmission, m.ior, m.name.as_str()), (1, 0.9, 1.4, "baked"));
+    let front = |t: &Texture, x: f64| at(a, t, [x, -0.01, 0.0], [0.0, -1.0, 0.0]);
+    assert!(front(clear, 0.0)[0] < 3 && front(clear, 0.45)[0] > 252 && near(front(color, 0.0), [0x80, 0x60, 0x40, 255], 3));
+    // It comes back from a .glb.
+    let mut back = Scene::new();
+    back.insert_asset("a.glb", s.export_scene_glb_bytes(true).expect("a .glb"));
+    let o = eval_pipe(&mut back, "a = load(\"a.glb\")").expect("it loads");
+    assert!(o.ok, "{}", o.text);
+    assert_eq!(maps(back.get_part("a").expect("a")).transmission_map.as_ref().map(|t| &t.bytes), Some(&clear.bytes));
+    // USD has no transmission: there the image is less opaque where light passes, down to a tenth.
+    let files = s.usd_files("textures").expect("USD");
+    let alphas = |t: &Texture| t.image().map(|i| i.rgba.chunks(4).map(|p| p[3]).collect::<Vec<u8>>());
+    let picture = files.textures.iter().filter_map(|f| alphas(&f.1)).find(|a| a.iter().any(|v| *v < 255)).expect("a picture with opacity");
+    assert_eq!((picture.iter().min(), picture.iter().max()), (Some(&26), Some(&255)));
+    // A film over the glass tints it, and hides nothing.
+    let s = run(&format!("a = {pane} | paint(\"#FF8800\", blend=\"multiply\") | bake(64)"));
+    let x = maps(s.get_part("a").expect("a")).clone();
+    let first = |t: &Option<Arc<Texture>>| t.as_ref().expect("an image").image().expect("decoded").rgba[..4].to_vec();
+    assert_eq!((first(&x.transmission_map)[0], first(&x.base_color)), (255, vec![255, 0x88, 0, 255]));
+    // Dirt that a ready-made glass is asked for.
+    assert!(run("a = box(1,1,1) | smart_mat(\"glass\")").get_part("a").expect("a").materials.iter().all(|m| m.paint.is_none()));
+    let s = run("a = box(1,1,1) | smart_mat(\"glass\", dust=0.6) | bake(64)");
+    assert!(maps(s.get_part("a").expect("a")).transmission_map.is_some());
+}
+
+#[test]
+fn glass_of_a_game_asset_keeps_its_paint_on_one_mesh() {
+    let code = "body = box(2, 2, 1) | bevel(all, 0.05, 2) | mat(\"m\", color=\"#607040\")\nhelmet_shell = sphere(0.6, 24, rings=12) | move(0, 0, 1.2) | mat(\"h\", color=\"#DDDDDD\")\n\
+        helmet_visor = box(0.8, 0.02, 0.5, at=(0, -0.7, 1.2)) | mat(\"visor\", color=\"#223344\", alpha=0.5) | dust(0.6, direction=(0,-1,0))\n\
+        game_ready(target_tris=600, texture_size=128, lods=[1.0, 0.4], name=\"hero\", collision=\"none\", ao_rays=4, groups=[(\"helmet\", [\"helmet_*\"], 256)])";
+    let (s, text) = (run(code), notes(code));
+    let v = s.get_part("helmet_visor").expect("the visor");
+    let x = maps(v);
+    assert_eq!((v.materials[0].name.as_str(), x.alpha), ("hero_helmet_glass", marmor_core::texture::AlphaMode::Blend));
+    let alphas: Vec<u8> = x.base_color.as_ref().expect("a picture").image().expect("decoded").rgba.chunks(4).map(|p| p[3]).collect();
+    assert!(alphas.iter().all(|a| *a >= 127) && alphas.iter().any(|a| *a > 200), "{:?}", alphas.iter().max());
+    assert!(text.contains("paint on see-through parts, with its opacity: 128x128 px for helmet_visor"), "{text}");
+    // Cards share their picture: the paint stays off, and the log says so.
+    let text = notes("c = grid(1, 1, nx=1, ny=1) | array(3, (2,0,0)) | mat(\"strands\", color=\"#553311\", alpha_mode=\"mask\") | paint(\"#FFFFFF\")\nb = box(1,1,1) | move(0,0,3)\nbake(resolution=64)");
+    assert!(text.contains("the paint on c is not shown"), "{text}");
+}
+
+#[test]
+fn a_collision_shape_of_many_parts_keeps_to_its_budget() {
+    let parts: String = (0..12).map(|i| format!("p{i} = cyl(0.2, 1, 32) | move({}, {}, 0) | mat(\"m\")\n", (i % 4) as f64 * 0.5, (i / 4) as f64 * 4.0)).collect();
+    let tris = |more: &str| {
+        let s = run(&format!("{parts}game_ready(target_tris=1500, texture_size=64, lods=[1.0], ao_rays=0, collision=\"convex_parts\"{more})"));
+        let m = s.get_part("asset_collision").expect("a shape");
+        (m.faces.len(), marmor_core::shell_contact::shells(m).1, m.signed_volume())
+    };
+    let (all, few, one) = (tris(""), tris(", collision_tris=90"), tris(", collision_tris=30"));
+    assert_eq!((all.1, few.1, one.1), (12, 3, 1), "{all:?} {few:?} {one:?}");
+    // The three rows stay apart, so the shapes hold little more than the parts and the gaps in a row.
+    assert!(all.0 > 600 && few.0 <= 90 && one.0 <= 30 && few.2 < all.2 * 1.9, "{all:?} {few:?} {one:?}");
+}
+
+#[test]
+fn a_joined_part_that_loses_its_paint_says_so() {
+    let tube = "t = cyl(0.1, 2, 24) | mat(\"m\") | paint(\"#000000\", pattern=\"weave\", mapping=\"along\", scale=0.05)\n";
+    let lost = "add(..., material_mode=\"transfer\") keeps it";
+    assert!(notes(&format!("{tube}a = box(1, 1, 0.2) | add(t)")).contains(lost));
+    assert!(!notes(&format!("{tube}a = box(1, 1, 0.2) | add(t, material_mode=\"transfer\")")).contains(lost));
+    assert!(!notes(&format!("{tube}a = t | add(box(1, 1, 0.2))")).contains(lost));
 }

@@ -477,17 +477,17 @@ impl Kit<'_> {
 
     /// A pattern of `mm` per repeat laid on each side.
     pub fn pat(&self, kind: PatternKind, mm: f64, width: f64) -> Mask {
-        Mask::Pattern { kind, scale: self.mm(mm), angle: 0.0, width, mapping: Mapping::Box }
+        Mask::Pattern { kind, scale: self.mm(mm), tall: 1.0, angle: 0.0, width, mapping: Mapping::Box }
     }
 
     /// A fine pattern blended round corners, for cloth and grips.
     pub fn wrap(&self, kind: PatternKind, mm: f64, width: f64, angle: f64) -> Mask {
-        Mask::Pattern { kind, scale: self.mm(mm), angle, width, mapping: Mapping::Triplanar }
+        Mask::Pattern { kind, scale: self.mm(mm), tall: 1.0, angle, width, mapping: Mapping::Triplanar }
     }
 
     /// Single pieces of a pattern, picked at random: from none at `lo` to all of a piece at `hi`.
     pub fn pick(&self, kind: PatternKind, mm: f64, lo: f64, hi: f64, k: u64) -> Mask {
-        Mask::Pick { kind, scale: self.mm(mm), angle: 0.0, mapping: Mapping::Box, lo, hi, seed: self.ask.seed ^ k.wrapping_mul(0x9e37_79b9) }
+        Mask::Pick { kind, scale: self.mm(mm), tall: 1.0, angle: 0.0, mapping: Mapping::Box, lo, hi, seed: self.ask.seed ^ k.wrapping_mul(0x9e37_79b9) }
     }
 
     pub fn recipe(&self, mat: Material, layers: Vec<Layer>, weather: [f64; 5], bare: Bare) -> Recipe {

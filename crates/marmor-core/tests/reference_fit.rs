@@ -356,6 +356,17 @@ fn fill_holes_counts_narrow_slits_of_the_model_as_solid() {
     let cal = front_cal(json!({"outline": outline, "fill_holes": true}));
     let r = run(&cal, &plate, Some(2.0));
     assert!(r.views[0].iou.expect("iou") > 0.99, "{}", r.text);
+    // `fill_slits` closes the narrow ones and leaves the window open.
+    let cal = front_cal(json!({"outline": outline, "fill_slits": 3}));
+    let r = run(&cal, &plate, Some(2.0));
+    assert!(r.views[0].iou.expect("iou") < 0.95, "{}", r.text);
+    let r = run(&cal, &comb(), Some(2.0));
+    assert!(r.views[0].iou.expect("iou") > 0.98 && r.views[0].notes.iter().any(|n| n.contains("fill_slits")), "{}", r.text);
+    assert!(cal.echo_text().contains("model slits < 3px filled"), "{}", cal.echo_text());
+    for bad in [json!(0), json!(true)] {
+        let e = RefCalibration::from_value(&json!({"views": [{"name": "s", "crop": [0, 0, 10, 10], "origin_px": [5, 5], "px_per_unit": 1, "view": "front", "fill_slits": bad}]})).expect_err("bad fill_slits");
+        assert!(e.contains("fill_slits"), "{e}");
+    }
     // Bad values are refused.
     for bad in [json!(0), json!(-2), json!("wide")] {
         let e = RefCalibration::from_value(&json!({"views": [{"name": "s", "crop": [0, 0, 10, 10], "origin_px": [5, 5], "px_per_unit": 1, "view": "front", "fill_holes": bad}]}))

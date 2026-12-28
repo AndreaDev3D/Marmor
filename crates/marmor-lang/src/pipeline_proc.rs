@@ -34,7 +34,15 @@ pub(super) const FUNCS: &[&str] =
     &["scatter", "scatter_volume", "points_of", "raycast", "proximity", "sample_surface", "dist_to"];
 
 /// Generic names also handled here; they stay redefinable by `def` so older scripts keep working.
-const SOFT_FUNCS: &[&str] = &["len", "sum", "bbox", "volume", "area", "centroid", "exp", "log", "pow", "min", "max", "clamp", "floor", "ceil"];
+const SOFT_FUNCS: &[&str] = &["len", "sum", "bbox", "volume", "area", "centroid", "exp", "log", "pow", "min", "max", "clamp", "floor", "ceil", "round", "sign"];
+
+/// The functions that give a value inside a formula (`attr(expr=)`, `set_position`, ...), for its
+/// "did you mean" hint.
+pub(super) const IN_FORMULA: &[&str] = &[
+    "abs", "acos", "area", "asin", "atan", "atan2", "bbox", "ceil", "centroid", "clamp", "cos", "deg", "dist_to", "exp", "floor", "len",
+    "log", "max", "min", "noise", "pick", "pow", "proximity", "rad", "rand", "random", "raycast", "round", "sample_surface", "sign", "sin",
+    "sqrt", "sum", "tan", "volume", "voronoi",
+];
 
 /// Pipe ops handled here (also callable as `op(part, ...)`).
 pub(super) const OPS: &[&str] = &["offset"];
@@ -97,7 +105,7 @@ fn allowed_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "dist_to" => &["part", "p", "point", "signed"],
         "bbox" => &["part", "get"],
         "volume" | "area" | "centroid" => &["part"],
-        "exp" | "log" | "floor" | "ceil" => &["x"],
+        "exp" | "log" | "floor" | "ceil" | "round" | "sign" => &["x"],
         "pow" => &["x", "y"],
         "min" | "max" => &[],
         "clamp" => &["x", "lo", "hi"],
@@ -113,7 +121,7 @@ fn max_positional(name: &str) -> usize {
         "raycast" => 3,
         "proximity" | "sample_surface" | "dist_to" => 2,
         "bbox" | "volume" | "area" | "centroid" => 1,
-        "exp" | "log" | "floor" | "ceil" => 1,
+        "exp" | "log" | "floor" | "ceil" | "round" | "sign" => 1,
         "pow" => 2,
         "clamp" => 3,
         "min" | "max" => 64,
@@ -360,6 +368,13 @@ fn maths(name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Resul
         }
         "floor" => x()?.floor(),
         "ceil" => x()?.ceil(),
+        // Half away from zero; adding 0 turns a -0 into 0.
+        "round" => x()?.round() + 0.0,
+        "sign" => match x()? {
+            v if v > 0.0 => 1.0,
+            v if v < 0.0 => -1.0,
+            _ => 0.0,
+        },
         "pow" => {
             let b = num(arg(pos, kw, 1, &["y"]), f64::NAN, "y", ctx).map_err(|_| format!("{ctx}: pow(x, y) needs two numbers"))?;
             x()?.fpowf(b)

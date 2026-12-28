@@ -42,7 +42,7 @@ fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
     Some(match op {
         "split" => &["faces"],
         "rip" => &["edges", "verts", "move", "fill", "ends"],
-        "join" => &["parts"],
+        "join" => &["parts", "material_mode"],
         "grid_fill" => &["loops", "edges", "span", "offset"],
         "collapse" => &["faces", "edges", "verts"],
         "delete_edge_loop" => &["edges"],
@@ -194,8 +194,13 @@ pub(super) fn call(
     if !OPS.contains(&name) {
         return None;
     }
-    Some(match pos.first() {
-        Some(Val::Mesh(base)) => p.apply_pipe_op(base.clone(), name, pos[1..].to_vec(), kw.clone(), line).map(Val::Mesh),
+    Some(match pos {
+        [Val::Mesh(base), rest @ ..] => p.apply_pipe_op(base.clone(), name, rest.to_vec(), kw.clone(), line).map(Val::Mesh),
+        // join([a, b, c]): the first part takes the others.
+        [Val::List(items), rest @ ..] if name == "join" && matches!(items.first(), Some(Val::Mesh(_))) => {
+            let all: Vec<Val> = items.iter().chain(rest).cloned().collect();
+            return call(p, name, &all, kw, line, ctx);
+        }
         _ => Err(format!("{ctx}: requires target mesh as first argument (or use `mesh | {name}(...)`)")),
     })
 }
@@ -451,6 +456,12 @@ fn edit_ops(
             }
             if let Some(v) = kw.get("parts") {
                 push(v)?;
+            }
+            if let Some(v) = kw.get("material_mode") {
+                let m = v.as_str(ctx)?;
+                if m.trim() != "transfer" {
+                    return Err(format!("{ctx}: every part keeps its own materials and paint in a join, which is material_mode=\"transfer\" (got \"{m}\")"));
+                }
             }
             let mut all: Vec<&PolyMesh> = vec![mesh];
             all.extend(others.iter());

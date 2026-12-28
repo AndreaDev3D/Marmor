@@ -36,6 +36,9 @@ mod exact;
 pub(crate) use exact::exact_imprint;
 pub use exact::{exact_boolean_for_tests, restore_exact_contact, take_exact_contact};
 pub(crate) use exact::exact_score;
+#[path = "boolean_gap.rs"]
+mod gap;
+pub use gap::{close_hairline_gaps, hairline_shift};
 
 const PLANE_EPS: f64 = 1e-7;
 /// How far a nearly parallel triangle's corners may lie off the other's plane for the pair to be
@@ -3226,21 +3229,27 @@ pub fn diagnose_bad_edges(mesh: &PolyMesh) -> Option<String> {
     let scale = mesh_ext.x.fmax(mesh_ext.y).fmax(mesh_ext.z).fmax(1e-9);
     let plane_tol = 1e-4 * scale;
     let delta = (0.02 * scale).clamp(1e-3, 1.0);
+    // What comes from a file as it is was made by no boolean of the script.
+    let loaded = mesh.faces.iter().all(|f| f.tags.iter().any(|t| t == "imported"));
+    let advice = |how: &str| if loaded { String::new() } else { format!("; if a boolean made this, {how}") };
 
     let plane_hint = if span.z <= plane_tol && (span.x > plane_tol || span.y > plane_tol) {
         Some(format!(
-            "coplanar at z={:.3}; if a boolean made this, extend cutter/overlap past z={:.3} by +{delta:.3}",
-            centroid.z, centroid.z
+            "coplanar at z={:.3}{}",
+            centroid.z,
+            advice(&format!("extend cutter/overlap past z={:.3} by +{delta:.3}", centroid.z))
         ))
     } else if span.x <= plane_tol && (span.y > plane_tol || span.z > plane_tol) {
         Some(format!(
-            "coplanar at x={:.3}; if a boolean made this, extend cutter/overlap past x={:.3} by +{delta:.3}",
-            centroid.x, centroid.x
+            "coplanar at x={:.3}{}",
+            centroid.x,
+            advice(&format!("extend cutter/overlap past x={:.3} by +{delta:.3}", centroid.x))
         ))
     } else if span.y <= plane_tol && (span.x > plane_tol || span.z > plane_tol) {
         Some(format!(
-            "coplanar at y={:.3}; if a boolean made this, extend cutter/overlap past y={:.3} by +{delta:.3}",
-            centroid.y, centroid.y
+            "coplanar at y={:.3}{}",
+            centroid.y,
+            advice(&format!("extend cutter/overlap past y={:.3} by +{delta:.3}", centroid.y))
         ))
     } else {
         None
@@ -3252,8 +3261,9 @@ pub fn diagnose_bad_edges(mesh: &PolyMesh) -> Option<String> {
             centroid.x, centroid.y, centroid.z
         )),
         None => Some(format!(
-            "at ({:.3}, {:.3}, {:.3}) [{bad_count} bad edges, span=[{:.3},{:.3},{:.3}]]; if a boolean made this, extend cutter/overlap by +{delta:.3} or nudge the seam slightly",
-            centroid.x, centroid.y, centroid.z, span.x, span.y, span.z
+            "at ({:.3}, {:.3}, {:.3}) [{bad_count} bad edges, span=[{:.3},{:.3},{:.3}]]{}",
+            centroid.x, centroid.y, centroid.z, span.x, span.y, span.z,
+            advice(&format!("extend cutter/overlap by +{delta:.3} or nudge the seam slightly"))
         )),
     }
 }
@@ -3511,7 +3521,14 @@ fn surface_sample_decisive(container: &PolyMesh, probe: &PolyMesh, want_inside: 
         .iter()
         .step_by(v_stride)
         .copied()
-        .chain((0..probe.faces.len()).step_by(f_stride).map(|fi| probe.face_centroid(fi)));
+        .chain((0..probe.faces.len()).step_by(f_stride).filter_map(|fi| {
+            // The middle of a face shaped like a U or a ring lies beside it; that of its largest
+            // triangle lies on it.
+            let corners = |t: [usize; 3]| t.map(|v| probe.verts[v]);
+            let area = |[a, b, c]: [Vec3; 3]| (b - a).cross(c - a).len_sq();
+            let [a, b, c] = probe.triangulate_face(fi).into_iter().map(corners).reduce(|x, y| if area(y) > area(x) { y } else { x })?;
+            Some((a + b + c) * (1.0 / 3.0))
+        }));
     for p in samples {
         if !p.is_finite() {
             continue;
@@ -3531,6 +3548,36 @@ fn surface_sample_decisive(container: &PolyMesh, probe: &PolyMesh, want_inside: 
         }
     }
     None
+}
+
+/// What the kernel divides a pair of operands by, and whether their sizes are far apart.
+fn norm_scale(bb_a: &Aabb, bb_b: &Aabb) -> (f64, bool) {
+    let ext = bb_a.max.max(bb_b.max) - bb_a.min.min(bb_b.min);
+    let scale = ext.x.fmax(ext.y).fmax(ext.z).fmax(1e-9);
+    // The kernel's weld/coplanarity tolerances are absolute in normalized space, so they must
+    // be small against the smallest operand feature, not against the combined extent: a 2 mm
+    // cutter in a 10 m part normalized to the part would fall below them and be dropped whole.
+    // When the extents are far apart, normalize to the thinnest operand dimension instead.
+    let feature = {
+        let floor = scale * 1e-12;
+        let mut f = scale;
+        for bb in [bb_a, bb_b] {
+            let s = bb.size();
+            for d in [s.x, s.y, s.z] {
+                if d > floor && d < f {
+                    f = d;
+                }
+            }
+        }
+        f
+    };
+    let extreme_ratio = scale > BOOL_FEATURE_RATIO * feature;
+    let scale = if extreme_ratio {
+        (feature * BOOL_FEATURE_RATIO).fmax(scale / BOOL_MAX_NORM_EXTENT)
+    } else {
+        scale
+    };
+    (scale, extreme_ratio)
 }
 
 fn boolean_op_unchecked(
@@ -3575,29 +3622,7 @@ fn boolean_op_unchecked(
         });
     }
 
-    // The kernel's weld/coplanarity tolerances are absolute in normalized space, so they must
-    // be small against the smallest operand feature, not against the combined extent: a 2 mm
-    // cutter in a 10 m part normalized to the part would fall below them and be dropped whole.
-    // When the extents are far apart, normalize to the thinnest operand dimension instead.
-    let feature = {
-        let floor = scale * 1e-12;
-        let mut f = scale;
-        for bb in [&bb_a, &bb_b] {
-            let s = bb.size();
-            for d in [s.x, s.y, s.z] {
-                if d > floor && d < f {
-                    f = d;
-                }
-            }
-        }
-        f
-    };
-    let extreme_ratio = scale > BOOL_FEATURE_RATIO * feature;
-    let scale = if extreme_ratio {
-        (feature * BOOL_FEATURE_RATIO).fmax(scale / BOOL_MAX_NORM_EXTENT)
-    } else {
-        scale
-    };
+    let (scale, extreme_ratio) = norm_scale(&bb_a, &bb_b);
     // Normalize both operands around their combined AABB center whenever the geometry is far
     // from unit scale, far from the origin, or has an extreme part/tool feature ratio.
     let needs_norm = !(0.25..=8.0).contains(&scale) || center.len() > 1e3 || extreme_ratio;

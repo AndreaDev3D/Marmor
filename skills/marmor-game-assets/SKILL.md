@@ -39,7 +39,7 @@ game_ready(target_tris=20000, texture_size=2048, lods=[1.0, 0.45, 0.18], collisi
 | `collision` | `"convex"` one hull: props, vehicles. `"convex_parts"` a hull per part: anything with an opening. `"box"`: walls and crates. `"none"`: you make your own |
 | `cage` | How far to look for paint. 0.004 (metres) when panels, lettering or a cabin lie close behind each other, or colours bleed through |
 | `ao_distance` | 0.25 for a car, or its cabin turns black |
-| `ao_pose` | For whatever opens: `"open:0.5"` (the clip `open` at 0.5 s) or `"jawOpen"` (a shape key). Shade measured shut leaves door frames and mouths black. `remove_hidden` then also keeps what shows only when open |
+| `ao_pose` | For whatever opens: `"open:0.5"` (the clip `open` at 0.5 s) or `"jawOpen"` (a shape key). Shade measured shut leaves door frames and mouths black. `remove_hidden` then also keeps what shows only when open. For limbs a list, `["rest", "bend:1"]`: shade stays only where every pose is dark |
 | `ao_map`, `ao_map_size` | Only for models with repeating sheets: one small shadow map for the whole model on the second UV set, on by default. `false` for kit pieces. See `marmor-environments`, section 8 |
 | `focus`, `focus_scale` | Screens, dials and labels: up to 16 times the pixels |
 | `remove_hidden=true` | Drops whole parts that cannot be seen from outside, not single faces. Not for models that open |

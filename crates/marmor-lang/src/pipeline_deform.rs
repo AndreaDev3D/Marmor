@@ -347,6 +347,7 @@ impl Parser<'_> {
         let saved_vars: Vec<Option<Val>> = EXPR_VARS.iter().map(|k| self.vars.get(*k).cloned()).collect();
         let saved_binds: Vec<Option<Val>> = expr.binds.iter().map(|(k, _)| self.vars.get(k).cloned()).collect();
         let (macro_calls, comp_steps) = (self.macro_calls, self.comp_steps);
+        let outer = std::mem::replace(&mut self.in_formula, true);
         let res = {
             let mut eval = |c: &VertexCtx| -> Result<Val, String> {
                 let vals = [c.pos.x, c.pos.y, c.pos.z, c.normal.x, c.normal.y, c.normal.z, c.index as f64];
@@ -372,6 +373,7 @@ impl Parser<'_> {
         self.pos = saved_pos;
         self.macro_calls = macro_calls;
         self.comp_steps = comp_steps;
+        self.in_formula = outer;
         for (k, old) in EXPR_VARS.iter().zip(saved_vars) {
             match old {
                 Some(v) => {

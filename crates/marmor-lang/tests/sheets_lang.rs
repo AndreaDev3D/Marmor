@@ -279,7 +279,29 @@ fn the_eye_camera_sees_in_perspective_and_shows_blur() {
     let (near, far) = (at(300, 1070), at(300, 640));
     assert!(near[0] - near[1] > far[0] - far[1] + 40, "near {near:?} far {far:?}");
     assert!(shot(r#"{"eye":[0,0,1],"size":[64,64]}"#).unwrap_err().contains("needs look"));
+    assert!(shot(r#"{"eye":[0,0,1],"look":[0,5,1],"size":[64,64],"mode":"photo@open:0.6"}"#).unwrap_err().contains("view \"iso+photo@open:0.6\""));
     assert!(shot(r#"{"view":"front","scale":10,"center":[0,0,0],"size":[64,64],"mode":"blur"}"#).unwrap_err().contains("eye camera"));
+}
+
+/// The two triangles of a bent quad may face different ways: at a turning edge one of them was left
+/// out with the quad's normal, and the background showed through.
+#[test]
+fn no_background_shows_through_a_closed_mesh_of_bent_quads() {
+    let ring = |more: &str| run(&format!("a = torus(1, 0.45, 26, rings=11) | set_position(\"(x + 0.15*sin(4*z+3*y), y + 0.12*sin(5*x), z + 0.25*sin(3*y+2*x))\") | mat(\"m\", color=\"#802010\"{more})")).0;
+    let (plain, both) = (ring(""), ring(", double_sided=true"));
+    let holes = |shot: &dyn Fn(&Scene) -> Vec<u8>| {
+        let (a, b) = (decode_image(&shot(&plain)).unwrap(), decode_image(&shot(&both)).unwrap());
+        assert_eq!(a.width, b.width);
+        // The background is light blue, the ring is dark red.
+        a.rgba.chunks(4).zip(b.rgba.chunks(4)).filter(|(p, q)| p[2] > 100 && q[2] <= 100).count()
+    };
+    for view in ["iso", "front", "quad"] {
+        assert_eq!(holes(&|s| s.render_preview_scene_view_bytes(800, view).unwrap()), 0, "{view}");
+    }
+    for camera in [r#"{"eye":[0.5,4,1],"look":[0,0,0],"fov":40,"size":[500,500]}"#, r#"{"eye":[3,-4,1.5],"look":[0,0,0],"fov":40,"size":[500,500]}"#, r#"{"right":"-y","up":"x","scale":160,"center":[0,0,0],"size":[500,500]}"#] {
+        let spec = MeasuredSpec::from_json(&serde_json::from_str(camera).unwrap()).unwrap();
+        assert_eq!(holes(&|s| s.render_measured_bytes(None, true, &spec).unwrap()), 0, "{camera}");
+    }
 }
 
 #[test]
@@ -438,6 +460,22 @@ fn a_model_with_sheets_gets_one_occlusion_map_on_the_second_uv_set() {
     // Nothing repeats, so the atlas holds the shadows and no second set is needed.
     let (_, note) = run("crate = box(1,1,1) | paint(\"#446633\")\ngame_ready(name=\"c\", target_tris=100, texture_size=64)");
     assert!(!note.contains("second UV set"), "{note}");
+}
+
+#[test]
+fn the_main_mesh_shades_a_group_on_its_occlusion_map() {
+    let darkest = |more: &str| {
+        let (s, note) = run(&format!(
+            "units(\"m\")\n{TILE}slab = box(4,4,0.2) | uv_tile(\"n\")\npad = box(1.2,1.2,0.1,at=(0,0,0.3)) | mat(\"armour\", color=\"#444444\")\n\
+             game_ready(name=\"a\", target_tris=400, texture_size=64, lods=[1.0], collision=\"none\", ao_distance=1, groups=[(\"cloth\", [\"slab\"])]{more})"
+        ));
+        assert!(note.contains("ambient occlusion map of a_cloth on the second UV set"), "{note}");
+        let m = s.get_part("a_cloth_LOD0").unwrap();
+        let img = m.materials.iter().find_map(|m| m.maps.as_ref()?.occlusion.clone()).expect("a map");
+        (0..4096).map(|i| img.sample([(i % 64) as f32 / 64.0, (i / 64) as f32 / 64.0], 0)[0]).fold(1.0, Fmath::fmin)
+    };
+    let (under, open) = (darkest(""), darkest(", ao_alone=[\"pad\"]"));
+    assert!(under < 0.4 && open > 0.9, "{under} {open}");
 }
 
 #[test]

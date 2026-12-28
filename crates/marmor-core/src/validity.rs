@@ -11,7 +11,7 @@
 //! the check.
 
 use crate::fmath::Fmath;
-use crate::boolean::{check_self_intersections, OverlapCheck, SELF_INTERSECTION_BUDGET};
+use crate::boolean::{check_self_intersections, check_self_intersections_with_witness, OverlapCheck, SELF_INTERSECTION_BUDGET};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
 use crate::hash::{HashMap, HashSet};
@@ -26,12 +26,15 @@ fn diag_of(m: &PolyMesh) -> f64 {
     }
 }
 
-fn sliver_count(m: &PolyMesh, tiny_area: f64) -> usize {
-    (0..m.faces.len()).filter(|&fi| m.face_area(fi) <= tiny_area).count()
+/// How many faces have no area, and where the first is.
+fn slivers(m: &PolyMesh, tiny_area: f64) -> (usize, Option<Vec3>) {
+    let mut flat = (0..m.faces.len()).filter(|&fi| m.face_area(fi) <= tiny_area);
+    let first = flat.next();
+    (usize::from(first.is_some()) + flat.count(), first.map(|fi| m.face_centroid(fi)))
 }
 
-/// Pairs of distinct used vertices closer than `tol` (counted once per pair).
-fn coincident_pairs(m: &PolyMesh, tol: f64) -> usize {
+/// Pairs of distinct used vertices closer than `tol` (counted once per pair), and where the first is.
+fn coincident_pairs(m: &PolyMesh, tol: f64) -> (usize, Option<Vec3>) {
     let mut used = vec![false; m.verts.len()];
     for f in &m.faces {
         for &v in &f.verts {
@@ -48,7 +51,7 @@ fn coincident_pairs(m: &PolyMesh, tol: f64) -> usize {
             grid.entry(key(*p)).or_default().push(i);
         }
     }
-    let mut n = 0usize;
+    let (mut n, mut first) = (0usize, None);
     for (i, p) in m.verts.iter().enumerate() {
         if !used[i] {
             continue;
@@ -58,13 +61,17 @@ fn coincident_pairs(m: &PolyMesh, tol: f64) -> usize {
             for dy in -1..=1 {
                 for dz in -1..=1 {
                     if let Some(list) = grid.get(&(kx + dx, ky + dy, kz + dz)) {
-                        n += list.iter().filter(|&&j| j > i && (m.verts[j] - *p).len_sq() <= tol * tol).count();
+                        let near = list.iter().filter(|&&j| j > i && (m.verts[j] - *p).len_sq() <= tol * tol).count();
+                        if near > 0 {
+                            first.get_or_insert(*p);
+                        }
+                        n += near;
                     }
                 }
             }
         }
     }
-    n
+    (n, first)
 }
 
 /// Edges whose two faces fold back onto each other (normals within ~2.5 degrees of opposite).
@@ -96,6 +103,11 @@ pub(crate) fn folded_edges(m: &PolyMesh) -> HashSet<(usize, usize)> {
     out
 }
 
+/// " near (x, y, z)", or nothing when there is no place to name.
+pub(crate) fn near(at: Option<Vec3>) -> String {
+    at.filter(|p| p.is_finite()).map(|p| format!(" near ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)).unwrap_or_default()
+}
+
 /// Check `out` (the vertices of `before` moved; faces the same or split into triangles) and
 /// refuse what the move broke. `what` names the operation in the message; `hint` says what to
 /// change (e.g. "use a smaller factor"). Defects already present in `before` are tolerated.
@@ -105,23 +117,28 @@ pub fn check_moved(before: &PolyMesh, out: &PolyMesh, what: &str, hint: &str) ->
     }
     let diag = diag_of(out);
     let tiny = 1e-10 * diag * diag;
-    let (s0, s1) = (sliver_count(before, tiny), sliver_count(out, tiny));
+    // A place is named only where the move made it.
+    let ((s0, _), (s1, at)) = (slivers(before, tiny), slivers(out, tiny));
     if s1 > s0 {
+        let at = near(at.filter(|_| s0 == 0));
         return Err(format!(
-            "{what}: {} faces collapsed to zero area (vertices landed on top of each other); {hint}",
+            "{what}: {} faces collapsed to zero area{at} (vertices landed on top of each other); {hint}",
             s1 - s0
         ));
     }
     let tol = 1e-9 * diag;
-    let (c0, c1) = (coincident_pairs(before, tol), coincident_pairs(out, tol));
+    let ((c0, _), (c1, at)) = (coincident_pairs(before, tol), coincident_pairs(out, tol));
     if c1 > c0 {
-        return Err(format!("{what}: {} vertex pair(s) landed on top of each other; {hint}", c1 - c0));
+        let at = near(at.filter(|_| c0 == 0));
+        return Err(format!("{what}: {} vertex pair(s) landed on top of each other{at}; {hint}", c1 - c0));
     }
     let f0 = folded_edges(before);
-    let new_folds = folded_edges(out).into_iter().filter(|e| !f0.contains(e)).count();
-    if new_folds > 0 {
+    let folds: Vec<(usize, usize)> = folded_edges(out).into_iter().filter(|e| !f0.contains(e)).collect();
+    if let Some(&(a, b)) = folds.iter().min() {
+        let at = near(Some((out.verts[a] + out.verts[b]) * 0.5));
         return Err(format!(
-            "{what}: the result passes through itself ({new_folds} edge(s) folded flat, faces turned back onto their neighbours); {hint}"
+            "{what}: the result passes through itself{at} ({} edge(s) folded flat, faces turned back onto their neighbours); {hint}",
+            folds.len()
         ));
     }
     if !before.surface {
@@ -131,10 +148,10 @@ pub fn check_moved(before: &PolyMesh, out: &PolyMesh, what: &str, hint: &str) ->
             return Err(format!("{what}: the part collapsed or turned inside out (volume {v0:.4} -> {v1:.4}); {hint}"));
         }
     }
-    if check_self_intersections(out, SELF_INTERSECTION_BUDGET) == OverlapCheck::Overlap
-        && check_self_intersections(before, SELF_INTERSECTION_BUDGET) != OverlapCheck::Overlap
-    {
-        return Err(format!("{what}: the result passes through itself; {hint}"));
+    if let (OverlapCheck::Overlap, at) = check_self_intersections_with_witness(out, SELF_INTERSECTION_BUDGET) {
+        if check_self_intersections(before, SELF_INTERSECTION_BUDGET) != OverlapCheck::Overlap {
+            return Err(format!("{what}: the result passes through itself{}; {hint}", near(at)));
+        }
     }
     Ok(())
 }

@@ -1,16 +1,22 @@
 //! Pure-Rust, zero-external-crate 3D asset importers (`.glb`, `.obj`, `.stl`).
 //! Designed for fast, deterministic headless server item processing & CAD round-tripping.
 
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{Material, PolyMesh};
 use crate::texture::{AlphaMode, Finish, MaterialMaps, Texture, UvTransform};
 use serde_json::Value;
 use smallvec::SmallVec;
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
+/// A `.glb` may be larger: most of it is images, which are counted in pixels (`GlbImages`). Its
+/// description, the part that takes many times its size once read, keeps the limit above.
+pub(crate) const MAX_GLB_BYTES: usize = 256 * 1024 * 1024;
+/// Normals of a file within this angle of Marmor's own shading are that shading.
+const SAME_SHADING_DEG: f64 = 1.0;
 const MAX_IMPORT_FACES: usize = 200_000;
 
 fn ensure_outward_winding_if_closed(mesh: &mut PolyMesh) {
@@ -28,15 +34,43 @@ pub const WELD_DISTANCE: f64 = 1e-5;
 
 /// How an import joins points: `weld` is the grid spacing points are joined on (`None`: every
 /// point of the file stays its own vertex); `yup` overrides a `.glb`'s up axis.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ImportOptions {
     pub yup: Option<bool>,
     pub weld: Option<f64>,
+    /// The parts of a `.glb` to read, by name (`*` for any letters). None: all, but of a game asset
+    /// only what one sees close up, not its lower levels and its collision shapes.
+    pub parts: Vec<String>,
+    /// Pixels of images to decode at most, those of `known` among them.
+    pub pixels: usize,
+    /// Images there are already: one that the file has too is shared.
+    pub known: Vec<Arc<Texture>>,
+}
+
+thread_local! {
+    static LEFT_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static UNSEEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static READ: std::cell::RefCell<Vec<Weak<Texture>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The images the last `.glb` brought that were not in [`ImportOptions::known`].
+pub(crate) fn images_read() -> Vec<Weak<Texture>> {
+    READ.with(|r| r.take())
+}
+
+/// Which images of the last `.glb` were too many to be decoded, as a warning.
+pub fn unseen_images() -> Option<String> {
+    UNSEEN.with(|u| u.borrow_mut().take())
+}
+
+/// How many lower levels and collision shapes the last `.glb` had that were left out.
+pub fn left_out() -> usize {
+    LEFT_OUT.with(|l| l.replace(0))
 }
 
 impl Default for ImportOptions {
     fn default() -> Self {
-        Self { yup: None, weld: Some(WELD_DISTANCE) }
+        Self { yup: None, weld: Some(WELD_DISTANCE), parts: Vec::new(), pixels: crate::texture::MAX_LIVE_PIXELS_SANDBOX, known: Vec::new() }
     }
 }
 
@@ -79,6 +113,10 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
         return Err(format!("OBJ exceeds max size ({MAX_IMPORT_BYTES} bytes)"));
     }
     let text = std::str::from_utf8(bytes).map_err(|e| format!("OBJ invalid UTF-8: {e}"))?;
+    // Marmor writes one object (`o`) for each part, and parts that lie on each other stay apart.
+    let ours = text.lines().next().and_then(|l| l.strip_prefix("# Exported by ")).is_some_and(written_by_marmor);
+    let mut object = 0usize;
+    let mut object_of: Vec<usize> = Vec::new();
     let mut raw_verts: Vec<Vec3> = Vec::new();
     let mut mesh = PolyMesh::new();
     // `vn` normals and, per face, each corner's file vertex and normal (mapped to the welded
@@ -113,6 +151,9 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
                 return Err("OBJ contains non-finite vertex coordinate".into());
             }
             raw_verts.push(Vec3::new(x, y, z));
+            object_of.push(object);
+        } else if tag == "o" && ours {
+            object += 1;
         } else if tag == "mtllib" {
             for name in parts {
                 if let Some(t) = load_mtl(name) {
@@ -193,9 +234,9 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
     // kept faces' points are then numbered in the order of their first `v` line.
     let mut rep: Vec<usize> = (0..raw_verts.len()).collect();
     if let Some(k) = weld_scale {
-        let mut cells: HashMap<(i64, i64, i64), usize> = HashMap::default();
+        let mut cells: HashMap<(usize, (i64, i64, i64)), usize> = HashMap::default();
         for (vi, &p) in raw_verts.iter().enumerate() {
-            rep[vi] = *cells.entry(weld_key_at(p, k)).or_insert(vi);
+            rep[vi] = *cells.entry((object_of[vi], weld_key_at(p, k))).or_insert(vi);
         }
     }
     // Faces: repeated corners (after the weld) dropped; faces left with fewer than 3 skipped.
@@ -266,11 +307,17 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
             })
             .collect();
     }
+    if ours {
+        take_apart(&mut mesh);
+    }
     ensure_outward_winding_if_closed(&mut mesh);
     if any_s {
         apply_obj_smoothing(&mut mesh, &face_groups);
     }
     apply_obj_normals(&mut mesh, &raw_normals, &face_normals);
+    if object > 1 {
+        welcome_back(&mut mesh);
+    }
     Ok(mesh)
 }
 
@@ -361,6 +408,9 @@ pub fn read_stl_bytes_opts(bytes: &[u8], weld: f64) -> Result<PolyMesh, String> 
             if mesh.faces.is_empty() {
                 return Err("binary STL contained no valid triangles".into());
             }
+            if bytes.starts_with(b"Marmor") {
+                take_apart(&mut mesh);
+            }
             ensure_outward_winding_if_closed(&mut mesh);
             return Ok(mesh);
         }
@@ -435,6 +485,17 @@ fn mat4_det3(m: &[[f64; 4]; 4]) -> f64 {
         + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
 }
 
+/// `n` on the surface that `m` moves: turned by the inverse transpose, unit length again.
+fn mat4_transform_normal(m: &[[f64; 4]; 4], n: Vec3) -> Vec3 {
+    let row = |r: usize| Vec3::new(m[r][0], m[r][1], m[r][2]);
+    let (a, b, c) = (row(0), row(1), row(2));
+    let w = Vec3::new(b.cross(c).dot(n), c.cross(a).dot(n), a.cross(b).dot(n));
+    if w.len_sq() <= 1e-300 {
+        return Vec3::ZERO;
+    }
+    w.normalized() * if mat4_det3(m) < 0.0 { -1.0 } else { 1.0 }
+}
+
 fn node_local_matrix(node: &Value) -> [[f64; 4]; 4] {
     if let Some(arr) = node.get("matrix").and_then(|v| v.as_array()) {
         if arr.len() == 16 {
@@ -489,41 +550,87 @@ fn node_local_matrix(node: &Value) -> [[f64; 4]; 4] {
     ]
 }
 
-/// The images of a glTF file, read when a material first uses them.
+/// The images of a glTF file that the meshes to be read use, by their number in the file.
 struct GlbImages<'a> {
     gltf: &'a Value,
     bin: &'a [u8],
-    cache: HashMap<usize, Option<Arc<Texture>>>,
-    /// Pixels still allowed to be decoded for the preview.
-    budget: usize,
+    read: HashMap<usize, Option<Arc<Texture>>>,
 }
 
-impl GlbImages<'_> {
-    /// Texture `ti`'s image; `None` when it is not a PNG or JPEG stored in the file.
-    fn get(&mut self, ti: usize) -> Option<Arc<Texture>> {
-        let src = self.gltf.get("textures")?.get(ti)?.get("source")?.as_u64()? as usize;
-        if let Some(t) = self.cache.get(&src) {
-            return t.clone();
+/// The textures a material names, in the order of its keys.
+fn textures_of(v: &Value, out: &mut Vec<u64>) {
+    for (k, v) in v.as_object().into_iter().flatten() {
+        match v.get("index").and_then(Value::as_u64) {
+            Some(i) if k.ends_with("Texture") => out.push(i),
+            _ => textures_of(v, out),
         }
-        let t = self.read(src).map(Arc::new);
-        self.cache.insert(src, t.clone());
-        t
+    }
+}
+
+impl<'a> GlbImages<'a> {
+    /// The images of `nodes`, of which at most `opts.pixels` are decoded: the colours of every
+    /// material before anything else, for without them a part is white.
+    fn new(gltf: &'a Value, bin: &'a [u8], nodes: &[Placed], opts: &ImportOptions) -> Self {
+        let at = |key: &str, i: usize| gltf.get(key).and_then(|a| a.get(i));
+        let index = |v: &Value, key: &str| v.get(key).and_then(Value::as_u64).map(|i| i as usize);
+        let mut materials: Vec<usize> = nodes.iter().filter_map(|n| at("meshes", n.0)?.get("primitives")?.as_array()).flatten().filter_map(|p| index(p, "material")).collect();
+        let mut seen = HashSet::default();
+        materials.retain(|&m| seen.insert(m));
+        let (mut colours, mut others) = (Vec::new(), Vec::new());
+        for m in materials.into_iter().filter_map(|m| at("materials", m)) {
+            colours.extend(m.get("pbrMetallicRoughness").and_then(|p| p.get("baseColorTexture")?.get("index")?.as_u64()));
+            textures_of(m, &mut others);
+        }
+        let mut sources: Vec<usize> = colours.into_iter().chain(others).filter_map(|t| index(at("textures", t as usize)?, "source")).collect();
+        let mut seen = HashSet::default();
+        sources.retain(|&i| seen.insert(i));
+        let bytes = |i: usize| -> Option<(&str, &[u8])> {
+            let img = at("images", i)?;
+            let view = at("bufferViews", index(img, "bufferView")?)?;
+            let off = index(view, "byteOffset").unwrap_or(0);
+            Some((img.get("name").and_then(Value::as_str).unwrap_or("texture"), bin.get(off..off.checked_add(index(view, "byteLength")?)?)?))
+        };
+        let pixels = |t: &Arc<Texture>| t.size().map_or(0, |(w, h)| w * h);
+        let same: Vec<Option<&Arc<Texture>>> = sources.iter().map(|&i| bytes(i).and_then(|(_, b)| opts.known.iter().filter(|t| t.bytes == b).max_by_key(|t| pixels(t)))).collect();
+        let mut left = opts.pixels.saturating_sub(opts.known.iter().map(pixels).sum());
+        let mut unseen: Vec<&str> = Vec::new();
+        let decode: Vec<bool> = sources
+            .iter()
+            .zip(&same)
+            .map(|(&i, same)| {
+                let Some((name, b)) = bytes(i) else { return false };
+                if same.is_some_and(|t| t.size().is_some()) {
+                    return false;
+                }
+                let Some(px) = crate::texture::importable_pixels(b) else { return false };
+                let fits = px <= left;
+                if fits { left -= px } else { unseen.push(name) }
+                fits
+            })
+            .collect();
+        if !unseen.is_empty() {
+            let more = if unseen.len() > 6 { format!(" and {} more", unseen.len() - 6) } else { String::new() };
+            UNSEEN.with(|u| *u.borrow_mut() = Some(format!("more than {} megapixels of images in the scene; not shown and not baked, only kept: {}{more} (parts=[...] reads a part of the file)", opts.pixels >> 20, unseen[..unseen.len().min(6)].join(", "))));
+        }
+        let read = crate::par::each(sources.len(), |k| match same[k] {
+            Some(t) if !decode[k] => Some(Arc::clone(t)),
+            _ => bytes(sources[k]).and_then(|(name, b)| Texture::imported(name, b.to_vec(), decode[k])).map(Arc::new),
+        });
+        READ.with(|r| *r.borrow_mut() = read.iter().flatten().filter(|t| !opts.known.iter().any(|k| Arc::ptr_eq(k, t))).map(Arc::downgrade).collect());
+        Self { gltf, bin, read: sources.into_iter().zip(read).collect() }
     }
 
-    fn read(&mut self, src: usize) -> Option<Texture> {
-        let img = self.gltf.get("images")?.get(src)?;
-        let bv = self.gltf.get("bufferViews")?.get(img.get("bufferView")?.as_u64()? as usize)?;
-        let off = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-        let end = off.checked_add(bv.get("byteLength")?.as_u64()? as usize)?;
-        let name = img.get("name").and_then(|v| v.as_str()).unwrap_or("texture");
-        Texture::imported(name, self.bin.get(off..end)?.to_vec(), &mut self.budget)
+    /// Texture `ti`'s image; `None` when it is not a PNG or JPEG stored in the file.
+    fn get(&self, ti: usize) -> Option<Arc<Texture>> {
+        let src = self.gltf.get("textures")?.get(ti)?.get("source")?.as_u64()? as usize;
+        self.read.get(&src)?.clone()
     }
 }
 
 /// Textures, alpha mode and clearcoat of a glTF material, and the UV set they use. All of a
 /// material's textures share one UV set and transform here: the first texture's (one on another
 /// UV set is left out). `None` when the material has nothing beyond its scalar values.
-fn glb_material_maps(mval: &Value, images: &mut GlbImages<'_>) -> Option<(MaterialMaps, usize)> {
+fn glb_material_maps(mval: &Value, images: &GlbImages<'_>) -> Option<(MaterialMaps, usize)> {
     // One occlusion map for the whole model on the second set, beside textures on the first.
     let second = |v: Option<&Value>| v.is_some_and(|v| v.get("texCoord").and_then(|t| t.as_u64()) == Some(1) && v.get("extensions").is_none());
     let others = ["normalTexture", "emissiveTexture"].map(|k| mval.get(k)).into_iter().chain(["baseColorTexture", "metallicRoughnessTexture"].map(|k| mval.get("pbrMetallicRoughness").and_then(|p| p.get(k))));
@@ -555,6 +662,7 @@ fn glb_material_maps(mval: &Value, images: &mut GlbImages<'_>) -> Option<(Materi
     // Colour and roughness of the sheen are one image here.
     maps.sheen_map = slot(sheen.and_then(|c| c.get("sheenColorTexture")));
     maps.iridescence_map = slot(film.and_then(|c| c.get("iridescenceTexture")));
+    maps.transmission_map = slot(ext("KHR_materials_transmission").and_then(|c| c.get("transmissionTexture")));
     maps.normal_strength = num(mval.get("normalTexture"), "scale", 1.0);
     maps.ao_strength = num(mval.get("occlusionTexture"), "strength", 1.0);
     maps.clearcoat = num(cc, "clearcoatFactor", 0.0);
@@ -631,6 +739,44 @@ fn read_glb_uvs(gltf: &Value, bin: &[u8], acc_i: usize) -> Option<Vec<[f32; 2]>>
         .collect()
 }
 
+/// The unit normals of accessor `acc_i` (float, or normalized bytes or shorts); zero where the file
+/// has none that can be used.
+fn read_glb_normals(gltf: &Value, bin: &[u8], acc_i: usize) -> Option<Vec<Vec3>> {
+    let acc = gltf.get("accessors")?.get(acc_i)?;
+    let bv = gltf.get("bufferViews")?.get(acc.get("bufferView")?.as_u64()? as usize)?;
+    let int = |v: &Value, key: &str| v.get(key).and_then(|x| x.as_u64()).unwrap_or(0) as usize;
+    let size = match int(acc, "componentType") {
+        5126 => 4,
+        5122 => 2,
+        5120 => 1,
+        _ => return None,
+    };
+    let stride = match int(bv, "byteStride") {
+        0 => size * 3,
+        s => s,
+    };
+    let start = int(bv, "byteOffset").checked_add(int(acc, "byteOffset"))?;
+    let count = int(acc, "count");
+    if count > MAX_IMPORT_FACES * 3 || acc.get("type")?.as_str() != Some("VEC3") {
+        return None;
+    }
+    let read = |o: usize| -> Option<f64> {
+        let b = bin.get(o..o.checked_add(size)?)?;
+        Some(match size {
+            4 => f64::from(f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+            2 => f64::from(i16::from_le_bytes([b[0], b[1]])) / 32767.0,
+            _ => f64::from(b[0] as i8) / 127.0,
+        })
+    };
+    (0..count)
+        .map(|i| {
+            let o = start.checked_add(i.checked_mul(stride)?)?;
+            let n = Vec3::new(read(o)?, read(o + size)?, read(o + 2 * size)?);
+            Some(if n.is_finite() && n.len_sq() > 1e-12 { n.normalized() } else { Vec3::ZERO })
+        })
+        .collect()
+}
+
 /// Import a glTF 2.0 binary `.glb` mesh from bytes (positions, triangle indices, node transforms,
 /// PBR materials with the PNG / JPEG textures inside the file, and the UVs those textures use).
 /// By default (`yup_override = None`), converts glTF 2.0 Y-up coordinates into Marmor's Z-up convention
@@ -641,18 +787,91 @@ pub fn read_glb_bytes(bytes: &[u8]) -> Result<PolyMesh, String> {
 
 /// Import a glTF 2.0 binary `.glb` mesh from bytes with an optional explicit `yup` axis override.
 pub fn read_glb_bytes_with_opts(bytes: &[u8], yup_override: Option<bool>) -> Result<PolyMesh, String> {
-    read_glb_bytes_opts(bytes, yup_override, Some(WELD_DISTANCE))
+    read_glb_bytes_opts(bytes, &ImportOptions { yup: yup_override, ..Default::default() })
 }
 
-/// [`read_glb_bytes_with_opts`] with a weld distance in the file's units (`None`: no weld). The
-/// vertices keep the file's order (each primitive's POSITION accessor in turn).
-pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: Option<f64>) -> Result<PolyMesh, String> {
-    let weld_scale = weld_scale(weld_dist)?;
+/// A mesh in a file: the name of its node, that of the node above, and where it stands.
+struct Hung {
+    name: String,
+    under: Option<String>,
+    at: Placed,
+}
+
+/// Of the meshes in a file the ones to read, each with its name.
+fn wanted(all: Vec<Hung>, parts: &[String]) -> Result<Vec<(String, Placed)>, String> {
+    let names: Vec<String> = all.iter().map(|a| a.name.clone()).collect();
+    let hung: Vec<(&str, Option<&str>)> = all.iter().map(|a| (a.name.as_str(), a.under.as_deref())).collect();
+    if let Some(p) = parts.iter().find(|p| !names.iter().any(|n| crate::game_ready::fits(p, n))) {
+        let more = if names.len() > 40 { format!(" and {} more", names.len() - 40) } else { String::new() };
+        return Err(format!("parts=: no part of the file fits '{p}' (parts: {}{more})", names[..names.len().min(40)].join(", ")));
+    }
+    let has = |n: &str| names.iter().any(|x| x == n);
+    let far = |n: &str| {
+        crate::rig::lower_level(n).is_some_and(|s| has(s) || has(&format!("{s}_LOD0"))) || crate::rig::collision_of(n).is_some_and(|s| crate::rig::has_full_level(s, hung.iter().copied()))
+    };
+    let count = all.len();
+    let out: Vec<_> = all.iter().filter(|a| if parts.is_empty() { !far(&a.name) } else { parts.iter().any(|p| crate::game_ready::fits(p, &a.name)) }).map(|a| (a.name.clone(), a.at)).collect();
+    if parts.is_empty() {
+        LEFT_OUT.with(|l| l.set(count - out.len()));
+    }
+    Ok(out)
+}
+
+/// [`read_glb_bytes_with_opts`] with a weld distance in the file's units (`None`: no weld) and a
+/// choice of parts. The vertices keep the file's order (each primitive's POSITION accessor in turn).
+pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMesh, String> {
+    let (gltf, bin) = open_glb(bytes)?;
+    let nodes: Vec<Placed> = wanted(glb_nodes(&gltf)?, &opts.parts)?.into_iter().map(|n| n.1).collect();
+    let out = read_glb_nodes(&GlbImages::new(&gltf, bin, &nodes, opts), &nodes, opts)?;
+    if out.faces.is_empty() {
+        return Err("GLB contained no triangle meshes".into());
+    }
+    Ok(out)
+}
+
+/// The meshes of a `.glb` one by one, each with the name of its node: a scene as its parts.
+pub fn read_glb_parts(bytes: &[u8], opts: &ImportOptions) -> Result<Vec<(String, PolyMesh)>, String> {
+    left_out();
+    let (gltf, bin) = open_glb(bytes)?;
+    unseen_images();
+    let nodes = wanted(glb_nodes(&gltf)?, &opts.parts)?;
+    let images = GlbImages::new(&gltf, bin, &nodes.iter().map(|n| n.1).collect::<Vec<_>>(), opts);
+    let mut out: Vec<(String, PolyMesh)> = Vec::new();
+    let mut taken: HashMap<String, usize> = HashMap::default();
+    let mut faces = 0;
+    for (name, at) in nodes {
+        let mesh = read_glb_nodes(&images, &[at], opts)?;
+        if mesh.faces.is_empty() {
+            continue;
+        }
+        faces += mesh.faces.len();
+        if faces > 10 * MAX_IMPORT_FACES {
+            return Err(format!("GLB exceeds max face budget ({})", 10 * MAX_IMPORT_FACES));
+        }
+        let name = if name.trim().is_empty() { "model".to_string() } else { name };
+        // Nodes may share a name, parts may not.
+        let mut own = name.clone();
+        while taken.contains_key(&own) {
+            let n = taken.entry(name.clone()).or_insert(1);
+            *n += 1;
+            own = format!("{name}_{n}");
+        }
+        taken.insert(own.clone(), 1);
+        out.push((own, mesh));
+    }
+    if out.is_empty() {
+        return Err("GLB contained no triangle meshes".into());
+    }
+    Ok(out)
+}
+
+/// The description and the data of a `.glb`.
+fn open_glb(bytes: &[u8]) -> Result<(Value, &[u8]), String> {
     if bytes.len() < 20 {
         return Err("GLB too short".into());
     }
-    if bytes.len() > MAX_IMPORT_BYTES {
-        return Err(format!("GLB exceeds max size ({MAX_IMPORT_BYTES} bytes)"));
+    if bytes.len() > MAX_GLB_BYTES {
+        return Err(format!("GLB exceeds max size ({MAX_GLB_BYTES} bytes)"));
     }
     let magic = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
     if magic != 0x4654_6C67 {
@@ -682,39 +901,26 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
         off = end;
     }
     let json_bytes = json_slice.ok_or("GLB missing JSON chunk")?;
+    if json_bytes.len() > MAX_IMPORT_BYTES {
+        return Err(format!("GLB description (JSON chunk) exceeds max size ({MAX_IMPORT_BYTES} bytes)"));
+    }
     let bin = bin_slice.ok_or("GLB missing BIN chunk")?;
     let gltf: Value = serde_json::from_slice(json_bytes).map_err(|e| format!("GLB JSON parse: {e}"))?;
+    Ok((gltf, bin))
+}
 
-    // Determine whether to convert glTF Y-up -> Marmor Z-up: (x, y, z) -> (x, -z, y).
-    // Standard glTF 2.0 is strictly Y-up; legacy marmor-core 0.2/0.4 GLBs without `asset.extras.marmor_yup`
-    // were emitted Z-up and are preserved transparently for backwards compatibility.
-    let convert_yup = if let Some(explicit) = yup_override {
-        explicit
-    } else if let Some(flag) = gltf
-        .get("asset")
-        .and_then(|a| a.get("extras"))
-        .and_then(|e| e.get("marmor_yup"))
-        .and_then(|v| v.as_bool())
-    {
-        flag
-    } else {
-        let gen = gltf
-            .get("asset")
-            .and_then(|a| a.get("generator"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        !(gen.starts_with("marmor-core 0.2") || gen.starts_with("marmor-core 0.4"))
-    };
+/// A mesh of the file by its number, and where a node puts it.
+type Placed = (usize, [[f64; 4]; 4]);
 
-    let accessors = gltf.get("accessors").and_then(|v| v.as_array()).ok_or("GLB missing accessors")?;
-    let buffer_views = gltf.get("bufferViews").and_then(|v| v.as_array()).ok_or("GLB missing bufferViews")?;
+/// The nodes that hold a mesh, each with its name.
+fn glb_nodes(gltf: &Value) -> Result<Vec<Hung>, String> {
     let meshes_arr = gltf.get("meshes").and_then(|v| v.as_array()).ok_or("GLB missing meshes")?;
-    let mats_arr = gltf.get("materials").and_then(|v| v.as_array());
-
     // Build node world transforms -> (mesh_idx, world_matrix) starting from active scene roots
-    let mut mesh_instances: Vec<(usize, [[f64; 4]; 4])> = Vec::new();
+    let mut mesh_instances: Vec<Hung> = Vec::new();
     if let Some(nodes) = gltf.get("nodes").and_then(|v| v.as_array()) {
-        let mut stack: Vec<(usize, [[f64; 4]; 4], usize)> = Vec::new();
+        // A node, where the one above it stands, how deep it hangs, and the one above.
+        type Next = (usize, [[f64; 4]; 4], usize, Option<usize>);
+        let mut stack: Vec<Next> = Vec::new();
         let active_scene_idx = gltf.get("scene").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
         if let Some(root_nodes) = gltf
             .get("scenes")
@@ -726,7 +932,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
             for rn in root_nodes.iter().rev() {
                 if let Some(ri) = rn.as_u64().map(|x| x as usize) {
                     if ri < nodes.len() {
-                        stack.push((ri, mat4_identity(), 0));
+                        stack.push((ri, mat4_identity(), 0, None));
                     }
                 }
             }
@@ -746,22 +952,18 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
             }
             for (i, &hp) in has_parent.iter().enumerate() {
                 if !hp {
-                    stack.push((i, mat4_identity(), 0));
+                    stack.push((i, mat4_identity(), 0, None));
                 }
             }
         }
-        const MAX_GLB_NODE_VISITS: usize = 16_384;
         const MAX_GLB_MESH_INSTANCES: usize = 4_096;
-        let mut visits = 0usize;
-        while let Some((ni, parent_m, depth)) = stack.pop() {
+        // A tree hangs every node once, and bones are nodes too. More than that is a node under
+        // several others, or under itself.
+        let most = nodes.len() + 16_384;
+        let mut hung = 0usize;
+        while let Some((ni, parent_m, depth, above)) = stack.pop() {
             if depth > 64 || ni >= nodes.len() {
                 continue;
-            }
-            visits += 1;
-            if visits > MAX_GLB_NODE_VISITS {
-                return Err(format!(
-                    "GLB node hierarchy exceeds max traversal budget ({MAX_GLB_NODE_VISITS}; possible cycle or DAG blowup)"
-                ));
             }
             let local = node_local_matrix(&nodes[ni]);
             let world = mat4_mul(&parent_m, &local);
@@ -771,13 +973,18 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                         "GLB exceeds max mesh instance budget ({MAX_GLB_MESH_INSTANCES})"
                     ));
                 }
-                mesh_instances.push((mi as usize, world));
+                let name = |i: usize| nodes[i].get("name").and_then(|v| v.as_str()).map(str::to_string);
+                mesh_instances.push(Hung { name: name(ni).unwrap_or_default(), under: above.and_then(name), at: (mi as usize, world) });
             }
             if let Some(ch) = nodes[ni].get("children").and_then(|v| v.as_array()) {
+                hung += ch.len();
+                if hung > most {
+                    return Err("the nodes of the GLB are not a tree: some hang under several others, or under themselves".into());
+                }
                 for c in ch {
                     if let Some(ci) = c.as_u64() {
                         if let Ok(ci_usize) = usize::try_from(ci) {
-                            stack.push((ci_usize, world, depth + 1));
+                            stack.push((ci_usize, world, depth + 1, Some(ni)));
                         }
                     }
                 }
@@ -786,20 +993,56 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
     }
     if mesh_instances.is_empty() {
         for i in 0..meshes_arr.len() {
-            mesh_instances.push((i, mat4_identity()));
+            mesh_instances.push(Hung { name: String::new(), under: None, at: (i, mat4_identity()) });
         }
     }
+    Ok(mesh_instances)
+}
+
+/// The meshes at `nodes` as one part (empty when they hold no triangles).
+fn read_glb_nodes(images: &GlbImages, nodes: &[Placed], opts: &ImportOptions) -> Result<PolyMesh, String> {
+    let (gltf, bin) = (images.gltf, images.bin);
+    let weld_scale = weld_scale(opts.weld)?;
+    // Determine whether to convert glTF Y-up -> Marmor Z-up: (x, y, z) -> (x, -z, y).
+    // Standard glTF 2.0 is strictly Y-up; legacy marmor-core 0.2/0.4 GLBs without `asset.extras.marmor_yup`
+    // were emitted Z-up and are preserved transparently for backwards compatibility.
+    let gen = gltf
+        .get("asset")
+        .and_then(|a| a.get("generator"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let convert_yup = if let Some(explicit) = opts.yup {
+        explicit
+    } else if let Some(flag) = gltf
+        .get("asset")
+        .and_then(|a| a.get("extras"))
+        .and_then(|e| e.get("marmor_yup"))
+        .and_then(|v| v.as_bool())
+    {
+        flag
+    } else {
+        !(gen.starts_with("marmor-core 0.2") || gen.starts_with("marmor-core 0.4"))
+    };
+
+    let accessors = gltf.get("accessors").and_then(|v| v.as_array()).ok_or("GLB missing accessors")?;
+    let buffer_views = gltf.get("bufferViews").and_then(|v| v.as_array()).ok_or("GLB missing bufferViews")?;
+    let meshes_arr = gltf.get("meshes").and_then(|v| v.as_array()).ok_or("GLB missing meshes")?;
+    let mats_arr = gltf.get("materials").and_then(|v| v.as_array());
 
     let mut out = PolyMesh::new();
-    let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::default();
+    // Marmor writes one node for each part, and parts that lie on each other stay apart.
+    let ours = written_by_marmor(gen);
+    let mut weld: HashMap<(usize, (i64, i64, i64)), usize> = HashMap::default();
     let mut mat_map: HashMap<usize, u16> = HashMap::default();
-    let mut images = GlbImages { gltf: &gltf, bin, cache: HashMap::default(), budget: crate::texture::MAX_LIVE_PIXELS_SANDBOX };
     // UV set read by each textured material slot.
     let mut uv_sets: HashMap<u16, usize> = HashMap::default();
     // The second UV map per face, for materials whose occlusion image is laid out on it.
     let mut second: Vec<Vec<[f32; 2]>> = Vec::new();
+    // The file's normals per face corner, in the scene; a face without them has an empty list.
+    let mut shading: Vec<Vec<Vec3>> = Vec::new();
 
-    for (mesh_idx, world_m) in mesh_instances {
+    for (ni, &(mesh_idx, world_m)) in nodes.iter().enumerate() {
+        let part = if ours { ni } else { 0 };
         let Some(mobj) = meshes_arr.get(mesh_idx) else { continue };
         let Some(prims) = mobj.get("primitives").and_then(|v| v.as_array()) else { continue };
         let flip_winding = mat4_det3(&world_m) < 0.0;
@@ -852,7 +1095,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                     wp_raw
                 };
                 let vi = match weld_scale {
-                    Some(k) => *weld.entry(weld_key_at(wp, k)).or_insert_with(|| out.add_vert(wp)),
+                    Some(k) => *weld.entry((part, weld_key_at(wp, k))).or_insert_with(|| out.add_vert(wp)),
                     None => out.add_vert(wp),
                 };
                 local_v.push(vi);
@@ -881,7 +1124,7 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                                 a.get(3).and_then(|x| x.as_f64()).unwrap_or(1.0) as f32,
                             ])
                         });
-                    let maps = glb_material_maps(mval, &mut images);
+                    let maps = glb_material_maps(mval, images);
                     // A missing factor is glTF's 1 where an image is multiplied by it.
                     let (no_col, no_metal, no_rough) = match &maps {
                         Some((m, _)) => {
@@ -947,13 +1190,23 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
             // The UV set the texture reads; without a texture the first, for one that comes later.
             let uvs: Option<Vec<[f32; 2]>> = Some(mat_slot.and_then(|s| uv_sets.get(&s)).copied().unwrap_or(0))
                 .and_then(|set| prim.get("attributes")?.get(format!("TEXCOORD_{set}"))?.as_u64())
-                .and_then(|a| read_glb_uvs(&gltf, bin, a as usize))
+                .and_then(|a| read_glb_uvs(gltf, bin, a as usize))
                 .filter(|v| v.len() == pos_count);
             let uvs2: Option<Vec<[f32; 2]>> = mat_slot
                 .filter(|s| out.materials.get(*s as usize).is_some_and(|m| m.maps.as_ref().is_some_and(|x| x.occlusion_uv2)))
                 .and_then(|_| prim.get("attributes")?.get("TEXCOORD_1")?.as_u64())
-                .and_then(|a| read_glb_uvs(&gltf, bin, a as usize))
+                .and_then(|a| read_glb_uvs(gltf, bin, a as usize))
                 .filter(|v| v.len() == pos_count);
+
+            let normals: Option<Vec<Vec3>> = prim
+                .get("attributes")
+                .and_then(|a| a.get("NORMAL")?.as_u64())
+                .and_then(|a| read_glb_normals(gltf, bin, a as usize))
+                .filter(|v| v.len() == pos_count)
+                .map(|v| {
+                    let turned = v.into_iter().map(|n| mat4_transform_normal(&world_m, n));
+                    if convert_yup { turned.map(|n| Vec3::new(n.x, -n.z, n.y)).collect() } else { turned.collect() }
+                });
 
             // Read triangle indices (or non-indexed triples)
             let indices: Vec<usize> = if let Some(idx_acc_i) = prim.get("indices").and_then(|v| v.as_u64()) {
@@ -1024,24 +1277,106 @@ pub fn read_glb_bytes_opts(bytes: &[u8], yup_override: Option<bool>, weld_dist: 
                         second.resize(fi, Vec::new());
                         second.push(order.iter().map(|&k| uv[corners[k]]).collect());
                     }
+                    if let Some(n) = &normals {
+                        let order = if flip_winding { [0, 2, 1] } else { [0, 1, 2] };
+                        shading.resize(fi, Vec::new());
+                        shading.push(order.iter().map(|&k| n[corners[k]]).collect());
+                    }
                 }
             }
         }
     }
 
     if out.faces.is_empty() {
-        return Err("GLB contained no triangle meshes".into());
+        return Ok(out);
+    }
+    if ours {
+        take_apart(&mut out);
     }
     let first = out.faces[0].verts[0];
     ensure_outward_winding_if_closed(&mut out);
+    let turned = out.faces[0].verts[0] != first;
+    if !shading.is_empty() {
+        shading.resize(out.faces.len(), Vec::new());
+        if turned {
+            shading.iter_mut().for_each(|c| c.reverse());
+        }
+        keep_file_normals(&mut out, shading);
+    }
     if !second.is_empty() {
         second.resize(out.faces.len(), Vec::new());
-        if out.faces[0].verts[0] != first {
+        if turned {
             second.iter_mut().for_each(|c| c.reverse());
         }
         crate::marks::set_second_uvs(&mut out, crate::bake::ao::UV_MAP, second);
     }
+    if ours {
+        welcome_back(&mut out);
+    }
     Ok(out)
+}
+
+/// Does the file name Marmor as the program that wrote it?
+fn written_by_marmor(generator: &str) -> bool {
+    generator.trim_start().to_ascii_lowercase().starts_with("marmor")
+}
+
+/// Solids that lie flush or meet at a corner within one mesh of ours, as the parts of a game asset
+/// do, share points once these are welded. Each gets its own again.
+fn take_apart(mesh: &mut PolyMesh) {
+    let inv = crate::invariants::MeshInvariants::compute(mesh);
+    if inv.non_manifold_edges + inv.non_manifold_verts > 0 {
+        crate::dualcon::split_pinches(mesh, None);
+    }
+}
+
+/// What Marmor has written comes back in: several parts of a scene, or a group of `game_ready`, are
+/// one part here, whose shells may lie in each other, and grip pads and cards are open skins.
+fn welcome_back(mesh: &mut PolyMesh) {
+    let inv = crate::invariants::MeshInvariants::compute(mesh);
+    mesh.surface = inv.boundary_edges > 0 && inv.is_valid_surface();
+    mesh.attrs.touching = passes_through_itself(mesh);
+}
+
+/// The normals of the file (unit, or zero where it gives none) as the part's shading. Where they
+/// are Marmor's own shading by angle, flat or smooth, the part takes that setting, which later
+/// edits follow; else they are kept as custom normals, as Blender keeps them.
+fn keep_file_normals(mesh: &mut PolyMesh, mut file: Vec<Vec<Vec3>>) {
+    // A file made inside out has its normals turned with its faces.
+    let sides: f64 = file.iter().enumerate().map(|(fi, c)| { let n = mesh.face_normal(fi).normalized(); c.iter().map(|w| w.dot(n)).sum::<f64>() }).sum();
+    if sides < 0.0 {
+        file.iter_mut().flatten().for_each(|w| *w = *w * -1.0);
+    }
+    let least = SAME_SHADING_DEG.to_radians().fcos();
+    let given = |w: &Vec3| w.len_sq() > 0.5;
+    let own = mesh.smooth_angle_deg;
+    let mut auto = Vec::new();
+    for setting in [own, None, Some(180.0)] {
+        mesh.smooth_angle_deg = setting;
+        let mine = mesh.compute_corner_normals();
+        if file.iter().zip(&mine).all(|(f, m)| f.iter().zip(m).all(|(w, n)| !given(w) || w.dot(*n) >= least)) {
+            return;
+        }
+        if setting == own {
+            auto = mine;
+        }
+    }
+    mesh.smooth_angle_deg = own;
+    for (corners, mine) in file.iter_mut().zip(auto) {
+        if corners.is_empty() {
+            *corners = mine;
+        } else {
+            corners.iter_mut().zip(mine).filter(|(w, _)| !given(w)).for_each(|(w, n)| *w = n);
+        }
+    }
+    crate::marks::set_custom_normals(mesh, &file);
+}
+
+/// Do faces of the part cross each other, or do its shells lie in each other?
+fn passes_through_itself(m: &PolyMesh) -> bool {
+    use crate::boolean::{check_overlapping_components, check_self_intersections, OverlapCheck, SELF_INTERSECTION_BUDGET};
+    (!m.surface && crate::invariants::MeshInvariants::compute(m).components > 1 && check_overlapping_components(m) == OverlapCheck::Overlap)
+        || check_self_intersections(m, SELF_INTERSECTION_BUDGET) == OverlapCheck::Overlap
 }
 
 /// Import mesh bytes by format extension (`glb`, `obj`, `stl`) with optional `yup` override for `.glb`.
@@ -1052,8 +1387,11 @@ pub fn import_mesh_bytes_with_opts(bytes: &[u8], ext: &str, yup: Option<bool>) -
 /// Import mesh bytes by format extension with [`ImportOptions`]; `load_mtl` finds an OBJ's
 /// `.mtl` libraries. STL is always welded (`weld: None` is refused).
 pub fn import_mesh_bytes_opts(bytes: &[u8], ext: &str, opts: &ImportOptions, load_mtl: &dyn Fn(&str) -> Option<String>) -> Result<PolyMesh, String> {
+    left_out();
+    unseen_images();
     match ext.trim_start_matches('.').to_lowercase().as_str() {
-        "glb" => read_glb_bytes_opts(bytes, opts.yup, opts.weld),
+        "glb" => read_glb_bytes_opts(bytes, opts),
+        "obj" | "stl" if !opts.parts.is_empty() => Err("parts= chooses parts of a .glb".into()),
         "obj" => read_obj_bytes_opts(bytes, load_mtl, opts.weld),
         "stl" => match opts.weld {
             Some(d) => read_stl_bytes_opts(bytes, d),

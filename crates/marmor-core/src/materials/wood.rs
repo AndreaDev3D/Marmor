@@ -131,7 +131,7 @@ pub(super) fn recipe(name: &str, k: &Kit<'_>) -> Option<Recipe> {
             // Layers of the edge, seen from the sides only.
             let side = || not(Mask::Facing { dir: crate::math::Vec3::Z, lo: 0.6, hi: 0.7 });
             use crate::paint::{Mapping, Mask};
-            ls.push(k.stain(vec![side(), not(Mask::Facing { dir: -crate::math::Vec3::Z, lo: 0.6, hi: 0.7 }), Mask::Pattern { kind: P::Stripes, scale: k.mm(3.2), angle: 90.0, width: 0.42, mapping: Mapping::Box }], [0.55, 0.42, 0.32], 0.8));
+            ls.push(k.stain(vec![side(), not(Mask::Facing { dir: -crate::math::Vec3::Z, lo: 0.6, hi: 0.7 }), Mask::Pattern { kind: P::Stripes, scale: k.mm(3.2), tall: 1.0, angle: 90.0, width: 0.42, mapping: Mapping::Box }], [0.55, 0.42, 0.32], 0.8));
             ls.push(k.uneven(70.0, 0.74, 9));
             k.recipe(k.base(c, 0.0, 0.64), ls, [0.14, 0.0, 0.14, 0.04, 0.06], raw(c))
         }

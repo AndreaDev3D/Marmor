@@ -3041,21 +3041,45 @@ pub fn remesh_octree_report(
     Ok(OctreeRemesh { mesh: out, split_vertices, smoothed_vertices })
 }
 
+/// Pairs the faces round an edge that more than two share, so that each pair wraps the inside of one
+/// solid. `around`: the angle of each face counter-clockwise about the edge, whether it runs along
+/// the edge (then its inside lies before it, else behind it), and the face. Where two solids lie
+/// flush their faces have one angle: the one ends there, then the other begins. Faces without a
+/// partner are the rims of open skins.
+fn wedges(mut around: Vec<(f64, bool, usize)>) -> Vec<(usize, usize)> {
+    const FLUSH: f64 = 1e-3;
+    around.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.2.cmp(&y.2)));
+    let k = around.len();
+    let gap = |i: usize| around[i].0 - if i == 0 { around[k - 1].0 - std::f64::consts::TAU } else { around[i - 1].0 };
+    let widest = (0..k).max_by(|&i, &j| gap(i).total_cmp(&gap(j)).then(j.cmp(&i))).unwrap_or(0);
+    let flush: Vec<bool> = (0..k).map(|i| i != widest && gap(i) < FLUSH).collect();
+    let mut order: Vec<usize> = (0..k).map(|i| (widest + i) % k).collect();
+    order.chunk_by_mut(|_, &j| flush[j]).for_each(|run| run.sort_by_key(|&i| !around[i].1));
+    let (mut open, mut early, mut pairs) = (Vec::new(), Vec::new(), Vec::new());
+    for i in order {
+        let (_, ends, face) = around[i];
+        match (ends, open.last()) {
+            (false, _) => open.push(face),
+            (true, Some(_)) => pairs.extend(open.pop().map(|o| (o, face))),
+            (true, None) => early.push(face),
+        }
+    }
+    pairs.extend(early.into_iter().map_while(|face| open.pop().map(|o| (o, face))));
+    pairs
+}
+
 /// Blender's dualcon runs without its manifold table, so two inside cells that touch only along
 /// an edge or at a corner share that edge (4 quads) or vertex in the output. Marmor's parts must be
 /// valid solids: each such edge's quads are paired around it so that every pair wraps one solid's
 /// side, and each vertex gets one copy per fan of faces so joined. Faces and positions stay
 /// Blender's; only the shared vertices are duplicated (the two pieces touch with no gap).
+/// The same takes solids apart that lay flush in a file and were welded.
 /// Returns the (original, copy) pairs of the vertices added.
 pub fn split_pinches(m: &mut PolyMesh, guide: Option<&[[f32; 3]]>) -> Vec<(usize, usize)> {
     use crate::hash::HashMap;
     let pos: Vec<Vec3> = match guide {
         Some(g) if g.len() == m.verts.len() => g.iter().map(|p| Vec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))).collect(),
         _ => m.verts.clone(),
-    };
-    let normal = |f: &[usize]| {
-        let n = f.len();
-        (0..n).fold(Vec3::ZERO, |s, i| s + pos[f[i]].cross(pos[f[(i + 1) % n]])).normalized()
     };
     let key = |a: usize, b: usize| (a.min(b), a.max(b));
     let mut edges: HashMap<(usize, usize), Vec<usize>> = HashMap::default();
@@ -3067,7 +3091,7 @@ pub fn split_pinches(m: &mut PolyMesh, guide: Option<&[[f32; 3]]>) -> Vec<(usize
     }
     // Pair the faces around every edge used more than twice.
     let mut partner: HashMap<((usize, usize), usize), usize> = HashMap::default();
-    let mut crowded: Vec<(&(usize, usize), &Vec<usize>)> = edges.iter().filter(|(_, fs)| fs.len() > 2 && fs.len() % 2 == 0).collect();
+    let mut crowded: Vec<(&(usize, usize), &Vec<usize>)> = edges.iter().filter(|(_, fs)| fs.len() > 2).collect();
     crowded.sort();
     for (&(a, b), fs) in crowded {
         let (pa, pb) = (pos[a], pos[b]);
@@ -3075,32 +3099,16 @@ pub fn split_pinches(m: &mut PolyMesh, guide: Option<&[[f32; 3]]>) -> Vec<(usize
         let e1 = if u.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
         let e1 = (e1 - u * e1.dot(u)).normalized();
         let e2 = u.cross(e1);
-        let mut around: Vec<(f64, usize, Vec3)> = fs
+        let around = fs
             .iter()
             .map(|&fi| {
-                let f = &m.faces[fi];
-                let c = f.verts.iter().fold(Vec3::ZERO, |s, &v| s + pos[v]) / f.verts.len() as f64;
-                let w = c - pa;
-                (w.dot(e2).fatan2(w.dot(e1)), fi, normal(&f.verts))
+                let f = &m.faces[fi].verts;
+                let w = f.iter().fold(Vec3::ZERO, |s, &v| s + pos[v]) / f.len() as f64 - pa;
+                let along = (0..f.len()).any(|i| (f[i], f[(i + 1) % f.len()]) == (a, b));
+                (w.dot(e2).fatan2(w.dot(e1)), along, fi)
             })
             .collect();
-        around.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
-        let k = around.len();
-        // The wedge from face i to face i+1 (counter-clockwise) is inside when both normals
-        // point away from its middle direction.
-        let inside = |i: usize| {
-            let (t0, _, n0) = around[i];
-            let (mut t1, _, n1) = around[(i + 1) % k];
-            if t1 <= t0 {
-                t1 += std::f64::consts::TAU;
-            }
-            let t = 0.5 * (t0 + t1);
-            let d = e1 * t.fcos() + e2 * t.fsin();
-            n0.dot(d) < 0.0 && n1.dot(d) < 0.0
-        };
-        let off = usize::from(!inside(0));
-        for j in 0..k / 2 {
-            let (f0, f1) = (around[(off + 2 * j) % k].1, around[(off + 2 * j + 1) % k].1);
+        for (f0, f1) in wedges(around) {
             partner.insert(((a, b), f0), f1);
             partner.insert(((a, b), f1), f0);
         }

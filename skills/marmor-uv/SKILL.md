@@ -77,6 +77,7 @@ Front faces -Y, up is +Z. "Upright" means the picture's top points up and text r
 | `unwrap(method="angle")` | The normal choice for curved pieces with seams | Figure: angles off by 1.3 degrees, sizes off by 0.23 |
 | `unwrap(method="minimum_stretch")` | Skin, cloth, domes: even detail matters more than angles | Figure: 2.0 degrees, sizes off by only 0.05 |
 | `follow_active_quads(...)` | Belts, tracks, roads, straps built from quads: gives a straight strip | Needs one face that is already right. `uv_align("straighten")` is no substitute: it squashes an island to a line |
+| `uv_rectify(region=, faces=)` | Sleeves, trouser legs, straps: a grid of quads cut open with `seam()` | One straight rectangle per piece, stretched into the region; no active quad needed |
 
 Then, in this order:
 1. `align_rotation("geometry", axis="z")` turns every island so that up on the model is up in the picture.

@@ -1,5 +1,93 @@
 # Changelog
 
+## Unreleased
+
+- **Characters in pieces:** `game_ready(groups=[("head", ["head_*"], 2048), ("helmet", ["helmet_*"], 512, 0.1)])` gives
+  each group its own mesh, levels, textures and shape keys on one shared skeleton, so that an engine can hide the helmet
+  or swap the gear. What comes off leaves no shade on the rest. See
+  [Baking and game-ready assets](docs/reference/language-and-formats.md#baking-and-game-ready-assets).
+- **Hair as cards in `game_ready(groups=...)`:** see-through sheets of one group that wear the same material become one
+  mesh for each level, also where they cross, instead of a draw call for each part. Lower levels leave out whole cards,
+  first where many lie on each other, and widen the ones beside a bare place. A visor or a cornea keeps a mesh of its own, and without `groups`
+  nothing changes.
+- **`clearance(a, b)` knows contact from overlap:** parts that lie flush say `CONTACT` with a distance of 0 and the
+  place. `INTERSECTING` now means that they share room, by more than 1/10,000 of their size.
+- **Lists of parts:** `add([a, b, c])` and `a | cut([b, c])` take a list, also from a comprehension. A part that only
+  fits once its neighbours are there waits for them, and an error names the item of the list.
+- **Plates that lie on a face join, also with a rounding error between them:** a gap of 0.0000001 to 0.00002 of the
+  size made `add` refuse one such plate in four, or left it as a loose piece. It is closed now. Real gaps stay.
+- **A mirrored part keeps its shading:** `scale(-1, 1, 1)`, and `transform()` with a negative scale, left the normals
+  that `bevel`, `smooth(weighted=true)` and others store as they were, so half of the triangles were lit from behind
+  and baked black. They are mirrored now, and seams and sharp marks stay too.
+- **Small files for faces:** a shape key that moves a few points is written to the `.glb` with those points only (sparse
+  accessors, as Blender's own exporter does). The keys of a head with 35 of them on 4 levels take 2.3 MB instead of
+  37 MB. Nothing is rounded; Blender, three.js and Unity's glTFast read them.
+- **Fuller textures (your baked images change):** the islands of a new atlas are laid out by their outline instead of
+  the box around them, so bent hoses nest and small pieces fill the gaps. Real models use 54 to 62 % of the image
+  instead of 20 to 37 %, which gives them about 1.3 times as many texels per metre; a motorcycle of 5,800 thin pieces
+  uses 34 % instead of 21 %. The paint takes a second pair of samples only where the first two differ, so most bakes
+  take about as long as before (up to 15 % more). A model of many thin strips fills far more of its image than before
+  (39 % instead of 16 %) and takes longer for it (46 % more); a wider `padding=` covers less and goes back
+  to the old time. `padding=` is now the gap between two islands, as the manual says; it
+  was twice that. The default gap is 1/256 of the side: 8 px at 2048, where it was 17. That keeps neighbours apart in
+  the smaller images down to 40 % of the size, about as far as each level of detail is used. More islands than an
+  image can hold are refused at once.
+- **Your own UVs stay:** a part whose UVs come from a UV op or a loaded file keeps that layout in a bake of the whole
+  scene and in `game_ready()`, where every part used to be unwrapped again. Alone in its group it keeps every texel of
+  the texture it already has, and its lower levels wear the same images: the simplifier holds the UV seams. A level too
+  light to hold them gets a texture of its own. Beside other parts the layout is packed as one block. The log says
+  `own UVs kept` or why not; `uv="unwrap"` is the old way.
+- **`uv_rectify(faces=, region=)` for tailored parts:** a sleeve, a trouser leg or a strap that is one grid of quads
+  between its seams becomes a straight rectangle that fills the region you give it. No quad's skew spreads, as it does
+  from the active quad of `follow_active_quads`.
+- **`.gltf` with separate files:** `--out model.gltf` writes `model.gltf`, `model.bin` and `Textures/<image name>.png`,
+  the same model as the `.glb`. Unity's glTFast keeps images inside a `.glb` uncompressed; as files they go through
+  Unity's own importer, with BC7 and *Max Size*. Native program and `marmor-mcp` only.
+- **Loose parts leave no black patch:** `ao_alone=["armour_pad_*", "belt_pouch_*"]` in `bake()` and `game_ready()`
+  names parts that move against the rest, such as shoulder pads on a sleeve. They shade only themselves.
+- **Shade in several poses:** `ao_pose=["rest", "bend:1"]` in `bake()` and `game_ready()` measures each pose and
+  keeps the lightest value, so shade stays only where it is dark in all of them: no black patch under a strap that
+  slides, none in the hollow of the knee. `"rest"` is the model as it stands; one pose works as before.
+- **A loaded `.glb` looks as it does in its file:** `load()` ignored the normals in it and shaded with 30 degrees, so a
+  soft part came back with hard dark triangles. It keeps them now, as Blender does. It also takes files of up to 256 MB
+  (32 MB before), and files whose shells lie in each other or side by side when Marmor wrote them. Bones do not count
+  against the limit of parts any more, so eight rigged heads in one file open.
+- **Look at a finished model:** `marmor render crate.glb --out look.png` works without a script, and so do `eval`,
+  `draw` and `lint`, which know the parts of the file by their names. `load()` reads only the full level of a game
+  asset, where all levels used to lie in each other, and `parts=["head_*"]` chooses by name. A model with several
+  4096 px textures is no longer white in parts: eight images of that size are read, it was two, the colours first.
+- **No light slivers in previews:** a quad that is not flat is drawn as two triangles. Where a surface turns away from
+  the camera one of them can still face it, but it was left out with the quad's normal, and the background showed
+  through a closed mesh. Each triangle now speaks for itself.
+- **Patterns along a tube:** `paint(pattern="weave", mapping="along", scale=0.002)` has one real size round and along,
+  and closes round the tube. `scale=(u, v)` sets both by hand with `mapping="uv"`.
+- **Paint on glass:** dust on a visor, mud on a windscreen or a sticker on a pane was lost in `bake()` and
+  `game_ready()` without a word. Painted see-through faces get a texture set of their own now, with the opacity in the
+  alpha channel: paint hides what lies behind it as far as it covers it. `smart_mat("glass", dirt=0.4)` works too.
+  See-through parts without paint come out as before.
+- **A stroke that misses is a warning:** `paint(stroke=...)` that runs under or over the surface, as after sculpting,
+  only looked weak. A warning names the part, the layer, the share of its points and the distance; `snap=true` helps.
+- **Many clearances at once:** `clearance("wing_*", "hull")` takes names with `*`, or lists of them, and answers with a
+  table. Overlaps show their depth, there and in the lint, which lists the deepest first. `touching("mount_*", "hull")`
+  tells the lint that parts sink into each other on purpose. `clearance_sweep("door", "hull_*")` turns or slides a
+  jointed part through its limits, with what hangs on it, and says how near it comes and where, or where it touches.
+- **Unity gets no sheen:** `game_ready(engine="unity")` leaves out `KHR_materials_sheen` and its images, which glTFast
+  loads but does not show, and `unity.textures` has no sheen file any more. Other engines get it as before.
+- **Files name the version that wrote them:** `.glb`, `.obj`, `.mtl`, `.stl` and `.step` said "marmor-core 0.4" in
+  every release since. They say "Marmor" and the real version now.
+- **Small things:** `join([a, b, c])` takes a list, and `add([a, b], c)` a list and one more part. `revolve` says when an
+  open ring profile became a solid disc. `set_normals_from_faces` and its sisters count the normals that changed, and say
+  why when none did. `game_ready(collision_tris=300)` limits the collision shape.
+  `load()` takes back a file of Marmor's own that holds an open skin, such as a grip pad. A full coat with
+  `blend="multiply"` straight on a `mat()` counted twice. `add` says when the added part loses its paint. `intersect` and `cut` no longer claim an overlap that is not there when
+  one part stands in the opening of a U-shaped one. `fill_slits` in a reference fit closes narrow slits and leaves real
+  openings. A key that passes the limit of a joint by up to 1 % (or 0.1 degrees) is set to the limit, with a warning.
+  `--eye` says when the camera seems to count in another unit than the model.
+  The "bevel clamped" warning names the part and the line. A script may call its macros 16,384 times
+  (2,048 before). Glowing parts show their colour in previews instead of white. "The result passes through itself" says
+  where, also for `set_position`, `pose` and `shape_mix`. Formulas have `round(x)` (half away from zero) and `sign(x)`,
+  and an unknown function in a formula lists the functions that work there instead of 200 modelling ops.
+
 ## 0.8.0 (December 2026)
 
 Models move, talk and are photographed: animation clips, faces, 146 materials, path-traced pictures and

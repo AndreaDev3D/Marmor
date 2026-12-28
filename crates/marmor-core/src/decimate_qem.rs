@@ -31,7 +31,7 @@ pub fn decimate_with(
     triangulate: bool,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
-    let o = CollapseOpts { ratio: target_ratio.clamp(0.05, 1.0), target_faces, weights, symmetry, triangulate, edges: None, poses: &[] };
+    let o = CollapseOpts { ratio: target_ratio.clamp(0.05, 1.0), target_faces, weights, symmetry, triangulate, edges: None, poses: &[], keep_uvs: false };
     decimate_blender(mesh, &o, op_id)
 }
 
@@ -44,13 +44,14 @@ pub fn decimate_blender(mesh: &PolyMesh, o: &CollapseOpts, op_id: u32) -> Result
     if (o.target_faces.is_none() && o.ratio >= 1.0) || mesh.faces.len() <= 3 {
         return Ok(mesh.clone());
     }
-    let (verts, faces) = decimate_collapse(mesh, o);
+    let (verts, faces, mut uvs) = decimate_collapse(mesh, o);
     let mut out = PolyMesh::new();
     out.materials = mesh.materials.clone();
     out.smooth_angle_deg = mesh.smooth_angle_deg;
     out.weighted_normals = mesh.weighted_normals;
+    out.own_uvs = mesh.own_uvs && !uvs.is_empty();
     let mut remap: Vec<Option<usize>> = vec![None; verts.len()];
-    for (poly, src) in faces {
+    for (i, (poly, src)) in faces.into_iter().enumerate() {
         let mut nv = SmallVec::<[usize; 4]>::new();
         for &vi in &poly {
             let mapped = match remap[vi] {
@@ -66,6 +67,9 @@ pub fn decimate_blender(mesh: &PolyMesh, o: &CollapseOpts, op_id: u32) -> Result
         let fi = out.add_face(nv, op_id, None);
         out.faces[fi].mat_id = mesh.faces[src].mat_id;
         out.faces[fi].tags = mesh.faces[src].tags.clone();
+        if let Some(uv) = uvs.get_mut(i) {
+            out.faces[fi].uvs = std::mem::take(uv);
+        }
     }
     // A closed part must stay closed: refuse (naming decimate) rather than hand on a collapse
     // that left an edge on more or fewer than two faces.

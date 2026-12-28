@@ -174,6 +174,7 @@ struct SceneSnapshot {
     sheets: BTreeMap<String, Arc<crate::sheet::Sheet>>,
     clips: Vec<crate::animation::Clip>,
     sockets: Vec<crate::socket::Socket>,
+    touching: Vec<Touching>,
 }
 
 /// Full transactional savepoint for `eval_script`, isolated from `undo_stack` and `snapshots`
@@ -231,11 +232,31 @@ pub struct Scene {
     pub clips: Vec<crate::animation::Clip>,
     /// Named places where an engine attaches something, in the order they were made.
     pub sockets: Vec<crate::socket::Socket>,
+    /// Pairs of parts that are meant to sink into each other.
+    pub touching: Vec<Touching>,
+}
+
+/// Parts that are meant to sink into each other, such as brackets in a hull: the lint does not report
+/// their overlap.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Touching {
+    /// Names of parts or of instance sets; `*` stands for any letters.
+    pub a: String,
+    pub b: String,
+    /// Overlaps deeper than this are reported all the same.
+    pub depth: Option<f64>,
+}
+
+impl Touching {
+    fn allows(&self, a: [&str; 2], b: [&str; 2], depth: f64) -> bool {
+        let fits = |pattern: &str, names: [&str; 2]| names.iter().any(|n| crate::game_ready::fits(pattern, n));
+        self.depth.is_none_or(|most| depth <= most) && (fits(&self.a, a) && fits(&self.b, b) || fits(&self.a, b) && fits(&self.b, a))
+    }
 }
 
 /// Formats that hold animation clips and sockets.
 fn animated(ext: &str) -> bool {
-    matches!(ext, "glb" | "blend") || crate::usd::is_usd(ext)
+    matches!(ext, "glb" | "gltf" | "blend") || crate::usd::is_usd(ext)
 }
 
 fn write_picture(path: &Path, bytes: &[u8]) -> Result<(), SceneError> {
@@ -278,6 +299,7 @@ impl Scene {
             sheets: BTreeMap::new(),
             clips: Vec::new(),
             sockets: Vec::new(),
+            touching: Vec::new(),
         }
     }
 
@@ -423,12 +445,13 @@ impl Scene {
         let k = self.unit.meters_per_unit();
         // A `.glb` is read in metres: a weld distance given in scene units is converted (the
         // default weld stays the file-unit grid it always was).
-        let mut opts = *opts;
+        let mut opts = opts.clone();
         if is_glb && k != 1.0 {
             if let Some(d) = opts.weld.filter(|&d| d != crate::import::WELD_DISTANCE) {
                 opts.weld = Some(d * k);
             }
         }
+        opts.pixels = self.most_pixels();
         let opts = &opts;
         let mut mesh = if let Some(bytes) = self.assets.get(path_or_key) {
             crate::import::import_mesh_bytes_opts(bytes, ext.unwrap_or("glb"), opts, &|_: &str| None)?
@@ -458,14 +481,61 @@ impl Scene {
                 crate::import::import_mesh_opts(target_path, opts)?
             }
         };
-        // glTF positions are always metres (and `.glb` export scales to
-        // metres), so convert them back to the scene unit. `.obj`/`.stl`
-        // carry no unit and are read as model units, matching their export.
+        self.settle_loaded(&mut mesh, is_glb);
+        Ok(mesh)
+    }
+
+    /// [`Self::load_asset_mesh_opts`] for a part of this scene: an image the scene has already is
+    /// shared, and the limit is that of all images together.
+    pub fn load_model_mesh(&mut self, path_or_key: &str, opts: &crate::import::ImportOptions) -> Result<PolyMesh, String> {
+        let known = self.textures.known(self.most_pixels());
+        let mesh = self.load_asset_mesh_opts(path_or_key, &crate::import::ImportOptions { known, ..opts.clone() });
+        self.textures.adopt(crate::import::images_read());
+        mesh
+    }
+
+    /// Pixels of the images of a scene that may be decoded.
+    fn most_pixels(&self) -> usize {
+        if self.allow_fs_import { crate::texture::MAX_LIVE_PIXELS } else { crate::texture::MAX_LIVE_PIXELS_SANDBOX }
+    }
+
+    /// glTF positions are always metres (and `.glb` export scales to metres), so convert them back
+    /// to the scene unit. `.obj`/`.stl` carry no unit and are read as model units, matching their
+    /// export.
+    fn settle_loaded(&self, mesh: &mut PolyMesh, is_glb: bool) {
+        let k = self.unit.meters_per_unit();
         if is_glb && k != 1.0 {
             let s = 1.0 / k;
             mesh.scale(Vec3::new(s, s, s));
         }
-        Ok(mesh)
+        mesh.own_uvs = mesh.faces.iter().all(|f| f.uvs.len() == f.verts.len());
+    }
+
+    /// Open a finished model: every mesh of a `.glb` becomes a part under its own name, an `.obj` or
+    /// `.stl` the one part `model`. Lower levels and collision shapes stay out, as in `load()`.
+    pub fn open_model(&mut self, path_or_key: &str) -> Result<(), String> {
+        let opts = crate::import::ImportOptions { pixels: self.most_pixels(), known: self.textures.known(self.most_pixels()), ..Default::default() };
+        let is_glb = Path::new(path_or_key).extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
+        let parts = if is_glb {
+            let bytes = self.read_asset_bytes(path_or_key, "model", crate::import::MAX_GLB_BYTES as u64)?;
+            let mut parts = crate::import::read_glb_parts(&bytes, &opts)?;
+            self.textures.adopt(crate::import::images_read());
+            parts.iter_mut().for_each(|(_, m)| self.settle_loaded(m, true));
+            parts
+        } else {
+            vec![("model".to_string(), self.load_asset_mesh_opts(path_or_key, &opts)?)]
+        };
+        let n = crate::import::left_out();
+        for (name, mesh) in parts {
+            self.set_part(name, mesh).map_err(|e| e.to_string())?;
+        }
+        if n > 0 {
+            self.push_note(format!("{n} lower level(s) and collision shape(s) of the model are left out"));
+        }
+        if let Some(w) = crate::import::unseen_images() {
+            self.push_warning(w);
+        }
+        Ok(())
     }
 
     /// Load a mesh from attached in-memory assets or (if `allow_fs_import`) from disk.
@@ -608,6 +678,25 @@ impl Scene {
         let mesh = if scene { self.merged_scene_mesh()? } else { self.merged_mesh(part_opt)? };
         let marks = if spec.style.rig { self.marks(if scene { None } else { part_opt.or_else(|| self.last_part_name()) }) } else { Default::default() };
         crate::render::render_spec_png_bytes(&mesh, spec, self.unit, &marks).map_err(SceneError::OpFailed)
+    }
+
+    /// What to say when the free camera counts in another unit than the model: it stands far away from
+    /// all of it, or closer to its target than any lens looks.
+    pub fn camera_note(&self, spec: &crate::render::MeasuredSpec) -> Option<String> {
+        let cam = spec.eye.as_ref()?;
+        let mut all = crate::math::Aabb::empty();
+        self.parts.values().map(|p| p.mesh.aabb()).filter(|b| b.is_valid()).for_each(|b| {
+            all.include(b.min);
+            all.include(b.max);
+        });
+        let size = all.is_valid().then(|| all.size().len())?;
+        let (away, u) = ((cam.look - cam.eye).len(), self.unit);
+        let off = cam.look.max(all.min).min(all.max) - cam.look;
+        let far = away > 12.0 * size && off.len() > size;
+        (far || away < 0.01 * size).then(|| {
+            let n = crate::render::fmt_num;
+            format!("the camera stands {} {u} from its target, and the model is {} {u} across: --eye and --look count in the script's unit; a loaded .glb is in metres unless the script begins with units(\"cm\"), or --unit cm is given", n(away), n(size))
+        })
     }
 
     /// Measure the scene against calibrated reference drawings (see [`crate::fit`]).
@@ -768,6 +857,7 @@ impl Scene {
     pub fn export_scene_bytes(&self, ext: &str) -> Result<Vec<u8>, SceneError> {
         match ext.trim_start_matches('.').to_lowercase().as_str() {
             "glb" => self.export_scene_glb_bytes(true),
+            "gltf" => Err(SceneError::OpFailed(crate::gltf_files::NEEDS_FILES.into())),
             e if crate::usd::is_usd(e) => self.export_usd_bytes(e),
             "obj" => {
                 let meshes = self.collect_scene_meshes()?;
@@ -811,7 +901,7 @@ impl Scene {
     }
 
     /// Export all named scene parts as a multi-part scene file
-    /// (`.glb`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.stp`, `.png`, `.svg`).
+    /// (`.glb`, `.gltf`, `.blend`, `.obj`, `.3mf`, `.stl`, `.step`, `.stp`, `.png`, `.svg`).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn export_scene_path(&self, path: &Path) -> Result<usize, SceneError> {
         if crate::texture::is_folder_path(path) {
@@ -833,6 +923,11 @@ impl Scene {
                 let len = std::fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
                 Ok(len)
             }
+            "gltf" => crate::gltf_files::save(path, |bin| {
+                let opts = GlbSceneOptions { yup: true, ..Default::default() };
+                self.with_export_nodes(|nodes, rig| crate::export::scene_gltf(nodes, self.unit, opts, rig, &self.clips, &self.sockets, Some(bin)))
+            })
+            .map_err(SceneError::OpFailed),
             e if crate::usd::is_usd(e) => crate::usd::save(path, |f| self.usd_files(f)).map_err(SceneError::OpFailed),
             "obj" => {
                 // With a material library next to it (`.mtl`, same name) when parts have materials.
@@ -853,7 +948,7 @@ impl Scene {
                 Ok(bytes.len())
             }
             _ => Err(SceneError::OpFailed(format!(
-                "unsupported scene export extension '.{ext}' (supported: .glb, .usdz, .usda, .blend, .obj, .3mf, .stl, .step, .png, .gif, .svg)"
+                "unsupported scene export extension '.{ext}' (supported: .glb, .gltf, .usdz, .usda, .blend, .obj, .3mf, .stl, .step, .png, .gif, .svg)"
             ))),
         }
     }
@@ -906,6 +1001,7 @@ impl Scene {
             sheets: self.sheets.clone(),
             clips: self.clips.clone(),
             sockets: self.sockets.clone(),
+            touching: self.touching.clone(),
         }
     }
 
@@ -945,6 +1041,7 @@ impl Scene {
         self.sheets = tx.pre_snapshot.sheets;
         self.clips = tx.pre_snapshot.clips;
         self.sockets = tx.pre_snapshot.sockets;
+        self.touching = tx.pre_snapshot.touching;
         self.snapshots = tx.snapshots;
         self.undo_stack = tx.undo_stack;
         self.query_notes.clear();
@@ -992,6 +1089,7 @@ impl Scene {
         self.sheets = snap.sheets;
         self.clips = snap.clips;
         self.sockets = snap.sockets;
+        self.touching = snap.touching;
         self.query_notes.clear();
         self.eval_warnings.clear();
         Ok(())
@@ -1011,6 +1109,7 @@ impl Scene {
         self.sheets = snap.sheets;
         self.clips = snap.clips;
         self.sockets = snap.sockets;
+        self.touching = snap.touching;
         self.query_notes.clear();
         self.eval_warnings.clear();
         Ok(())
@@ -1051,7 +1150,7 @@ impl Scene {
             if mesh.faces.is_empty() {
                 return Err(SceneError::InvariantViolation {
                     part: name,
-                    reason: "empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance)".into(),
+                    reason: "empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance; clearance(a, b) gives the depth of an overlap)".into(),
                 });
             }
             if !inv.watertight || !inv.consistent_winding || inv.non_manifold_edges > 0 || inv.nan_verts > 0 {
@@ -1090,7 +1189,7 @@ impl Scene {
             // Shells that only touch along edges or at points are kept (nothing shared to
             // z-fight); shells that share a wall or overlap in volume are refused.
             let mut touching_shells = false;
-            if overlap == OverlapCheck::Overlap {
+            if overlap == OverlapCheck::Overlap && !mesh.attrs.touching {
                 let r = crate::shell_contact::classify(&mesh);
                 let at = r.at.map(|p| format!(" near ({:.3}, {:.3}, {:.3})", p.x, p.y, p.z)).unwrap_or_default();
                 let what = match r.contact {
@@ -1207,18 +1306,22 @@ impl Scene {
         // Parts left out still cast occlusion.
         let context: Vec<Arc<PolyMesh>> = self.parts.iter().filter(|(k, _)| !names.contains(k)).map(|(_, p)| Arc::clone(&p.mesh)).collect();
         // The same parts in the same order as they stand in the pose; copies stay as they are.
-        let pose = o.ao_pose.as_deref().map(|w| self.in_pose(w).map_err(|e| format!("ao_pose: {e}"))).transpose()?;
-        let posed: Vec<Arc<PolyMesh>> = pose.iter().flat_map(|s| {
-            let part = |k: &String| Arc::clone(&s.parts[k].mesh);
+        let poses = self.in_poses(&o.ao_pose)?;
+        let poses: Vec<Vec<&PolyMesh>> = poses.iter().map(|s| s.as_ref().map_or_else(Vec::new, |s| {
+            let part = |k: &String| &*s.parts[k].mesh;
             let rest = self.parts.keys().filter(|k| !names.contains(k)).map(part);
-            names.iter().map(part).chain(meshes[parts..].iter().cloned()).chain(rest).collect::<Vec<_>>()
-        }).collect();
-        let posed: Vec<&PolyMesh> = posed.iter().map(|m| &**m).collect();
+            names.iter().map(part).chain(meshes[parts..].iter().map(|m| &**m)).chain(rest).collect()
+        })).collect();
         let targets: Vec<&PolyMesh> = meshes.iter().map(|m| &**m).collect();
         let context: Vec<&PolyMesh> = context.iter().map(|m| &**m).collect();
         let mut o = o.clone();
         o.focus_on(&names.iter().map(String::as_str).collect::<Vec<_>>())?;
-        let out = crate::bake::bake(&targets, None, &context, &posed, &o, &mut self.bake_masks)?;
+        if !o.ao_alone.is_empty() {
+            o.check_alone(&self.parts.keys().map(String::as_str).collect::<Vec<_>>())?;
+            let rest = self.parts.keys().filter(|k| !names.contains(k));
+            o.circles = names.iter().map(|n| o.circle(n)).chain(meshes[parts..].iter().map(|_| 0)).chain(rest.map(|n| o.circle(n))).collect();
+        }
+        let out = crate::bake::bake_painted(&targets, &context, &poses, &o, &mut self.bake_masks)?;
         for (k, m) in out.meshes.into_iter().enumerate() {
             if k < parts {
                 let ptr = Arc::clone(&meshes[k]);
@@ -1288,8 +1391,8 @@ impl Scene {
     /// Lower levels of detail and the collision shape of a game asset: left out of previews and
     /// single-mesh exports, where they would sit on top of LOD0.
     pub fn is_secondary(&self, name: &str) -> bool {
-        let stem = crate::rig::collision_of(name).or_else(|| crate::rig::lower_level(name));
-        stem.is_some_and(|s| self.parts.contains_key(&format!("{s}_LOD0"))) || self.is_level_of_moving_part(name)
+        let full = |s: &str| self.parts.contains_key(&format!("{s}_LOD0"));
+        crate::rig::collision_of(name).is_some_and(|s| crate::rig::has_full_level(s, self.parts.keys().map(|n| (n.as_str(), self.part_groups.get(n).map(String::as_str))))) || crate::rig::lower_level(name).is_some_and(full) || self.is_level_of_moving_part(name)
     }
 
     /// The images of every textured material as files for an engine (see
@@ -2004,7 +2107,7 @@ impl Scene {
                 ));
             }
             let overlap = entry.overlap_check();
-            if overlap == OverlapCheck::Overlap {
+            if overlap == OverlapCheck::Overlap && !entry.mesh.attrs.touching {
                 all_manifold = false;
                 part_has_issue = true;
                 warnings.push(format!(
@@ -2191,7 +2294,7 @@ impl Scene {
     /// Run deterministic Layer A geometric craftsmanship lint & pairwise assembly contact graph.
     pub fn lint(&self, opts: crate::invariants::LintOptions) -> crate::invariants::LintReport {
         use crate::invariants::{lint_part_invariants, LintFinding, LintReport, LintSeverity};
-        use crate::spatial::{apart, classify_prepared, coplanar_overlap_prepared, ContactKind, PartContact, Prepared};
+        use crate::spatial::{apart, classify_prepared, coplanar_overlap_prepared, overlap_depth, ContactKind, PartContact, Prepared};
 
         let mut findings: Vec<LintFinding> = Vec::new();
         // Every placed solid: the parts (lower levels of detail and collision shapes lie on top of
@@ -2221,15 +2324,19 @@ impl Scene {
         // before any triangle work, so a vehicle-sized assembly (~100 parts, ~5k pairs) still
         // lints in well under a second; the bound only guards against pathological scenes.
         let mut contacts: Vec<PartContact> = Vec::new();
+        let mut allowed = 0;
         // Pair findings, grouped by (code, side a, side b) where a copy's side is its set name:
-        // (code, part label, message, pair names).
-        let mut pair_findings: Vec<(&'static str, String, String, Vec<String>)> = Vec::new();
-        let mut push_pair = |code: &'static str, la: &str, lb: &str, pair: String, message: String| {
+        // (code, part label, message, pair names, depth of the overlap).
+        let mut pair_findings: Vec<(&'static str, String, String, Vec<String>, f64)> = Vec::new();
+        let mut push_pair = |code: &'static str, la: &str, lb: &str, pair: String, message: String, depth: f64| {
             let label = format!("{la}<->{lb}");
             if let Some(g) = pair_findings.iter_mut().find(|g| g.0 == code && g.1 == label) {
                 g.3.push(pair);
+                if depth > g.4 {
+                    (g.2, g.4) = (message, depth);
+                }
             } else {
-                pair_findings.push((code, label, message, vec![pair]));
+                pair_findings.push((code, label, message, vec![pair], depth));
             }
         };
         if (2..=MAX_LINT_ITEMS).contains(&items.len()) {
@@ -2254,7 +2361,7 @@ impl Scene {
             };
             let compared = crate::par::each(near.len(), |k| {
                 let (i, j) = near[k];
-                let (Some(a), Some(b)) = (&ready[i], &ready[j]) else { return (ContactKind::Disjoint, f64::INFINITY, None, 0.0) };
+                let (Some(a), Some(b)) = (&ready[i], &ready[j]) else { return (ContactKind::Disjoint, f64::INFINITY, None, 0.0, 0.0) };
                 let (kind, dist, sliver) = if a.mesh.surface || b.mesh.surface {
                     let (k, d) = crate::surface::classify_contact_open(a.mesh, b.mesh, opts.grazing_ratio);
                     (k, d, None)
@@ -2262,10 +2369,11 @@ impl Scene {
                     classify_prepared(a, b, opts.grazing_ratio)
                 };
                 let same = if kind == ContactKind::Disjoint { 0.0 } else { coplanar_overlap_prepared(a, b, ZFIGHT_PLANE_RATIO * pair_scale(i, j)).0 };
-                (kind, dist, sliver, same)
+                let depth = if kind == ContactKind::Intersecting { overlap_depth(a, b) } else { 0.0 };
+                (kind, dist, sliver, same, depth)
             });
             {
-                for (&(i, j), (kind, dist, sliver, same)) in near.iter().zip(compared) {
+                for (&(i, j), (kind, dist, sliver, same, depth)) in near.iter().zip(compared) {
                     let (na, sa) = (&items[i].0, items[i].1);
                     let (nb, sb) = (&items[j].0, items[j].1);
                     if kind != ContactKind::Disjoint {
@@ -2274,17 +2382,20 @@ impl Scene {
                             b: nb.clone(),
                             kind,
                             min_distance: dist,
+                            depth,
                         });
                     }
                     let (la, lb) = (sa.unwrap_or(na), sb.unwrap_or(nb));
                     let pair = format!("{na}<->{nb}");
                     match kind {
+                        ContactKind::Intersecting if self.touching.iter().any(|t| t.allows([na, la], [nb, lb], depth)) => allowed += 1,
                         ContactKind::Intersecting => push_pair(
                             "PART_INTERSECTION",
                             la,
                             lb,
                             pair.clone(),
-                            "parts volumetrically interpenetrate (add clearance or boolean-union)".into(),
+                            format!("parts volumetrically interpenetrate, depth={depth:.4} (add clearance or boolean-union; touching(\"a\", \"b\") when it is meant)"),
+                            depth,
                         ),
                         ContactKind::NearGap => push_pair(
                             "GRAZING_GAP",
@@ -2292,6 +2403,7 @@ impl Scene {
                             lb,
                             pair.clone(),
                             format!("unintended micro-gap (min_dist={dist:.5}); seat flush with on()/align() or widen clearance"),
+                            0.0,
                         ),
                         ContactKind::FlushContact | ContactKind::Disjoint => {}
                     }
@@ -2308,6 +2420,7 @@ impl Scene {
                                 "a sliver of {thin} thinner than {:.4} lies against {other} near ({:.3}, {:.3}, {:.3}); widen the gap or cut the sliver away",
                                 sl.depth, sl.at.x, sl.at.y, sl.at.z
                             ),
+                            0.0,
                         );
                     }
                     if kind != ContactKind::Disjoint {
@@ -2321,13 +2434,16 @@ impl Scene {
                                 format!(
                                     "coincident same-facing surfaces (area={same:.4}) will flicker; inset/offset one part or cut it from the other"
                                 ),
+                                0.0,
                             );
                         }
                     }
                 }
             }
         }
-        for (code, label, message, pairs) in pair_findings {
+        // The overlaps first, the deepest on top.
+        pair_findings.sort_by(|a, b| b.4.total_cmp(&a.4));
+        for (code, label, message, pairs, _) in pair_findings {
             let (part, message) = if pairs.len() == 1 {
                 (pairs[0].clone(), message)
             } else {
@@ -2357,6 +2473,7 @@ impl Scene {
             clean: findings.is_empty(),
             findings,
             contacts,
+            allowed,
         }
     }
 }

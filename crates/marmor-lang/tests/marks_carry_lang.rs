@@ -190,3 +190,53 @@ fn mirrored_copies_turn_their_custom_normals() {
     }
     assert_eq!(checked, 48);
 }
+
+/// Stored normals of each corner by its place, to compare a part with its mirror image.
+fn normals_at(m: &PolyMesh) -> Vec<(Vec3, Vec3, Vec3)> {
+    let cn = marks::custom_normals_world(m).expect("custom normals kept");
+    let corners = |(fi, f): (usize, &marmor_core::mesh::Face)| {
+        let n = m.face_normal(fi).normalized();
+        f.verts.iter().zip(&cn[fi]).map(|(&v, w)| (m.verts[v], *w, n)).collect::<Vec<_>>()
+    };
+    m.faces.iter().enumerate().flat_map(corners).collect()
+}
+
+/// `scale(-1, 1, 1)` and the other mirroring scales give the mirror image, its shading included.
+#[test]
+fn a_mirroring_scale_mirrors_the_custom_normals_and_keeps_the_marks() {
+    let made = "box(1, 0.6, 0.3) | bevel(all, 0.08, 3) | move(1, 0, 0)";
+    for (op, by) in [
+        ("scale(-1, 1, 1)", Vec3::new(-1.0, 1.0, 1.0)),
+        ("scale(1, -1, 1)", Vec3::new(1.0, -1.0, 1.0)),
+        ("scale(-1, -1, -1)", Vec3::new(-1.0, -1.0, -1.0)),
+        ("transform(\"all\", scale=(-1, 1, 1), pivot=(0, 0, 0))", Vec3::new(-1.0, 1.0, 1.0)),
+    ] {
+        let (s, out) = run(&format!("a = {made}\nb = {made} | mark_sharp(\"all\") | seam(\"all\") | {op}\n"));
+        assert!(!out.contains("dropped"), "{op}: {out}");
+        let (a, b) = (part(&s, "a"), part(&s, "b"));
+        let (from, to) = (normals_at(a), normals_at(b));
+        assert_eq!(from.len(), to.len());
+        let image = |v: Vec3| Vec3::new(v.x * by.x, v.y * by.y, v.z * by.z);
+        for (p, w, n) in &from {
+            let near = |q: &&(Vec3, Vec3, Vec3)| (q.0 - image(*p)).len() < 1e-9 && angle_deg(q.2, image(*n)) < 0.01;
+            let (_, got, _) = to.iter().find(near).unwrap_or_else(|| panic!("{op}: no corner at the image of {p:?}"));
+            assert!(angle_deg(*got, image(*w)) < 0.05, "{op}: at {p:?} {got:?} is not the image of {w:?}");
+        }
+        for kind in [marks::EdgeMark::Seam, marks::EdgeMark::Sharp] {
+            assert_eq!(marks::edge_marks(b, kind), marks::mesh_edges(b), "{op}: {kind:?}");
+        }
+    }
+}
+
+/// A sheet turned over shows the shade of its other side: the normals are reversed, not mirrored.
+#[test]
+fn a_surface_turned_over_reverses_its_custom_normals() {
+    let (s, _) = run("m = box(2, 2, 2) | smooth() | point_normals(to=(3, 0, 5))\n");
+    let m = part(&s, "m");
+    let mut over = m.clone();
+    over.flip_winding();
+    let (a, b) = (marks::custom_normals_world(m).expect("custom"), marks::custom_normals_world(&over).expect("custom"));
+    for (x, y) in a.iter().zip(&b) {
+        assert!(x.iter().rev().zip(y).all(|(x, y)| angle_deg(*x, *y * -1.0) < 0.05), "{x:?} {y:?}");
+    }
+}

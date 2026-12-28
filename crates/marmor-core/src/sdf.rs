@@ -839,8 +839,9 @@ fn polygonize(g: &Grid, val: &mut [f64], op_id: u32) -> Result<PolyMesh, String>
     if !inv.is_valid_solid() {
         return Err(format!("the voxel grid ({h:.4}) could not mesh this field cleanly (NM={}, B={}); use a smaller voxel", inv.non_manifold_edges, inv.boundary_edges));
     }
-    if !no_self_intersection(&out) {
-        return Err(format!("the meshed surface passes through itself; use a smaller voxel than {h:.4}"));
+    if let (crate::boolean::OverlapCheck::Overlap, at) = crate::boolean::check_self_intersections_with_witness(&out, crate::boolean::SELF_INTERSECTION_BUDGET) {
+        let at = crate::validity::near(at);
+        return Err(format!("the meshed surface passes through itself{at}; use a smaller voxel than {h:.4}"));
     }
     Ok(out)
 }

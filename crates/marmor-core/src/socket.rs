@@ -108,23 +108,24 @@ impl Scene {
         }).collect()
     }
 
-    /// Let the sockets of merged parts go on with the asset they became: on its full level when
-    /// `on_level`, or where a bone holds them, else on the asset's own node. Those on a part in
-    /// `renamed` go on with its new name. `prefix` leads the names an engine looks for.
-    pub(crate) fn carry_sockets(&mut self, merged: &[&str], renamed: &[(String, String)], asset: &str, on_level: bool, prefix: &str) {
-        let level = format!("{asset}_LOD0");
-        let has_level = self.get_part(&level).is_ok();
+    /// Let the sockets of merged parts go on with the asset they became: on the full level that each
+    /// part is in (`merged`) when `on_level`, or where a bone holds them, else on the asset's own
+    /// node. Those on a part in `renamed` go on with its new name. `asset`: its name and a full
+    /// level for the sockets of the model as a whole. `prefix` leads the names an engine looks for.
+    pub(crate) fn carry_sockets(&mut self, merged: &[(&str, Option<String>)], renamed: &[(String, String)], (asset, first): (&str, Option<String>), on_level: bool, prefix: &str) {
         for s in &mut self.sockets {
             if let Some((_, new)) = renamed.iter().find(|r| Some(&r.0) == s.part.as_ref()) {
                 s.part = Some(new.clone());
                 continue;
             }
             let whole = s.part.is_none() && s.group.is_none();
-            if !whole && !s.part.as_deref().is_some_and(|p| merged.contains(&p)) {
+            let into = merged.iter().find(|m| Some(m.0) == s.part.as_deref());
+            if !whole && into.is_none() {
                 continue;
             }
-            if has_level && (on_level || s.bone.is_some()) {
-                s.part = Some(level.clone());
+            let level = into.map_or(&first, |m| &m.1);
+            if level.is_some() && (on_level || s.bone.is_some()) {
+                s.part.clone_from(level);
             } else {
                 (s.part, s.bone, s.group) = (None, None, Some(asset.to_string()));
             }

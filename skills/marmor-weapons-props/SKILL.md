@@ -120,8 +120,8 @@ clearance(_pulled, frame)
 ```
 
 - **The hole tells the truth.** When a slide goes back, the player looks at what was under it. Model that floor and those walls, dark and simple, and nothing deeper.
-- **Leave 0.3 mm between sliding parts.** Flush faces flicker as soon as they move, and `clearance` calls touching parts `INTERSECTING`.
-- **Limits set by eye are wrong.** On a tool with nine joints six had the wrong sign or let a corner sweep through its base. Test both ends of every range on copies: `move(-pivot) | rot(...) | move(pivot)`, then `clearance`.
+- **Leave 0.3 mm between sliding parts.** Flush faces flicker as soon as they move. `clearance` says `CONTACT` for parts that touch and `INTERSECTING` only for those that share room.
+- **Limits set by eye are wrong.** On a tool with nine joints six had the wrong sign or let a corner sweep through its base. `clearance_sweep("lever")` turns the part through its whole range and names the angles where it touches or cuts another part.
 - **A grip comes from a table:** height, front, back, half width, squareness, one row per station, lofted. The same table grown by 2 mm, less itself shrunk, cut to an outline from the side, is a rubber pad that lies perfectly on the grip. Arms, forks and handles that change section on the way are easiest the same way, as a `polyhedron` of rings from a small script.
 - **Same axis, same part.** Mirror both sides of a lever into one part if they move together.
 

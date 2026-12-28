@@ -405,10 +405,37 @@ const MAX_PARSE_DEPTH: usize = 128;
 /// Blend-band segments per weld radius when `segs=` is not given.
 const DEFAULT_WELD_SEGS: usize = 4;
 const MAX_BATCH_POINTS: usize = 512;
+/// Pairs of parts one `clearance` measures.
+const MAX_CLEARANCE_PAIRS: usize = 20_000;
+
+/// A part that `clearance` measures. `named`: by its own name, not by its place in the call.
+struct Measured {
+    name: String,
+    named: bool,
+    mesh: PolyMesh,
+}
+
+/// Where the parts of a boolean's operand stood in the script: `add([a, b, c])` gives b and c to a,
+/// and a list `at=` places that close different gaps holds each part once for each place.
+#[derive(Clone, Copy)]
+struct ListedFrom {
+    /// The number of the first one in the list that was written.
+    first: usize,
+    /// How many of them in a row are one part of that list.
+    each: usize,
+}
+
+impl Default for ListedFrom {
+    fn default() -> Self {
+        Self { first: 1, each: 1 }
+    }
+}
 const MAX_COMP_ITERS: usize = 512;
 const MAX_TOTAL_COMP_STEPS: usize = 8192;
 const MAX_MACRO_DEPTH: usize = 16;
-const MAX_MACRO_CALLS: usize = 2048;
+/// Stops a script that runs away (macros of macros multiply at every level); a generated character
+/// uses some thousands.
+const MAX_MACRO_CALLS: usize = 16_384;
 
 /// Count-like arguments (segs, levels, n, degree) must be whole non-negative integers.
 fn whole_count(v: f64, ctx: &str) -> Result<usize, String> {
@@ -521,6 +548,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "nurbs" | "bspline" => 3,
         "nurbs_surface" | "nurbs_surf" => 3,
         "clearance" | "section" => 2,
+        "touching" | "clearance_sweep" => 3,
         "features" | "facts" => 1,
         "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" => 1,
         "separate" => 1,
@@ -632,7 +660,7 @@ fn check_positional_count(n: usize, max: Option<usize>, allowed_kw: Option<&[&st
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "icosphere", "ico_sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "bezier", "nurbs",
-    "bspline", "nurbs_surface", "nurbs_surf", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "separate", "group", "pivot", "joint", "inst", "instance", "sqrt", "sin",
+    "bspline", "nurbs_surface", "nurbs_surf", "clearance", "clearance_sweep", "touching", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "separate", "group", "pivot", "joint", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad",
     "plane", "circle", "grid", "screw", "skin", "polyhedron",
 ];
@@ -1093,7 +1121,7 @@ fn is_bare_selector_kw(id: &str) -> bool {
 /// Built-in names younger than 0.7.0. A script may have had a macro of that name all along, so its
 /// own `def` wins. Every new operation or function belongs here.
 const YIELDING: &[&str] =
-    &["animate", "attach", "cracks", "frost", "moss", "mud", "oil", "peel", "polyhedron", "smudges", "snow", "socket", "soot", "stains", "sun_fade", "wet"];
+    &["animate", "attach", "clearance_sweep", "cracks", "frost", "moss", "mud", "oil", "peel", "polyhedron", "smudges", "snow", "socket", "soot", "stains", "sun_fade", "touching", "uv_rectify", "wet"];
 
 fn is_builtin_name(name: &str) -> bool {
     CALL_NAMES.contains(&name)
@@ -1161,6 +1189,8 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             &["points", "pts", "grid", "net", "degree", "deg", "segs", "segments", "weights", "closed", "closed_u", "wrap_u"]
         }
         "clearance" => &["a", "b"],
+        "clearance_sweep" => &["part", "others", "steps"],
+        "touching" => &["a", "b", "depth"],
         "section" => &["part", "p", "z"],
         "features" | "facts" => &["part", "p"],
         "checkpoint" | "rollback" | "del" | "remove" => &["name", "tag"],
@@ -1198,7 +1228,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             "offset", "calc_uvs",
         ],
         "gear" => &["teeth", "z", "n", "module", "m", "h", "height", "pressure_angle", "pa", "bore", "bore_r", "rot", "rotate", "at", "center", "z0"],
-        "load" | "import" => &["path", "file", "yup", "weld", "rot", "rotate", "at", "center", "z0"],
+        "load" | "import" => &["path", "file", "yup", "weld", "parts", "rot", "rotate", "at", "center", "z0"],
         "plane" => &["sx", "x", "w", "width", "size", "sy", "y", "d", "depth", "rot", "rotate", "at", "center", "z0", "calc_uvs"],
         "circle" => &["r", "radius", "segs", "segments", "sides", "fill", "rot", "rotate", "at", "center", "z0", "calc_uvs"],
         "grid" => &["sx", "x", "w", "width", "size", "sy", "y", "d", "depth", "nx", "ny", "rot", "rotate", "at", "center", "z0", "calc_uvs"],
@@ -1367,6 +1397,8 @@ struct Parser<'a> {
     toks: Vec<(Tok, usize)>,
     /// Some token is `if`: expressions look for `a if condition else b`.
     has_if: bool,
+    /// A formula in quotes is being evaluated, where only functions that give a value can stand.
+    in_formula: bool,
     pos: usize,
     depth: usize,
     stmts: usize,
@@ -1382,6 +1414,8 @@ struct Parser<'a> {
     pending_joint: Option<(Option<String>, Option<marmor_core::rig::Joint>)>,
     /// Width factors `bevel(limit=...)` read from the part's weights, for the bevel about to run.
     pending_bevel_scales: Option<attr_ops::BevelScales>,
+    /// How the list that the next boolean gets was made.
+    listed_from: ListedFrom,
     /// `mirror(mirror_vgroups=true)`: the input and planes, applied after the attribute carry.
     pub(super) pending_mirror_groups: Option<(PolyMesh, Vec<marmor_core::modifiers::MirrorPlane>)>,
     /// `solidify(crease_*=, bevel_convex=, shell_vgroup=, rim_vgroup=)`: values written after the
@@ -1393,6 +1427,8 @@ struct Parser<'a> {
     multires_recent: Vec<std::sync::Arc<marmor_core::multires::Multires>>,
     /// Ops of the current statement whose new faces got (0, 0) UVs: (line, op, faces).
     uv_unset_stmt: Vec<(usize, String, usize)>,
+    /// The name the current statement assigns to.
+    stmt_name: Option<String>,
     /// The same per part, noted once per part at the end of the script: (part, faces, ops).
     uv_unset_parts: Vec<(String, usize, Vec<String>)>,
     /// How many `inst` sets without `name=` each part has had in this script.
@@ -1482,6 +1518,7 @@ impl<'a> Parser<'a> {
         self.pending_pivot = None;
         self.pending_joint = None;
         self.uv_unset_stmt.clear();
+        self.stmt_name = None;
         // Check `def name(p1, p2=default) = expr`
         if matches!(self.peek(), Tok::Ident(s) if s == "def")
             && !matches!(self.toks.get(self.pos + 1).map(|t| &t.0), Some(Tok::Eq))
@@ -1498,6 +1535,7 @@ impl<'a> Parser<'a> {
                 }
                 self.bump(); // ident
                 self.bump(); // '='
+                self.stmt_name = Some(name.clone());
                 let rhs_start = self.pos;
                 let val = self.parse_pipe()?;
                 let rhs_end = self.pos;
@@ -1996,7 +2034,7 @@ impl<'a> Parser<'a> {
         }
         self.macro_calls += 1;
         if self.macro_calls > MAX_MACRO_CALLS {
-            return Err(format!("{ctx}: total macro calls exceed limit ({MAX_MACRO_CALLS})"));
+            return Err(format!("{ctx}: total macro calls exceed limit ({MAX_MACRO_CALLS}); macros that call macros multiply, so keep a repeated result in a variable"));
         }
         if pos.len() > mdef.params.len() {
             return Err(format!(
@@ -2302,23 +2340,63 @@ impl<'a> Parser<'a> {
                     .map(|p| Val::List(vec![Val::Num(p.x), Val::Num(p.y), Val::Num(p.z)])).collect())).collect()));
             }
             "clearance" => {
-                let (ma, a_name) = if let Some(v) = pos.first() {
-                    (v.as_mesh(&ctx)?, arg_names.pos.first().and_then(|o| o.as_deref()).unwrap_or("a"))
-                } else if let Some(v) = kw.get("a") {
-                    (v.as_mesh(&ctx)?, arg_names.kw.get("a").map(String::as_str).unwrap_or("a"))
-                } else {
-                    return Err(format!("{ctx}: missing part a"));
+                let first = pos.first().map(|v| (v, arg_names.pos.first().and_then(|o| o.as_deref()))).or_else(|| Some((kw.get("a")?, arg_names.kw.get("a").map(String::as_str))));
+                let second = pos.get(1).map(|v| (v, arg_names.pos.get(1).and_then(|o| o.as_deref()))).or_else(|| Some((kw.get("b")?, arg_names.kw.get("b").map(String::as_str))));
+                let (v, name) = first.ok_or(format!("{ctx}: missing part a"))?;
+                let mut left = self.parts_to_measure(v, (name.unwrap_or("a"), name.is_some()), &ctx)?;
+                let right = match second {
+                    Some((w, name)) => {
+                        let mut right = self.parts_to_measure(w, (name.unwrap_or("b"), name.is_some()), &ctx)?;
+                        // Two single parts are always measured, also one part against itself moved.
+                        let single = |v: &Val| matches!(v, Val::Mesh(_)) || matches!(v, Val::Str(n) if !n.contains('*'));
+                        if single(v) && single(w) {
+                            left.iter_mut().chain(&mut right).for_each(|m| m.named = false);
+                        }
+                        Some(right)
+                    }
+                    None if matches!(v, Val::Mesh(_)) => return Err(format!("{ctx}: missing part b")),
+                    None => None,
                 };
-                let (mb, b_name) = if let Some(v) = pos.get(1) {
-                    (v.as_mesh(&ctx)?, arg_names.pos.get(1).and_then(|o| o.as_deref()).unwrap_or("b"))
-                } else if let Some(v) = kw.get("b") {
-                    (v.as_mesh(&ctx)?, arg_names.kw.get("b").map(String::as_str).unwrap_or("b"))
-                } else {
-                    return Err(format!("{ctx}: missing part b"));
+                return self.measure_pairs(left, right, &ctx);
+            }
+            "clearance_sweep" => {
+                let first = pos.first().map(|v| (v, arg_names.pos.first().and_then(|o| o.as_deref()))).or_else(|| Some((kw.get("part")?, arg_names.kw.get("part").map(String::as_str))));
+                let part = match first {
+                    Some((Val::Str(n), _)) => n.clone(),
+                    Some((Val::Mesh(_), Some(n))) => n.to_string(),
+                    _ => return Err(format!("{ctx}: name the part that turns or slides, as in clearance_sweep(\"door\", \"hull_*\")")),
                 };
-                let rep = marmor_core::spatial::clearance(&ma, &mb);
-                self.scene.push_note(rep.summary(a_name, b_name));
-                return Ok(Val::Num(rep.min_distance));
+                let all = Val::Str("*".into());
+                let given = pos.get(1).map(|v| (v, arg_names.pos.get(1).and_then(|o| o.as_deref()))).or_else(|| Some((kw.get("others")?, arg_names.kw.get("others").map(String::as_str))));
+                let (others, name) = given.unwrap_or((&all, None));
+                let steps = get_num(2, "steps", Some(12.0))?.round().clamp(0.0, 1e6) as usize;
+                warn_if_clamped(self.scene, "clearance_sweep", "steps", steps, 1, 360);
+                let mut others = self.parts_to_measure(others, (name.unwrap_or("others"), name.is_some()), &ctx)?;
+                let own = self.scene.moves_with(&part);
+                let mut seen: std::collections::HashSet<String> = own.iter().cloned().collect();
+                others.retain(|o| !o.named || seen.insert(o.name.clone()));
+                if others.is_empty() {
+                    return Err(format!("{ctx}: nothing to measure '{part}' against: these are parts that move with it"));
+                }
+                if own.len() * others.len() > MAX_CLEARANCE_PAIRS {
+                    return Err(format!("{ctx}: too many pairs (the limit is {MAX_CLEARANCE_PAIRS}); name fewer parts"));
+                }
+                let against: Vec<(&str, &PolyMesh)> = others.iter().map(|o| (o.name.as_str(), &o.mesh)).collect();
+                let found = self.scene.clearance_sweep(&part, &against, steps.clamp(1, 360)).map_err(|e| format!("{ctx}: {e}"))?;
+                self.scene.push_note(found.summary());
+                return Ok(Val::Num(found.least()));
+            }
+            "touching" => {
+                let word = |i: usize, key: &str| pos.get(i).or_else(|| kw.get(key)).map(|v| v.as_str(&ctx).map(str::to_string)).transpose();
+                let a = word(0, "a")?.ok_or(format!("{ctx}: name the parts that may sink into each other, as in touching(\"mount_*\", \"wing_*\")"))?;
+                let pair = marmor_core::scene::Touching {
+                    a,
+                    b: word(1, "b")?.unwrap_or_else(|| "*".into()),
+                    depth: pos.get(2).or_else(|| kw.get("depth")).map(|v| v.as_num(&ctx)).transpose()?,
+                };
+                self.scene.touching.retain(|t| (&t.a, &t.b) != (&pair.a, &pair.b));
+                self.scene.touching.push(pair);
+                return Ok(Val::Bool(true));
             }
             "section" => {
                 let (m, part_name) = if let Some(v) = pos.first() {
@@ -2628,6 +2706,22 @@ impl<'a> Parser<'a> {
                     return Ok(Val::Mesh(out));
                 }
                 let mut rest = pos;
+                // add([a, b, c]): the first part takes the others. add([a, b], c, at=...): c comes last.
+                if let ("add" | "union", [Val::List(items), more @ ..]) = (name, rest.as_mut_slice()) {
+                    if items.is_empty() {
+                        return Err(format!("{ctx}: the list is empty"));
+                    }
+                    let first = items.remove(0).as_mesh(&format!("{ctx}: item 1 of the list"))?;
+                    self.listed_from.first = 2;
+                    if !more.is_empty() {
+                        let others = rest.remove(0);
+                        let mut how = kw.clone();
+                        how.remove("at");
+                        rest.insert(0, Val::Mesh(self.apply_pipe_op(first, name, vec![others], how, line)?));
+                    } else {
+                        rest.insert(0, Val::Mesh(first));
+                    }
+                }
                 let base = rest.remove(0).as_mesh(&ctx)?;
                 let out = self.apply_pipe_op(base, name, rest, kw, line)?;
                 return Ok(Val::Mesh(out));
@@ -2756,6 +2850,13 @@ impl<'a> Parser<'a> {
                 let prof = prof_val.as_vec2_list(&ctx)?;
                 let segs = whole_count(get_num_any(1, &["segs", "segments"], Some(32.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "revolve", "segs", segs, 6, 128);
+                // The section of a ring that is not closed: its ends stand off the axis on the inner side.
+                if let [first, .., last] = prof[..] {
+                    let inner = prof.iter().map(|p| p.0).fold(f64::INFINITY, Fmath::fmin);
+                    if prof.len() > 3 && inner > 1e-7 && first.0 == inner && last.0 == inner && first != last {
+                        self.scene.push_note(format!("{ctx}: open profile, so its ends are joined to the axis and the part is solid; for a ring repeat the first point at the end"));
+                    }
+                }
                 match kw.get("angle").or_else(|| pos.get(2)) {
                     Some(a) => {
                         let angle = a.as_num(&ctx)?;
@@ -2983,13 +3084,33 @@ impl<'a> Parser<'a> {
                     Some(Val::Num(d)) => Some(*d),
                     Some(v) => v.as_bool(&ctx)?.then_some(marmor_core::import::WELD_DISTANCE),
                 };
-                self.scene
-                    .load_asset_mesh_opts(path_or_key, &marmor_core::import::ImportOptions { yup, weld })
-                    .map_err(|e| format!("{ctx}: {e}"))?
+                let parts = match kw.get("parts") {
+                    None => Vec::new(),
+                    Some(Val::List(l)) => l.iter().map(|v| v.as_str(&ctx).map(str::to_string)).collect::<Result<_, _>>()?,
+                    Some(v) => vec![v.as_str(&ctx)?.to_string()],
+                };
+                let m = self
+                    .scene
+                    .load_model_mesh(path_or_key, &marmor_core::import::ImportOptions { yup, weld, parts, ..Default::default() })
+                    .map_err(|e| format!("{ctx}: {e}"))?;
+                let n = marmor_core::import::left_out();
+                if n > 0 {
+                    self.scene.push_note(format!("load: left out {n} lower level(s) and collision shape(s); parts=[\"name_LOD1\"] reads them"));
+                }
+                if let Some(w) = marmor_core::import::unseen_images() {
+                    self.scene.push_warning(format!("load: {w}"));
+                }
+                m
             }
             "plane" | "circle" | "grid" => surface_ops::primitive(name, &pos, &kw, &ctx, op_id)?,
             "screw" | "skin" | "polyhedron" => mods_ops::primitive(self, name, &pos, &kw, &ctx, op_id)?,
             _ => {
+                if self.in_formula {
+                    let mut own: Vec<&str> = self.macros.keys().map(String::as_str).collect();
+                    own.sort_unstable();
+                    own.extend_from_slice(proc_ops::IN_FORMULA);
+                    return Err(format!("{ctx}: unknown function '{name}' in a formula{}", unknown_name_hint(name, &own)));
+                }
                 let mut known: Vec<&str> = CALL_NAMES.to_vec();
                 known.extend_from_slice(curve_ops::CALLS);
                 known.extend_from_slice(PIPE_OP_NAMES);
@@ -3068,6 +3189,91 @@ impl<'a> Parser<'a> {
         Ok(Val::Mesh(mesh))
     }
 
+    /// The parts an argument of `clearance` stands for: a part, a name in quotes in which `*` stands
+    /// for any letters, or a list of both. `label`: what to call a part, and whether that is its name.
+    fn parts_to_measure(&self, v: &Val, (label, named): (&str, bool), ctx: &str) -> Result<Vec<Measured>, String> {
+        let by_name = |n: &str| match self.vars.get(n) {
+            Some(Val::Mesh(m)) => Some(m.clone()),
+            Some(_) => None,
+            None => self.scene.get_part(n).ok().map(|m| PolyMesh::clone(m)),
+        };
+        match v {
+            Val::List(items) => {
+                let mut out: Vec<Measured> = Vec::new();
+                for (i, v) in items.iter().enumerate() {
+                    // In a list a variable has lost its name: it is the one of the same shape, and
+                    // not a helper (`_x`) or one that stands in the list already, if it can be.
+                    let same = |o: &PolyMesh, m: &PolyMesh| o.verts == m.verts && o.faces.len() == m.faces.len();
+                    let own = match v {
+                        Val::Mesh(m) => {
+                            let vars = self.vars.iter().filter(|(_, v)| matches!(v, Val::Mesh(o) if same(o, m))).map(|(n, _)| n.clone());
+                            let parts = self.scene.part_names().into_iter().filter(|n| !self.vars.contains_key(n) && self.scene.get_part(n).is_ok_and(|o| same(o, m)));
+                            vars.chain(parts).min_by_key(|n| (out.iter().any(|o| o.name == *n), n.starts_with('_'), n.clone()))
+                        }
+                        _ => None,
+                    };
+                    let place = format!("{label}[{i}]");
+                    out.extend(self.parts_to_measure(v, (own.as_deref().unwrap_or(&place), own.is_some()), ctx)?);
+                }
+                Ok(out)
+            }
+            Val::Str(name) if !name.contains('*') => match by_name(name) {
+                Some(mesh) => Ok(vec![Measured { name: name.clone(), named: true, mesh }]),
+                None => Err(format!("{ctx}: no part is called '{name}' (parts: {})", self.scene.part_names().join(", "))),
+            },
+            Val::Str(pattern) => {
+                // Helpers (`_x`) only when the pattern asks for them.
+                let parts = self.scene.part_names().into_iter().filter(|n| !self.scene.is_secondary(n));
+                let mut names: Vec<String> = parts.chain(self.vars.iter().filter(|(_, v)| matches!(v, Val::Mesh(_))).map(|(n, _)| n.clone())).collect();
+                names.retain(|n| marmor_core::game_ready::fits(pattern, n) && (pattern.starts_with('_') || !n.starts_with('_')));
+                names.sort_unstable();
+                names.dedup();
+                if names.is_empty() {
+                    return Err(format!("{ctx}: no part fits '{pattern}' (parts: {})", self.scene.part_names().join(", ")));
+                }
+                Ok(names.into_iter().filter_map(|name| by_name(&name).map(|mesh| Measured { name, named: true, mesh })).collect())
+            }
+            v => {
+                let mesh = v.as_mesh(ctx).map_err(|e| format!("{e} (a part, its name in quotes, \"wing_*\", or a list of them)"))?;
+                Ok(vec![Measured { name: label.to_string(), named, mesh }])
+            }
+        }
+    }
+
+    /// `clearance` of every part of `left` against every part of `right`, or of those of `left`
+    /// against each other. One pair gives the usual line, more a table; the value is the smallest
+    /// distance.
+    fn measure_pairs(&mut self, left: Vec<Measured>, right: Option<Vec<Measured>>, ctx: &str) -> Result<Val, String> {
+        let split = right.as_ref().map(|_| left.len());
+        let all: Vec<Measured> = left.into_iter().chain(right.into_iter().flatten()).collect();
+        let mut seen: std::collections::HashSet<(&str, &str)> = Default::default();
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        for i in 0..split.unwrap_or(all.len()) {
+            for j in split.unwrap_or(i + 1)..all.len() {
+                // A part that two names fit is not its own partner, and its pairs count once.
+                let (a, b) = (all[i].name.as_str(), all[j].name.as_str());
+                if !all[i].named || !all[j].named || a != b && seen.insert(if a < b { (a, b) } else { (b, a) }) {
+                    pairs.push((i, j));
+                }
+            }
+        }
+        if pairs.is_empty() {
+            return Err(format!("{ctx}: these names give no pair of two parts"));
+        }
+        if pairs.len() > MAX_CLEARANCE_PAIRS {
+            return Err(format!("{ctx}: {} pairs exceed the limit ({MAX_CLEARANCE_PAIRS}); name fewer parts", pairs.len()));
+        }
+        let meshes: Vec<&PolyMesh> = all.iter().map(|p| &p.mesh).collect();
+        let found = marmor_core::spatial::clearances(&meshes, &pairs);
+        let least = found.iter().fold(f64::INFINITY, |m, r| m.fmin(r.min_distance));
+        let rows: Vec<_> = pairs.iter().zip(found).map(|(&(i, j), r)| (all[i].name.clone(), all[j].name.clone(), r)).collect();
+        self.scene.push_note(match rows.as_slice() {
+            [(a, b, r)] => r.summary(a, b),
+            _ => marmor_core::spatial::clearance_table(&rows),
+        });
+        Ok(Val::Num(least))
+    }
+
     /// Smooth union for `weld(...)` and `add(..., blend=r)`, with a note and capped-budget warning.
     fn weld_into(&mut self, a: &PolyMesh, b: &PolyMesh, r: f64, segs: usize, op_id: u32, ctx: &str) -> Result<PolyMesh, String> {
         let (out, stats) = marmor_core::weld::weld(a, b, r, segs, op_id).map_err(|e| format!("{ctx}: {e}"))?;
@@ -3100,11 +3306,17 @@ impl<'a> Parser<'a> {
         // moves, and those carry it along; an op that works about it says so when it is not (0,0,0).
         let origin_in = mesh.origin;
         let first_in = mesh.verts.first().copied();
+        // So does the mark that its UVs are a layout made for it, which a bake then keeps.
+        let own_uvs = mesh.own_uvs;
+        let uvs_in = (op_name == "data_transfer").then(|| mesh.faces.iter().map(|f| f.uvs.clone()).collect::<Vec<_>>());
         let origin_note = origin_use_note(op_name, &pos, &kw, origin_in);
         let mapped = op_name == "remesh" && mesh.materials.iter().any(|m| m.maps.is_some()) && marmor_core::marks_layers::has_active_uvs(&mesh);
         let shape_in = matches!(op_name, "remesh" | "decimate" | "lod").then(|| (mesh.aabb().size(), mesh.signed_volume().abs()));
+        if let Some(each) = attr_ops::take_operand(&mesh, &mut pos, &mut kw, op_name) {
+            self.listed_from.each = each;
+        }
         // Each side of a boolean keeps its own shading, flat beside smooth.
-        let tool_creases = attr_ops::settle_shading(&mut mesh, &mut pos, &mut kw, op_name);
+        let tool_creases = attr_ops::settle_shading(&mut mesh, &mut pos, &kw, op_name);
         // Seams, sharp marks, UV maps and custom normals follow the part (marmor_core::marks).
         let carry = marmor_core::marks::MarksCarry::take(&mesh);
         // ... and through topology changes as hidden layers of the attribute carry.
@@ -3176,6 +3388,8 @@ impl<'a> Parser<'a> {
             }
             _ => out.origin = origin_in,
         }
+        let laid = uv_ops::lays_out(op_name) || uvs_in.is_some_and(|old| old.len() != out.faces.len() || old.iter().zip(&out.faces).any(|(a, f)| *a != f.uvs));
+        out.own_uvs = (out.own_uvs || own_uvs || laid) && op_name != "uv_reset" && out.faces.iter().any(|f| f.uvs.len() == f.verts.len());
         if let Some(note) = origin_note {
             self.scene.push_note(note);
         }
@@ -3248,14 +3462,39 @@ impl<'a> Parser<'a> {
                     "intersect" => BoolOp::Intersect,
                     _ => BoolOp::Difference,
                 };
-                let mut other_mesh = pos.first().or_else(|| kw.get("other")).ok_or(format!("{ctx}: missing operand"))?.as_mesh(&ctx)?;
+                let from = std::mem::take(&mut self.listed_from);
+                // `take_operand` moved it to the front unless a part stood there.
+                if kw.contains_key("other") {
+                    let all = if kind == BoolOp::Intersect { "intersect(add([b, c]))".to_string() } else { format!("{op_name}([b, c])") };
+                    return Err(format!("{ctx}: other= names the one part to {op_name}, and one is there already; several go in a list: {all}"));
+                }
+                let operand = pos.first().ok_or(format!("{ctx}: missing operand"))?;
+                let listed = matches!(operand, Val::List(_));
+                let mut tools: Vec<PolyMesh> = match operand {
+                    Val::List(_) if kind == BoolOp::Intersect => {
+                        return Err(format!("{ctx}: takes one part, not a list (join them first: intersect(add([a, b])))"))
+                    }
+                    Val::List(items) => items
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| v.as_mesh(&format!("{ctx}: item {} of the list", i / from.each + from.first)))
+                        .collect::<Result<_, _>>()?,
+                    one => vec![one.as_mesh(&ctx)?],
+                };
                 // Blender's Boolean Materials: Index Based by default (the operand's faces keep
                 // their slot number in this part's materials); "transfer" adds its materials.
                 match kw.get("material_mode").map(|v| v.as_str(&ctx)).transpose()?.map(|s| s.trim().to_ascii_lowercase()) {
-                    None => index_based_materials(&mesh, &mut other_mesh),
-                    Some(m) if m == "index" || m == "index_based" => index_based_materials(&mesh, &mut other_mesh),
                     Some(m) if m == "transfer" => {}
-                    Some(m) => return Err(format!("{ctx}: material_mode must be \"index\" (Blender's default) or \"transfer\" (got \"{m}\")")),
+                    Some(m) if m != "index" && m != "index_based" => {
+                        return Err(format!("{ctx}: material_mode must be \"index\" (Blender's default) or \"transfer\" (got \"{m}\")"))
+                    }
+                    _ => {
+                        use marmor_core::paint::{is_painted, follows_uvs};
+                        if kind == BoolOp::Union && tools.iter().any(|t| is_painted(t) && !is_painted(&mesh) || follows_uvs(t) && !follows_uvs(&mesh)) {
+                            self.scene.push_note(format!("{ctx}: the added part takes this part's material, so its own paint is gone; add(..., material_mode=\"transfer\") keeps it"));
+                        }
+                        tools.iter_mut().for_each(|t| index_based_materials(&mesh, t));
+                    }
                 }
                 let placements = if let Some(at) = kw.get("at") {
                     let pts = at.as_vec3_list(&ctx)?;
@@ -3274,38 +3513,41 @@ impl<'a> Parser<'a> {
                     BoolOp::Intersect => Some("intersect"),
                     BoolOp::Union => None,
                 };
-                if let Some(r) = blend.filter(|r| *r != 0.0) {
-                    for p in placements {
-                        let mut inst = other_mesh.clone();
-                        if p.len_sq() > 1e-12 {
-                            inst.translate(p);
-                        }
-                        mesh = self.weld_into(&mesh, &inst, r, DEFAULT_WELD_SEGS, op_id, &ctx)?;
-                    }
-                    return Ok(mesh);
+                if tools.len() * placements.len() > MAX_BATCH_POINTS {
+                    return Err(format!("{ctx}: {} parts at {} places exceed the limit ({MAX_BATCH_POINTS})", tools.len(), placements.len()));
                 }
-                if placements.len() > 1 {
-                    let tools: Vec<PolyMesh> = placements
-                        .into_iter()
-                        .map(|p| {
-                            let mut inst = other_mesh.clone();
+                let mut tools: Vec<PolyMesh> = tools
+                    .into_iter()
+                    .flat_map(|t| {
+                        placements.iter().map(move |&p| {
+                            let mut inst = t.clone();
                             if p.len_sq() > 1e-12 {
                                 inst.translate(p);
                             }
                             inst
                         })
-                        .collect();
-                    mesh = marmor_core::boolean::boolean_batch(&mesh, &tools, kind, tool_tag, op_id)
-                        .map_err(|e| format!("{ctx}: {e}"))?;
-                } else if let Some(&p) = placements.first() {
-                    let mut inst = other_mesh;
-                    if p.len_sq() > 1e-12 {
-                        inst.translate(p);
+                    })
+                    .collect();
+                if let Some(r) = blend.filter(|r| *r != 0.0) {
+                    for inst in &tools {
+                        mesh = self.weld_into(&mesh, inst, r, DEFAULT_WELD_SEGS, op_id, &ctx)?;
                     }
-                    mesh = marmor_core::boolean::boolean_op(&mesh, &inst, kind, tool_tag, op_id)
-                        .map_err(|e| format!("{ctx}: {e}"))?;
+                    return Ok(mesh);
                 }
-                Ok(mesh)
+                if tools.len() == 1 {
+                    let tool = tools.remove(0);
+                    return marmor_core::boolean::boolean_op(&mesh, &tool, kind, tool_tag, op_id).map_err(|e| format!("{ctx}: {e}"));
+                }
+                match marmor_core::boolean::boolean_batch(&mesh, &tools, kind, tool_tag, op_id) {
+                    Ok(m) => Ok(m),
+                    Err(_) if listed => {
+                        // What the refused try has recorded is not about the list part by part.
+                        marmor_core::boolean::take_folded_result();
+                        marmor_core::boolean::take_exact_contact();
+                        list_boolean(mesh, tools, ListedFrom { each: from.each * placements.len().max(1), ..from }, kind, tool_tag, op_id, &ctx)
+                    }
+                    Err(e) => Err(format!("{ctx}: {e}")),
+                }
             }
             "bevel" => {
                 // Blender's Bevel modifier defaults: `bevel()` = every edge sharper than 30
@@ -3456,7 +3698,8 @@ impl<'a> Parser<'a> {
                 }
                 let (mut out, warn) = marmor_core::ops::bevel_edges_opts(&mesh, &sel, &opts, op_id).map_err(|e| format!("{ctx}: {e}"))?;
                 if let Some(msg) = warn {
-                    self.scene.push_warning(msg);
+                    let part = self.stmt_name.as_ref().map_or(String::new(), |n| format!("part '{n}', "));
+                    self.scene.push_warning(format!("{msg} ({part}line {line})"));
                 }
                 if let Some(t) = kw.get("tag") {
                     tag_bevel_call(&mut out, op_id, t.as_str(&ctx)?);
@@ -3850,6 +4093,9 @@ impl<'a> Parser<'a> {
                     },
                     None => kw.get("weighted").or_else(|| pos.get(1)).map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false),
                 };
+                if marmor_core::marks::custom_normals_world(&mesh).is_some() {
+                    self.scene.push_note("smooth(): the part keeps its custom normals (from the file, or from an op that sets them); flat() | smooth() shades it anew".to_string());
+                }
                 mesh.smooth_angle_deg = Some(angle.clamp(0.0, 180.0));
                 mesh.weighted_normals = weighted;
                 Ok(mesh)
@@ -4283,6 +4529,7 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
     }
     let mut p = Parser {
         has_if: expr_ops::uses_if(&toks),
+        in_formula: false,
         toks,
         pos: 0,
         depth: 0,
@@ -4298,11 +4545,13 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
         pending_pivot: None,
         pending_joint: None,
         pending_bevel_scales: None,
+        listed_from: ListedFrom::default(),
         pending_mirror_groups: None,
         pending_solidify: None,
         pending_drop_normals: false,
         multires_recent: Vec::new(),
         uv_unset_stmt: Vec::new(),
+        stmt_name: None,
         uv_unset_parts: Vec::new(),
         inst_unnamed: HashMap::default(),
     };
@@ -4695,6 +4944,47 @@ impl Parser<'_> {
         self.scene.push_note(stats.summary(op_name));
         Ok(out)
     }
+}
+
+/// The parts of a list one after the other, for a list the kernel does not take at once: a part that
+/// is refused waits for the others (a plate that meets the part only at a corner fits once its
+/// neighbour is there). The error names the part that never fits.
+fn list_boolean(mut mesh: PolyMesh, tools: Vec<PolyMesh>, from: ListedFrom, kind: BoolOp, tag: Option<&str>, op_id: u32, ctx: &str) -> Result<PolyMesh, String> {
+    use marmor_core::boolean::{boolean_op, restore_exact_contact, restore_folded_result, take_exact_contact, take_folded_result};
+    let mut left: Vec<(usize, PolyMesh)> = tools.into_iter().enumerate().collect();
+    while !left.is_empty() {
+        let mut refused: Option<(usize, String)> = None;
+        let before = left.len();
+        left.retain(|(i, t)| {
+            // A try that is refused leaves no record of a fold: the next one may do it well.
+            let before = (take_folded_result(), take_exact_contact());
+            let tried = boolean_op(&mesh, t, kind, tag, op_id);
+            if tried.is_err() {
+                take_folded_result();
+                take_exact_contact();
+            }
+            if let Some(at) = before.0 {
+                restore_folded_result(at);
+            }
+            if before.1 {
+                restore_exact_contact();
+            }
+            match tried {
+                Ok(m) => {
+                    mesh = m;
+                    false
+                }
+                Err(e) => {
+                    refused.get_or_insert((i / from.each + from.first, e));
+                    true
+                }
+            }
+        });
+        if let Some((item, e)) = refused.filter(|_| left.len() == before) {
+            return Err(format!("{ctx}: item {item} of the list: {e}"));
+        }
+    }
+    Ok(mesh)
 }
 
 /// Blender's Boolean "Index Based" materials: the operand's faces keep their material slot

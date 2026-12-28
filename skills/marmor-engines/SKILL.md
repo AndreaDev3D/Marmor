@@ -105,7 +105,7 @@ In the file: `SM_AmmoBox_LOD0`, `_LOD1`, `_collision`, and the pivot node `lid` 
 
 | Engine | Levels | Collision |
 |---|---|---|
-| Unity, glTFast | Not read (the `_LODn` names work in `.fbx`). The script below makes a `LODGroup`, 8 levels at most | Not read. The script makes it a convex `MeshCollider`, 255 triangles at most |
+| Unity, glTFast | Not read (the `_LODn` names work in `.fbx`; glTFast has no support for levels at all, `MSFT_lod` included, so nothing in the file would help). The script below makes a `LODGroup`, 8 levels at most | Not read. The script makes it a convex `MeshCollider`, 255 triangles at most |
 | Unreal, `.glb` | None documented. Export one level and choose a *LOD Group* or *Build Nanite* on import | `UCX_` + mesh name + `_01` (convex, closed). Read in `.glb` since 5.4, with *Import Collision According to Mesh Name* |
 | Unreal, `.fbx` | Script below | The same names |
 | Godot | Makes its own on import. Own levels: *Visibility Range* on each | Name ends in `-convcolonly` (hull) or `-colonly` (exact, slow); `_` works as well as `-` |
@@ -161,6 +161,14 @@ public static class MarmorPrefab
 }
 ```
 
+**A character in groups** (`groups=[("helmet", ["helmet_*"])]`, see `marmor-characters`) arrives as several skinned meshes on one skeleton: `hero_LOD0`, `hero_helmet_LOD0`, ... The script puts all of them in one `LODGroup`, level by level. To take the helmet off, switch off every level of it:
+
+```csharp
+foreach (var r in hero.GetComponentsInChildren<Renderer>(true)) if (r.name.StartsWith("hero_helmet_LOD")) r.enabled = helmetOn;
+```
+
+Unity's manual names `_LODn` for one mesh per level in `.fbx`; it does not say what happens to several per level, so let the script make the group there too.
+
 **Unreal:** one `.fbx` for each moving part, with levels, hull and the pivot at the origin, in centimetres: `blender --background --python to_unreal.py -- SM_AmmoBox.glb out`. It prints where each part belongs. The files were read back and are right; Unreal itself was not at hand.
 
 ```python
@@ -199,6 +207,8 @@ for group in [o for o in bpy.data.objects if any(c.name.endswith("_LOD0") for c 
 | `emissive_strength=` | yes | no: strength 1, raise it in the material | yes | known to its reader | yes |
 | `clearcoat=` | yes | URP partly, HDRP yes | no | known to its reader | yes |
 | Vertex colours | yes | yes | yes | in the mesh; connect them in the material | yes |
+
+`sheen=` (velvet, wool, `smart_mat("felt")`) shows in three.js. glTFast does not read it but loads its images, 22 of 122 in a character, so `game_ready(engine="unity")` leaves them out.
 
 ```marmor
 units("cm")

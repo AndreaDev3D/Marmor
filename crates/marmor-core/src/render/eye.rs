@@ -2,7 +2,7 @@
 //! Shows what a preview from far away hides, above all how blurred a texture is up close.
 
 use super::overlay::{self, ViewStyle, Wire};
-use super::{collect, Framebuffer, Marks, RenderTri, StudioLights, TexShade, TriTex, OPAQUE_LIGHT, TRANSLUCENT_LIGHT};
+use super::{collect, shows_back, Framebuffer, Marks, RenderTri, StudioLights, TexShade, TriTex, OPAQUE_LIGHT, TRANSLUCENT_LIGHT};
 use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -107,8 +107,10 @@ pub(super) fn render(mesh: &PolyMesh, cam: &EyeCamera, style: &mut ViewStyle, ma
     let mut pieces: Vec<Piece> = Vec::new();
     for (ti, t) in tris.iter().enumerate() {
         let p = t.verts.map(|v| mesh.verts[v] - cam.eye);
+        // Where the quad is bent, each piece says for itself which side it shows.
         let away = p[0].dot(t.face_n) >= 0.0;
-        if away && !t.double_sided && !t.blended {
+        let own = (p[1] - p[0]).cross(p[2] - p[0]);
+        if away && !t.double_sided && !t.blended && p[0].dot(own) > 1e-3 * p[0].len() * own.len() {
             continue;
         }
         let mut poly: Vec<Corner> = (0..3).map(|k| Corner { at: Vec3::new(p[k].dot(right), p[k].dot(up), p[k].dot(fwd)), b: std::array::from_fn(|i| f64::from(i == k)) }).collect();
@@ -130,7 +132,11 @@ pub(super) fn render(mesh: &PolyMesh, cam: &EyeCamera, style: &mut ViewStyle, ma
         for i in 1..poly.len() - 1 {
             let c = [&poly[0], &poly[i], &poly[i + 1]];
             let sides = (0..3).filter(|&k| on_side(c[k], c[(k + 1) % 3])).fold(0u8, |m, k| m | 1 << k);
-            pieces.push(Piece { tri: ti, p: c.map(screen), w: c.map(weights), sides, away });
+            let p = c.map(screen);
+            let away = away && shows_back(p);
+            if !away || t.double_sided || t.blended {
+                pieces.push(Piece { tri: ti, p, w: c.map(weights), sides, away });
+            }
         }
     }
 
@@ -217,20 +223,20 @@ fn draw(fb: &mut Framebuffer, piece: &Piece, t: &RenderTri, v: &View<'_>, vp: (i
             };
             let pos = std::array::from_fn(|k| texels[0][k] * b[0] + texels[1][k] * b[1] + texels[2][k] * b[2]);
             let k = overlay::checker_tone(pos, v.style.square, overlay::checker_contrast(v.style.square, per_px.unwrap_or(1.0)));
-            let c = v.lights.shade(normal(b) * flip, weights, base, [0.0; 3]);
+            let c = v.lights.shade(normal(b) * flip, weights, base, [0.0; 3], [0.0; 3]);
             Some([c[0] * k, c[1] * k, c[2] * k, t.alpha])
         });
         return;
     }
     if let Some(tex) = &t.tex {
-        let s = TexShade { lights: v.lights, weights, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, gloss: t.gloss };
+        let s = TexShade { lights: v.lights, weights, normals: t.corner_n, flip, base: t.base, emissive: t.emissive, alpha: t.alpha, trans: t.trans, gloss: t.gloss };
         let area = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() * 0.5;
         let p = t.verts.map(|i| v.mesh.verts[i]);
         let real = (p[1] - p[0]).cross(p[2] - p[0]).len() * 0.5;
         // UV area of a screen pixel one unit away, facing the camera. A tilted surface packs more
         // into a pixel; half of that is left to the averaging, as a game's anisotropic filter does.
         let facing = (p[0] - v.eye).normalized().dot(t.face_n).abs().fmax(0.2) as f32;
-        let unit: [f32; 5] = std::array::from_fn(|k| {
+        let unit: [f32; 6] = std::array::from_fn(|k| {
             let [a, b, c] = tex.uv_of(k);
             area(a, b, c) / real.fmax(1e-300) as f32 / (focal * focal) / facing.sqrt()
         });
@@ -243,7 +249,7 @@ fn draw(fb: &mut Framebuffer, piece: &Piece, t: &RenderTri, v: &View<'_>, vp: (i
     }
     fb.raster_tri_shaded(piece.p, vp, opaque, |b1, b2| {
         let n = if t.is_smooth { normal(at(b1, b2).0) } else { t.face_n };
-        let c = v.lights.shade(n * flip, weights, t.base, t.emissive);
+        let c = v.lights.shade(n * flip, weights, t.base, [0.0; 3], t.emissive);
         Some([c[0], c[1], c[2], t.alpha])
     });
 }

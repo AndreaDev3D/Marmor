@@ -13,7 +13,13 @@ use std::f64::consts::PI;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ClearanceReport {
     pub min_distance: f64,
+    /// The parts share room. Parts that only touch do not: see `touching`.
     pub intersecting: bool,
+    /// The surfaces meet, with no overlap deeper than 1/10,000 of the size of the pair.
+    pub touching: bool,
+    /// How far the deepest point of one part lies under the surface of the other (to about 5 %);
+    /// 0 for parts that share no room.
+    pub depth: f64,
     pub closest_a: [f64; 3],
     pub closest_b: [f64; 3],
     pub aabb_gap: [f64; 3],
@@ -23,9 +29,12 @@ impl ClearanceReport {
     pub fn summary(&self, a_name: &str, b_name: &str) -> String {
         if self.intersecting {
             format!(
-                "clearance({a_name}, {b_name}): INTERSECTING (min_dist=0.0000, aabb_gap=[{:.3},{:.3},{:.3}])",
-                self.aabb_gap[0], self.aabb_gap[1], self.aabb_gap[2]
+                "clearance({a_name}, {b_name}): INTERSECTING depth={:.4} (min_dist=0.0000, aabb_gap=[{:.3},{:.3},{:.3}])",
+                self.depth, self.aabb_gap[0], self.aabb_gap[1], self.aabb_gap[2]
             )
+        } else if self.touching {
+            let [x, y, z] = self.closest_a;
+            format!("clearance({a_name}, {b_name}): CONTACT min_dist=0.0000 at=[{x:.3},{y:.3},{z:.3}] (they touch and do not overlap)")
         } else {
             format!(
                 "clearance({a_name}, {b_name}): CLEAR min_dist={:.4} closest_a=[{:.3},{:.3},{:.3}] closest_b=[{:.3},{:.3},{:.3}]",
@@ -35,6 +44,31 @@ impl ClearanceReport {
             )
         }
     }
+}
+
+/// Lines a [`clearance_table`] shows.
+const MAX_TABLE_ROWS: usize = 40;
+
+/// Many pairs in one table: the overlaps first, the deepest on top, then the pairs that touch, then
+/// the gaps, the smallest on top.
+pub fn clearance_table(rows: &[(String, String, ClearanceReport)]) -> String {
+    let mut order: Vec<&(String, String, ClearanceReport)> = rows.iter().collect();
+    order.sort_by(|x, y| y.2.intersecting.cmp(&x.2.intersecting).then(y.2.depth.total_cmp(&x.2.depth)).then(y.2.touching.cmp(&x.2.touching)).then(x.2.min_distance.total_cmp(&y.2.min_distance)));
+    let count = |f: fn(&ClearanceReport) -> bool| rows.iter().filter(|r| f(&r.2)).count();
+    let (inside, touch) = (count(|r| r.intersecting), count(|r| r.touching));
+    let mut text = format!("clearance of {} pairs: {inside} INTERSECTING, {touch} CONTACT, {} CLEAR", rows.len(), rows.len() - inside - touch);
+    for (a, b, r) in order.iter().take(MAX_TABLE_ROWS) {
+        text += &match (r.intersecting, r.touching) {
+            (true, _) => format!("\n  {a} - {b}: INTERSECTING depth={:.4}", r.depth),
+            (_, true) => format!("\n  {a} - {b}: CONTACT"),
+            _ => format!("\n  {a} - {b}: {:.4}", r.min_distance),
+        };
+    }
+    if let Some((_, _, next)) = order.get(MAX_TABLE_ROWS) {
+        let kind = if next.intersecting { "less deep".into() } else if next.touching { "that touch or are farther apart".into() } else { format!("{:.4} or more apart", next.min_distance) };
+        text += &format!("\n  +{} pairs {kind}", order.len() - MAX_TABLE_ROWS);
+    }
+    text
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,11 +293,6 @@ fn solid_angle(t: &FastTri, p: Vec3) -> f64 {
     2.0 * det.fatan2(denom)
 }
 
-fn point_inside_tris(tris: &[FastTri], p: Vec3) -> bool {
-    let sum: f64 = tris.iter().map(|t| solid_angle(t, p)).sum();
-    (sum / (4.0 * PI)).abs() > 0.5
-}
-
 /// A mesh with everything a comparison with another one needs, made once: a body that lies near
 /// hundreds of small parts is prepared one time, not hundreds of times.
 pub(crate) struct Prepared<'a> {
@@ -293,7 +322,7 @@ impl<'a> Prepared<'a> {
         Self { mesh, bb: mesh.aabb(), winding: bvh.dipoles(&tris), bvh, normals, seeds: component_seeds(mesh), tris }
     }
 
-    /// [`point_inside_tris`] in the time of a walk down the tree.
+    /// Is the point inside, by how much of the view from it the surface fills?
     fn contains(&self, p: Vec3) -> bool {
         let mut sum = 0.0;
         let mut stack: SmallVec<[u32; 64]> = SmallVec::new();
@@ -317,8 +346,55 @@ impl<'a> Prepared<'a> {
         (sum / (4.0 * PI)).abs() > 0.5
     }
 
+    /// With disjoint surfaces, one point of each connected piece answers for all of it.
     fn holds_a_piece_of(&self, other: &Prepared) -> bool {
         other.seeds.iter().any(|&p| self.bb.overlaps(&Aabb { min: p, max: p }, 0.0) && self.contains(p))
+    }
+
+    /// Raises `best` to the depth of the point of `probe`'s surface that lies deepest under the
+    /// surface of this solid.
+    ///
+    /// The depth of a point changes by no more than the way it moves, so a triangle whose middle
+    /// lies `d` deep holds nothing deeper than `d` plus its reach: only triangles that can still
+    /// beat the best are cut in four and looked at again.
+    fn deepest(&self, probe: &Prepared, best: &mut f64) {
+        const LOOKS: usize = 1000;
+        // Nothing in the box lies deeper than its distance from the sides of the box.
+        let by_box = |v: &[Vec3; 3]| {
+            let most = |f: fn(Vec3) -> f64| {
+                let (lo, hi) = (f(self.bb.min), f(self.bb.max));
+                let far = |d: [f64; 3]| d[0].fmax(d[1]).fmax(d[2]);
+                far(v.map(|p| f(p) - lo)).fmin(far(v.map(|p| hi - f(p))))
+            };
+            most(|p| p.x).fmin(most(|p| p.y)).fmin(most(|p| p.z))
+        };
+        let least = 1e-5 * self.bb.size().len().fmin(probe.bb.size().len());
+        let mut patches: Vec<(f64, [Vec3; 3])> = probe.tris.iter().map(|t| (by_box(&t.v), t.v)).collect();
+        let mut looks = 0;
+        while !patches.is_empty() {
+            patches.retain(|p| p.0 > *best * 1.05 + least);
+            patches.sort_by(|x, y| y.0.total_cmp(&x.0));
+            let mut next = Vec::new();
+            for (most, v) in patches {
+                if most <= *best * 1.05 + least {
+                    break;
+                }
+                if looks == LOOKS {
+                    return;
+                }
+                looks += 1;
+                let middle = (v[0] + v[1] + v[2]) * (1.0 / 3.0);
+                let d = self.bvh.distance_sq(&self.tris, middle).sqrt();
+                let depth = if self.contains(middle) { d } else { -d };
+                *best = best.fmax(depth);
+                let [ab, bc, ca] = [(v[0] + v[1]) * 0.5, (v[1] + v[2]) * 0.5, (v[2] + v[0]) * 0.5];
+                for part in [[v[0], ab, ca], [ab, v[1], bc], [ca, bc, v[2]], [ab, bc, ca]] {
+                    let reach = part.iter().fold(0.0f64, |r, p| r.fmax((*p - middle).len()));
+                    next.push((by_box(&part).fmin(depth + reach), part));
+                }
+            }
+            patches = next;
+        }
     }
 }
 
@@ -538,6 +614,36 @@ impl SpatialBvh {
         }
     }
 
+    /// Squared distance from a point to the closest triangle.
+    fn distance_sq(&self, tris: &[FastTri], p: Vec3) -> f64 {
+        let point = Aabb { min: p, max: p };
+        let mut best = f64::INFINITY;
+        let mut stack: SmallVec<[(u32, f64); 64]> = SmallVec::new();
+        if let Some(root) = self.nodes.first() {
+            stack.push((0, aabb_dist_sq(&point, &root.aabb)));
+        }
+        while let Some((ni, d2)) = stack.pop() {
+            if d2 >= best {
+                continue;
+            }
+            let node = &self.nodes[ni as usize];
+            if node.count > 0 {
+                let s = node.left as usize;
+                for &i in &self.indices[s..s + node.count as usize] {
+                    let t = &tris[i as usize];
+                    if aabb_dist_sq(&point, &t.aabb) < best {
+                        best = best.fmin((closest_pt_on_tri(p, t.v[0], t.v[1], t.v[2]) - p).len_sq());
+                    }
+                }
+            } else {
+                let [l, r] = [node.left, node.right].map(|k| (k, aabb_dist_sq(&point, &self.nodes[k as usize].aabb)));
+                // The nearer branch is looked at first.
+                stack.extend(if l.1 <= r.1 { [r, l] } else { [l, r] });
+            }
+        }
+        best
+    }
+
     /// Returns `true` if point `p` is within `<= max_d2` squared distance of any triangle in `tris`.
     fn point_within_dist_sq(&self, tris: &[FastTri], p: Vec3, max_d2: f64) -> bool {
         if self.nodes.is_empty() {
@@ -639,12 +745,6 @@ fn closest_surfaces(a: &[FastTri], b: &[FastTri], bounds_b: &Aabb) -> (f64, Vec3
     }
 }
 
-/// With disjoint surfaces, containment is constant on each connected component.
-/// Sample each used component once, including smaller islands after the first.
-fn has_contained_component(mesh: &PolyMesh, other: &[FastTri], bounds: &Aabb) -> bool {
-    component_seeds(mesh).into_iter().any(|p| bounds.overlaps(&Aabb { min: p, max: p }, 0.0) && point_inside_tris(other, p))
-}
-
 /// A vertex of every connected piece of the mesh.
 fn component_seeds(mesh: &PolyMesh) -> Vec<Vec3> {
     use crate::invariants::{dsu_find, dsu_union};
@@ -666,26 +766,64 @@ fn component_seeds(mesh: &PolyMesh) -> Vec<Vec3> {
     seeds
 }
 
+/// How deep two parts reach into each other: how far the deepest point of one lies under the surface
+/// of the other, to about 5 %.
+pub(crate) fn overlap_depth(a: &Prepared, b: &Prepared) -> f64 {
+    overlap_deeper_than(a, b, 0.0)
+}
+
+/// [`overlap_depth`], which is asked only whether it is more than `floor`: `floor` when it is not.
+fn overlap_deeper_than(a: &Prepared, b: &Prepared, floor: f64) -> f64 {
+    let mut best = floor;
+    for (solid, probe) in [(b, a), (a, b)] {
+        if !solid.mesh.surface {
+            solid.deepest(probe, &mut best);
+        }
+    }
+    // Of two copies in the same place neither has a face under the other's: the room they share counts.
+    if !(a.mesh.surface || b.mesh.surface) {
+        let middle = (a.bb.min.max(b.bb.min) + a.bb.max.min(b.bb.max)) * 0.5;
+        if a.contains(middle) && b.contains(middle) {
+            best = best.fmax(a.bvh.distance_sq(&a.tris, middle).fmin(b.bvh.distance_sq(&b.tris, middle)).sqrt());
+        }
+    }
+    best
+}
+
 /// Minimum surface distance with contact and solid containment detection.
 pub fn clearance(a: &PolyMesh, b: &PolyMesh) -> ClearanceReport {
-    let bba = a.aabb();
-    let bbb = b.aabb();
+    clearance_prepared(&Prepared::new(a), &Prepared::new(b))
+}
+
+/// [`clearance`] for many pairs of a list of parts.
+pub fn clearances(parts: &[&PolyMesh], pairs: &[(usize, usize)]) -> Vec<ClearanceReport> {
+    let ready = crate::par::each(parts.len(), |i| Prepared::new(parts[i]));
+    crate::par::each(pairs.len(), |k| clearance_prepared(&ready[pairs[k].0], &ready[pairs[k].1]))
+}
+
+pub(crate) fn clearance_prepared(a: &Prepared, b: &Prepared) -> ClearanceReport {
+    let (bba, bbb) = (a.bb, b.bb);
     let gap = [
         (bba.min.x - bbb.max.x).fmax(bbb.min.x - bba.max.x),
         (bba.min.y - bbb.max.y).fmax(bbb.min.y - bba.max.y),
         (bba.min.z - bbb.max.z).fmax(bbb.min.z - bba.max.z),
     ];
-    let tris_a = mesh_tris(a);
-    let tris_b = mesh_tris(b);
-    let (d2, pa, pb) = closest_surfaces(&tris_a, &tris_b, &bbb);
+    let tree = (b.tris.len() > 24 && a.tris.len() > 8).then_some(&b.bvh);
+    let (d2, pa, pb) = closest_surfaces_with_bvh(&a.tris, &b.tris, tree, &bbb);
     let scale = bba.size().len().fmax(bbb.size().len()).fmax(1e-12);
     let contact_eps = (1e-5 * scale).fmin(1e-5);
     let contact_eps2 = contact_eps * contact_eps;
-    let intersecting = d2 < contact_eps2 || (d2.is_finite() && bba.overlaps(&bbb, 0.0)
-        && (has_contained_component(a, &tris_b, &bbb) || has_contained_component(b, &tris_a, &bba)));
+    let meet = d2 < contact_eps2;
+    let intersecting = if meet {
+        share_room(a, b)
+    } else {
+        d2.is_finite() && bba.overlaps(&bbb, 0.0) && (b.holds_a_piece_of(a) || a.holds_a_piece_of(b))
+    };
     ClearanceReport {
-        min_distance: if intersecting { 0.0 } else { d2.sqrt() },
+        min_distance: if intersecting || meet { 0.0 } else { d2.sqrt() },
         intersecting,
+        touching: meet && !intersecting,
+        depth: if intersecting { overlap_depth(a, b) } else { 0.0 },
         closest_a: pa.to_array(),
         closest_b: pb.to_array(),
         aabb_gap: gap,
@@ -727,6 +865,9 @@ pub struct PartContact {
     pub b: String,
     pub kind: ContactKind,
     pub min_distance: f64,
+    /// How deep they reach into each other (see [`ClearanceReport::depth`]).
+    #[serde(default)]
+    pub depth: f64,
 }
 
 /// Returns an inward-side witness point along an edge of `edges` if that edge strictly pierces
@@ -850,6 +991,119 @@ fn has_deep_penetration(a: &Prepared, b: &Prepared, scale: f64) -> Penetration {
     }
 }
 
+/// The line longer than `eps` along which two triangles pass through each other, with corners
+/// further than `eps` on both sides of either.
+fn crossing_line(a: &[Vec3; 3], b: &[Vec3; 3], eps: f64) -> Option<[Vec3; 2]> {
+    let normal = |t: &[Vec3; 3]| {
+        let n = (t[1] - t[0]).cross(t[2] - t[0]);
+        (n.len() > 1e-14).then(|| n.normalized())
+    };
+    let (na, nb) = (normal(a)?, normal(b)?);
+    let line = na.cross(nb);
+    if line.len() < 1e-6 {
+        return None;
+    }
+    let line = line.normalized();
+    // Where the triangle meets the other's plane, as a stretch of that line.
+    let stretch = |t: &[Vec3; 3], n: Vec3, on: Vec3| {
+        let h = t.map(|p| (p - on).dot(n));
+        if h.iter().copied().fold(f64::INFINITY, f64::fmin) > -eps || h.iter().copied().fold(f64::NEG_INFINITY, f64::fmax) < eps {
+            return None;
+        }
+        let (mut lo, mut hi, mut on) = (f64::INFINITY, f64::NEG_INFINITY, Vec3::ZERO);
+        for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+            if (h[i] < 0.0) != (h[j] < 0.0) {
+                on = t[i].lerp(t[j], h[i] / (h[i] - h[j]));
+                (lo, hi) = (lo.fmin(on.dot(line)), hi.fmax(on.dot(line)));
+            }
+        }
+        Some((lo, hi, on - line * on.dot(line)))
+    };
+    let (p, q) = (stretch(a, nb, b[0])?, stretch(b, na, a[0])?);
+    let (lo, hi) = (p.0.fmax(q.0), p.1.fmin(q.1));
+    (hi - lo > eps).then(|| [p.2 + line * lo, p.2 + line * hi])
+}
+
+/// Do two solids cross where both are thinner than 1/1,000 of their size? Such an overlap is nowhere
+/// deep. Panels that meet at less than 30 degrees do not count: so do the facets of round parts that
+/// fit into each other.
+fn panels_cross(a: &Prepared, b: &Prepared, scale: f64) -> bool {
+    let thin = 1e-3 * scale;
+    let mut near: Vec<u32> = Vec::new();
+    // Is the other side of the part so close behind this point of a face?
+    let panel = |p: &Prepared, n: Vec3, at: Vec3| {
+        let (r, mut near) = (Vec3::new(thin, thin, thin), Vec::new());
+        p.bvh.query_overlap(&Aabb { min: at - r, max: at + r }, &mut near);
+        near.iter().any(|&i| {
+            let v = &p.tris[i as usize].v;
+            let to = closest_pt_on_tri(at, v[0], v[1], v[2]) - at;
+            p.normals[i as usize].is_some_and(|m| m.dot(n) < -0.5) && to.len() < thin && to.dot(n) < 0.0
+        })
+    };
+    a.tris.iter().enumerate().filter(|(_, t)| t.aabb.overlaps(&b.bb, 0.0)).any(|(k, t)| {
+        b.bvh.query_overlap(&t.aabb, &mut near);
+        near.iter().map(|&i| i as usize).any(|i| {
+            let (Some(n), Some(m)) = (a.normals[k], b.normals[i]) else { return false };
+            n.cross(m).len() > 0.5 && crossing_line(&t.v, &b.tris[i].v, thin).is_some_and(|[p, q]| panel(a, n, p.lerp(q, 0.5)) && panel(b, m, p.lerp(q, 0.5)))
+        })
+    })
+}
+
+/// Do two parts whose surfaces meet overlap, or do they only touch? The measure is that of
+/// [`classify_contact`], and a part thinner than that measure overlaps where it lies deeper than
+/// that; a sheet without thickness overlaps what it cuts through or lies in.
+fn share_room(a: &Prepared, b: &Prepared) -> bool {
+    let mut both = a.bb;
+    both.include(b.bb.min);
+    both.include(b.bb.max);
+    let scale = both.size().len().fmax(1e-9);
+    if !(a.mesh.surface || b.mesh.surface) {
+        if overlap_deeper_than(a, b, 1e-4 * scale) > 1e-4 * scale {
+            return true;
+        }
+        let deep = |k: fn(Vec3) -> f64| k(a.bb.max).fmin(k(b.bb.max)) - k(a.bb.min).fmax(k(b.bb.min)) > 1e-4 * scale;
+        return deep(|v| v.x) && deep(|v| v.y) && deep(|v| v.z) && has_deep_penetration(a, b, scale) == Penetration::Deep || panels_cross(a, b, scale);
+    }
+    let eps = (1e-4 * scale).fmax(1e-9);
+    let mut near: Vec<u32> = Vec::new();
+    let cuts = a.tris.iter().any(|t| {
+        b.bvh.query_overlap(&t.aabb, &mut near);
+        near.iter().map(|&i| &b.tris[i as usize].v).any(|u| strict_piercing_witness(&t.v, u, eps, eps).or_else(|| strict_piercing_witness(u, &t.v, eps, eps)).is_some())
+    });
+    // Sheets may cross right along their edges. Then they still cross when one is shifted a little,
+    // to either side, and at the same place. Two that only meet come apart on one of them, and one
+    // that fits between two walls crosses the one here and the other there.
+    let mut crossings = |by: Vec3| -> Vec<[Vec3; 2]> {
+        let mut out = Vec::new();
+        for t in &a.tris {
+            let moved = t.v.map(|p| p + by);
+            b.bvh.query_overlap(&Aabb { min: t.aabb.min + by, max: t.aabb.max + by }, &mut near);
+            out.extend(near.iter().filter_map(|&i| crossing_line(&moved, &b.tris[i as usize].v, eps)));
+        }
+        out
+    };
+    let aside = Vec3::new(4.9, 3.1, 5.7) * eps;
+    let close = 3.0 * aside.len();
+    // Do two lines run side by side for longer than they were shifted?
+    let along = |p: &[Vec3; 2], q: &[Vec3; 2]| {
+        let way = (p[1] - p[0]).normalized();
+        let (lo, hi) = ((q[0] - p[0]).dot(way), (q[1] - p[0]).dot(way));
+        let (from, to) = (lo.fmin(hi).fmax(0.0), lo.fmax(hi).fmin((p[1] - p[0]).len()));
+        let at = |k: f64| q[0].lerp(q[1], (k - lo) / (hi - lo));
+        to - from > close && [from, to].into_iter().all(|k| (p[0] + way * k - at(k)).len() < close)
+    };
+    let cuts = cuts || {
+        let one = crossings(aside);
+        !one.is_empty() && crossings(aside * -1.0).iter().any(|q| one.iter().any(|p| along(p, q)))
+    };
+    let within = |sheet: &Prepared, solid: &Prepared| {
+        !solid.mesh.surface && sheet.tris.iter().map(|t| (t.v[0] + t.v[1] + t.v[2]) * (1.0 / 3.0)).any(|p| {
+            solid.bb.overlaps(&Aabb { min: p, max: p }, 0.0) && solid.contains(p) && !solid.bvh.point_within_dist_sq(&solid.tris, p, eps * eps)
+        })
+    };
+    cuts || within(a, b) || within(b, a)
+}
+
 /// Classify pairwise contact between `a` and `b` using scale-invariant grazing ratio
 /// (`0 < min_dist < grazing_ratio * pair_diag`) and deep-penetration vs flush-contact disambiguation.
 pub fn classify_contact(a: &PolyMesh, b: &PolyMesh, grazing_ratio: f64) -> (ContactKind, f64) {
@@ -926,12 +1180,10 @@ pub(crate) fn classify_prepared(a: &Prepared, b: &Prepared, grazing_ratio: f64) 
     let ov_y = bba.max.y.fmin(bbb.max.y) - bba.min.y.fmax(bbb.min.y);
     let ov_z = bba.max.z.fmin(bbb.max.z) - bba.min.z.fmax(bbb.min.z);
     let flush_eps = 1e-4 * scale;
-    if ov_x <= flush_eps || ov_y <= flush_eps || ov_z <= flush_eps {
-        return (ContactKind::FlushContact, 0.0, None);
-    }
-
-    match has_deep_penetration(a, b, scale) {
+    let flush = ov_x <= flush_eps || ov_y <= flush_eps || ov_z <= flush_eps;
+    match if flush { Penetration::None } else { has_deep_penetration(a, b, scale) } {
         Penetration::Deep => (ContactKind::Intersecting, 0.0, None),
+        _ if panels_cross(a, b, scale) => (ContactKind::Intersecting, 0.0, None),
         Penetration::Thin(at, in_a) => (ContactKind::FlushContact, 0.0, Some(ContactSliver { in_a, at, depth: (2e-4 * scale).fmax(1e-7) })),
         Penetration::None => (ContactKind::FlushContact, 0.0, None),
     }

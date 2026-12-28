@@ -4,9 +4,9 @@
 
 use super::{check_allowed_kwargs, check_positional_count, material_faces, Parser, Val};
 use marmor_core::bake::{self, BakeOptions, BakeReport, MapKind, UvMode};
-use marmor_core::bvh::TriBvh;
+use marmor_core::bvh::{closest_pt_on_tri, TriBvh};
 use marmor_core::fmath::Fmath;
-use marmor_core::game_ready::{self, Collision, Engine, GameOptions};
+use marmor_core::game_ready::{self, Collision, Engine, GameOptions, Group};
 use marmor_core::math::{Aabb, Vec3};
 use marmor_core::paint::{self, Blend, Decal, Layer, Mapping, Mask, NoiseKind, Paint, PatternKind};
 use marmor_core::materials;
@@ -32,10 +32,10 @@ const EFFECTS: &[&str] = &[
 /// Calls on the scene's parts.
 pub(super) const CALLS: &[&str] = &["bake", "game_ready"];
 
-const BAKE_KEYS: &[&str] = &["resolution", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "maps", "uv", "cage", "name", "from", "parts", "atlas", "focus", "focus_scale"];
+const BAKE_KEYS: &[&str] = &["resolution", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "ao_alone", "maps", "uv", "cage", "name", "from", "parts", "atlas", "focus", "focus_scale"];
 const GAME_KEYS: &[&str] = &[
-    "target_tris", "texture_size", "lods", "collision", "engine", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "maps", "cage", "focus",
-    "focus_scale", "ao_map", "ao_map_size", "ao_strength",
+    "target_tris", "texture_size", "lods", "collision", "collision_tris", "engine", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "ao_alone", "maps", "uv", "cage", "focus",
+    "focus_scale", "ao_map", "ao_map_size", "ao_strength", "groups",
 ];
 
 pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
@@ -112,8 +112,8 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "text_decal" => "text_decal(\"FUEL-09\", face=\"front\", font=\"stencil\"|\"plain\"|\"file.ttf\", size=letter height, position=(0,0), rotation=0, color=, wear=0, weathered=false)",
         "serial" => "serial(\"IND-0842\", face=\"front\", size=, position=) (small stencilled text, lower right by default)",
         "mesh_maps" => "mesh_maps(curvature=true, ao=true, thickness=false, position=false, normal=false, id=false, resolution=1024, show=\"curvature\")",
-        "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, ao_pose=\"clip:0.5\"|\"shape key\", maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true, focus=[\"screen\"], focus_scale=3)",
-        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, parts=[...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\")",
+        "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, ao_pose=\"clip:0.5\"|\"shape key\"|\"rest\"|[...], maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true, focus=[\"screen\"], focus_scale=3, ao_alone=[\"pouch_*\"])",
+        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", collision_tris=300, name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\"|\"rest\"|[...], ao_alone=[\"pouch_*\"], uv=\"unwrap\")",
         _ => return None,
     })
 }
@@ -200,7 +200,7 @@ fn add_layers(p: &mut Parser, mesh: &mut PolyMesh, kw: &Kw, layers: Vec<Layer>, 
         let mut stack = m.paint.as_ref().map_or_else(Paint::default, |p| (**p).clone());
         stack.add(layers.clone(), under)?;
         // Previews of unbaked paint show the last coat that covers everything.
-        for l in layers.iter().filter(|l| l.masks.is_empty() && l.opacity > 0.999 && l.image.is_none()) {
+        for l in layers.iter().filter(|l| l.masks.is_empty() && l.opacity > 0.999 && l.image.is_none() && l.blend == Blend::Mix) {
             if let Some(c) = l.color.filter(|_| !m.has_textures()) {
                 let c = c.map(|v| if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.fpowf(1.0 / 2.4) - 0.055 });
                 m.color = [c[0], c[1], c[2], m.color[3]];
@@ -445,7 +445,17 @@ fn paint_layer(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, tag: Tag, 
         return Err(format!("{ctx}: clearcoat_roughness= needs clearcoat="));
     }
     let amount = num(kw, "amount", 0.5, 0.0, 1.0, ctx)?;
-    let scale = length(kw, "scale", diag * 0.1, ctx)?;
+    // Two sizes for a pattern on stretched UVs: along u and along v.
+    let (scale, tall) = match kw.get("scale") {
+        Some(Val::List(l)) => {
+            let sizes = l.iter().map(|x| x.as_num(ctx)).collect::<Result<Vec<_>, _>>()?;
+            match sizes[..] {
+                [u, v] if u > 0.0 && v > 0.0 && (v / u).is_finite() && text(kw, "mapping", ctx)? == Some("uv") && kw.contains_key("pattern") && !kw.contains_key("image") => (u, v / u),
+                _ => return Err(format!("{ctx}: scale=(u, v) is for pattern= with mapping=\"uv\": two positive sizes in UV units. One size in model units, round and along a tube: mapping=\"along\"")),
+            }
+        }
+        _ => (length(kw, "scale", diag * 0.1, ctx)?, 1.0),
+    };
     let s = tag.seed ^ 0x9a17;
     // Features drawn out along a direction, as many times as the vector is long.
     let grain = match kw.get("stretch") {
@@ -507,15 +517,21 @@ fn paint_layer(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, tag: Tag, 
     if let Some(v) = text(kw, "pattern", ctx)? {
         let kind = PatternKind::parse(v).map_err(|e| format!("{ctx}: {e}"))?;
         let angle = kw.get("angle").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0);
-        let mapping = mapping(kw, Mapping::Box, ctx)?;
+        let (mapping, scale, tall) = if text(kw, "mapping", ctx)? == Some("along") {
+            let on = material_faces(mesh, kw, ctx)?;
+            let (scale, tall) = paint::along(mesh, on.as_deref(), kind, scale, angle).ok_or_else(|| format!("{ctx}: mapping=\"along\" follows the part's UVs and these faces have none; tube(), cyl() and sheet(uv=true) bring some, or add unwrap()"))?;
+            (Mapping::Uv, scale, tall)
+        } else {
+            (mapping(kw, Mapping::Box, ctx)?, scale, tall)
+        };
         l.masks.push(match kw.get("pick") {
-            None => Mask::Pattern { kind, scale, angle, width: num(kw, "width", 0.5, 0.0, 1.0, ctx)?, mapping },
+            None => Mask::Pattern { kind, scale, tall, angle, width: num(kw, "width", 0.5, 0.0, 1.0, ctx)?, mapping },
             // Whole pieces: each by a different amount, or a share of them altogether.
-            Some(Val::Str(v)) if v == "vary" => Mask::Pick { kind, scale, angle, mapping, lo: 0.0, hi: 1.0, seed: s },
+            Some(Val::Str(v)) if v == "vary" => Mask::Pick { kind, scale, tall, angle, mapping, lo: 0.0, hi: 1.0, seed: s },
             Some(Val::Str(v)) => return Err(format!("{ctx}: pick= is a share from 0 to 1 or \"vary\" (got \"{v}\")")),
             Some(_) => {
                 let share = num(kw, "pick", 0.5, 0.0, 1.0, ctx)?;
-                Mask::Pick { kind, scale, angle, mapping, lo: 1.0 - share, hi: 1.0 - share + 1e-9, seed: s }
+                Mask::Pick { kind, scale, tall, angle, mapping, lo: 1.0 - share, hi: 1.0 - share + 1e-9, seed: s }
             }
         });
     } else if kw.contains_key("pick") {
@@ -557,7 +573,16 @@ fn paint_layer(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, tag: Tag, 
                     .collect::<Result<Vec<_>, String>>()
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let lines = if flag(kw, "snap", false, ctx)? { snap_strokes(mesh, &lines, diag) } else { lines };
+        let lines = if flag(kw, "snap", false, ctx)? {
+            snap_strokes(mesh, &lines, diag)
+        } else {
+            if let Some(what) = off_the_surface(mesh, &lines, diag) {
+                let layer = mesh.materials.iter().filter_map(|m| m.paint.as_ref()).map(|p| p.layers.len()).max().unwrap_or(0) + 1;
+                let part = p.stmt_name.as_ref().map_or(String::new(), |n| format!("part '{n}', "));
+                p.scene.push_warning(format!("{ctx}: {part}layer {layer}: {what}; snap=true lays it on the surface"));
+            }
+            lines
+        };
         l.masks.push(Mask::stroke(&lines, num(kw, "falloff", 0.3, 0.0, 1.0, ctx)?));
     } else if kw.contains_key("snap") {
         return Err(format!("{ctx}: snap= lays a stroke on the surface; give stroke= as well"));
@@ -572,22 +597,86 @@ fn paint_layer(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, tag: Tag, 
 /// points in between, so that the paint follows a rounded part instead of cutting through it.
 fn snap_strokes(mesh: &PolyMesh, lines: &[Vec<(Vec3, f64)>], diag: f64) -> Vec<Vec<(Vec3, f64)>> {
     let bvh = TriBvh::build(mesh);
-    let on = |p: Vec3| bvh.closest_point(p).map_or(p, |h| h.point);
-    lines
-        .iter()
-        .map(|l| {
-            let mut out: Vec<(Vec3, f64)> = l.first().map(|&(p, r)| (on(p), r)).into_iter().collect();
-            for w in l.windows(2) {
-                let ((a, ra), (b, rb)) = (w[0], w[1]);
-                let n = ((b - a).len() / ra.fmax(rb).fmax(diag * 0.002)).ceil().clamp(1.0, 256.0) as usize;
-                out.extend((1..=n).map(|k| {
-                    let t = k as f64 / n as f64;
-                    (on(a + (b - a) * t), ra + (rb - ra) * t)
-                }));
+    lines.iter().map(|l| dense(l, diag).into_iter().map(|(p, r)| (bvh.closest_point(p).map_or(p, |h| h.point), r)).collect()).collect()
+}
+
+/// A stroke with points in between, about a radius apart.
+fn dense(line: &[(Vec3, f64)], diag: f64) -> Vec<(Vec3, f64)> {
+    let mut out: Vec<(Vec3, f64)> = line.first().copied().into_iter().collect();
+    for w in line.windows(2) {
+        let ((a, ra), (b, rb)) = (w[0], w[1]);
+        let n = ((b - a).len() / ra.fmax(rb).fmax(diag * 0.002)).ceil().clamp(1.0, 256.0) as usize;
+        out.extend((1..=n).map(|k| {
+            let t = k as f64 / n as f64;
+            (a + (b - a) * t, ra + (rb - ra) * t)
+        }));
+    }
+    out
+}
+
+/// Do strokes miss the surface? They do where they run beside or under it by more than a third of
+/// their radius, on more than a third of their length. A stroke that goes on past the end of the
+/// part, as a stripe over several panels does, is no mistake.
+fn off_the_surface(mesh: &PolyMesh, lines: &[Vec<(Vec3, f64)>], diag: f64) -> Option<String> {
+    let points: Vec<(Vec3, f64)> = lines.iter().flat_map(|l| dense(l, diag)).filter(|q| q.1 > 0.0).collect();
+    let r = points.iter().map(|q| q.1).fold(0.0, f64::fmax);
+    let mut reach = Aabb::empty();
+    points.iter().for_each(|q| reach.include(q.0));
+    // Most strokes lie on a small piece of a large part.
+    let near = (0..mesh.faces.len()).filter(|&f| {
+        let mut b = Aabb::empty();
+        mesh.faces[f].verts.iter().for_each(|&v| b.include(mesh.verts[v]));
+        b.overlaps(&reach, r)
+    });
+    let bvh = TriBvh::build_of(mesh, near);
+    let (mut good, mut beside, mut beyond) = (0usize, Vec::new(), Vec::new());
+    for &(p, r) in &points {
+        match bvh.closest_point(p).map(|h| h.dist).filter(|&d| d <= r) {
+            Some(d) if d <= r / 3.0 * (1.0 + 1e-9) => good += 1,
+            Some(d) => beside.push(d),
+            None => beyond.push(p),
+        }
+    }
+    let short = |v: f64| marmor_core::render::fmt_num((v * 1e5).round() / 1e5);
+    let mut off = beside.len();
+    // Points far from the surface count when they lie under it, not past the end of the part.
+    let under = |p: Vec3, on: Vec3, normal: Vec3| (p - on).dot(normal) < -0.5 * (p - on).len();
+    if good + off == 0 {
+        let bvh = TriBvh::build(mesh);
+        let mut nearest = f64::INFINITY;
+        for &p in &beyond {
+            let Some(h) = bvh.closest_point(p) else { continue };
+            nearest = nearest.fmin(h.dist);
+            if under(p, h.point, h.normal) {
+                beside.push(h.dist);
             }
-            out
-        })
-        .collect()
+        }
+        off = beside.len();
+        if off == 0 {
+            return Some(format!("the stroke does not reach the surface: it passes {} away and its radius is {}", short(nearest), short(r)));
+        }
+    } else if (off + beyond.len()) * 3 > good + off + beyond.len() {
+        // A dozen of them tell enough, and a tree of the whole part takes long for each stroke.
+        let some = beyond.len().min(12);
+        let mut best = vec![(f64::INFINITY, false); some];
+        for t in (0..mesh.faces.len()).flat_map(|f| mesh.triangulate_face(f)) {
+            let [a, b, c] = t.map(|v| mesh.verts[v]);
+            for (k, best) in best.iter_mut().enumerate() {
+                let p = beyond[k * beyond.len() / some];
+                let on = closest_pt_on_tri(p, a, b, c);
+                if (p - on).len_sq() < best.0 {
+                    *best = ((p - on).len_sq(), under(p, on, (b - a).cross(c - a).normalized()));
+                }
+            }
+        }
+        beside.extend(best.iter().filter(|b| b.1).map(|b| b.0.sqrt()));
+        off += (beside.len() - off) * beyond.len() / some.max(1);
+    }
+    let all = good + off;
+    (off * 3 > all).then(|| {
+        let far = beside.iter().copied().fold(0.0, f64::fmax);
+        format!("{:.0} % of the stroke's points are more than a third of its radius ({}) away from the surface, the farthest {}, so it looks weak or is not seen", 100.0 * off as f64 / all as f64, short(r), short(far))
+    })
 }
 
 /// Points rust runs from, each with a radius: listed points, the separate shells of another part,
@@ -880,7 +969,11 @@ pub(super) fn bake_options(p: &Parser, kw: &Kw, size_key: &str, size: usize, nam
     if kw.contains_key("ao_distance") {
         o.ao_distance = Some(length(kw, "ao_distance", 1.0, ctx)?);
     }
-    o.ao_pose = text(kw, "ao_pose", ctx)?.map(str::to_string);
+    o.ao_pose = names(kw.get("ao_pose"), "ao_pose", ctx).map_err(|_| format!("{ctx}: ao_pose is a pose or a list of them, e.g. \"open:0.5\" or [\"rest\", \"open:0.5\"]"))?;
+    if o.ao_pose.len() > 8 {
+        return Err(format!("{ctx}: ao_pose takes at most 8 poses (got {})", o.ao_pose.len()));
+    }
+    o.ao_alone = names(kw.get("ao_alone"), "ao_alone", ctx)?;
     if kw.contains_key("cage") {
         o.cage = Some(length(kw, "cage", 1.0, ctx)?);
     }
@@ -914,13 +1007,47 @@ pub(super) fn bake_options(p: &Parser, kw: &Kw, size_key: &str, size: usize, nam
     Ok(o)
 }
 
+/// `groups=[("head", ["head_*"], 2048, 0.4), ...]`: a name, the parts, and if wanted the side of the
+/// textures (16 or more) and the share of the triangles (up to 1).
+fn groups(p: &Parser, v: Option<&Val>, ctx: &str) -> Result<Vec<Group>, String> {
+    let how = || format!("{ctx}: groups is a list of (\"name\", [\"part\", \"start_*\"]), with a texture size and a share of the triangles if wanted: groups=[(\"head\", [\"head_*\"], 2048, 0.4)]");
+    let max = if p.scene.allow_fs_import { bake::MAX_SIDE } else { 2048 };
+    let list = match v {
+        None => return Ok(Vec::new()),
+        Some(Val::List(l)) if l.len() <= 32 => l,
+        Some(Val::List(l)) => return Err(format!("{ctx}: groups: at most 32 groups (got {})", l.len())),
+        Some(_) => return Err(how()),
+    };
+    list.iter()
+        .map(|g| {
+            let Val::List(g) = g else { return Err(how()) };
+            let [Val::Str(name), parts, numbers @ ..] = g.as_slice() else { return Err(how()) };
+            let mut out = Group { name: name.clone(), parts: names(Some(parts), "groups", ctx).map_err(|_| how())?, texture_size: None, share: None };
+            if out.parts.is_empty() || numbers.len() > 2 {
+                return Err(how());
+            }
+            for n in numbers {
+                let n = n.as_num(ctx).map_err(|_| how())?;
+                if n > 0.0 && n <= 1.0 && out.share.is_none() {
+                    out.share = Some(n);
+                } else if n.fract() == 0.0 && (bake::MIN_SIDE as f64..=max as f64).contains(&n) && out.texture_size.is_none() {
+                    out.texture_size = Some(n as usize);
+                } else {
+                    return Err(format!("{ctx}: groups: '{name}' takes one texture size from {} to {max} and one share of the triangles from 0 to 1 (got {n})", bake::MIN_SIDE));
+                }
+            }
+            Ok(out)
+        })
+        .collect()
+}
+
 fn ao_map_size(p: &Parser, kw: &Kw, key: &str, ctx: &str) -> Result<Option<usize>, String> {
     let max = if p.scene.allow_fs_import { 4096 } else { 2048 };
     let size = kw.contains_key(key).then(|| whole(kw, key, 1024, 64, max, ctx)).transpose()?;
     Ok(if p.scene.draft { Some(size.unwrap_or(bake::DRAFT_SIDE).min(bake::DRAFT_SIDE)) } else { size })
 }
 
-fn describe(what: &str, r: &BakeReport, metres: f64) -> String {
+fn describe(what: &str, names: &[&str], r: &BakeReport, metres: f64) -> String {
     let mut s = format!(
         "bake: {what} -> {0}x{0} px, {1} islands{2} covering {3:.0} %, {4} px per unit",
         r.resolution,
@@ -929,8 +1056,15 @@ fn describe(what: &str, r: &BakeReport, metres: f64) -> String {
         r.coverage * 100.0,
         marmor_core::render::fmt_num((r.density * 10.0).round() / 10.0)
     );
+    if r.unwrapped {
+        s.push_str(&r.own.note(names));
+    }
     if r.misses > 0 {
         s.push_str(&format!(", {:.1} % of texels found no source surface (raise cage=)", r.misses as f64 * 100.0 / (r.misses + r.texels) as f64));
+    }
+    if !r.glass.is_empty() {
+        let sides: Vec<String> = r.glass.iter().map(|g| format!("{0}x{0}", g.0)).collect();
+        s.push_str(&format!(", paint on {} see-through face(s) -> {} px with its opacity", r.glass.iter().map(|g| g.1).sum::<usize>(), sides.join(" and ")));
     }
     if r.skipped_faces > 0 {
         s.push_str(&format!(", {} see-through face(s) keep their material", r.skipped_faces));
@@ -940,7 +1074,7 @@ fn describe(what: &str, r: &BakeReport, metres: f64) -> String {
 }
 
 fn bake_part(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, ctx: &str) -> Result<PolyMesh, String> {
-    if let Some(k) = ["parts", "atlas", "focus", "focus_scale"].iter().find(|k| kw.contains_key(**k)) {
+    if let Some(k) = ["parts", "atlas", "focus", "focus_scale", "ao_alone"].iter().find(|k| kw.contains_key(**k)) {
         return Err(format!("{ctx}: {k}= is for bake(...) as a statement on the whole scene"));
     }
     let mut kw = kw.clone();
@@ -950,10 +1084,19 @@ fn bake_part(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, ctx: &str) -
     let o = bake_options(p, &kw, "resolution", 1024, "baked", ctx)?;
     let from = kw.get("from").map(|v| v.as_mesh(ctx)).transpose()?;
     let source = from.as_ref().map(|m| vec![m]);
-    let posed = o.ao_pose.as_deref().map(|w| marmor_core::shape_keys::in_shape(from.as_ref().unwrap_or(mesh), w)).transpose().map_err(|e| format!("{ctx}: ao_pose: {e}"))?;
-    let out = bake::bake(&[mesh], source.as_deref(), &[], &posed.iter().collect::<Vec<_>>(), &o, &mut p.scene.bake_masks).map_err(|e| format!("{ctx}: {e}"))?;
+    let poses = marmor_core::shape_keys::in_shapes(from.as_ref().unwrap_or(mesh), &o.ao_pose).map_err(|e| format!("{ctx}: ao_pose: {e}"))?;
+    let poses: Vec<Vec<&PolyMesh>> = poses.iter().map(|m| m.iter().collect()).collect();
+    let lost = bake::hides_paint(mesh) || source.iter().flatten().chain([&mesh]).any(|m| source.is_some() && bake::has_painted_glass(m));
+    if lost {
+        p.scene.push_warning(hidden_paint(ctx, "this part"));
+    }
+    let out = match &source {
+        Some(s) => bake::bake(&[mesh], Some(s), &[], &poses, &o, &mut p.scene.bake_masks),
+        None => bake::bake_painted(&[mesh], &[], &poses, &o, &mut p.scene.bake_masks),
+    };
+    let out = out.map_err(|e| format!("{ctx}: {e}"))?;
     let metres = p.scene.unit.meters_per_unit();
-    p.scene.push_note(describe("part", &out.report, metres));
+    p.scene.push_note(describe("part", &["the part"], &out.report, metres));
     out.meshes.into_iter().next().ok_or_else(|| format!("{ctx}: nothing was baked"))
 }
 
@@ -974,7 +1117,7 @@ fn mesh_maps(p: &mut Parser, mesh: &PolyMesh, kw: &Kw, ctx: &str) -> Result<Poly
     }
     let out = bake::bake(&[mesh], None, &[], &[], &o, &mut p.scene.bake_masks).map_err(|e| format!("{ctx}: {e}"))?;
     let metres = p.scene.unit.meters_per_unit();
-    p.scene.push_note(describe("mesh maps", &out.report, metres));
+    p.scene.push_note(describe("mesh maps", &["the part"], &out.report, metres));
     let mut m = out.meshes.into_iter().next().ok_or_else(|| format!("{ctx}: nothing was baked"))?;
     if let Some(kind) = show {
         // Show the map itself: the part wears it, unlit by gloss or relief.
@@ -1026,6 +1169,7 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
             let names = if list.is_empty() { p.scene.part_names() } else { list.clone() };
             let atlas = flag(&kw, "atlas", true, ctx)?;
             warn_painted_sheets(p, &names, ctx);
+            warn_hidden_paint(p, &names, ctx);
             if !atlas && kw.contains_key("focus") {
                 return Err(format!("{ctx}: focus= shares one texture between parts; with atlas=false every part has its own"));
             }
@@ -1033,7 +1177,7 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
                 let o = bake_options(p, &kw, "resolution", 2048, "atlas", ctx)?;
                 let r = p.scene.bake(&list, &o).map_err(|e| format!("{ctx}: {e}"))?;
                 let metres = p.scene.unit.meters_per_unit();
-                p.scene.push_note(describe(&format!("{} part(s)", names.len()), &r, metres));
+                p.scene.push_note(describe(&format!("{} part(s)", names.len()), &names.iter().map(String::as_str).collect::<Vec<_>>(), &r, metres));
             } else {
                 for n in &names {
                     let mut o = bake_options(p, &kw, "resolution", 1024, n, ctx)?;
@@ -1042,7 +1186,7 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
                     }
                     let r = p.scene.bake(std::slice::from_ref(n), &o).map_err(|e| format!("{ctx}: part '{n}': {e}"))?;
                     let metres = p.scene.unit.meters_per_unit();
-                    p.scene.push_note(describe(&format!("part '{n}'"), &r, metres));
+                    p.scene.push_note(describe(&format!("part '{n}'"), &[n], &r, metres));
                 }
             }
             sync_vars(p, &names);
@@ -1061,22 +1205,28 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
                 Some(Val::List(l)) => l.iter().map(|v| v.as_num(ctx)).collect::<Result<_, _>>()?,
                 Some(v) => vec![v.as_num(ctx)?],
             };
+            if text(&kw, "uv", ctx)? == Some("keep") {
+                return Err(format!("{ctx}: uv is \"auto\" (parts that bring a UV layout keep it) or \"unwrap\" (new UVs for all)"));
+            }
             let o = GameOptions {
                 name: text(&kw, "name", ctx)?.unwrap_or("asset").to_string(),
                 engine,
                 target_tris: whole(&kw, "target_tris", 8000, 50, 2_000_000, ctx)?,
                 lods,
                 collision: text(&kw, "collision", ctx)?.map_or(Ok(engine.usual_collision()), Collision::parse).map_err(|e| format!("{ctx}: {e}"))?,
+                collision_tris: kw.contains_key("collision_tris").then(|| whole(&kw, "collision_tris", 300, 4, 100_000, ctx)).transpose()?,
                 remove_hidden: flag(&kw, "remove_hidden", false, ctx)?,
                 keep_source: flag(&kw, "keep_source", false, ctx)?,
                 bake: bake_options(p, &kw, "texture_size", 2048, "asset", ctx)?,
                 ao_map: flag(&kw, "ao_map", true, ctx)?,
                 ao_map_size: ao_map_size(p, &kw, "ao_map_size", ctx)?,
                 ao_strength: num(&kw, "ao_strength", 1.0, 0.0, 1.0, ctx)? as f32,
+                groups: groups(p, kw.get("groups"), ctx)?,
             };
             let list = part_list(&kw, None, ctx)?;
             let old = p.scene.part_names();
             warn_painted_sheets(p, if list.is_empty() { &old } else { &list }, ctx);
+            warn_hidden_paint(p, if list.is_empty() { &old } else { &list }, ctx);
             let (made, report) = game_ready::game_ready(p.scene, &list, &o).map_err(|e| format!("{ctx}: {e}"))?;
             p.scene.push_note(report);
             for n in old.iter().filter(|n| p.scene.get_part(n).is_err()) {
@@ -1097,6 +1247,19 @@ fn warn_painted_sheets(p: &mut Parser, names: &[String], ctx: &str) {
     if !hit.is_empty() {
         let list = if hit.len() > 5 { format!("{} and {} more", hit[..5].join(", "), hit.len() - 5) } else { hit.join(", ") };
         p.scene.push_warning(format!("{ctx}: {list} wear(s) a shared sheet with paint over it, so those faces are baked and lose the sheet's sharpness; paint the sheet's own part before tile_sheet()/trim_sheet(), or put the dirt or sign on a thin part of its own"));
+    }
+}
+
+fn hidden_paint(ctx: &str, whose: &str) -> String {
+    format!("{ctx}: the paint on {whose} is not shown where the part wears a cut-out picture or a see-through one that several faces share, nor on glass with from=; paint the picture itself, or bake without from=")
+}
+
+/// Cards share one picture, so paint on some of them has no place in it. Say so.
+fn warn_hidden_paint(p: &mut Parser, names: &[String], ctx: &str) {
+    let hit: Vec<&str> = names.iter().filter(|n| p.scene.get_part(n).is_ok_and(|m| bake::hides_paint(m))).map(String::as_str).collect();
+    if !hit.is_empty() {
+        let list = if hit.len() > 5 { format!("{} and {} more", hit[..5].join(", "), hit.len() - 5) } else { hit.join(", ") };
+        p.scene.push_warning(hidden_paint(ctx, &list));
     }
 }
 

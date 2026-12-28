@@ -198,7 +198,7 @@ Which muscles move together, as face researchers list them, in ARKit names:
 
 - **Shade it with the mouth open:** `game_ready(..., ao_pose="hello:0.45")`, or `ao_pose="jawOpen:0.6"` when there is no clip. Baked with closed lips, the inside of the mouth is black and stays black when it opens. The model itself is not posed by it.
 - **Few triangles hurt a mouth first.** `game_ready()` looks at every key at full while it simplifies, so no face turns over in one. Still look at the open mouth on every level, and give the head more triangles or a `lods` list that ends higher if the lips lose their curve.
-- **Keep the face a part of its own**, cut at the neck or behind the ears, when the body is large: every key is stored for the whole part it is on, about 24 bytes for each vertex of the file.
+- **Keep the face a part of its own**, cut at the neck or behind the ears, when the body is large: every key is stored for the whole part it is on, about 24 bytes for each vertex of the file. `game_ready(groups=[("head", ["head_*"], 2048)])` keeps it a mesh of its own on the body's skeleton.
 - Many keys on a far level are wasted: at 5 m a face needs the jaw and the blink.
 - **Look at blink and smile on every level.** On a hero head of 9,260 triangles the lids still closed at 2,250 and 1,276; at 294 they no longer did. Show such a level only where the head is less than about 25 pixels high.
 - `extras.targetNames` in the `.glb` carries the names, which is what the engines below search for.

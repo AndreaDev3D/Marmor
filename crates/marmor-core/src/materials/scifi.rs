@@ -58,7 +58,7 @@ pub(super) fn recipe(name: &str, k: &Kit<'_>) -> Option<Recipe> {
             let ls = vec![
                 k.paint(vec![k.cells(22.0, 0.0, 1.0, 1)], shade(c, 2.6), 0.55),
                 Layer { metallic: Some(1.0), roughness: Some(0.35), ..k.paint(vec![k.pat(P::Stripes, 52.0, 0.035)], [0.62, 0.63, 0.65], 0.95) },
-                Layer { metallic: Some(1.0), roughness: Some(0.40), ..k.paint(vec![crate::paint::Mask::Pattern { kind: P::Stripes, scale: k.mm(3.2), angle: 90.0, width: 0.06, mapping: crate::paint::Mapping::Box }], [0.55, 0.57, 0.60], 0.6) },
+                Layer { metallic: Some(1.0), roughness: Some(0.40), ..k.paint(vec![crate::paint::Mask::Pattern { kind: P::Stripes, scale: k.mm(3.2), tall: 1.0, angle: 90.0, width: 0.06, mapping: crate::paint::Mapping::Box }], [0.55, 0.57, 0.60], 0.6) },
                 k.paint(vec![k.pat(P::Grid, 156.0, 0.030)], hex(0xD9DDE0), 1.0),
             ];
             k.recipe(k.coated(k.base(c, 0.25, 0.34), 1.0, 0.03), ls, [0.0, 0.0, 0.05, 0.0, 0.12], steel)
@@ -82,7 +82,7 @@ pub(super) fn recipe(name: &str, k: &Kit<'_>) -> Option<Recipe> {
         }
         "screen" => {
             let c = k.main(0x3FD8C0);
-            let line = |mm: f64, w: f64| crate::paint::Mask::Pattern { kind: P::Stripes, scale: k.mm(mm), angle: 90.0, width: w, mapping: crate::paint::Mapping::Box };
+            let line = |mm: f64, w: f64| crate::paint::Mask::Pattern { kind: P::Stripes, scale: k.mm(mm), tall: 1.0, angle: 90.0, width: w, mapping: crate::paint::Mapping::Box };
             let ls = vec![
                 Layer { emissive: Some(shade(c, 0.10)), ..k.layer(vec![k.cloud(260.0, 0.2, 0.8, 1)], 1.0) },
                 Layer { emissive: Some(c.map(|v| v * 1.6)), ..k.layer(vec![line(12.0, 0.45), k.pick(P::Bricks, 62.0, 0.42, 0.43, 2)], 0.95) },

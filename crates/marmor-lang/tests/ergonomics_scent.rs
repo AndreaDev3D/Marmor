@@ -189,3 +189,16 @@ pins = cyl(0.2, 1.0, segs=16, at=pts)";
     let limit_ms = if cfg!(debug_assertions) { 3000.0 } else { 500.0 };
     assert!(dt_ms < limit_ms, "30 disjoint at=[...] primitives took {dt_ms:.2}ms (limit {limit_ms:.1}ms)");
 }
+
+#[test]
+fn an_open_ring_section_says_that_it_became_solid() {
+    let log = |code: &str| {
+        let mut s = marmor_core::scene::Scene::new();
+        marmor_lang::eval_script(&mut s, marmor_lang::Dialect::Pipe, code).expect(code).text
+    };
+    let says = "for a ring repeat the first point at the end";
+    assert!(log("a = revolve([(3.4,0),(3.9,0),(3.9,1.4),(3.4,1.4)])").contains(says));
+    for plain in ["[(3.4,0),(3.9,0),(3.9,1.4),(3.4,1.4),(3.4,0)]", "[(0.5,0),(0.7,1),(0.4,2)]", "[(0,0),(1,0),(1,1),(0,1)]", "[(1,0),(1,2)]", "[(1,0),(2,0),(1.5,1),(1.2,2)]"] {
+        assert!(!log(&format!("a = revolve({plain})")).contains(says), "{plain}");
+    }
+}

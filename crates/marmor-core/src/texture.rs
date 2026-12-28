@@ -17,10 +17,15 @@ pub const MAX_TEXTURE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_TEXTURE_SIDE: usize = 8192;
 /// Pixels of all decoded images alive in one scene (4 bytes each): 512 MB, or 128 MB where the
 /// scene has no file access (server, WASM).
-const MAX_LIVE_PIXELS: usize = 128 << 20;
+pub(crate) const MAX_LIVE_PIXELS: usize = 128 << 20;
 pub(crate) const MAX_LIVE_PIXELS_SANDBOX: usize = 32 << 20;
 /// Decoded images kept for reuse by later `mat()` calls.
 const MAX_CACHED: usize = 64;
+
+/// The pixels of an image that can be decoded.
+pub(crate) fn importable_pixels(bytes: &[u8]) -> Option<usize> {
+    image_dimensions(bytes).filter(|&(w, h)| w.max(h) <= MAX_TEXTURE_SIDE).map(|(w, h)| w * h)
+}
 
 /// One PNG or JPEG image.
 pub struct Texture {
@@ -76,15 +81,11 @@ impl Texture {
         Ok(Self { name: name.into(), mime, key: fnv(&bytes), bytes, image: Some(img), mips: OnceLock::new() })
     }
 
-    /// An image found inside an imported file: kept even when only its container is recognised.
-    /// Decoding stops (the file is still kept) once `budget` pixels are used up.
-    pub fn imported(name: &str, bytes: Vec<u8>, budget: &mut usize) -> Option<Self> {
+    /// An image found inside an imported file: kept even when only its container is recognised, or
+    /// when it is not to be decoded.
+    pub fn imported(name: &str, bytes: Vec<u8>, decode: bool) -> Option<Self> {
         let mime = sniff(&bytes)?;
-        let px = image_dimensions(&bytes).filter(|&(w, h)| w.max(h) <= MAX_TEXTURE_SIDE).map(|(w, h)| w * h).filter(|px| px <= budget);
-        let image = px.and_then(|px| {
-            *budget -= px;
-            decode_image(&bytes).ok()
-        });
+        let image = if decode { decode_image(&bytes).ok() } else { None };
         Some(Self { name: name.into(), mime, key: fnv(&bytes), bytes, image, mips: OnceLock::new() })
     }
 
@@ -345,6 +346,8 @@ pub struct MaterialMaps {
     pub sheen_map: Option<Arc<Texture>>,
     /// Red channel: strength of the iridescence.
     pub iridescence_map: Option<Arc<Texture>>,
+    /// Red channel: how much of the material's transmission is left (paint on glass lets none through).
+    pub transmission_map: Option<Arc<Texture>>,
     pub finish: Finish,
     pub normal_strength: f32,
     pub ao_strength: f32,
@@ -373,6 +376,7 @@ impl Default for MaterialMaps {
             clearcoat_roughness_map: None,
             sheen_map: None,
             iridescence_map: None,
+            transmission_map: None,
             finish: Finish::default(),
             normal_strength: 1.0,
             ao_strength: 1.0,
@@ -390,7 +394,7 @@ impl MaterialMaps {
     pub fn textures(&self) -> impl Iterator<Item = &Arc<Texture>> {
         [
             &self.base_color, &self.metallic_roughness, &self.occlusion, &self.normal, &self.emissive, &self.clearcoat_map, &self.clearcoat_roughness_map, &self.sheen_map,
-            &self.iridescence_map,
+            &self.iridescence_map, &self.transmission_map,
         ]
         .into_iter()
         .flatten()
@@ -421,6 +425,20 @@ impl MaterialMaps {
             [0, 1, 2, 3].map(|i| if i == 3 { c[3] } else { (c[i] as f32 * k).round() as u8 })
         });
         Some(Texture::from_image(self.base_color.as_ref().map_or("cavities", |t| &t.name), img))
+    }
+
+    /// For formats without transmission: the colour image, less opaque where light passes through.
+    /// `None` when no image tells where that is.
+    pub(crate) fn colour_with_clear_places(&self, transmission: f32) -> Option<Texture> {
+        let (base, clear) = (self.base_color.as_ref()?, self.transmission_map.as_ref()?.image()?);
+        let image = base.image()?;
+        let (w, h) = common_size(&[Some(image), Some(clear)]);
+        let img = compose(w, h, |x, y| {
+            let c = pixel_at(image, x, y, w, h);
+            let left = 1.0 - transmission * f32::from(red_at(Some(clear), x, y, w, h)) / 255.0;
+            [c[0], c[1], c[2], (f32::from(c[3]) * left.clamp(0.1, 1.0)).round() as u8]
+        });
+        Some(Texture::from_image(&base.name, img))
     }
 
     /// Content key: equal maps give equal keys.
@@ -563,6 +581,20 @@ impl TextureCache {
         self.live.iter().filter_map(|w| w.upgrade()?.size()).map(|(w, h)| w * h).sum()
     }
 
+    /// Every texture the scene holds, for [`crate::import::ImportOptions::known`]. Those that only
+    /// wait here for a later `mat()` go when they would take the room of a model.
+    pub(crate) fn known(&mut self, limit: usize) -> Vec<Arc<Texture>> {
+        if self.live_pixels() > limit / 2 {
+            self.map.clear();
+        }
+        self.live.iter().filter_map(Weak::upgrade).collect()
+    }
+
+    /// Count the images of a model with the scene's own.
+    pub(crate) fn adopt(&mut self, new: Vec<Weak<Texture>>) {
+        self.live.extend(new);
+    }
+
     fn derive(&mut self, key: String, make: impl FnOnce() -> Texture) -> Arc<Texture> {
         match self.map.get(&key) {
             Some(t) => Arc::clone(t),
@@ -654,11 +686,15 @@ pub fn profile_files(name: &str, m: &MaterialMaps, profile: Profile) -> Vec<(Str
     if let Some(t) = &m.clearcoat_map {
         raw("Clearcoat", t);
     }
-    if let Some(t) = &m.sheen_map {
+    // URP's Lit shader has no sheen.
+    if let Some(t) = m.sheen_map.as_ref().filter(|_| profile != Profile::Unity) {
         raw("Sheen", t);
     }
     if let Some(t) = &m.iridescence_map {
         raw("Iridescence", t);
+    }
+    if let Some(t) = &m.transmission_map {
+        raw("Transmission", t);
     }
     for (kind, t) in &m.extra {
         raw(kind, t);

@@ -497,6 +497,31 @@ pub fn custom_normals_world(mesh: &PolyMesh) -> Option<Vec<Vec<Vec3>>> {
     Some(out)
 }
 
+/// The marks of `mesh` for its faces turned the other way round, read before the turn: the UV maps
+/// with their corners reversed, and the custom normals in world space, in the new corner order.
+/// `mirrored`: the points were mirrored before, so a normal keeps its part along the face and
+/// changes the side; else the surface is turned over and the whole normal is reversed. `None` when
+/// there are no valid marks.
+pub(crate) fn reversed(mesh: &PolyMesh, mirrored: bool) -> Option<(MeshMarks, Option<Vec<Vec<Vec3>>>)> {
+    if !marks_valid(mesh) {
+        return None;
+    }
+    let normals = custom_normals_world(mesh).map(|mut world| {
+        for (fi, corners) in world.iter_mut().enumerate() {
+            let n = mesh.face_normal(fi).normalized();
+            for w in corners.iter_mut() {
+                *w = if mirrored { *w - n * (2.0 * w.dot(n)) } else { *w * -1.0 };
+            }
+            corners.reverse();
+        }
+        world
+    });
+    let mut marks = mesh.marks.clone();
+    marks.custom_normals.clear();
+    marks.uv_maps.iter_mut().flat_map(|m| m.uvs.iter_mut()).for_each(|c| c.reverse());
+    Some((marks, normals))
+}
+
 /// Face strengths (1 weak, 2 medium, 3 strong), all medium when unset.
 pub fn face_strengths(mesh: &PolyMesh) -> Vec<u8> {
     if marks_valid(mesh) && mesh.marks.face_strength.len() == mesh.faces.len() {
