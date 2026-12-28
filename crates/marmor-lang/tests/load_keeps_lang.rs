@@ -180,6 +180,16 @@ fn parts_that_lie_flush_come_back_as_two_bodies() {
     assert!(said.contains("V=18") && said.contains("WT=BAD"), "{said}");
 }
 
+/// `game_ready` puts all parts into one mesh, and those that share corners are welded there.
+#[test]
+fn parts_that_share_corners_in_one_mesh_come_apart_again() {
+    let (_, glb) = file_of("body = box(1,1,1) | mat(\"steel\")\nplate = box(1,1,0.1,at=(0,0,0.55)) | mat(\"gold\")\npeg = box(0.2,0.2,0.2,at=(0.6,0.6,0))\n\
+        game_ready(target_tris=600, texture_size=64, name=\"k\", collision=\"none\", ao_rays=2)");
+    let (p, text) = loaded(glb, "p = load(\"x.glb\")").expect("a file of ours");
+    assert_eq!(marmor_core::separate::shell_ids(&p).1, 3, "{text}");
+    assert!((p.signed_volume() - 1.108).abs() < 1e-5, "{text}");
+}
+
 /// Of a file with more images than may be decoded the colours come first, so that no part is white.
 #[test]
 fn colours_are_read_before_other_images_and_what_is_left_out_is_named() {

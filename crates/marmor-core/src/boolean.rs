@@ -3229,21 +3229,27 @@ pub fn diagnose_bad_edges(mesh: &PolyMesh) -> Option<String> {
     let scale = mesh_ext.x.fmax(mesh_ext.y).fmax(mesh_ext.z).fmax(1e-9);
     let plane_tol = 1e-4 * scale;
     let delta = (0.02 * scale).clamp(1e-3, 1.0);
+    // What comes from a file as it is was made by no boolean of the script.
+    let loaded = mesh.faces.iter().all(|f| f.tags.iter().any(|t| t == "imported"));
+    let advice = |how: &str| if loaded { String::new() } else { format!("; if a boolean made this, {how}") };
 
     let plane_hint = if span.z <= plane_tol && (span.x > plane_tol || span.y > plane_tol) {
         Some(format!(
-            "coplanar at z={:.3}; if a boolean made this, extend cutter/overlap past z={:.3} by +{delta:.3}",
-            centroid.z, centroid.z
+            "coplanar at z={:.3}{}",
+            centroid.z,
+            advice(&format!("extend cutter/overlap past z={:.3} by +{delta:.3}", centroid.z))
         ))
     } else if span.x <= plane_tol && (span.y > plane_tol || span.z > plane_tol) {
         Some(format!(
-            "coplanar at x={:.3}; if a boolean made this, extend cutter/overlap past x={:.3} by +{delta:.3}",
-            centroid.x, centroid.x
+            "coplanar at x={:.3}{}",
+            centroid.x,
+            advice(&format!("extend cutter/overlap past x={:.3} by +{delta:.3}", centroid.x))
         ))
     } else if span.y <= plane_tol && (span.x > plane_tol || span.z > plane_tol) {
         Some(format!(
-            "coplanar at y={:.3}; if a boolean made this, extend cutter/overlap past y={:.3} by +{delta:.3}",
-            centroid.y, centroid.y
+            "coplanar at y={:.3}{}",
+            centroid.y,
+            advice(&format!("extend cutter/overlap past y={:.3} by +{delta:.3}", centroid.y))
         ))
     } else {
         None
@@ -3255,8 +3261,9 @@ pub fn diagnose_bad_edges(mesh: &PolyMesh) -> Option<String> {
             centroid.x, centroid.y, centroid.z
         )),
         None => Some(format!(
-            "at ({:.3}, {:.3}, {:.3}) [{bad_count} bad edges, span=[{:.3},{:.3},{:.3}]]; if a boolean made this, extend cutter/overlap by +{delta:.3} or nudge the seam slightly",
-            centroid.x, centroid.y, centroid.z, span.x, span.y, span.z
+            "at ({:.3}, {:.3}, {:.3}) [{bad_count} bad edges, span=[{:.3},{:.3},{:.3}]]{}",
+            centroid.x, centroid.y, centroid.z, span.x, span.y, span.z,
+            advice(&format!("extend cutter/overlap by +{delta:.3} or nudge the seam slightly"))
         )),
     }
 }

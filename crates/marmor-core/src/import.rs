@@ -299,6 +299,9 @@ pub fn read_obj_bytes_opts(bytes: &[u8], load_mtl: &dyn Fn(&str) -> Option<Strin
             })
             .collect();
     }
+    if ours {
+        take_apart(&mut mesh);
+    }
     ensure_outward_winding_if_closed(&mut mesh);
     if any_s {
         apply_obj_smoothing(&mut mesh, &face_groups);
@@ -396,6 +399,9 @@ pub fn read_stl_bytes_opts(bytes: &[u8], weld: f64) -> Result<PolyMesh, String> 
             }
             if mesh.faces.is_empty() {
                 return Err("binary STL contained no valid triangles".into());
+            }
+            if bytes.starts_with(b"Marmor") {
+                take_apart(&mut mesh);
             }
             ensure_outward_winding_if_closed(&mut mesh);
             return Ok(mesh);
@@ -1266,6 +1272,9 @@ fn read_glb_nodes(images: &GlbImages, nodes: &[Placed], opts: &ImportOptions) ->
     if out.faces.is_empty() {
         return Ok(out);
     }
+    if ours {
+        take_apart(&mut out);
+    }
     let first = out.faces[0].verts[0];
     ensure_outward_winding_if_closed(&mut out);
     let turned = out.faces[0].verts[0] != first;
@@ -1292,6 +1301,15 @@ fn read_glb_nodes(images: &GlbImages, nodes: &[Placed], opts: &ImportOptions) ->
 /// Does the file name Marmor as the program that wrote it?
 fn written_by_marmor(generator: &str) -> bool {
     generator.trim_start().to_ascii_lowercase().starts_with("marmor")
+}
+
+/// Solids that lie flush or meet at a corner within one mesh of ours, as the parts of a game asset
+/// do, share points once these are welded. Each gets its own again.
+fn take_apart(mesh: &mut PolyMesh) {
+    let inv = crate::invariants::MeshInvariants::compute(mesh);
+    if inv.non_manifold_edges + inv.non_manifold_verts > 0 {
+        crate::dualcon::split_pinches(mesh, None);
+    }
 }
 
 /// What Marmor has written comes back in: several parts of a scene, or a group of `game_ready`, are
