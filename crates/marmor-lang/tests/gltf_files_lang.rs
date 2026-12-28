@@ -213,6 +213,55 @@ fn pictures_of_the_author_are_never_written_over() {
 }
 
 #[test]
+fn an_image_that_the_script_came_to_read_is_never_written_over() {
+    let dir = own_pictures("came", &["src/paint.png", "alt/paint.png"]);
+    let cube = |file: &str| format!("a = box(1, 1, 1) | unwrap() | mat(\"m\", color_map=\"DIR/{file}\")");
+    export(&dir, &cube("src/paint.png"), "k.gltf").expect("a cube");
+    let paint = std::fs::read(dir.0.join("Textures/paint.png")).expect("the copy");
+    // Now the copy is the only one, and the script reads it.
+    std::fs::remove_dir_all(dir.0.join("src")).expect("the folder");
+    export(&dir, &cube("Textures/paint.png"), "k.gltf").expect("the copy");
+    export(&dir, &cube("alt/paint.png"), "k.gltf").expect("another picture");
+    assert!(std::fs::read(dir.0.join("Textures/paint.png")).expect("still there") == paint);
+    assert_eq!(dir.files("Textures"), ["paint.png", "paint_2.png"]);
+}
+
+#[test]
+fn the_gltf_names_its_files_as_they_are_on_disk() {
+    let dir = Folder::new("case");
+    std::fs::create_dir(dir.0.join("textures")).expect("a folder");
+    let cube = |name: &str, color: &str| format!("a = box(1, 1, 1) | mat(\"m\", color=\"{color}\") | paint(\"#111111\", mask=\"noise\") | bake(64, name=\"{name}\")");
+    for (name, color, to) in [("kit", "#803020", "k.gltf"), ("KIT", "#208030", "k.gltf"), ("Kit", "#A08030", "K.gltf")] {
+        export(&dir, &cube(name, color), to).expect(name);
+        let g: Value = serde_json::from_slice(&std::fs::read(dir.0.join(to)).expect("the .gltf")).expect("JSON");
+        let uris: Vec<&Value> = g["images"].as_array().expect("images").iter().chain(g["buffers"].as_array().expect("a buffer")).map(|f| &f["uri"]).collect();
+        assert!(uris.len() > 2, "{uris:?}");
+        for uri in uris {
+            // Windows opens the file under any case, so look at the names.
+            let uri = decoded(uri.as_str().expect("a URI"));
+            let (folder, file) = uri.rsplit_once('/').unwrap_or(("", &uri));
+            assert!(dir.files("").iter().any(|f| f == folder) || folder.is_empty(), "{uri}: {:?}", dir.files(""));
+            assert!(dir.files(folder).iter().any(|f| f == file), "{uri}: {:?}", dir.files(folder));
+        }
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_model_that_another_program_has_locked_is_named_in_the_error() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Folder::new("locked");
+    let cube = |z: u8| format!("a = box(1, 1, {z}) | mat(\"m\") | bake(64)");
+    export(&dir, &cube(1), "k.gltf").expect("a cube");
+    let before = contents(&dir.0);
+    let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.0.join("k.gltf")).expect("the .gltf");
+    let e = export(&dir, &cube(2), "k.gltf").expect_err("a locked file");
+    drop(lock);
+    assert!(e.contains("k.gltf") && !e.contains("k.bin"), "{e}");
+    assert!(contents(&dir.0) == before);
+}
+
+#[test]
 fn a_foreign_buffer_is_an_error_and_stays() {
     let dir = Folder::new("bin");
     std::fs::write(dir.0.join("model.bin"), b"measurements").expect("a file");
