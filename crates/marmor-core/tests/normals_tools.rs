@@ -2,7 +2,7 @@
 //! and custom normals in `.glb` / `.obj`.
 
 use marmor_core::fmath::Fmath;
-mod uv_common;
+use crate::uv_common;
 
 use marmor_core::marks::{self, EdgeMark, FaceStrength};
 use marmor_core::math::Vec3;

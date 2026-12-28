@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+# tests/all.rs is the one test program; it lists the other files
+autotests = false
 
 [dependencies]
 # Transcendental functions with the same bits on every platform (see src/fmath.rs).
@@ -18,6 +20,10 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std", "o
 # Work shared between the cores (src/par.rs); WASM runs on one.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rayon = "1.11"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
 
 [lints]
 workspace = true

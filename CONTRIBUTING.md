@@ -15,6 +15,8 @@ cargo check --target wasm32-unknown-unknown -p marmor-wasm   # quick: does it st
 
 Run the last line after every change to `marmor-core` or `marmor-lang`. The browser build has no files, processes or threads, so functions marked `#[cfg(not(target_arch = "wasm32"))]` are missing there, and `cargo test` cannot notice a call to one.
 
+The test files of `marmor-core` and `marmor-lang` are built as one program each, `tests/all.rs`, which lists them: add the two lines there for a new file. For one file: `cargo test -p marmor-lang --test all part_lists_lang::`.
+
 Optional crates (excluded from `default-members`): `cargo build --release -p marmor-server`.
 
 ## Repo Layout

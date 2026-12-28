@@ -244,13 +244,15 @@ fn exports_are_byte_identical_across_processes() {
     }
     let exe = std::env::current_exe().unwrap();
     let base = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("det_gate_{}", std::process::id()));
+    // The other test may sit in a module, when several files are built as one program.
+    let child = module_path!().split_once("::").map_or("determinism_child_writes_exports".to_string(), |(_, m)| format!("{m}::determinism_child_writes_exports"));
     let mut dirs = Vec::new();
     for run in 0..2 {
         let d = base.join(format!("run{run}"));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let st = std::process::Command::new(&exe)
-            .args(["determinism_child_writes_exports", "--exact", "--test-threads=1"])
+            .args([child.as_str(), "--exact", "--test-threads=1"])
             .env(CHILD_ENV, &d)
             .stdout(std::process::Stdio::null())
             .status()

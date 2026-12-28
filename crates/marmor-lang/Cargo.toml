@@ -4,12 +4,18 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+# tests/all.rs is the one test program; it lists the other files
+autotests = false
 
 [dependencies]
 marmor-core = { path = "../marmor-core" }
 
 [dev-dependencies]
 serde_json = "1.0"
+
+[[test]]
+name = "all"
+path = "tests/all.rs"
 
 [lints]
 workspace = true

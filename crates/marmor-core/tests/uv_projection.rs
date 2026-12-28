@@ -2,7 +2,7 @@
 //! follow active quads, smart project).
 
 use marmor_core::fmath::Fmath;
-mod uv_common;
+use crate::uv_common;
 
 use marmor_core::math::Vec3;
 use marmor_core::primitives::{make_box, make_cylinder, make_sphere};

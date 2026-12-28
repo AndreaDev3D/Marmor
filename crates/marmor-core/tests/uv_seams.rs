@@ -1,7 +1,7 @@
 //! U1: seams (mark, clear, from islands), seam-aware unwrap, marks carried through operations.
 
 use marmor_core::fmath::Fmath;
-mod uv_common;
+use crate::uv_common;
 
 use marmor_core::marks::{self, EdgeMark, MarksCarry};
 use marmor_core::math::Vec3;
