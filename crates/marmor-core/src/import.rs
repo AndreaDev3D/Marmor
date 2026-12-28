@@ -592,7 +592,10 @@ impl<'a> GlbImages<'a> {
         };
         let pixels = |t: &Arc<Texture>| t.size().map_or(0, |(w, h)| w * h);
         let same: Vec<Option<&Arc<Texture>>> = sources.iter().map(|&i| bytes(i).and_then(|(_, b)| opts.known.iter().filter(|t| t.bytes == b).max_by_key(|t| pixels(t)))).collect();
-        let mut left = opts.pixels.saturating_sub(opts.known.iter().map(pixels).sum());
+        // However full the scene is, a new file gets what the smallest limit gives. Only a file that is
+        // read again does not get more than the first time, unless it is asked for some of its parts.
+        let mut room = opts.pixels.saturating_sub(opts.known.iter().map(pixels).sum());
+        let mut left = room.max(opts.pixels.min(crate::texture::MAX_LIVE_PIXELS_SANDBOX));
         let mut unseen: Vec<&str> = Vec::new();
         let decode: Vec<bool> = sources
             .iter()
@@ -603,8 +606,13 @@ impl<'a> GlbImages<'a> {
                     return false;
                 }
                 let Some(px) = crate::texture::importable_pixels(b) else { return false };
-                let fits = px <= left;
-                if fits { left -= px } else { unseen.push(name) }
+                let fits = px <= if same.is_some() && opts.parts.is_empty() { room } else { left };
+                if fits {
+                    left = left.saturating_sub(px);
+                    room = room.saturating_sub(px);
+                } else {
+                    unseen.push(name);
+                }
                 fits
             })
             .collect();

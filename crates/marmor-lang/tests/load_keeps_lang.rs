@@ -219,6 +219,29 @@ fn the_same_image_is_held_once_and_all_images_count() {
     assert!(colour("p").image().is_some());
 }
 
+/// A scene that is full of the images of loaded models still takes a texture and one more model.
+#[test]
+fn images_of_loaded_models_leave_room_for_mat_and_for_the_next_model() {
+    let grey = |side: usize, k: u8| marmor_core::texture::Texture::from_grey("grey", side, side, &vec![k; side * side]).bytes;
+    let textured = |n: &str, image: &str| format!("{n} = box(1, 1, 1) | unwrap() | mat(\"{n}\", color_map=\"{image}\")\n");
+    let model = |side: usize, k: u8| {
+        let mut s = Scene::new();
+        s.insert_asset("x.png", grey(side, k));
+        run(&mut s, &textured("m", "x.png")).expect("a model");
+        s.export_scene_glb_bytes(true).expect("a .glb")
+    };
+    // Images of 16 megapixels, where a server decodes 32.
+    let mut s = Scene::new();
+    for (name, bytes) in [("a.glb", model(4096, 1)), ("b.glb", model(4096, 2)), ("c.glb", model(4096, 3)), ("small.glb", model(64, 4)), ("wood.png", grey(64, 5))] {
+        s.insert_asset(name, bytes);
+    }
+    let shown = |s: &Scene, n: &str| s.get_part(n).expect(n).materials.iter().find_map(|m| m.maps.as_ref()?.base_color.as_ref()?.image()).is_some();
+    run(&mut s, "a = load(\"a.glb\")\nb = load(\"b.glb\")").expect("a full scene");
+    run(&mut s, &textured("w", "wood.png")).expect("a texture in a full scene");
+    run(&mut s, "d = load(\"small.glb\")\nc = load(\"c.glb\")").expect("more models");
+    assert!(["a", "b", "w", "d", "c"].iter().all(|n| shown(&s, n)), "a model lost its colours");
+}
+
 /// Of a file with more images than may be decoded the colours come first, so that no part is white.
 #[test]
 fn colours_are_read_before_other_images_and_what_is_left_out_is_named() {

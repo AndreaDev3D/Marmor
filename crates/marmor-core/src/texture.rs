@@ -563,6 +563,14 @@ pub struct TextureCache {
     map: BTreeMap<String, Arc<Texture>>,
     /// Every texture made here that a part, a snapshot or `map` may still hold.
     live: Vec<Weak<Texture>>,
+    /// The images of loaded models. They have a limit of their own and leave that of `load` alone.
+    models: Vec<Weak<Texture>>,
+}
+
+/// The pixels of those textures that are still held.
+fn pixels_of(list: &mut Vec<Weak<Texture>>) -> usize {
+    list.retain(|w| w.strong_count() > 0);
+    list.iter().filter_map(|w| w.upgrade()?.size()).map(|(w, h)| w * h).sum()
 }
 
 impl TextureCache {
@@ -576,23 +584,19 @@ impl TextureCache {
         t
     }
 
-    fn live_pixels(&mut self) -> usize {
-        self.live.retain(|w| w.strong_count() > 0);
-        self.live.iter().filter_map(|w| w.upgrade()?.size()).map(|(w, h)| w * h).sum()
-    }
 
     /// Every texture the scene holds, for [`crate::import::ImportOptions::known`]. Those that only
     /// wait here for a later `mat()` go when they would take the room of a model.
     pub(crate) fn known(&mut self, limit: usize) -> Vec<Arc<Texture>> {
-        if self.live_pixels() > limit / 2 {
+        if pixels_of(&mut self.live) + pixels_of(&mut self.models) > limit / 2 {
             self.map.clear();
         }
-        self.live.iter().filter_map(Weak::upgrade).collect()
+        self.live.iter().chain(&self.models).filter_map(Weak::upgrade).collect()
     }
 
-    /// Count the images of a model with the scene's own.
+    /// Remember the images of a model, for the next one.
     pub(crate) fn adopt(&mut self, new: Vec<Weak<Texture>>) {
-        self.live.extend(new);
+        self.models.extend(new);
     }
 
     fn derive(&mut self, key: String, make: impl FnOnce() -> Texture) -> Arc<Texture> {
@@ -610,9 +614,9 @@ impl TextureCache {
         }
         let limit = if sandboxed { MAX_LIVE_PIXELS_SANDBOX } else { MAX_LIVE_PIXELS };
         let new = image_dimensions(&bytes).map_or(0, |(w, h)| w.saturating_mul(h));
-        if self.live_pixels().saturating_add(new) > limit {
+        if pixels_of(&mut self.live).saturating_add(new) > limit {
             self.map.clear();
-            if self.live_pixels().saturating_add(new) > limit {
+            if pixels_of(&mut self.live).saturating_add(new) > limit {
                 return Err(format!("texture '{path}': the scene's textures would pass {} megapixels; use smaller images", limit >> 20));
             }
         }
