@@ -4,7 +4,7 @@
 
 use super::{check_allowed_kwargs, check_positional_count, material_faces, Parser, Val};
 use marmor_core::bake::{self, BakeOptions, BakeReport, MapKind, UvMode};
-use marmor_core::bvh::TriBvh;
+use marmor_core::bvh::{closest_pt_on_tri, TriBvh};
 use marmor_core::fmath::Fmath;
 use marmor_core::game_ready::{self, Collision, Engine, GameOptions, Group};
 use marmor_core::math::{Aabb, Vec3};
@@ -638,21 +638,41 @@ fn off_the_surface(mesh: &PolyMesh, lines: &[Vec<(Vec3, f64)>], diag: f64) -> Op
         }
     }
     let short = |v: f64| marmor_core::render::fmt_num((v * 1e5).round() / 1e5);
-    if !beyond.is_empty() {
+    let mut off = beside.len();
+    // Points far from the surface count when they lie under it, not past the end of the part.
+    let under = |p: Vec3, on: Vec3, normal: Vec3| (p - on).dot(normal) < -0.5 * (p - on).len();
+    if good + off == 0 {
         let bvh = TriBvh::build(mesh);
         let mut nearest = f64::INFINITY;
         for &p in &beyond {
             let Some(h) = bvh.closest_point(p) else { continue };
             nearest = nearest.fmin(h.dist);
-            if (p - h.point).dot(h.normal) < -0.5 * h.dist {
+            if under(p, h.point, h.normal) {
                 beside.push(h.dist);
             }
         }
-        if good + beside.len() == 0 {
+        off = beside.len();
+        if off == 0 {
             return Some(format!("the stroke does not reach the surface: it passes {} away and its radius is {}", short(nearest), short(r)));
         }
+    } else if (off + beyond.len()) * 3 > good + off + beyond.len() {
+        // A dozen of them tell enough, and a tree of the whole part takes long for each stroke.
+        let some = beyond.len().min(12);
+        let mut best = vec![(f64::INFINITY, false); some];
+        for t in (0..mesh.faces.len()).flat_map(|f| mesh.triangulate_face(f)) {
+            let [a, b, c] = t.map(|v| mesh.verts[v]);
+            for (k, best) in best.iter_mut().enumerate() {
+                let p = beyond[k * beyond.len() / some];
+                let on = closest_pt_on_tri(p, a, b, c);
+                if (p - on).len_sq() < best.0 {
+                    *best = ((p - on).len_sq(), under(p, on, (b - a).cross(c - a).normalized()));
+                }
+            }
+        }
+        beside.extend(best.iter().filter(|b| b.1).map(|b| b.0.sqrt()));
+        off += (beside.len() - off) * beyond.len() / some.max(1);
     }
-    let (off, all) = (beside.len(), good + beside.len());
+    let all = good + off;
     (off * 3 > all).then(|| {
         let far = beside.iter().copied().fold(0.0, f64::fmax);
         format!("{:.0} % of the stroke's points are more than a third of its radius ({}) away from the surface, the farthest {}, so it looks weak or is not seen", 100.0 * off as f64 / all as f64, short(r), short(far))
