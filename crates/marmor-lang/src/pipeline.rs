@@ -3173,14 +3173,19 @@ impl<'a> Parser<'a> {
             Val::List(items) => {
                 let mut out: Vec<Measured> = Vec::new();
                 for (i, v) in items.iter().enumerate() {
-                    // In a list a variable has lost its name: it is the one of the same shape.
-                    let same = |v: &Val, m: &PolyMesh| matches!(v, Val::Mesh(o) if o.verts == m.verts && o.faces.len() == m.faces.len());
+                    // In a list a variable has lost its name: it is the one of the same shape, and
+                    // not a helper (`_x`) or one that stands in the list already, if it can be.
+                    let same = |o: &PolyMesh, m: &PolyMesh| o.verts == m.verts && o.faces.len() == m.faces.len();
                     let own = match v {
-                        Val::Mesh(m) => self.vars.iter().filter(|(n, v)| same(v, m) && out.iter().all(|o| o.name != **n)).map(|(n, _)| n.as_str()).min(),
+                        Val::Mesh(m) => {
+                            let vars = self.vars.iter().filter(|(_, v)| matches!(v, Val::Mesh(o) if same(o, m))).map(|(n, _)| n.clone());
+                            let parts = self.scene.part_names().into_iter().filter(|n| !self.vars.contains_key(n) && self.scene.get_part(n).is_ok_and(|o| same(o, m)));
+                            vars.chain(parts).min_by_key(|n| (out.iter().any(|o| o.name == *n), n.starts_with('_'), n.clone()))
+                        }
                         _ => None,
                     };
                     let place = format!("{label}[{i}]");
-                    out.extend(self.parts_to_measure(v, (own.unwrap_or(&place), own.is_some()), ctx)?);
+                    out.extend(self.parts_to_measure(v, (own.as_deref().unwrap_or(&place), own.is_some()), ctx)?);
                 }
                 Ok(out)
             }

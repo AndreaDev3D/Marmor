@@ -144,6 +144,13 @@ fn two_single_parts_are_always_measured() {
     // A list measures what has no name too, also beside a part that is called like its place.
     let (_, t) = ok("b = box(1, 1, 1)\nc = box(1, 1, 1, at=(0, 3, 0))\nd = clearance([\"b\", \"c\"], box(1, 1, 1, at=(3, 0, 0)))");
     assert!(t.contains("clearance of 2 pairs"), "{t}");
+    // One that stands twice in a list is one part, and its name comes before a helper's.
+    for list in ["[\"a_*\", a_1]", "[a_1, a_2, a_1]"] {
+        let (_, t) = ok(&format!("a_1 = box(1, 1, 1)\na_2 = box(1, 1, 1, at=(3, 0, 0))\nd = clearance({list})"));
+        assert!(t.contains("clearance(a_1, a_2): CLEAR") && !t.contains("INTERSECTING"), "{list}: {t}");
+    }
+    let (_, t) = ok("_h = box(1, 1, 1)\na = _h\nb = box(1, 1, 1, at=(3, 0, 0))\nd = clearance([a, b], [\"a\", \"b\"])");
+    assert!(t.contains("clearance(a, b): CLEAR") && !t.contains("INTERSECTING"), "{t}");
     // Two parts of one shape in one place are two parts.
     let (_, t) = ok("p = box(1, 1, 1)\nq = box(1, 1, 1)\nd = clearance([p, q])");
     assert!(t.contains("clearance(p, q): INTERSECTING depth=0.5"), "{t}");
