@@ -246,6 +246,21 @@ fn the_gltf_names_its_files_as_they_are_on_disk() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn a_model_that_another_program_has_locked_is_named_in_the_error() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = Folder::new("locked");
+    let cube = |z: u8| format!("a = box(1, 1, {z}) | mat(\"m\") | bake(64)");
+    export(&dir, &cube(1), "k.gltf").expect("a cube");
+    let before = contents(&dir.0);
+    let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(dir.0.join("k.gltf")).expect("the .gltf");
+    let e = export(&dir, &cube(2), "k.gltf").expect_err("a locked file");
+    drop(lock);
+    assert!(e.contains("k.gltf") && !e.contains("k.bin"), "{e}");
+    assert!(contents(&dir.0) == before);
+}
+
 #[test]
 fn a_foreign_buffer_is_an_error_and_stays() {
     let dir = Folder::new("bin");

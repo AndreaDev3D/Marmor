@@ -4,6 +4,8 @@
 use crate::hash::HashSet;
 use crate::texture::Texture;
 use std::collections::BTreeSet;
+#[cfg(not(target_arch = "wasm32"))]
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -128,9 +130,10 @@ struct Named {
     made: BTreeSet<String>,
 }
 
+/// An error when the file cannot be read; one that is no glTF names nothing.
 #[cfg(not(target_arch = "wasm32"))]
-fn named_in(gltf: &Path) -> Option<Named> {
-    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(gltf).ok()?).ok()?;
+fn named_in(gltf: &Path) -> std::io::Result<Named> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(gltf)?).unwrap_or_default();
     let uris = |k: &str| -> Vec<String> {
         let list = v.get(k).and_then(|l| l.as_array()).into_iter().flatten().filter_map(|i| i.get("uri")?.as_str());
         list.filter(|u| !u.starts_with("data:")).map(|u| decoded(u).trim_start_matches("./").to_lowercase()).collect()
@@ -139,7 +142,7 @@ fn named_in(gltf: &Path) -> Option<Named> {
     let images = asset("extras").and_then(|e| e.get(MADE)?.as_array()).into_iter().flatten().filter_map(|f| f.as_str()).map(str::to_lowercase);
     let ours = asset("generator").and_then(|g| g.as_str()).is_some_and(|g| g.starts_with("Marmor"));
     let made = images.chain(if ours { uris("buffers") } else { Vec::new() }).collect();
-    Some(Named { all: uris("images").into_iter().chain(uris("buffers")).collect(), made })
+    Ok(Named { all: uris("images").into_iter().chain(uris("buffers")).collect(), made })
 }
 
 /// The name of the file `p` as it is on disk: where upper and lower case make no difference, a file
@@ -191,7 +194,11 @@ pub(crate) fn save(path: &Path, read: &FilesRead, make: impl FnOnce(&Apart<'_>) 
     let bin = path.with_file_name(&bin_name);
     let folder = name_on_disk(&path.with_file_name(FOLDER));
     let dir = path.with_file_name(&folder);
-    let before = named_in(path).unwrap_or_default().made;
+    let before = match named_in(path) {
+        Ok(named) => named.made,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
+        Err(e) => return Err(fail(path, e)),
+    };
     let others = std::cell::OnceCell::new();
     // Why `bytes` may not go to the file `p`, which a .gltf here calls `name`.
     let taken = |p: &Path, name: &str, bytes: &[u8]| -> Option<String> {
@@ -227,7 +234,7 @@ pub(crate) fn save(path: &Path, read: &FilesRead, make: impl FnOnce(&Apart<'_>) 
     let mut files: Vec<(PathBuf, &[u8])> = images.chain([(bin, model.bin.as_slice()), (path.to_path_buf(), model.json.as_bytes())]).collect();
     let size = files.iter().map(|f| f.1.len()).sum();
     files.retain(|(p, bytes)| p == path || !std::fs::read(p).is_ok_and(|old| old == *bytes));
-    replace_all(&files).inspect_err(|_| {
+    replace_all(path, &files).inspect_err(|_| {
         if new_dir {
             let _ = std::fs::remove_dir(&dir);
         }
@@ -235,12 +242,21 @@ pub(crate) fn save(path: &Path, read: &FilesRead, make: impl FnOnce(&Apart<'_>) 
     Ok(size)
 }
 
-/// Write all of these files or none: the new ones are laid beside their places first, under names
-/// that end in `.tmp`, and the old ones come back when one cannot take its place.
+/// Write all of these files of the model `gltf` or none: the new ones are laid beside their places
+/// first, under names that end in `.tmp`, and the old ones come back when one cannot take its place.
+/// What an export that was killed left behind goes with the next one that succeeds.
 #[cfg(not(target_arch = "wasm32"))]
-fn replace_all(files: &[(PathBuf, &[u8])]) -> Result<(), String> {
+fn replace_all(gltf: &Path, files: &[(PathBuf, &[u8])]) -> Result<(), String> {
     static RUNS: AtomicU32 = AtomicU32::new(0);
-    let run = format!("{}-{}", std::process::id(), RUNS.fetch_add(1, Ordering::Relaxed));
+    let (run, list, held) = loop {
+        let run = format!("{}-{}", std::process::id(), RUNS.fetch_add(1, Ordering::Relaxed));
+        let list = gltf.with_file_name(format!("{}.{run}{LIST}", name_on_disk(gltf)));
+        match hold(&list, true) {
+            // Of an earlier program with the same number.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            held => break (run, list, held.ok()),
+        }
+    };
     let fail = |p: &Path, e: std::io::Error| format!("cannot write '{}': {e}", p.display());
     let beside = |p: &Path, kind: &str| {
         let mut name = p.file_name().unwrap_or_default().to_os_string();
@@ -255,6 +271,10 @@ fn replace_all(files: &[(PathBuf, &[u8])]) -> Result<(), String> {
             (beside(&p, "new"), beside(&p, "old"), p, bytes)
         })
         .collect();
+    if let Some(mut f) = held.as_ref() {
+        let names: Vec<_> = jobs.iter().flat_map(|j| [&j.0, &j.1]).map(|p| p.strip_prefix(folder_of(gltf)).unwrap_or(p).to_string_lossy()).collect();
+        let _ = f.write_all(serde_json::json!(names).to_string().as_bytes());
+    }
     // A file that another program is reading cannot be renamed over, but often written.
     let put = |from: &Path, to: &Path| std::fs::rename(from, to).or_else(|_| std::fs::copy(from, to).map(drop));
     let same = |a: &Path, b: &Path| std::fs::read(a).is_ok_and(|a| std::fs::read(b).is_ok_and(|b| a == b));
@@ -291,11 +311,72 @@ fn replace_all(files: &[(PathBuf, &[u8])]) -> Result<(), String> {
             let _ = std::fs::remove_file(old);
         }
     }
+    if held.is_some() {
+        drop(held);
+        let _ = std::fs::remove_file(&list);
+    }
+    if done.is_ok() {
+        clear_leftovers(gltf);
+    }
     if let (Err(e), false) = (&mut done, lost.is_empty()) {
         let names: Vec<String> = lost.iter().map(|p| p.display().to_string()).collect();
         e.push_str(&format!("; the old contents are in {}", names.join(", ")));
     }
     done
+}
+
+/// The end of the name of the file that lists the temporary files of one export, `k.gltf.<run>` and
+/// this. The export holds it until it is over; the system lets go of it when the program is killed.
+#[cfg(not(target_arch = "wasm32"))]
+const LIST: &str = ".list.tmp";
+
+/// Open a file so that no other export can hold it at the same time.
+#[cfg(not(target_arch = "wasm32"))]
+fn hold(p: &Path, new: bool) -> std::io::Result<std::fs::File> {
+    let mut how = std::fs::OpenOptions::new();
+    how.read(true).write(true).create_new(new);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut how, 0);
+    let file = how.open(p)?;
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn flock(fd: i32, operation: i32) -> i32;
+        }
+        const EXCLUSIVE_AT_ONCE: i32 = 2 | 4;
+        // SAFETY: the C library's `flock` takes a file descriptor, which `file` keeps open, and a number.
+        if unsafe { flock(std::os::fd::AsRawFd::as_raw_fd(&file), EXCLUSIVE_AT_ONCE) } != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(file)
+}
+
+/// Remove the temporary files that killed exports of this `.gltf` left: those on their lists. A list
+/// that is still held belongs to an export at work.
+#[cfg(not(target_arch = "wasm32"))]
+fn clear_leftovers(gltf: &Path) {
+    let start = format!("{}.", name_on_disk(gltf));
+    for file in std::fs::read_dir(folder_of(gltf)).into_iter().flatten().flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        let Some(run) = name.strip_prefix(&start).and_then(|n| n.strip_suffix(LIST)) else { continue };
+        let Ok(mut held) = hold(&file.path(), false) else { continue };
+        let mut text = String::new();
+        if held.read_to_string(&mut text).is_err() {
+            continue;
+        }
+        // A list that is cut off is older than the files on it.
+        let names: Vec<String> = serde_json::from_str(&text).unwrap_or_default();
+        let ours = [format!(".{run}.new.tmp"), format!(".{run}.old.tmp")];
+        let gone = names.iter().filter(|n| ours.iter().any(|end| n.ends_with(end))).map(|n| gltf.with_file_name(n)).fold(true, |all, p| {
+            let gone = std::fs::remove_file(&p).is_ok() || std::fs::symlink_metadata(&p).is_err();
+            all && gone
+        });
+        drop(held);
+        if gone {
+            let _ = std::fs::remove_file(file.path());
+        }
+    }
 }
 
 /// The other `.gltf` files beside `path`, by name, and the files they name.
@@ -307,7 +388,7 @@ fn neighbours(path: &Path) -> Vec<(String, Named)> {
         .filter_map(|f| Some(f.ok()?.path()))
         .filter(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("gltf")))
         .filter(|f| own.is_none() || std::fs::canonicalize(f).ok() != own)
-        .filter_map(|f| Some((f.file_name()?.to_string_lossy().into_owned(), named_in(&f)?)))
+        .filter_map(|f| Some((f.file_name()?.to_string_lossy().into_owned(), named_in(&f).ok()?)))
         .collect();
     found.sort();
     found
@@ -324,7 +405,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("taken")).expect("a folder");
         let at = |n: &str| dir.join(n);
         std::fs::write(at("old"), "one").expect("a file");
-        let all = |files: &[(&str, &str)]| replace_all(&files.iter().map(|(n, b)| (at(n), b.as_bytes())).collect::<Vec<_>>());
+        let all = |files: &[(&str, &str)]| replace_all(&at("k.gltf"), &files.iter().map(|(n, b)| (at(n), b.as_bytes())).collect::<Vec<_>>());
         let here = || {
             let mut n: Vec<String> = std::fs::read_dir(&dir).expect("the folder").map(|f| f.expect("a file").file_name().to_string_lossy().into_owned()).collect();
             n.sort();
@@ -337,6 +418,34 @@ mod tests {
         all(&[("old", "two"), ("new", "three")]).expect("both files");
         assert_eq!(here(), ["new", "old", "taken"]);
         assert_eq!((std::fs::read_to_string(at("old")).expect("old"), std::fs::read_to_string(at("new")).expect("new")), ("two".into(), "three".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_a_killed_export_left_goes_with_the_next_one() {
+        let dir = std::env::temp_dir().join(format!("marmor_leftovers_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(FOLDER)).expect("a folder");
+        let at = |n: &str| dir.join(n);
+        // Three exports: one of this model and one of another are dead, the second is at work.
+        let left = |gltf: &str, run: &str| {
+            let files = [format!("Textures/a.png.{run}.new.tmp"), format!("{gltf}.{run}.old.tmp"), "Textures/mine.tmp".into(), "Textures/a.png".into()];
+            files.iter().for_each(|f| std::fs::write(at(f), run).expect("a file"));
+            let list = format!("{gltf}.{run}{LIST}");
+            std::fs::write(at(&list), serde_json::json!(files).to_string()).expect("a list");
+            [&files[..2], &[list]].concat()
+        };
+        let (dead, busy, other) = (left("k.gltf", "1-0"), left("k.gltf", "1-1"), left("m.gltf", "1-2"));
+        let held = hold(&at(&busy[2]), false).expect("nobody holds it");
+        assert!(hold(&at(&busy[2]), false).is_err(), "two hold one list");
+        let export = || replace_all(&at("k.gltf"), &[(at("k.gltf"), b"{}".as_slice())]).expect("an export");
+        let here = |files: &[String]| files.iter().map(|f| at(f).exists()).collect::<Vec<_>>();
+        export();
+        assert_eq!([here(&dead), here(&busy), here(&other)], [[false; 3], [true; 3], [true; 3]]);
+        assert!(at("Textures/mine.tmp").exists() && at("Textures/a.png").exists(), "only temporary files of that export go");
+        drop(held);
+        export();
+        assert_eq!([here(&busy), here(&other)], [[false; 3], [true; 3]]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
