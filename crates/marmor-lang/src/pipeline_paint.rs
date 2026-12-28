@@ -573,7 +573,16 @@ fn paint_layer(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, tag: Tag, 
                     .collect::<Result<Vec<_>, String>>()
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let lines = if flag(kw, "snap", false, ctx)? { snap_strokes(mesh, &lines, diag) } else { lines };
+        let lines = if flag(kw, "snap", false, ctx)? {
+            snap_strokes(mesh, &lines, diag)
+        } else {
+            if let Some(what) = off_the_surface(mesh, &lines, diag) {
+                let layer = mesh.materials.iter().filter_map(|m| m.paint.as_ref()).map(|p| p.layers.len()).max().unwrap_or(0) + 1;
+                let part = p.stmt_name.as_ref().map_or(String::new(), |n| format!("part '{n}', "));
+                p.scene.push_warning(format!("{ctx}: {part}layer {layer}: {what}; snap=true lays it on the surface"));
+            }
+            lines
+        };
         l.masks.push(Mask::stroke(&lines, num(kw, "falloff", 0.3, 0.0, 1.0, ctx)?));
     } else if kw.contains_key("snap") {
         return Err(format!("{ctx}: snap= lays a stroke on the surface; give stroke= as well"));
@@ -588,22 +597,66 @@ fn paint_layer(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, tag: Tag, 
 /// points in between, so that the paint follows a rounded part instead of cutting through it.
 fn snap_strokes(mesh: &PolyMesh, lines: &[Vec<(Vec3, f64)>], diag: f64) -> Vec<Vec<(Vec3, f64)>> {
     let bvh = TriBvh::build(mesh);
-    let on = |p: Vec3| bvh.closest_point(p).map_or(p, |h| h.point);
-    lines
-        .iter()
-        .map(|l| {
-            let mut out: Vec<(Vec3, f64)> = l.first().map(|&(p, r)| (on(p), r)).into_iter().collect();
-            for w in l.windows(2) {
-                let ((a, ra), (b, rb)) = (w[0], w[1]);
-                let n = ((b - a).len() / ra.fmax(rb).fmax(diag * 0.002)).ceil().clamp(1.0, 256.0) as usize;
-                out.extend((1..=n).map(|k| {
-                    let t = k as f64 / n as f64;
-                    (on(a + (b - a) * t), ra + (rb - ra) * t)
-                }));
+    lines.iter().map(|l| dense(l, diag).into_iter().map(|(p, r)| (bvh.closest_point(p).map_or(p, |h| h.point), r)).collect()).collect()
+}
+
+/// A stroke with points in between, about a radius apart.
+fn dense(line: &[(Vec3, f64)], diag: f64) -> Vec<(Vec3, f64)> {
+    let mut out: Vec<(Vec3, f64)> = line.first().copied().into_iter().collect();
+    for w in line.windows(2) {
+        let ((a, ra), (b, rb)) = (w[0], w[1]);
+        let n = ((b - a).len() / ra.fmax(rb).fmax(diag * 0.002)).ceil().clamp(1.0, 256.0) as usize;
+        out.extend((1..=n).map(|k| {
+            let t = k as f64 / n as f64;
+            (a + (b - a) * t, ra + (rb - ra) * t)
+        }));
+    }
+    out
+}
+
+/// Do strokes miss the surface? They do where they run beside or under it by more than a third of
+/// their radius, on more than a third of their length. A stroke that goes on past the end of the
+/// part, as a stripe over several panels does, is no mistake.
+fn off_the_surface(mesh: &PolyMesh, lines: &[Vec<(Vec3, f64)>], diag: f64) -> Option<String> {
+    let points: Vec<(Vec3, f64)> = lines.iter().flat_map(|l| dense(l, diag)).filter(|q| q.1 > 0.0).collect();
+    let r = points.iter().map(|q| q.1).fold(0.0, f64::fmax);
+    let mut reach = Aabb::empty();
+    points.iter().for_each(|q| reach.include(q.0));
+    // Most strokes lie on a small piece of a large part.
+    let near = (0..mesh.faces.len()).filter(|&f| {
+        let mut b = Aabb::empty();
+        mesh.faces[f].verts.iter().for_each(|&v| b.include(mesh.verts[v]));
+        b.overlaps(&reach, r)
+    });
+    let bvh = TriBvh::build_of(mesh, near);
+    let (mut good, mut beside, mut beyond) = (0usize, Vec::new(), Vec::new());
+    for &(p, r) in &points {
+        match bvh.closest_point(p).map(|h| h.dist).filter(|&d| d <= r) {
+            Some(d) if d <= r / 3.0 * (1.0 + 1e-9) => good += 1,
+            Some(d) => beside.push(d),
+            None => beyond.push(p),
+        }
+    }
+    let short = |v: f64| marmor_core::render::fmt_num((v * 1e5).round() / 1e5);
+    if !beyond.is_empty() {
+        let bvh = TriBvh::build(mesh);
+        let mut nearest = f64::INFINITY;
+        for &p in &beyond {
+            let Some(h) = bvh.closest_point(p) else { continue };
+            nearest = nearest.fmin(h.dist);
+            if (p - h.point).dot(h.normal) < -0.5 * h.dist {
+                beside.push(h.dist);
             }
-            out
-        })
-        .collect()
+        }
+        if good + beside.len() == 0 {
+            return Some(format!("the stroke does not reach the surface: it passes {} away and its radius is {}", short(nearest), short(r)));
+        }
+    }
+    let (off, all) = (beside.len(), good + beside.len());
+    (off * 3 > all).then(|| {
+        let far = beside.iter().copied().fold(0.0, f64::fmax);
+        format!("{:.0} % of the stroke's points are more than a third of its radius ({}) away from the surface, the farthest {}, so it looks weak or is not seen", 100.0 * off as f64 / all as f64, short(r), short(far))
+    })
 }
 
 /// Points rust runs from, each with a radius: listed points, the separate shells of another part,

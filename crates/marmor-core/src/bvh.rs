@@ -59,10 +59,15 @@ pub struct TriBvh {
 
 impl TriBvh {
     pub fn build(mesh: &PolyMesh) -> Self {
-        let mut tris = Vec::with_capacity(mesh.faces.len() * 2);
+        Self::build_of(mesh, 0..mesh.faces.len())
+    }
+
+    /// Of some faces only.
+    pub fn build_of(mesh: &PolyMesh, faces: impl Iterator<Item = usize>) -> Self {
+        let mut tris = Vec::with_capacity(faces.size_hint().0 * 2);
         let mut root_aabb = Aabb::empty();
 
-        for fi in 0..mesh.faces.len() {
+        for fi in faces {
             for [ia, ib, ic] in mesh.triangulate_face(fi) {
                 if ia >= mesh.verts.len() || ib >= mesh.verts.len() || ic >= mesh.verts.len() {
                     continue;

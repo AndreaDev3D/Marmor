@@ -975,6 +975,21 @@ fn a_snapped_stroke_lies_on_the_surface() {
 }
 
 #[test]
+fn a_stroke_that_misses_the_surface_is_a_warning() {
+    let told = |code: &str| notes(&format!("head = sphere(1, segs=32) | mat(color=\"#808080\") | paint(\"#AAAAAA\", mask=\"noise\") | {code}"));
+    let under = "paint(\"#FF0000\", stroke=[(0.9,0,0.2), (0.8,0.4,0), (0,0.9,0)], radius=0.1";
+    let text = told(&format!("{under})"));
+    assert!(text.contains("part 'head', layer 2: 100 % of the stroke's points") && text.contains("radius (0.1)") && text.contains("snap=true"), "{text}");
+    let over = told("paint(\"#FF0000\", stroke=[(2,0,0), (2,1,0)], radius=0.1)");
+    assert!(over.contains("the stroke does not reach the surface: it passes 1 away"), "{over}");
+    // Laid on the surface, wide enough, off it only at one end, or on its way to another part.
+    for ok in [format!("{under}, snap=true)"), under.replace("radius=0.1", "radius=0.9)"), "paint(\"#FF0000\", stroke=[(1,0,0), (0.924,0,0.383), (0.707,0,0.707), (0.75,0,0.9)], radius=0.1)".into(), "paint(\"#FF0000\", stroke=[(0,0,1), (0.383,0,0.924), (3,0,1), (6,0,1)], radius=0.1)".into()] {
+        let text = told(&ok);
+        assert!(!text.contains("of the stroke's points"), "{ok}: {text}");
+    }
+}
+
+#[test]
 fn a_picture_on_a_sheet_follows_its_own_uvs() {
     let grid = "[[(-1,-1,0),(0,-1,0.2),(1,-1,0)],[(-1,0,0),(0,0,0.4),(1,0,0)],[(-1,1,0),(0,1,0.2),(1,1,0)]]";
     let s = run(&format!("a = sheet({grid}, t=0.05, uv=true)"));
