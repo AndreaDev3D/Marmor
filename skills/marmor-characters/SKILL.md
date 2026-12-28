@@ -127,6 +127,33 @@ VRM writes Unity's names with a small first letter. Unity and VRM need the same 
 
 Two per segment is Unreal's choice (upper arm, forearm, thigh, calf). They hang side by side on the limb bone, not one on the other. The engine must turn them, each by its share.
 
+**Half-way bones.** A row weighted half and half goes flat in a deep bend. One extra bone in the elbow and one in the knee, turned by half of the joint, cures it. Width left at the joint, measured on a sleeve of radius 6 with 12 cm of blend:
+
+| Bend | Two bones | With the half-way bone |
+|---|---|---|
+| 90 degrees | 71 % | 93 % |
+| 110 degrees | 58 % | 89 % |
+| 130 degrees | 43 % | 86 % |
+
+```marmor
+units("cm")
+# e: the share a point has of the forearm, 0 to 1 across the elbow at x = 0
+def e() = min(1, max(0, 0.5 + x/12))
+_arm = revolve([(6, -24 + 2*i) for i in range(25)], segs=16) | rot(0, 90, 0)
+sleeve = _arm | armature(bones=[("UpperArm",(-25,0,0),(0,0,0)), ("LowerArm",(0,0,0),(25,0,0),"UpperArm"), ("Elbow",(0,0,0),(4,0,0),"UpperArm")], weights="none")
+  | vgroup("UpperArm", expr="max(0, 1 - 2*e())") | vgroup("Elbow", expr="1 - abs(2*e() - 1)") | vgroup("LowerArm", expr="max(0, 2*e() - 1)")
+  | pose([("LowerArm",(0,0,-110)), ("Elbow",(0,0,-55))], contact=true)
+```
+
+The half-way bone is a child of the **upper** bone. Elbow pads and knee cushions hang on it as well: a knee pad that stood 5.7 cm off the bent knee stayed at 1.3.
+
+**Driven bones** are those no clip knows: half-way and twist bones, a cuff ring, belt pouches, a helmet. Write one small script that turns them after the animation, and give your own test pictures the same rules, or they look worse than the game.
+
+- **Pouches on a belt** need a hinge of their own at the belt loop. In front they swing with the thigh; at the side they turn **outwards** (a quarter of the thigh's lift, plus 1.6 times its spread). Without that, 8 cm of pouch vanish in the leg of a rider.
+- **Take the rest pose from the skin's bind matrices, never from the first frame.** A character created sitting would otherwise take sitting for standing.
+- **Shade in a half-bent pose:** `game_ready(..., ao_pose="clip:0")` with elbows, knees, hips and fingers bent by about half. What a strap or pad covers at rest is baked black, and shows as a black band as soon as the limb bends.
+- **Hard things get one bone, weight 1.** A steel plate or toe cap that shares the weights of the leather around it bends like rubber. Put the fold of the leather between the hard pieces.
+
 ## 6. Clothes Over Skin
 
 **Leave out the skin under the cloth.** Two layers that bend together break through somewhere. Let the body end a few centimetres inside the opening, and copy both weights from one hidden limb:
