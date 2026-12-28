@@ -3226,9 +3226,8 @@ impl<'a> Parser<'a> {
             },
             Val::Str(pattern) => {
                 // Helpers (`_x`) only when the pattern asks for them.
-                let parts = self.scene.part_names().into_iter().filter(|n| !self.scene.is_secondary(n));
-                let mut names: Vec<String> = parts.chain(self.vars.iter().filter(|(_, v)| matches!(v, Val::Mesh(_))).map(|(n, _)| n.clone())).collect();
-                names.retain(|n| marmor_core::game_ready::fits(pattern, n) && (pattern.starts_with('_') || !n.starts_with('_')));
+                let mut names: Vec<String> = self.scene.part_names().into_iter().chain(self.vars.iter().filter(|(_, v)| matches!(v, Val::Mesh(_))).map(|(n, _)| n.clone())).collect();
+                names.retain(|n| marmor_core::game_ready::fits(pattern, n) && (pattern.starts_with('_') || !n.starts_with('_')) && !self.scene.is_secondary(n));
                 names.sort_unstable();
                 names.dedup();
                 if names.is_empty() {

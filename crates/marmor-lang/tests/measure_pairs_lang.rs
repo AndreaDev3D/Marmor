@@ -235,3 +235,13 @@ fn a_sweep_looks_between_its_steps() {
     let from: f64 = t.split(" from ").nth(1).and_then(|r| r.split(' ').next()).unwrap_or_else(|| panic!("{t}")).parse().expect("an angle");
     assert!((43.0..45.0).contains(&from) && t.contains("INTERSECTING"), "{t}");
 }
+
+#[test]
+fn a_finished_asset_is_measured_without_its_copies() {
+    let asset = "wall = box(2, 0.1, 1) | move(0, 1, 0)\narm = box(1, 0.1, 0.1, at=(0.5, 0, 0)) | joint(\"wall\", \"revolute\", axis=\"z\", limits=(0, 45), pivot=(0, 0, 0))\ngame_ready(name=\"k\", texture_size=64, ao_rays=1, samples=1)\n";
+    let (_, t) = ok(&format!("{asset}clearance_sweep(\"arm\")"));
+    assert!(t.contains("k_LOD0") && !["k_LOD1", "k_LOD2", "k_collision", "arm_LOD1"].iter().any(|n| t.contains(&format!("arm - {n}"))), "{t}");
+    let (_, t) = ok(&format!("{asset}clearance(\"*\", \"k_LOD0\")"));
+    let table = t.split("clearance").nth(1).unwrap_or_default();
+    assert!(!table.contains("_LOD1") && !table.contains("_collision"), "{t}");
+}
