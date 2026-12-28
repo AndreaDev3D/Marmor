@@ -767,14 +767,14 @@ fn material_faces(mesh: &PolyMesh, kw: &HashMap<String, Val>, ctx: &str) -> Resu
 }
 
 /// The textures and texture options of a `mat()` call (`None` when it has none). `alpha` is the
-/// scalar opacity. Warns when the painted faces have no UVs for the images.
+/// scalar opacity, `name` that of the material. Warns when the painted faces have no UVs for the images.
 fn material_maps(
     scene: &mut Scene,
     mesh: &PolyMesh,
     kw: &HashMap<String, Val>,
     alpha: f32,
     faces: Option<&[usize]>,
-    ctx: &str,
+    (name, ctx): (&str, &str),
 ) -> Result<Option<std::sync::Arc<marmor_core::texture::MaterialMaps>>, String> {
     use marmor_core::texture::{AlphaMode, MapSources};
     const KEYS: [&str; 30] = [
@@ -813,7 +813,7 @@ fn material_maps(
         emissive: image("emissive_map")?,
         clearcoat: image("clearcoat_map")?,
     };
-    let mut maps = src.build(&mut scene.textures).map_err(|e| format!("{ctx}: {e}"))?;
+    let mut maps = src.build(name, &mut scene.textures).map_err(|e| format!("{ctx}: {e}"))?;
     let num = |key: &str, d: f32, lo: f64, hi: f64| -> Result<f32, String> {
         match kw.get(key) {
             None => Ok(d),
@@ -967,7 +967,7 @@ fn material_from(scene: &mut Scene, mesh: &PolyMesh, kw: &HashMap<String, Val>, 
         .map(|v| v.as_bool(ctx))
         .transpose()?
         .unwrap_or(false);
-    let maps = material_maps(scene, mesh, kw, rgba[3], faces, ctx)?;
+    let maps = material_maps(scene, mesh, kw, rgba[3], faces, (&mname, ctx))?;
     Ok(marmor_core::Material {
         name: mname,
         color: rgba,

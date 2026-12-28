@@ -1,7 +1,7 @@
 //! Native exporters: Binary glTF 2.0 (.glb), Wavefront (.obj), Binary (.stl),
 //! 3MF (.3mf), faceted STEP (.step/.stp), and Blender (.blend via optional Blender CLI bridge).
 
-use crate::gltf_files::Gltf;
+use crate::gltf_files::{Apart, Gltf};
 use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::{Material, PolyMesh};
@@ -67,7 +67,7 @@ pub(crate) fn linear_rgba_to_srgb(rgba: [f32; 4]) -> [f32; 4] {
 fn build_gltf_material(
     mat: &Material,
     used_extensions: &mut BTreeSet<&'static str>,
-    images: &mut GltfImages,
+    images: &mut GltfImages<'_>,
     unit: f64,
 ) -> serde_json::Value {
     let base_color = srgb_rgba_to_linear(mat.color);
@@ -124,20 +124,27 @@ fn build_gltf_material(
 }
 
 /// Images used by a glTF file's materials, each written once.
-struct GltfImages {
+struct GltfImages<'a> {
     list: Vec<std::sync::Arc<Texture>>,
     /// In files of their own, not in the buffer.
-    apart: bool,
+    apart: Option<&'a Apart<'a>>,
+    /// Those files.
+    files: Vec<String>,
 }
 
-impl GltfImages {
-    fn new(apart: bool) -> Self {
-        Self { list: Vec::new(), apart }
+/// The images among `files` that this program made, for `asset.extras`.
+fn made_here(files: &[String], apart: &Apart<'_>) -> serde_json::Value {
+    files.iter().filter(|f| (apart.made)(f)).map(|f| crate::gltf_files::image_path(f)).collect()
+}
+
+impl<'a> GltfImages<'a> {
+    fn new(apart: Option<&'a Apart<'a>>) -> Self {
+        Self { list: Vec::new(), apart, files: Vec::new() }
     }
 
     /// The images that go into files, by their names.
     fn files(self) -> Vec<(String, std::sync::Arc<Texture>)> {
-        if self.apart { crate::gltf_files::image_files(&self.list).into_iter().zip(self.list).collect() } else { Vec::new() }
+        self.files.into_iter().zip(self.list).collect()
     }
 
     /// Index of `t` in `images` (and in `textures`, which are written in the same order).
@@ -151,15 +158,15 @@ impl GltfImages {
     /// Append the image files to `bin`. Returns their buffer views (numbered from `bv_base`) and
     /// the `images`, `textures` and `samplers` arrays; `None` without images. Images in files of
     /// their own take no buffer view.
-    fn write(&self, bin: &mut Vec<u8>, bv_base: usize) -> Option<(Vec<serde_json::Value>, [serde_json::Value; 3])> {
+    fn write(&mut self, bin: &mut Vec<u8>, bv_base: usize) -> Option<(Vec<serde_json::Value>, [serde_json::Value; 3])> {
         if self.list.is_empty() {
             return None;
         }
         let (mut views, mut images, mut textures) = (Vec::new(), Vec::new(), Vec::new());
-        let files = if self.apart { crate::gltf_files::image_files(&self.list) } else { Vec::new() };
+        self.files = self.apart.map_or_else(Vec::new, |a| crate::gltf_files::image_files(&self.list, a.free));
         for (i, t) in self.list.iter().enumerate() {
             textures.push(serde_json::json!({"sampler": 0, "source": i}));
-            if let Some(file) = files.get(i) {
+            if let Some(file) = self.files.get(i) {
                 images.push(serde_json::json!({"uri": crate::gltf_files::image_uri(file), "name": t.name}));
                 continue;
             }
@@ -185,10 +192,10 @@ fn apply_gltf_maps(
     obj: &mut serde_json::Value,
     mat_exts: &mut serde_json::Map<String, serde_json::Value>,
     used_extensions: &mut BTreeSet<&'static str>,
-    images: &mut GltfImages,
+    images: &mut GltfImages<'_>,
     unit: f64,
 ) {
-    let mut info = |t: &std::sync::Arc<Texture>, images: &mut GltfImages| {
+    let mut info = |t: &std::sync::Arc<Texture>, images: &mut GltfImages<'_>| {
         let mut v = serde_json::json!({ "index": images.index(t) });
         if !maps.uv.is_identity() {
             used_extensions.insert("KHR_texture_transform");
@@ -795,8 +802,8 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
     Ok(mesh_gltf(mesh, yup, unit, None)?.glb())
 }
 
-/// A part as glTF. `apart`: the URI of the buffer, with the images in files of their own.
-fn mesh_gltf(mesh: &PolyMesh, yup: bool, unit: Unit, apart: Option<&str>) -> Result<Gltf, String> {
+/// A part as glTF; `apart`: with the buffer and the images in files of their own.
+pub(crate) fn mesh_gltf(mesh: &PolyMesh, yup: bool, unit: Unit, apart: Option<&Apart<'_>>) -> Result<Gltf, String> {
     let has_mats = !mesh.materials.is_empty();
     let prims = pack_glb_primitives(mesh, yup, unit.meters_per_unit())?;
     if prims.is_empty() {
@@ -975,7 +982,7 @@ fn mesh_gltf(mesh: &PolyMesh, yup: bool, unit: Unit, apart: Option<&str>) -> Res
     }
 
     let mut used_extensions: BTreeSet<&'static str> = BTreeSet::new();
-    let mut images = GltfImages::new(apart.is_some());
+    let mut images = GltfImages::new(apart);
     let mats_json = if has_mats {
         let mats: Vec<serde_json::Value> = mesh
             .materials
@@ -1060,7 +1067,7 @@ fn mesh_gltf(mesh: &PolyMesh, yup: bool, unit: Unit, apart: Option<&str>) -> Res
     };
     let json = format!(
         r#"{{"asset":{{"version":"2.0","generator":"{WRITER}","extras":{{"marmor_yup":{}}}}},"scene":0,"scenes":[{{"nodes":{}}}],"nodes":{},"meshes":[{{"name":"marmor_mesh","primitives":[{}]{}}}]{}{}{}{},"buffers":[{{"byteLength":{}{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
-        yup_flag,
+        apart.map_or(yup_flag.to_string(), |a| format!(r#"{yup_flag},"{}":{}"#, crate::gltf_files::MADE, made_here(&images.files, a))),
         scene_nodes,
         nodes_json,
         prims_json,
@@ -1070,7 +1077,7 @@ fn mesh_gltf(mesh: &PolyMesh, yup: bool, unit: Unit, apart: Option<&str>) -> Res
         skins_json,
         images_json,
         bin.len(),
-        apart.map_or(String::new(), |uri| format!(r#","uri":"{uri}""#)),
+        apart.map_or(String::new(), |a| format!(r#","uri":"{}""#, a.bin)),
         bviews_json,
         accs_json,
     );
@@ -1151,7 +1158,7 @@ pub fn write_scene_glb_bytes_moving(
     Ok(scene_gltf(nodes, unit, opts, rig, clips, sockets, None)?.glb())
 }
 
-/// A scene as glTF. `apart`: the URI of the buffer, with the images in files of their own.
+/// A scene as glTF; `apart`: with the buffer and the images in files of their own.
 pub(crate) fn scene_gltf(
     nodes: &[crate::instancing::SceneExportNode<'_>],
     unit: Unit,
@@ -1159,7 +1166,7 @@ pub(crate) fn scene_gltf(
     rig: &std::collections::BTreeMap<&str, NodeRig<'_>>,
     clips: &[crate::animation::Clip],
     sockets: &[crate::socket::Socket],
-    apart: Option<&str>,
+    apart: Option<&Apart<'_>>,
 ) -> Result<Gltf, String> {
     use crate::instancing::{
         choose_scene_pack_strategy, deduplicate_scene_nodes, partition_spatial_cells,
@@ -1222,7 +1229,7 @@ pub(crate) fn scene_gltf(
     let mut accessors: Vec<serde_json::Value> = Vec::new();
     let mut gltf_materials: Vec<serde_json::Value> = Vec::new();
     let mut mat_dedup: HashMap<String, usize> = HashMap::default();
-    let mut images = GltfImages::new(apart.is_some());
+    let mut images = GltfImages::new(apart);
     let mut used_extensions: BTreeSet<&'static str> = BTreeSet::new();
     let mut gltf_meshes: Vec<serde_json::Value> = Vec::new();
     let mut proto_to_gltf_mesh: Vec<Option<usize>> = vec![None; prototypes.len()];
@@ -1820,8 +1827,9 @@ pub(crate) fn scene_gltf(
         "bufferViews": bviews,
         "buffers": [{"byteLength": bin.len()}]
     });
-    if let Some(uri) = apart {
-        root["buffers"][0]["uri"] = uri.into();
+    if let Some(a) = apart {
+        root["buffers"][0]["uri"] = a.bin.as_str().into();
+        root["asset"]["extras"][crate::gltf_files::MADE] = made_here(&images.files, a);
     }
     if !gltf_materials.is_empty() {
         root["materials"] = serde_json::json!(gltf_materials);
@@ -2893,7 +2901,7 @@ pub fn export_mesh_with_unit(mesh: &PolyMesh, path: &Path, unit: Unit) -> Result
     match ext.as_str() {
         "glb" => write_glb_with_unit(mesh, path, true, unit),
         #[cfg(not(target_arch = "wasm32"))]
-        "gltf" => crate::gltf_files::save(path, |bin| mesh_gltf(mesh, true, unit, Some(bin))).map(|_| ()),
+        "gltf" => crate::gltf_files::save(path, &Default::default(), |a| mesh_gltf(mesh, true, unit, Some(a))).map(|_| ()),
         #[cfg(target_arch = "wasm32")]
         "gltf" => Err(crate::gltf_files::NEEDS_FILES.into()),
         "obj" => write_obj(mesh, path),

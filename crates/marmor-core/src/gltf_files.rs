@@ -3,12 +3,15 @@
 
 use crate::hash::HashSet;
 use crate::texture::Texture;
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::Path;
-use std::sync::Arc;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The folder for the images beside a `.gltf`.
 const FOLDER: &str = "Textures";
+
+/// Where a `.gltf` lists the images that Marmor made with it, in `asset.extras`.
+pub(crate) const MADE: &str = "marmor_files";
 
 /// Why there is no `.gltf` in memory or in a browser.
 pub(crate) const NEEDS_FILES: &str = "a .gltf keeps its buffer and its images in files beside it, which only the native program writes; use .glb, which holds them";
@@ -56,18 +59,30 @@ fn file_name(name: &str) -> String {
     }
 }
 
+/// How a model in separate files names them.
+#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "only the native program writes several files"))]
+pub(crate) struct Apart<'a> {
+    /// The URI of the buffer.
+    pub bin: String,
+    /// May this image go to the file of this name?
+    pub free: &'a dyn Fn(&str, &Texture) -> bool,
+    /// Is that file made here, now or by an earlier export? Else it was there, with this very image.
+    pub made: &'a dyn Fn(&str) -> bool,
+}
+
 /// The file of each image. No two differ in upper and lower case only: Windows takes them for one.
-pub(crate) fn image_files(list: &[Arc<Texture>]) -> Vec<String> {
+pub(crate) fn image_files(list: &[Arc<Texture>], free: &dyn Fn(&str, &Texture) -> bool) -> Vec<String> {
     let mut used = HashSet::default();
     list.iter()
         .map(|t| {
             let (stem, ext) = (file_name(&t.name), if t.mime == "image/jpeg" { "jpg" } else { "png" });
             let mut name = format!("{stem}.{ext}");
             let mut n = 1;
-            while !used.insert(name.to_lowercase()) {
+            while used.contains(&name.to_lowercase()) || !free(&name, t) {
                 n += 1;
                 name = format!("{stem}_{n}.{ext}");
             }
+            used.insert(name.to_lowercase());
             name
         })
         .collect()
@@ -78,26 +93,107 @@ pub(crate) fn uri(name: &str) -> String {
     name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-/// The URI of an image file of [`image_files`].
+/// The path of an image file of [`image_files`], as seen from the `.gltf`.
+pub(crate) fn image_path(file: &str) -> String {
+    format!("{FOLDER}/{file}")
+}
+
+/// Its URI.
 pub(crate) fn image_uri(file: &str) -> String {
     format!("{FOLDER}/{}", uri(file))
 }
 
-/// Write `<name>.gltf`, `<name>.bin` and `Textures/<image name>.png`. `make` gets the URI of the
-/// buffer. Returns the bytes written.
+/// The files a script has read. Copies of a scene share the list.
+#[derive(Debug, Clone, Default)]
+pub struct FilesRead(Arc<Mutex<BTreeSet<PathBuf>>>);
+
+impl FilesRead {
+    pub(crate) fn note(&self, file: &Path) {
+        if let Ok(p) = std::fs::canonicalize(file) {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).insert(p);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn holds(&self, file: &Path) -> bool {
+        std::fs::canonicalize(file).is_ok_and(|p| self.0.lock().unwrap_or_else(PoisonError::into_inner).contains(&p))
+    }
+}
+
+/// The files a `.gltf` names, in lower case.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn save(path: &Path, make: impl FnOnce(&str) -> Result<Gltf, String>) -> Result<usize, String> {
-    let fail = |p: &Path, e: std::io::Error| format!("cannot write '{}': {e}", p.display());
-    let bin = path.with_extension("bin");
-    let model = make(&uri(&bin.file_name().unwrap_or_default().to_string_lossy()))?;
-    let dir = path.with_file_name(FOLDER);
-    for (file, t) in &model.images {
-        let p = dir.join(file);
-        if std::fs::read(&p).is_ok_and(|old| old != t.bytes) {
-            if let Some(other) = other_owner(path, &image_uri(file)) {
-                return Err(format!("'{}' belongs to {other} too, with another image: write each model to a folder of its own, or give the assets names of their own (name=)", p.display()));
+#[derive(Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Named {
+    all: BTreeSet<String>,
+    /// Those that Marmor made with it, and not the author of the model.
+    made: BTreeSet<String>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn named_in(gltf: &Path) -> Option<Named> {
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(gltf).ok()?).ok()?;
+    let uris = |k: &str| -> Vec<String> {
+        let list = v.get(k).and_then(|l| l.as_array()).into_iter().flatten().filter_map(|i| i.get("uri")?.as_str());
+        list.filter(|u| !u.starts_with("data:")).map(|u| decoded(u).trim_start_matches("./").to_lowercase()).collect()
+    };
+    let asset = |k: &str| v.get("asset").and_then(|a| a.get(k));
+    let images = asset("extras").and_then(|e| e.get(MADE)?.as_array()).into_iter().flatten().filter_map(|f| f.as_str()).map(str::to_lowercase);
+    let ours = asset("generator").and_then(|g| g.as_str()).is_some_and(|g| g.starts_with("Marmor"));
+    let made = images.chain(if ours { uris("buffers") } else { Vec::new() }).collect();
+    Some(Named { all: uris("images").into_iter().chain(uris("buffers")).collect(), made })
+}
+
+/// A URI without its `%20`.
+#[cfg(not(target_arch = "wasm32"))]
+fn decoded(uri: &str) -> String {
+    let (b, mut out, mut i) = (uri.as_bytes(), Vec::new(), 0);
+    while i < b.len() {
+        let hex = |k: usize| b.get(i + k).and_then(|c| char::from(*c).to_digit(16));
+        match (b[i], hex(1), hex(2)) {
+            (b'%', Some(h), Some(l)) => {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+            }
+            (c, ..) => {
+                out.push(c);
+                i += 1;
             }
         }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Write `<name>.gltf`, `<name>.bin` and `Textures/<image name>.png`. No file with other contents is
+/// written over unless an earlier export of this very `.gltf` made it: an image takes another name,
+/// a buffer is an error. What the script has `read` is never written over. Returns the bytes written.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn save(path: &Path, read: &FilesRead, make: impl FnOnce(&Apart<'_>) -> Result<Gltf, String>) -> Result<usize, String> {
+    let fail = |p: &Path, e: std::io::Error| format!("cannot write '{}': {e}", p.display());
+    let bin = path.with_extension("bin");
+    let bin_name = bin.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let dir = path.with_file_name(FOLDER);
+    let before = named_in(path).unwrap_or_default().made;
+    let others = std::cell::OnceCell::new();
+    // Why `bytes` may not go to the file `p`, which a .gltf here calls `name`.
+    let taken = |p: &Path, name: &str, bytes: &[u8]| -> Option<String> {
+        if std::fs::symlink_metadata(p).is_err() || std::fs::read(p).is_ok_and(|old| old == bytes) {
+            return None;
+        }
+        if read.holds(p) {
+            return Some("this script reads it".into());
+        }
+        let name = name.to_lowercase();
+        if !before.contains(&name) {
+            return Some("no earlier export of this .gltf made it".into());
+        }
+        let other = others.get_or_init(|| neighbours(path)).iter().find(|o| o.1.all.contains(&name))?;
+        Some(format!("{} uses it too", other.0))
+    };
+    let free = |file: &str, t: &Texture| taken(&dir.join(file), &format!("{FOLDER}/{file}"), &t.bytes).is_none();
+    let made = |file: &str| std::fs::symlink_metadata(dir.join(file)).is_err() || before.contains(&format!("{FOLDER}/{file}").to_lowercase());
+    let model = make(&Apart { bin: uri(&bin_name), free: &free, made: &made })?;
+    if let Some(why) = taken(&bin, &bin_name, &model.bin) {
+        return Err(format!("'{}' is there already and {why}: give the .gltf another name or a folder of its own", bin.display()));
     }
     if !model.images.is_empty() {
         std::fs::create_dir_all(&dir).map_err(|e| fail(&dir, e))?;
@@ -105,29 +201,30 @@ pub(crate) fn save(path: &Path, make: impl FnOnce(&str) -> Result<Gltf, String>)
     // The .gltf comes last: a program that watches the folder finds the rest in place.
     let mut size = 0;
     let images = model.images.iter().map(|(file, t)| (dir.join(file), t.bytes.as_slice()));
-    for (p, bytes) in images.chain([(bin, model.bin.as_slice()), (path.to_path_buf(), model.json.as_bytes())]) {
-        std::fs::write(&p, bytes).map_err(|e| fail(&p, e))?;
+    for (p, bytes) in images.chain([(bin.clone(), model.bin.as_slice()), (path.to_path_buf(), model.json.as_bytes())]) {
         size += bytes.len();
+        if p != path && std::fs::read(&p).is_ok_and(|old| old == bytes) {
+            continue;
+        }
+        std::fs::write(&p, bytes).map_err(|e| fail(&p, e))?;
     }
     Ok(size)
 }
 
-/// Another `.gltf` beside `path` that shows the image at `uri`.
+/// The other `.gltf` files beside `path`, by name, and the files they name.
 #[cfg(not(target_arch = "wasm32"))]
-fn other_owner(path: &Path, uri: &str) -> Option<String> {
+fn neighbours(path: &Path) -> Vec<(String, Named)> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let word = format!("\"{uri}\"").to_lowercase();
     let own = std::fs::canonicalize(path).ok();
-    let mut found: Vec<String> = std::fs::read_dir(dir)
-        .ok()?
+    let Ok(files) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut found: Vec<(String, Named)> = files
         .filter_map(|f| Some(f.ok()?.path()))
         .filter(|f| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("gltf")))
         .filter(|f| own.is_none() || std::fs::canonicalize(f).ok() != own)
-        .filter(|f| std::fs::read_to_string(f).is_ok_and(|s| s.to_lowercase().contains(&word)))
-        .filter_map(|f| Some(f.file_name()?.to_string_lossy().into_owned()))
+        .filter_map(|f| Some((f.file_name()?.to_string_lossy().into_owned(), named_in(&f)?)))
         .collect();
     found.sort();
-    found.into_iter().next()
+    found
 }
 
 #[cfg(test)]
@@ -138,7 +235,7 @@ mod tests {
     fn image_names_are_safe_and_unique_on_windows() {
         let named = |n: &str, k: u8| Arc::new(Texture::from_grey(n, 1, 1, &[k]));
         let list = [named("hull_AO", 0), named("Hull_ao", 1), named("a/b:c", 2), named("con", 3), named("Lpt1.old", 4), named(" .. ", 5), named("hull_ao_2", 6), named("comet", 7)];
-        assert_eq!(image_files(&list), ["hull_AO.png", "Hull_ao_2.png", "a_b_c.png", "_con.png", "_Lpt1.old.png", "image.png", "hull_ao_2_2.png", "comet.png"]);
+        assert_eq!(image_files(&list, &|_, _| true), ["hull_AO.png", "Hull_ao_2.png", "a_b_c.png", "_con.png", "_Lpt1.old.png", "image.png", "hull_ao_2_2.png", "comet.png"]);
         assert_eq!(image_uri("Lack #2 \u{e4}.png"), "Textures/Lack%20%232%20%C3%A4.png");
     }
 }

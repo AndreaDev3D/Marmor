@@ -657,6 +657,7 @@ impl Scene {
         }
         let mut s = Scene::new();
         (s.unit, s.clips, s.sockets) = (self.unit, clips, sockets);
+        s.files_read = self.files_read.clone();
         s.insert_asset_part(name, mesh.clone());
         Some(s)
     }

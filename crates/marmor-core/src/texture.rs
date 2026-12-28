@@ -497,8 +497,9 @@ fn compose(w: usize, h: usize, px: impl Fn(usize, usize) -> [u8; 4]) -> RgbaImag
 
 impl MapSources {
     /// Pack into glTF slots; images of different sizes are resampled to the largest. Packed images
-    /// are kept in `cache`, so a material used on many parts is packed once.
-    pub fn build(self, cache: &mut TextureCache) -> Result<MaterialMaps, String> {
+    /// are kept in `cache`, so a material used on many parts is packed once. They are called after the
+    /// material `name` (`arm_orm`).
+    pub fn build(self, name: &str, cache: &mut TextureCache) -> Result<MaterialMaps, String> {
         if self.orm.is_some() && (self.metallic.is_some() || self.roughness.is_some() || self.ao.is_some()) {
             return Err("orm_map already holds AO, roughness and metallic; drop ao_map, roughness_map and metallic_map".into());
         }
@@ -512,7 +513,7 @@ impl MapSources {
             let t = cache.derive(id, || {
                 let (ao, r, m) = (ao.as_ref().and_then(|t| t.image()), r.as_ref().and_then(|t| t.image()), m.as_ref().and_then(|t| t.image()));
                 let (w, h) = common_size(&[ao, r, m]);
-                Texture::from_image("orm", compose(w, h, |x, y| [red_at(ao, x, y, w, h), red_at(r, x, y, w, h), red_at(m, x, y, w, h), 255]))
+                Texture::from_image(&format!("{name}_orm"), compose(w, h, |x, y| [red_at(ao, x, y, w, h), red_at(r, x, y, w, h), red_at(m, x, y, w, h), 255]))
             });
             let occ = self.ao.is_some().then(|| Arc::clone(&t));
             (Some(t), occ)
@@ -527,7 +528,7 @@ impl MapSources {
                 Some(cache.derive(id, || {
                     let op = op.image();
                     let (w, h) = common_size(&[col, op]);
-                    Texture::from_image("basecolor_opacity", compose(w, h, |x, y| {
+                    Texture::from_image(&format!("{name}_basecolor_opacity"), compose(w, h, |x, y| {
                         let c = col.map_or([255; 4], |i| pixel_at(i, x, y, w, h));
                         let a = (c[3] as u32 * red_at(op, x, y, w, h) as u32 + 127) / 255;
                         [c[0], c[1], c[2], a as u8]
@@ -540,7 +541,7 @@ impl MapSources {
                 let src = n.image();
                 Some(cache.derive(format!("flip:{:x}", n.key()), || {
                     let (w, h) = common_size(&[src]);
-                    Texture::from_image("normal", compose(w, h, |x, y| {
+                    Texture::from_image(&format!("{name}_normal"), compose(w, h, |x, y| {
                         let c = src.map_or([128, 128, 255, 255], |i| i.get(x, y));
                         [c[0], 255 - c[1], c[2], 255]
                     }))
