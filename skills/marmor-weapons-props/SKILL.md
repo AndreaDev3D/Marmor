@@ -166,6 +166,10 @@ clearance(_pulled, frame)
 - **Seams between shells:** a dark line 1 to 1.5 mm wide, cut in, not painted. Narrower ones vanish at arm's length.
 - **A slotted muzzle or a vent** needs a dark core behind the slots, or you look through the whole prop.
 - **Edges:** blades are not infinitely thin. End them in a narrow face, 1 mm on the hatchet below; it catches the light, bakes cleanly and survives the first level switch.
+- **A grip with a knurl:** draw it, do not wrap it. A stripe pattern collapses to vertical lines where the grip is flat or leans. Two families of slanting strokes, measured along the surface from the middle of the back (`paint(..., stroke=, snap=true, height=-0.02)`), stay square everywhere. One layer takes 2,000 points, so split it.
+- **A rounded button** with a soft rim is a `loft` of the same rounded rectangle at three depths, each a little smaller. A bevel on it gets clamped to nothing by the short edges of the round corners.
+- **Holes cut each other unseen.** The square drive of a socket broke through the groove outside and left four slits of 1 mm; the part stayed watertight, only `g=` rose. Compare half the diagonal of a hole with the smallest radius around it.
+- **Depths of cutters differ.** Two screw holes made with cylinders of one length end in one plane, and where they share it they flicker, even inside. Lint names the pair.
 
 ## 6. Wear Where Hands and Metal Touch
 
@@ -181,6 +185,7 @@ Even wear everywhere looks like a filter. Ask what touches the thing, and how of
 | Muzzle, lamp cap | Soot, fading backwards | `paint(dark, mask="top" or a stroke, falloff=1)` |
 | Rust in one place | A patch with a ragged border, where water stays | `paint("#8A4B2E", stroke=[...], radius=, mask="noise", amount=0.4)` |
 | Small dark parts: screws, levers | Hardly anything, or they turn into confetti | `wear=0`, then `edge_wear(0.15, primer=false)` |
+| Plastic: battery, caps, pads | Paler scuffs on the edges and warm dust, **no rust** | `hard_plastic`, not a dark metal, which turns into cloudy mirrors |
 
 ```marmor
 units("mm")
@@ -236,6 +241,8 @@ far = revolve([(0, 0), (64, 0), (64, 36), (30, 56), (46, 106), (46, 130), (36, 1
 ```
 
 5,900 triangles against 290, five parts against one. From 5 m they are 50 pixels high at 1080p and the far one passes; in the hand it is useless. `lods=` in `game_ready` makes the steps between, but it cannot decide to paint the glass: build the far version by hand when a prop appears dozens of times.
+
+A hand tool of 23,300 triangles held its outline at 11,800, 7,750 and 4,760. At a tenth (3,150) the socket had six sides and the edge between rubber and paint was torn. A coloured panel that lies sunk by more than `cage` disappears on the lower levels, because the case closes over it: keep it shallower, about 1.5 mm.
 
 ## 8. Before You Hand Over
 

@@ -149,6 +149,15 @@ Export the baked model once as `.glb` and photograph a script that only loads it
 
 **Two finished models in one picture share one budget:** 128 million pixels of textures for the scene. Over it, images are left out with a warning, and the model that came last turns dark and flat. A 4096 px image counts 16.8 million, so give a figure and its bike copies with smaller normal and ORM images, and read the messages of the run.
 
+**A film that shows progress, before and after:**
+
+- **One camera for both, picture by picture.** Bring the old model to the size and place of the new one (longest side, middle of the footprint), then a wipe between two runs of the same camera path fits exactly.
+- **3 to 6 seconds per scene**, the old one alone for 1.5 s, a wipe of about 1 s, then the new one for at least 1.5 s. Under a minute in total.
+- **The first picture is the thumbnail:** the best model and the headline are both there at 0 s. Most people watch without sound, so every scene carries its own line of text, at least 60 px high at 1080p, clear of the model.
+- **Keep the labels true.** Write "Before", not a version number, when the old model is older than that version, and say in the text when a better drawing helped as well.
+- Something should move in every scene: camera, joint or clip. A still gets a slow zoom or a change of light.
+- Encode for sharing as H.264, `yuv420p`, BT.709 tags, about 45 MB for a minute of Full HD, and compare one picture of the film with its source: a wrong colour matrix darkens or tints everything a little.
+
 ## 7. A Render as a Fault Finder
 
 | You see | It is | Fix |
