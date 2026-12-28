@@ -276,3 +276,24 @@ fn dense_sheets_that_cross_at_a_shallow_angle_overlap() {
         assert!(text.contains("CONTACT"), "{s} and {t}: {text}");
     }
 }
+
+#[test]
+fn the_lint_sees_panels_that_cross_along_their_own_edges() {
+    let panel = |n: usize| format!("box(2, 2, 0.002) | subdivide({n})");
+    let slotted = "box(2, 2, 0.002) | cut(box(1, 0.002, 1))".to_string();
+    for (a, b, cross) in [
+        (panel(1), format!("{} | rot(90, 0, 0)", panel(1)), true),
+        (panel(5), format!("{} | rot(90, 0, 0)", panel(5)), true),
+        (panel(1), format!("{} | rot(60, 0, 0) | move(0.1, 0, 0)", panel(1)), true),
+        // One stands on the other, ends just under its skin, or goes through a slot that fits.
+        (panel(1), format!("{} | rot(90, 0, 0) | move(0, 0, 1.001)", panel(1)), false),
+        (panel(1), format!("{} | rot(90, 0, 0) | move(0, 0, 1.0008)", panel(1)), false),
+        (slotted, "box(1, 1, 0.002) | subdivide(1) | rot(90, 0, 0)".to_string(), false),
+    ] {
+        for (a, b) in [(&a, &b), (&b, &a)] {
+            let s = ok(&format!("a = {a}\nb = {b}")).0;
+            let found = s.lint(LintOptions::default()).findings.iter().any(|f| f.code == "PART_INTERSECTION");
+            assert_eq!(found, cross, "{a} and {b}");
+        }
+    }
+}

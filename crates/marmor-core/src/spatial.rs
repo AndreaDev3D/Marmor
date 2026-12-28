@@ -1050,11 +1050,22 @@ fn panels_cross(a: &Prepared, b: &Prepared, scale: f64) -> bool {
             p.normals[i as usize].is_some_and(|m| m.dot(n) < -0.5) && to.len() < thin && to.dot(n) < 0.0
         })
     };
+    // Where the edges of a panel lie inside the other one, no face of it reaches through: then the
+    // panel itself does, on both sides of the other's face with the normal `m`.
+    let goes_on = |p: &Prepared, n: Vec3, m: Vec3, at: Vec3| {
+        let across = m - n * m.dot(n);
+        let step = across * (2.0 * thin / across.len_sq());
+        [step, step * -1.0].iter().all(|&s| p.bvh.point_within_dist_sq(&p.tris, at + s, 0.25 * thin * thin))
+    };
     a.tris.iter().enumerate().filter(|(_, t)| t.aabb.overlaps(&b.bb, 0.0)).any(|(k, t)| {
         b.bvh.query_overlap(&t.aabb, &mut near);
         near.iter().map(|&i| i as usize).any(|i| {
             let (Some(n), Some(m)) = (a.normals[k], b.normals[i]) else { return false };
-            n.cross(m).len() > 0.5 && crossing_line(&t.v, &b.tris[i].v, thin).is_some_and(|[p, q]| panel(a, n, p.lerp(q, 0.5)) && panel(b, m, p.lerp(q, 0.5)))
+            n.cross(m).len() > 0.5
+                && crossing_line(&t.v, &b.tris[i].v, 0.1 * thin).is_some_and(|[p, q]| {
+                    let at = p.lerp(q, 0.5);
+                    panel(a, n, at) && panel(b, m, at) && (crossing_line(&t.v, &b.tris[i].v, thin).is_some() || goes_on(a, n, m, at) && goes_on(b, m, n, at))
+                })
         })
     })
 }
