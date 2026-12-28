@@ -48,7 +48,21 @@ Authoritative specification for Marmor's two modeling dialects, semantic selecto
 | Topology modifiers | `shell(t=0.01, open_top=true)`, `subsurf(levels=1, crease=false, limit_surface=true, type="catmull_clark", boundary="all", use_creases=true)` (Blender's Subdivision Surface with its default Use Limit Surface: every vertex sits on the Catmull-Clark limit surface, the same positions as Blender; `limit_surface=false` keeps the subdivided cage's own positions, which lie inside the limit surface — before this default changed, `box(2,2,2) | subsurf(2)` had volume 2.796, now 2.453 as in Blender; `crease=true` makes every edge whose faces meet at 55 degrees or more fully sharp, `crease=<degrees>` sets that angle; the angle is measured once on the input and the marked edges stay sharp at every level, exactly like Blender's edge crease 1 on them (`crease=30` gives the same vertices as `crease("sharp:30", 1) | subsurf(n)`); `type="simple"` is Blender's Simple subdivision (triangles into three quads, no smoothing); `boundary="keep_corners"` keeps open-boundary corners in place; `use_creases=false` ignores crease weights; `quality=3` is Blender's Quality: semi-sharp creases are refined up to that many levels from the base mesh and the sharpness left is then ignored, as in Blender (raise it for the exact semi-sharp limit); `uv_smooth="keep_boundaries"` is Blender's UV Smooth (`none` interpolates UVs linearly, `keep_corners`, `keep_corners_junctions`, `keep_corners_junctions_concave`, `all` smooths island boundaries too); custom normals are dropped as in Blender unless `use_custom_normals=true`), `bevel(edges="all", w=0.1, segs=1, profile=0.5, mode="offset", angle=30, clamp=true, affect="edges")`, `fillet(r=0.1, edges=sharp, segs=6)`, `extrude(faces, d, mode="normals", dir=)`, `inset(faces, amt, depth=0, individual=false, outset=false)` (see [Bevel and fillet](#bevel-and-fillet) and [Extrude and inset](#extrude-and-inset)) |
 | Transforms and placement | `move(x, y, z)`, `rot(rx, ry, rz)`, `scale(sx, sy, sz)`, `align(x\|y\|z, min\|center\|max, val)`, `on(base, gap=0)`, `align_z0(z)` |
 | Materials | `mat(name, color=(r, g, b[, a]), metallic=0.0, roughness=0.5, alpha=1.0, emissive=(r, g, b), emissive_strength=1.0, transmission=0.0, ior=1.5, double_sided=false, faces=)`, `color(r, g, b[, a], alpha=)` (display sRGB converted to linear RGB in glTF `.glb` export; a colour is also written `"#RRGGBB"` or `"#RRGGBBAA"`). Images: [Image textures](#image-textures). |
-| Queries, state, and units | `clearance(a, b)` (the smallest distance, `CONTACT` for parts that touch, `INTERSECTING` for parts that share room), `section(part, z)`, `units("m\|cm\|mm\|um\|in\|ft")`, `checkpoint(tag)`, `rollback(tag)`, `undo()`, `del(name)` |
+| Queries, state, and units | `clearance(a, b)` (the smallest distance, `CONTACT` for parts that touch, `INTERSECTING` with the depth for parts that share room; `clearance("wing_*", "hull")` measures many pairs, see [below](#clearances-of-many-parts)), `touching("mount_*", "hull")`, `section(part, z)`, `units("m\|cm\|mm\|um\|in\|ft")`, `checkpoint(tag)`, `rollback(tag)`, `undo()`, `del(name)` |
+
+### Clearances of many parts
+
+```text
+clearance("wing_*", "hull")              # every wing against the hull
+clearance(["leg_L", "leg_R"], "frame")   # a list of names, or of parts
+clearance("leg_*")                       # each against each
+touching("mount_*", "hull", depth=0.1)   # these are meant to sink in
+```
+
+- Names stand in quotes, and `*` stands for any letters. Several pairs give one table: overlaps first, the deepest on top, then pairs that touch, then the gaps, the smallest on top. The value is the smallest distance, 0 when parts touch or overlap.
+- The depth of an overlap is how far the deepest point of one part lies under the surface of the other, to about 5 %.
+- `touching(a, b="*", depth=)` tells the lint (`--critique`, `marmor lint`) that parts overlap on purpose, like brackets sunk into a hull. They are counted instead of reported. With `depth=`, an overlap deeper than that is still reported.
+- `intersect` stops the script when two parts have nothing in common. To ask whether they do, use `clearance`.
 
 ## Semantic selectors
 
@@ -1145,7 +1159,7 @@ game_ready(target_tris=600, texture_size=512, lods=[1.0, 0.4], name="drum")
 
 - Each LOD has its own, smaller textures. Previews and merged exports show LOD0 only; `.glb` with `--scene` holds every LOD and the collision shape as separate nodes.
 - `collision` is `"convex"`, `"convex_parts"` (one hull per part), `"box"` or `"none"`. A part takes up to 60 triangles and the single hull 124; `collision_tris=300` sets a limit for the whole shape. Where that is too little for a hull per part, neighbours share one, those first whose common hull adds the least room.
-- `engine=` names the collision shapes as that engine reads them on import, and leaves the lower levels to engines that make their own. What you write out in `lods=` and `collision=` comes first.
+- `engine=` names the collision shapes as that engine reads them on import, and leaves the lower levels to engines that make their own. What you write out in `lods=` and `collision=` comes first. `"unity"` also leaves out sheen: glTFast does not show it, but would load its images.
 
   | `engine=` | Collision shapes | Usual `lods` |
   | --- | --- | --- |

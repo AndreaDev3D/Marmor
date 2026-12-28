@@ -174,6 +174,7 @@ struct SceneSnapshot {
     sheets: BTreeMap<String, Arc<crate::sheet::Sheet>>,
     clips: Vec<crate::animation::Clip>,
     sockets: Vec<crate::socket::Socket>,
+    touching: Vec<Touching>,
 }
 
 /// Full transactional savepoint for `eval_script`, isolated from `undo_stack` and `snapshots`
@@ -231,6 +232,26 @@ pub struct Scene {
     pub clips: Vec<crate::animation::Clip>,
     /// Named places where an engine attaches something, in the order they were made.
     pub sockets: Vec<crate::socket::Socket>,
+    /// Pairs of parts that are meant to sink into each other.
+    pub touching: Vec<Touching>,
+}
+
+/// Parts that are meant to sink into each other, such as brackets in a hull: the lint does not report
+/// their overlap.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Touching {
+    /// Names of parts or of instance sets; `*` stands for any letters.
+    pub a: String,
+    pub b: String,
+    /// Overlaps deeper than this are reported all the same.
+    pub depth: Option<f64>,
+}
+
+impl Touching {
+    fn allows(&self, a: [&str; 2], b: [&str; 2], depth: f64) -> bool {
+        let fits = |pattern: &str, names: [&str; 2]| names.iter().any(|n| crate::game_ready::fits(pattern, n));
+        self.depth.is_none_or(|most| depth <= most) && (fits(&self.a, a) && fits(&self.b, b) || fits(&self.a, b) && fits(&self.b, a))
+    }
 }
 
 /// Formats that hold animation clips and sockets.
@@ -278,6 +299,7 @@ impl Scene {
             sheets: BTreeMap::new(),
             clips: Vec::new(),
             sockets: Vec::new(),
+            touching: Vec::new(),
         }
     }
 
@@ -611,6 +633,25 @@ impl Scene {
         crate::render::render_spec_png_bytes(&mesh, spec, self.unit, &marks).map_err(SceneError::OpFailed)
     }
 
+    /// What to say when the free camera counts in another unit than the model: it stands far away from
+    /// all of it, or closer to its target than any lens looks.
+    pub fn camera_note(&self, spec: &crate::render::MeasuredSpec) -> Option<String> {
+        let cam = spec.eye.as_ref()?;
+        let mut all = crate::math::Aabb::empty();
+        self.parts.values().map(|p| p.mesh.aabb()).filter(|b| b.is_valid()).for_each(|b| {
+            all.include(b.min);
+            all.include(b.max);
+        });
+        let size = all.is_valid().then(|| all.size().len())?;
+        let (away, u) = ((cam.look - cam.eye).len(), self.unit);
+        let off = cam.look.max(all.min).min(all.max) - cam.look;
+        let far = away > 12.0 * size && off.len() > size;
+        (far || away < 0.01 * size).then(|| {
+            let n = crate::render::fmt_num;
+            format!("the camera stands {} {u} from its target, and the model is {} {u} across: --eye and --look count in the script's unit; a loaded .glb is in metres unless the script begins with units(\"cm\"), or --unit cm is given", n(away), n(size))
+        })
+    }
+
     /// Measure the scene against calibrated reference drawings (see [`crate::fit`]).
     /// `load` resolves image paths named in the calibration; the scene unit labels the report.
     pub fn fit_reference(
@@ -907,6 +948,7 @@ impl Scene {
             sheets: self.sheets.clone(),
             clips: self.clips.clone(),
             sockets: self.sockets.clone(),
+            touching: self.touching.clone(),
         }
     }
 
@@ -946,6 +988,7 @@ impl Scene {
         self.sheets = tx.pre_snapshot.sheets;
         self.clips = tx.pre_snapshot.clips;
         self.sockets = tx.pre_snapshot.sockets;
+        self.touching = tx.pre_snapshot.touching;
         self.snapshots = tx.snapshots;
         self.undo_stack = tx.undo_stack;
         self.query_notes.clear();
@@ -993,6 +1036,7 @@ impl Scene {
         self.sheets = snap.sheets;
         self.clips = snap.clips;
         self.sockets = snap.sockets;
+        self.touching = snap.touching;
         self.query_notes.clear();
         self.eval_warnings.clear();
         Ok(())
@@ -1012,6 +1056,7 @@ impl Scene {
         self.sheets = snap.sheets;
         self.clips = snap.clips;
         self.sockets = snap.sockets;
+        self.touching = snap.touching;
         self.query_notes.clear();
         self.eval_warnings.clear();
         Ok(())
@@ -1052,7 +1097,7 @@ impl Scene {
             if mesh.faces.is_empty() {
                 return Err(SceneError::InvariantViolation {
                     part: name,
-                    reason: "empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance)".into(),
+                    reason: "empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance; clearance(a, b) gives the depth of an overlap)".into(),
                 });
             }
             if !inv.watertight || !inv.consistent_winding || inv.non_manifold_edges > 0 || inv.nan_verts > 0 {
@@ -2197,7 +2242,7 @@ impl Scene {
     /// Run deterministic Layer A geometric craftsmanship lint & pairwise assembly contact graph.
     pub fn lint(&self, opts: crate::invariants::LintOptions) -> crate::invariants::LintReport {
         use crate::invariants::{lint_part_invariants, LintFinding, LintReport, LintSeverity};
-        use crate::spatial::{apart, classify_prepared, coplanar_overlap_prepared, ContactKind, PartContact, Prepared};
+        use crate::spatial::{apart, classify_prepared, coplanar_overlap_prepared, overlap_depth, ContactKind, PartContact, Prepared};
 
         let mut findings: Vec<LintFinding> = Vec::new();
         // Every placed solid: the parts (lower levels of detail and collision shapes lie on top of
@@ -2227,15 +2272,19 @@ impl Scene {
         // before any triangle work, so a vehicle-sized assembly (~100 parts, ~5k pairs) still
         // lints in well under a second; the bound only guards against pathological scenes.
         let mut contacts: Vec<PartContact> = Vec::new();
+        let mut allowed = 0;
         // Pair findings, grouped by (code, side a, side b) where a copy's side is its set name:
-        // (code, part label, message, pair names).
-        let mut pair_findings: Vec<(&'static str, String, String, Vec<String>)> = Vec::new();
-        let mut push_pair = |code: &'static str, la: &str, lb: &str, pair: String, message: String| {
+        // (code, part label, message, pair names, depth of the overlap).
+        let mut pair_findings: Vec<(&'static str, String, String, Vec<String>, f64)> = Vec::new();
+        let mut push_pair = |code: &'static str, la: &str, lb: &str, pair: String, message: String, depth: f64| {
             let label = format!("{la}<->{lb}");
             if let Some(g) = pair_findings.iter_mut().find(|g| g.0 == code && g.1 == label) {
                 g.3.push(pair);
+                if depth > g.4 {
+                    (g.2, g.4) = (message, depth);
+                }
             } else {
-                pair_findings.push((code, label, message, vec![pair]));
+                pair_findings.push((code, label, message, vec![pair], depth));
             }
         };
         if (2..=MAX_LINT_ITEMS).contains(&items.len()) {
@@ -2260,7 +2309,7 @@ impl Scene {
             };
             let compared = crate::par::each(near.len(), |k| {
                 let (i, j) = near[k];
-                let (Some(a), Some(b)) = (&ready[i], &ready[j]) else { return (ContactKind::Disjoint, f64::INFINITY, None, 0.0) };
+                let (Some(a), Some(b)) = (&ready[i], &ready[j]) else { return (ContactKind::Disjoint, f64::INFINITY, None, 0.0, 0.0) };
                 let (kind, dist, sliver) = if a.mesh.surface || b.mesh.surface {
                     let (k, d) = crate::surface::classify_contact_open(a.mesh, b.mesh, opts.grazing_ratio);
                     (k, d, None)
@@ -2268,10 +2317,11 @@ impl Scene {
                     classify_prepared(a, b, opts.grazing_ratio)
                 };
                 let same = if kind == ContactKind::Disjoint { 0.0 } else { coplanar_overlap_prepared(a, b, ZFIGHT_PLANE_RATIO * pair_scale(i, j)).0 };
-                (kind, dist, sliver, same)
+                let depth = if kind == ContactKind::Intersecting { overlap_depth(a, b) } else { 0.0 };
+                (kind, dist, sliver, same, depth)
             });
             {
-                for (&(i, j), (kind, dist, sliver, same)) in near.iter().zip(compared) {
+                for (&(i, j), (kind, dist, sliver, same, depth)) in near.iter().zip(compared) {
                     let (na, sa) = (&items[i].0, items[i].1);
                     let (nb, sb) = (&items[j].0, items[j].1);
                     if kind != ContactKind::Disjoint {
@@ -2280,17 +2330,20 @@ impl Scene {
                             b: nb.clone(),
                             kind,
                             min_distance: dist,
+                            depth,
                         });
                     }
                     let (la, lb) = (sa.unwrap_or(na), sb.unwrap_or(nb));
                     let pair = format!("{na}<->{nb}");
                     match kind {
+                        ContactKind::Intersecting if self.touching.iter().any(|t| t.allows([na, la], [nb, lb], depth)) => allowed += 1,
                         ContactKind::Intersecting => push_pair(
                             "PART_INTERSECTION",
                             la,
                             lb,
                             pair.clone(),
-                            "parts volumetrically interpenetrate (add clearance or boolean-union)".into(),
+                            format!("parts volumetrically interpenetrate, depth={depth:.4} (add clearance or boolean-union; touching(\"a\", \"b\") when it is meant)"),
+                            depth,
                         ),
                         ContactKind::NearGap => push_pair(
                             "GRAZING_GAP",
@@ -2298,6 +2351,7 @@ impl Scene {
                             lb,
                             pair.clone(),
                             format!("unintended micro-gap (min_dist={dist:.5}); seat flush with on()/align() or widen clearance"),
+                            0.0,
                         ),
                         ContactKind::FlushContact | ContactKind::Disjoint => {}
                     }
@@ -2314,6 +2368,7 @@ impl Scene {
                                 "a sliver of {thin} thinner than {:.4} lies against {other} near ({:.3}, {:.3}, {:.3}); widen the gap or cut the sliver away",
                                 sl.depth, sl.at.x, sl.at.y, sl.at.z
                             ),
+                            0.0,
                         );
                     }
                     if kind != ContactKind::Disjoint {
@@ -2327,13 +2382,16 @@ impl Scene {
                                 format!(
                                     "coincident same-facing surfaces (area={same:.4}) will flicker; inset/offset one part or cut it from the other"
                                 ),
+                                0.0,
                             );
                         }
                     }
                 }
             }
         }
-        for (code, label, message, pairs) in pair_findings {
+        // The overlaps first, the deepest on top.
+        pair_findings.sort_by(|a, b| b.4.total_cmp(&a.4));
+        for (code, label, message, pairs, _) in pair_findings {
             let (part, message) = if pairs.len() == 1 {
                 (pairs[0].clone(), message)
             } else {
@@ -2363,6 +2421,7 @@ impl Scene {
             clean: findings.is_empty(),
             findings,
             contacts,
+            allowed,
         }
     }
 }

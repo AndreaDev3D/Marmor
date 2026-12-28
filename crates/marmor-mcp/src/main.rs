@@ -250,9 +250,10 @@ fn export_single_path(
             .map_err(|e| format!("ERR: {e}"))?;
         scene.mark_rendered();
         let msg = format!(
-            "OK rendered measured {} '{p}' [{:.2}ms]",
+            "OK rendered measured {} '{p}' [{:.2}ms]{}",
             spec.describe(),
-            t0.elapsed().as_secs_f64() * 1000.0
+            t0.elapsed().as_secs_f64() * 1000.0,
+            scene.camera_note(spec).map(|n| format!("\nNOTE: {n}")).unwrap_or_default()
         );
         return Ok((msg, (ext == "png").then_some(bytes)));
     }

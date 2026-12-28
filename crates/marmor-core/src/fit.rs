@@ -59,6 +59,9 @@ pub struct RefView {
     /// reference px (a morphological closing, which rounds inside corners to radius `w / 2`), for
     /// drawings that show a finned or slotted part as solid. `None` = off.
     pub fill_holes: Option<f64>,
+    /// Close only slits, slots and holes narrower than this many reference px (`"fill_slits"`), with
+    /// the same closing; wider openings stay open. `None` = off.
+    pub fill_slits: Option<f64>,
 }
 
 /// A validated reference calibration (several views of one sheet or several sheets).
@@ -219,6 +222,7 @@ impl RefCalibration {
                 "parts": v.parts,
                 "grid_px": v.grid_px,
                 "fill_holes": v.fill_holes.map(|w| if w > 0.0 { json!(w) } else { json!(true) }),
+                "fill_slits": v.fill_slits,
             })).collect::<Vec<_>>(),
         })
     }
@@ -233,7 +237,7 @@ impl RefCalibration {
             let closed = v.outlines.iter().filter(|o| o.closed).count();
             let open = v.outlines.len() - closed;
             s.push_str(&format!(
-                "\n- {}{}: {} crop={} {}; ref: {} closed + {} open outline(s){}{}",
+                "\n- {}{}: {} crop={} {}; ref: {} closed + {} open outline(s){}{}{}",
                 v.name,
                 if v.informational { " (info)" } else { "" },
                 v.image.as_deref().unwrap_or("(no image)"),
@@ -247,6 +251,7 @@ impl RefCalibration {
                     Some(w) if w > 0.0 => format!(", model holes/slits < {}px filled", fmt_num(w)),
                     Some(_) => ", enclosed model holes filled".to_string(),
                 },
+                v.fill_slits.map_or(String::new(), |w| format!(", model slits < {}px filled", fmt_num(w))),
             ));
         }
         s
@@ -295,10 +300,11 @@ impl RefView {
 
 fn parse_view(v: &Value, idx: usize, default_image: Option<&str>) -> Result<RefView, String> {
     let obj = v.as_object().ok_or("each view must be an object")?;
-    const KEYS: [&str; 21] = [
+    const KEYS: [&str; 22] = [
         "name", "image", "crop", "origin_px", "px_per_unit", "scale", "view", "right", "up", "informational",
         "outline", "outline_px", "mask", "mask_invert", "mask_threshold", "tol_px", "tol", "parts", "grid_px", "note",
         "fill_holes",
+        "fill_slits",
     ];
     for k in obj.keys() {
         if !KEYS.contains(&k.as_str()) {
@@ -383,6 +389,10 @@ fn parse_view(v: &Value, idx: usize, default_image: Option<&str>) -> Result<RefV
             Some(w)
         }
     };
+    let fill_slits = match obj.get("fill_slits") {
+        None | Some(Value::Bool(false)) => None,
+        Some(w) => Some(w.as_f64().filter(|w| w.is_finite() && *w > 0.0).ok_or("fill_slits must be a width above 0 in reference px")?),
+    };
     let mut view = RefView {
         name,
         image,
@@ -400,6 +410,7 @@ fn parse_view(v: &Value, idx: usize, default_image: Option<&str>) -> Result<RefV
         parts,
         grid_px,
         fill_holes,
+        fill_slits,
     };
     if let Some(o) = obj.get("outline_px") {
         for (pts, closed) in parse_outlines(o, "outline_px")? {
@@ -578,11 +589,10 @@ fn edt_sq(seeds: &[bool], w: usize, h: usize) -> Vec<f64> {
     g
 }
 
-/// Fill a silhouette mask (`w` x `h` grid px) in place: with `r > 0`, a morphological closing by a
-/// disc of radius `r` grid px (slits and holes narrower than `2r` close, inside corners round to
-/// radius `r`; the grid is padded so the crop border does not erode the shape); then every
-/// background region the mask encloses (not 4-connected to the grid border) is filled.
-fn fill_silhouette(m: &mut [u8], w: usize, h: usize, r: f64) {
+/// Close what is narrower than `2r` in a silhouette mask (`w` x `h` grid px): a morphological closing
+/// by a disc of radius `r` grid px. Inside corners round to radius `r`; the grid is padded so that
+/// the crop border does not erode the shape.
+fn close_narrow(m: &mut [u8], w: usize, h: usize, r: f64) {
     if r > 0.0 {
         let pad = r.ceil() as usize + 1;
         let (pw, ph) = (w + 2 * pad, h + 2 * pad);
@@ -607,7 +617,10 @@ fn fill_silhouette(m: &mut [u8], w: usize, h: usize, r: f64) {
             }
         }
     }
-    // Enclosed background: flood from the border over background pixels.
+}
+
+/// Fill the background that the mask encloses: what is not 4-connected to the grid border.
+fn fill_enclosed(m: &mut [u8], w: usize, h: usize) {
     let mut reach = vec![false; w * h];
     let mut stack: Vec<usize> = Vec::new();
     let push = |i: usize, reach: &mut [bool], stack: &mut Vec<usize>| {
@@ -1080,15 +1093,16 @@ fn fit_view(
 
     // ---- masks
     let mut model = silhouette_mask(mesh, &cam);
-    if let Some(w) = view.fill_holes {
+    for (key, what, w, holes) in [("fill_holes", "holes/slits", view.fill_holes, true), ("fill_slits", "slits", view.fill_slits, false)] {
+        let Some(w) = w else { continue };
         let before = model.iter().filter(|&&m| m != 0).count();
-        fill_silhouette(&mut model, gw, gh, 0.5 * w * k);
+        close_narrow(&mut model, gw, gh, 0.5 * w * k);
+        if holes {
+            fill_enclosed(&mut model, gw, gh);
+        }
         let added = model.iter().filter(|&&m| m != 0).count() - before;
         if added > 0 {
-            notes.push(format!(
-                "fill_holes: {:.0} px² of model holes/slits filled before measuring",
-                added as f64 / (k * k)
-            ));
+            notes.push(format!("{key}: {:.0} px² of model {what} filled before measuring", added as f64 / (k * k)));
         }
     }
     let model_px = model.iter().filter(|&&m| m != 0).count();

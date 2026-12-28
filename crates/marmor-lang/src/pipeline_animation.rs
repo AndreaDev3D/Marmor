@@ -3,6 +3,7 @@
 use super::paint_ops::Kw;
 use super::{check_allowed_kwargs, check_positional_count, Parser, Val};
 use marmor_core::animation::{Clip, Ease, Motion, Track, MAX_ANGLE, MAX_SECONDS, MIN_STEP};
+use marmor_core::fmath::Fmath;
 use marmor_core::render::fmt_num;
 use marmor_core::rig::JointKind;
 
@@ -64,13 +65,20 @@ fn animate(p: &mut Parser, pos: &[Val], kw: &Kw, ctx: &str) -> Result<String, St
         (None, true) => return Err(format!("{ctx}: '{target}' has no keys")),
         (Some(v), true) => {
             let joint = joint_of(p, &target, ctx)?;
-            let keys = keys(v, Motion::Joint, ctx)?;
+            let mut keys = keys(v, Motion::Joint, ctx)?;
             let slides = joint.kind == JointKind::Prismatic;
             let unit = if slides { p.scene.unit.symbol() } else { "degrees" };
             if let Some((lo, hi)) = joint.limits {
-                if let Some(k) = keys.iter().find(|k| k.1[0] < lo - 1e-9 || k.1[0] > hi + 1e-9) {
-                    let does = if slides { "slides" } else { "turns" };
+                // A curve that a script works out may pass the end of the travel by a hair.
+                let hair = (0.01 * (hi - lo)).fmax(if slides { 0.0 } else { 0.1 }) + 1e-9;
+                let does = if slides { "slides" } else { "turns" };
+                if let Some(k) = keys.iter().find(|k| k.1[0] < lo - hair || k.1[0] > hi + hair) {
                     return Err(format!("{ctx}: '{target}' {does} from {} to {} {unit} (the limits of its joint), but the key at {} s asks for {}", fmt_num(lo), fmt_num(hi), fmt_num(k.0), fmt_num(k.1[0])));
+                }
+                let over = keys.iter().fold(0.0f64, |o, k| o.fmax(lo - k.1[0]).fmax(k.1[0] - hi));
+                if over > 1e-9 {
+                    keys.iter_mut().for_each(|k| k.1[0] = k.1[0].fmax(lo).fmin(hi));
+                    p.scene.push_warning(format!("animate '{clip_name}': '{target}' {does} from {} to {} {unit} (the limits of its joint); keys up to {} beyond were set to the limit", fmt_num(lo), fmt_num(hi), fmt_num(over.fmax(1e-4))));
                 }
             }
             clip.put(Track { target, part: None, motion: Motion::Joint, ease, round: !slides && joint.limits.is_none(), keys });

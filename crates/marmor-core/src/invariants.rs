@@ -555,6 +555,9 @@ pub struct LintReport {
     pub clean: bool,
     pub findings: Vec<LintFinding>,
     pub contacts: Vec<crate::spatial::PartContact>,
+    /// Overlapping pairs that `touching()` allows.
+    #[serde(default)]
+    pub allowed: usize,
 }
 
 impl LintReport {
@@ -601,6 +604,8 @@ impl LintReport {
                 .map(|c| {
                     if c.min_distance > 0.0 {
                         format!("{}<->{}={}({:.4})", c.a, c.b, c.kind.as_str(), c.min_distance)
+                    } else if c.depth > 0.0 {
+                        format!("{}<->{}={}(depth {:.4})", c.a, c.b, c.kind.as_str(), c.depth)
                     } else {
                         format!("{}<->{}={}", c.a, c.b, c.kind.as_str())
                     }
@@ -610,6 +615,9 @@ impl LintReport {
                 summary.push(format!("+{} more", self.contacts.len() - MAX_CONTACTS_SHOWN));
             }
             lines.push(format!("contacts: {}", summary.join(", ")));
+        }
+        if self.allowed > 0 {
+            lines.push(format!("allowed by touching(): {} overlapping pair(s)", self.allowed));
         }
         lines.join("\n")
     }

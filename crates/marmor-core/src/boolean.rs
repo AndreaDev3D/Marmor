@@ -3514,7 +3514,14 @@ fn surface_sample_decisive(container: &PolyMesh, probe: &PolyMesh, want_inside: 
         .iter()
         .step_by(v_stride)
         .copied()
-        .chain((0..probe.faces.len()).step_by(f_stride).map(|fi| probe.face_centroid(fi)));
+        .chain((0..probe.faces.len()).step_by(f_stride).filter_map(|fi| {
+            // The middle of a face shaped like a U or a ring lies beside it; that of its largest
+            // triangle lies on it.
+            let corners = |t: [usize; 3]| t.map(|v| probe.verts[v]);
+            let area = |[a, b, c]: [Vec3; 3]| (b - a).cross(c - a).len_sq();
+            let [a, b, c] = probe.triangulate_face(fi).into_iter().map(corners).reduce(|x, y| if area(y) > area(x) { y } else { x })?;
+            Some((a + b + c) * (1.0 / 3.0))
+        }));
     for p in samples {
         if !p.is_finite() {
             continue;

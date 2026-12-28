@@ -405,6 +405,8 @@ const MAX_PARSE_DEPTH: usize = 128;
 /// Blend-band segments per weld radius when `segs=` is not given.
 const DEFAULT_WELD_SEGS: usize = 4;
 const MAX_BATCH_POINTS: usize = 512;
+/// Pairs of parts one `clearance` measures.
+const MAX_CLEARANCE_PAIRS: usize = 20_000;
 const MAX_COMP_ITERS: usize = 512;
 const MAX_TOTAL_COMP_STEPS: usize = 8192;
 const MAX_MACRO_DEPTH: usize = 16;
@@ -523,6 +525,7 @@ fn max_call_positional(name: &str) -> Option<usize> {
         "nurbs" | "bspline" => 3,
         "nurbs_surface" | "nurbs_surf" => 3,
         "clearance" | "section" => 2,
+        "touching" => 3,
         "features" | "facts" => 1,
         "checkpoint" | "rollback" | "del" | "remove" | "units" | "unit" => 1,
         "separate" => 1,
@@ -634,7 +637,7 @@ fn check_positional_count(n: usize, max: Option<usize>, allowed_kw: Option<&[&st
 const CALL_NAMES: &[&str] = &[
     "box", "cyl", "cylinder", "prism", "cone", "frustum", "sphere", "icosphere", "ico_sphere", "torus", "revolve", "arc_tube", "tube", "extrude2d",
     "pipe", "hollow_cyl", "loft", "sheet", "thread", "helix", "sweep", "text3d", "text", "gear", "load", "import", "bezier", "nurbs",
-    "bspline", "nurbs_surface", "nurbs_surf", "clearance", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "separate", "group", "pivot", "joint", "inst", "instance", "sqrt", "sin",
+    "bspline", "nurbs_surface", "nurbs_surf", "clearance", "touching", "section", "features", "facts", "checkpoint", "rollback", "undo", "units", "unit", "del", "remove", "separate", "group", "pivot", "joint", "inst", "instance", "sqrt", "sin",
     "cos", "tan", "asin", "acos", "atan", "atan2", "abs", "deg", "rad",
     "plane", "circle", "grid", "screw", "skin", "polyhedron",
 ];
@@ -1163,6 +1166,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             &["points", "pts", "grid", "net", "degree", "deg", "segs", "segments", "weights", "closed", "closed_u", "wrap_u"]
         }
         "clearance" => &["a", "b"],
+        "touching" => &["a", "b", "depth"],
         "section" => &["part", "p", "z"],
         "features" | "facts" => &["part", "p"],
         "checkpoint" | "rollback" | "del" | "remove" => &["name", "tag"],
@@ -2310,23 +2314,28 @@ impl<'a> Parser<'a> {
                     .map(|p| Val::List(vec![Val::Num(p.x), Val::Num(p.y), Val::Num(p.z)])).collect())).collect()));
             }
             "clearance" => {
-                let (ma, a_name) = if let Some(v) = pos.first() {
-                    (v.as_mesh(&ctx)?, arg_names.pos.first().and_then(|o| o.as_deref()).unwrap_or("a"))
-                } else if let Some(v) = kw.get("a") {
-                    (v.as_mesh(&ctx)?, arg_names.kw.get("a").map(String::as_str).unwrap_or("a"))
-                } else {
-                    return Err(format!("{ctx}: missing part a"));
+                let first = pos.first().map(|v| (v, arg_names.pos.first().and_then(|o| o.as_deref()))).or_else(|| Some((kw.get("a")?, arg_names.kw.get("a").map(String::as_str))));
+                let second = pos.get(1).map(|v| (v, arg_names.pos.get(1).and_then(|o| o.as_deref()))).or_else(|| Some((kw.get("b")?, arg_names.kw.get("b").map(String::as_str))));
+                let (v, name) = first.ok_or(format!("{ctx}: missing part a"))?;
+                let left = self.parts_to_measure(v, name.unwrap_or("a"), &ctx)?;
+                let right = match second {
+                    Some((v, name)) => Some(self.parts_to_measure(v, name.unwrap_or("b"), &ctx)?),
+                    None if matches!(v, Val::Mesh(_)) => return Err(format!("{ctx}: missing part b")),
+                    None => None,
                 };
-                let (mb, b_name) = if let Some(v) = pos.get(1) {
-                    (v.as_mesh(&ctx)?, arg_names.pos.get(1).and_then(|o| o.as_deref()).unwrap_or("b"))
-                } else if let Some(v) = kw.get("b") {
-                    (v.as_mesh(&ctx)?, arg_names.kw.get("b").map(String::as_str).unwrap_or("b"))
-                } else {
-                    return Err(format!("{ctx}: missing part b"));
+                return self.measure_pairs(left, right, &ctx);
+            }
+            "touching" => {
+                let word = |i: usize, key: &str| pos.get(i).or_else(|| kw.get(key)).map(|v| v.as_str(&ctx).map(str::to_string)).transpose();
+                let a = word(0, "a")?.ok_or(format!("{ctx}: name the parts that may sink into each other, as in touching(\"mount_*\", \"wing_*\")"))?;
+                let pair = marmor_core::scene::Touching {
+                    a,
+                    b: word(1, "b")?.unwrap_or_else(|| "*".into()),
+                    depth: pos.get(2).or_else(|| kw.get("depth")).map(|v| v.as_num(&ctx)).transpose()?,
                 };
-                let rep = marmor_core::spatial::clearance(&ma, &mb);
-                self.scene.push_note(rep.summary(a_name, b_name));
-                return Ok(Val::Num(rep.min_distance));
+                self.scene.touching.retain(|t| (&t.a, &t.b) != (&pair.a, &pair.b));
+                self.scene.touching.push(pair);
+                return Ok(Val::Bool(true));
             }
             "section" => {
                 let (m, part_name) = if let Some(v) = pos.first() {
@@ -3099,6 +3108,78 @@ impl<'a> Parser<'a> {
             }
         }
         Ok(Val::Mesh(mesh))
+    }
+
+    /// The parts an argument of `clearance` stands for: a part, a name in quotes in which `*` stands
+    /// for any letters, or a list of both. `label` names a part that has no name of its own.
+    fn parts_to_measure(&self, v: &Val, label: &str, ctx: &str) -> Result<Vec<(String, PolyMesh)>, String> {
+        let by_name = |n: &str| match self.vars.get(n) {
+            Some(Val::Mesh(m)) => Some(m.clone()),
+            Some(_) => None,
+            None => self.scene.get_part(n).ok().map(|m| PolyMesh::clone(m)),
+        };
+        match v {
+            Val::List(items) => {
+                let each = items.iter().enumerate().map(|(i, v)| self.parts_to_measure(v, &format!("{label}[{i}]"), ctx));
+                Ok(each.collect::<Result<Vec<_>, _>>()?.into_iter().flatten().collect())
+            }
+            Val::Str(name) if !name.contains('*') => match by_name(name) {
+                Some(m) => Ok(vec![(name.clone(), m)]),
+                None => Err(format!("{ctx}: no part is called '{name}' (parts: {})", self.scene.part_names().join(", "))),
+            },
+            Val::Str(pattern) => {
+                // Helpers (`_x`) only when the pattern asks for them.
+                let parts = self.scene.part_names().into_iter().filter(|n| !self.scene.is_secondary(n));
+                let mut names: Vec<String> = parts.chain(self.vars.iter().filter(|(_, v)| matches!(v, Val::Mesh(_))).map(|(n, _)| n.clone())).collect();
+                names.retain(|n| marmor_core::game_ready::fits(pattern, n) && (pattern.starts_with('_') || !n.starts_with('_')));
+                names.sort_unstable();
+                names.dedup();
+                if names.is_empty() {
+                    return Err(format!("{ctx}: no part fits '{pattern}' (parts: {})", self.scene.part_names().join(", ")));
+                }
+                Ok(names.into_iter().filter_map(|n| by_name(&n).map(|m| (n, m))).collect())
+            }
+            // In a list a variable has lost its name: it is the one of the same shape.
+            Val::Mesh(m) if label.ends_with(']') => {
+                let same = |v: &Val| matches!(v, Val::Mesh(o) if o.verts == m.verts && o.faces.len() == m.faces.len());
+                let name = self.vars.iter().filter(|(_, v)| same(v)).map(|(n, _)| n.as_str()).min();
+                Ok(vec![(name.unwrap_or(label).to_string(), m.clone())])
+            }
+            v => Ok(vec![(label.to_string(), v.as_mesh(ctx).map_err(|e| format!("{e} (a part, its name in quotes, \"wing_*\", or a list of them)"))?)]),
+        }
+    }
+
+    /// `clearance` of every part of `left` against every part of `right`, or of those of `left`
+    /// against each other. One pair gives the usual line, more a table; the value is the smallest
+    /// distance.
+    fn measure_pairs(&mut self, left: Vec<(String, PolyMesh)>, right: Option<Vec<(String, PolyMesh)>>, ctx: &str) -> Result<Val, String> {
+        let split = right.as_ref().map(|_| left.len());
+        let all: Vec<(String, PolyMesh)> = left.into_iter().chain(right.into_iter().flatten()).collect();
+        let mut seen: std::collections::HashSet<(&str, &str)> = Default::default();
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        for i in 0..split.unwrap_or(all.len()) {
+            for j in split.unwrap_or(i + 1)..all.len() {
+                let (a, b) = (all[i].0.as_str(), all[j].0.as_str());
+                if a != b && seen.insert(if a < b { (a, b) } else { (b, a) }) {
+                    pairs.push((i, j));
+                }
+            }
+        }
+        if pairs.is_empty() {
+            return Err(format!("{ctx}: these names give no pair of two parts"));
+        }
+        if pairs.len() > MAX_CLEARANCE_PAIRS {
+            return Err(format!("{ctx}: {} pairs exceed the limit ({MAX_CLEARANCE_PAIRS}); name fewer parts", pairs.len()));
+        }
+        let meshes: Vec<&PolyMesh> = all.iter().map(|p| &p.1).collect();
+        let found = marmor_core::spatial::clearances(&meshes, &pairs);
+        let least = found.iter().fold(f64::INFINITY, |m, r| m.fmin(r.min_distance));
+        let rows: Vec<_> = pairs.iter().zip(found).map(|(&(i, j), r)| (all[i].0.clone(), all[j].0.clone(), r)).collect();
+        self.scene.push_note(match rows.as_slice() {
+            [(a, b, r)] => r.summary(a, b),
+            _ => marmor_core::spatial::clearance_table(&rows),
+        });
+        Ok(Val::Num(least))
     }
 
     /// Smooth union for `weld(...)` and `add(..., blend=r)`, with a note and capped-budget warning.

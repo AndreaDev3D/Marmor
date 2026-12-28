@@ -815,6 +815,9 @@ fn main() {
                     process::exit(1);
                 }
                 eprintln!("NOTE: measured render {} -> {}", spec.describe(), png.display());
+                if let Some(note) = scene.camera_note(spec) {
+                    eprintln!("NOTE: {note}");
+                }
             } else if let Some(ref png) = render_path {
                 let _timed = timing::scope(timing::Kind::Statement, || format!("render {}", png.display()));
                 let res = if export_scene {

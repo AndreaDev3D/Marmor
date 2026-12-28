@@ -140,7 +140,7 @@ fn a_game_asset_loads_as_what_one_sees_close_up() {
     let (low, text) = loaded(glb.clone(), "p = load(\"x.glb\", parts=[\"*_LOD1\"])").expect("the far level");
     assert_eq!(tris(&low), of(&|n| n.ends_with("_LOD1")));
     assert!(!text.contains("left out"), "{text}");
-    let e = loaded(glb, "p = load(\"x.glb\", parts=\"wheel\")").err().expect("no such part");
+    let e = loaded(glb, "p = load(\"x.glb\", parts=\"wheel\")").expect_err("no such part");
     assert!(e.contains("no part of the file fits 'wheel'") && e.contains("LOD1"), "{e}");
 }
 

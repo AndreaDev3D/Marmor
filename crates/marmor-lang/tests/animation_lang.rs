@@ -203,6 +203,26 @@ fn channels_with_the_same_times_share_them() {
 }
 
 #[test]
+fn a_curve_a_hair_beyond_the_limits_stops_there_with_a_warning() {
+    let play = |line: &str| {
+        let mut s = Scene::new();
+        let o = eval_script(&mut s, Dialect::Pipe, &format!("{DOOR}{line}")).expect("a clip");
+        (s, o.text)
+    };
+    let (s, t) = play("animate(\"open\", \"door\", [(0, 0.02), (1, -110.02), (2, -50)])");
+    assert!(t.contains("'door' turns from -110 to 0 degrees (the limits of its joint); keys up to 0.02 beyond were set to the limit"), "{t}");
+    let keys: Vec<f64> = s.clip("open").expect("the clip").tracks[0].keys.iter().map(|k| k.1[0]).collect();
+    assert_eq!(keys, [0.0, -110.0, -50.0]);
+    let (s, t) = play("animate(\"lock\", \"bolt\", [(0, 0), (1, 0.0805)])");
+    assert!(t.contains("beyond were set to the limit"), "{t}");
+    assert_eq!(s.clip("lock").expect("the clip").tracks[0].keys[1].1[0], 0.08);
+    // Within the limits nothing is said, and more than a hair is a mistake.
+    assert!(!play("animate(\"open\", \"door\", [(0, 0), (1, -110)])").1.contains("beyond"));
+    assert!(fails(&format!("{DOOR}animate(\"open\", \"door\", [(0, 0), (1, -112)])")).contains("asks for -112"));
+    assert!(fails(&format!("{DOOR}animate(\"lock\", \"bolt\", [(0, 0), (1, 0.09)])")).contains("asks for 0.09"));
+}
+
+#[test]
 fn wrong_clips_say_what_to_write() {
     let door = |line: &str| fails(&format!("{DOOR}{line}"));
     let limb = |line: &str| fails(&format!("{LIMB}{line}"));

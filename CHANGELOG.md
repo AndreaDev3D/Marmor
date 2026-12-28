@@ -48,9 +48,20 @@
   `game_ready()` without a word. Painted see-through faces get a texture set of their own now, with the opacity in the
   alpha channel: paint hides what lies behind it as far as it covers it. `smart_mat("glass", dirt=0.4)` works too.
   See-through parts without paint come out as before.
+- **Many clearances at once:** `clearance("wing_*", "hull")` takes names with `*`, or lists of them, and answers with a
+  table. Overlaps show their depth, there and in the lint, which lists the deepest first. `touching("mount_*", "hull")`
+  tells the lint that parts sink into each other on purpose.
+- **Unity gets no sheen:** `game_ready(engine="unity")` leaves out `KHR_materials_sheen` and its images, which glTFast
+  loads but does not show, and `unity.textures` has no sheen file any more. Other engines get it as before.
+- **Files name the version that wrote them:** `.glb`, `.obj`, `.mtl`, `.stl` and `.step` said "marmor-core 0.4" in
+  every release since. They say "Marmor" and the real version now.
 - **Small things:** `join([a, b, c])` takes a list. `game_ready(collision_tris=300)` limits the collision shape.
   `load()` takes back a file of Marmor's own that holds an open skin, such as a grip pad. A full coat with
-  `blend="multiply"` straight on a `mat()` counted twice. `add` says when the added part loses its paint. The "bevel clamped" warning names the part and the line. A script may call its macros 16,384 times
+  `blend="multiply"` straight on a `mat()` counted twice. `add` says when the added part loses its paint. `intersect` and `cut` no longer claim an overlap that is not there when
+  one part stands in the opening of a U-shaped one. `fill_slits` in a reference fit closes narrow slits and leaves real
+  openings. A key that passes the limit of a joint by up to 1 % (or 0.1 degrees) is set to the limit, with a warning.
+  `--eye` says when the camera seems to count in another unit than the model.
+  The "bevel clamped" warning names the part and the line. A script may call its macros 16,384 times
   (2,048 before). Glowing parts show their colour in previews instead of white. "The result passes through itself" says
   where, also for `set_position`, `pose` and `shape_mix`. Formulas have `round(x)` (half away from zero) and `sign(x)`,
   and an unknown function in a formula lists the functions that work there instead of 200 modelling ops.
