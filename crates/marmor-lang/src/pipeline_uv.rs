@@ -74,7 +74,7 @@ pub(super) fn lays_out(op: &str) -> bool {
     matches!(
         op,
         "unwrap" | "uv" | "pack_islands" | "average_island_scale" | "minimize_stretch" | "uv_project" | "uv_warp" | "lightmap_pack" | "follow_active_quads" | "uv_rectify" | "smart_project" | "uvs_rotate"
-            | "align_rotation" | "uv_align" | "uv_weld" | "uv_merge" | "uv_snap" | "copy_mirrored_faces" | "arrange_islands" | "uv_stitch" | "uv_transform" | "uv_rip"
+            | "align_rotation" | "uv_align" | "uv_weld" | "uv_merge" | "uv_snap" | "copy_mirrored_faces" | "arrange_islands" | "uv_stitch" | "uv_transform" | "uv_rip" | "uv_fit" | "uv_trim" | "uv_tile"
     )
 }
 

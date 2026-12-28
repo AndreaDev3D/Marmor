@@ -188,6 +188,10 @@ b = box(x, 1, 1, at=(0, 10, 0))
     for part in ["a", "b"] {
         assert_eq!(own.get_part(part).expect("a part").materials[0].name, "soot");
     }
+    let t = eval_script(&mut own, Dialect::Pipe, "def uv_rectify(x) = x | move(0, 0, 1)\ndef touching(x) = x * 2\nc = box(1, 1, touching(1)) | uv_rectify()").expect("its own two").text;
+    assert!(t.contains("the built-in uv_rectify()") && t.contains("the built-in touching()"), "{t}");
+    let c = own.get_part("c").expect("a part").aabb();
+    assert!((c.max.z - 2.0).abs() < 1e-9 && c.min.z.abs() < 1e-9, "{c:?}");
 
     // Reject unknown kwargs, non-default after default, duplicate param
     let err_kw = eval_script(&mut s_err, Dialect::Pipe, "def f(a=1) = box(a,1,1)\np = f(b=2)").unwrap_err();

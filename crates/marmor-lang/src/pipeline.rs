@@ -2822,6 +2822,13 @@ impl<'a> Parser<'a> {
                 let prof = prof_val.as_vec2_list(&ctx)?;
                 let segs = whole_count(get_num_any(1, &["segs", "segments"], Some(32.0))?, &ctx)?;
                 warn_if_clamped(self.scene, "revolve", "segs", segs, 6, 128);
+                // The section of a ring that is not closed: its ends stand off the axis on the inner side.
+                if let [first, .., last] = prof[..] {
+                    let inner = prof.iter().map(|p| p.0).fold(f64::INFINITY, Fmath::fmin);
+                    if prof.len() > 3 && inner > 1e-7 && first.0 == inner && last.0 == inner && first != last {
+                        self.scene.push_note(format!("{ctx}: open profile, so its ends are joined to the axis and the part is solid; for a ring repeat the first point at the end"));
+                    }
+                }
                 match kw.get("angle").or_else(|| pos.get(2)) {
                     Some(a) => {
                         let angle = a.as_num(&ctx)?;

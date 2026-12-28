@@ -164,6 +164,10 @@ fn layouts_that_share_the_square_stay_and_others_say_why_not() {
     let (_, t) = run(&format!("{folded}bake(128, ao_rays=4)"));
     assert!(t.contains("own UVs of a repacked because some faces have no area in the UV map") && t.contains("own UVs of b repacked because some UVs are outside the unit square"), "{t}");
     assert!(fails(&format!("{folded}game_ready(uv=\"keep\")")).contains("parts that bring a UV layout keep it"));
+    // A picture laid on a face with uv_fit is a layout too, and it is told that it cannot stay.
+    let fitted = "a = box(1, 1, 1) | uv_fit(\"front\") | smart_mat(\"oak\")\nb = sphere(0.5) | smart_mat(\"oak\") | move(2, 0, 0)\nbake(128, ao_rays=4)";
+    let (_, t) = run(fitted);
+    assert!(t.contains("own UVs of a repacked because"), "{t}");
     // The usual UVs of a primitive are no layout of its own.
     let (_, t) = run("a = box(1, 1, 1) | smart_mat(\"oak\")\nb = sphere(1) | smart_mat(\"oak\") | move(3, 0, 0)\nbake(128, ao_rays=4)");
     assert!(!t.contains("own UVs"), "{t}");

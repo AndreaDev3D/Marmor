@@ -42,7 +42,7 @@ fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
     Some(match op {
         "split" => &["faces"],
         "rip" => &["edges", "verts", "move", "fill", "ends"],
-        "join" => &["parts"],
+        "join" => &["parts", "material_mode"],
         "grid_fill" => &["loops", "edges", "span", "offset"],
         "collapse" => &["faces", "edges", "verts"],
         "delete_edge_loop" => &["edges"],
@@ -456,6 +456,12 @@ fn edit_ops(
             }
             if let Some(v) = kw.get("parts") {
                 push(v)?;
+            }
+            if let Some(v) = kw.get("material_mode") {
+                let m = v.as_str(ctx)?;
+                if m.trim() != "transfer" {
+                    return Err(format!("{ctx}: every part keeps its own materials and paint in a join, which is material_mode=\"transfer\" (got \"{m}\")"));
+                }
             }
             let mut all: Vec<&PolyMesh> = vec![mesh];
             all.extend(others.iter());

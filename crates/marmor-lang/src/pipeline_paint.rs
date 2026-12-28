@@ -113,7 +113,7 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "serial" => "serial(\"IND-0842\", face=\"front\", size=, position=) (small stencilled text, lower right by default)",
         "mesh_maps" => "mesh_maps(curvature=true, ao=true, thickness=false, position=false, normal=false, id=false, resolution=1024, show=\"curvature\")",
         "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, ao_pose=\"clip:0.5\"|\"shape key\", maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true, focus=[\"screen\"], focus_scale=3, ao_alone=[\"pouch_*\"])",
-        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\", ao_alone=[\"pouch_*\"], uv=\"unwrap\")",
+        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", collision_tris=300, name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\", ao_alone=[\"pouch_*\"], uv=\"unwrap\")",
         _ => return None,
     })
 }
@@ -519,7 +519,7 @@ fn paint_layer(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, tag: Tag, 
         let angle = kw.get("angle").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0);
         let (mapping, scale, tall) = if text(kw, "mapping", ctx)? == Some("along") {
             let on = material_faces(mesh, kw, ctx)?;
-            let (scale, tall) = paint::along(mesh, on.as_deref(), kind, scale, angle).ok_or_else(|| format!("{ctx}: mapping=\"along\" follows the part's UVs and these faces have none; tube(), cyl() and sheet() bring some, or add unwrap()"))?;
+            let (scale, tall) = paint::along(mesh, on.as_deref(), kind, scale, angle).ok_or_else(|| format!("{ctx}: mapping=\"along\" follows the part's UVs and these faces have none; tube(), cyl() and sheet(uv=true) bring some, or add unwrap()"))?;
             (Mapping::Uv, scale, tall)
         } else {
             (mapping(kw, Mapping::Box, ctx)?, scale, tall)

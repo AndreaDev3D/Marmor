@@ -173,6 +173,15 @@ fn deg(a: Vec3, b: Vec3) -> f64 {
 }
 
 #[test]
+fn the_log_counts_the_normals_that_changed_and_says_why_none_did() {
+    let (_, t) = run("a = box(1,1,1) | set_normals_from_faces(\"top\", keep_sharp=true)");
+    assert!(t.contains("set_normals_from_faces: no normal changed: every edge of these faces is sharp") && t.contains("smooth(angle=)"), "{t}");
+    // Of the four points of the top each has a corner on three faces; those of the top stay as they were.
+    let (_, t) = run("a = box(1,1,1) | set_normals_from_faces(\"top\")");
+    assert!(t.contains("set_normals_from_faces: 8 corner normal(s) changed, largest turn 90.0deg"), "{t}");
+}
+
+#[test]
 fn custom_normals_go_through_blenders_normal_space_encoding() {
     // Anchors from Blender 5.1 on a displaced bevelled box (Smooth by Angle 30): the corners where
     // Marmor was furthest from Blender before it stored custom normals the way Blender does. The

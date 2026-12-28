@@ -167,6 +167,11 @@ many = join([_a | move(x, 0, 0) for x in range(4)])
     assert_eq!(facts(&s, "pipe"), facts(&s, "list"));
     assert_eq!(facts(&s, "pipe"), facts(&s, "two"));
     assert_eq!(facts(&s, "many").1, 4);
+    // Every part keeps its materials, so the word that `add` needs for it may stand here too.
+    let s = ok(&format!("{KIT}\np = _a | mat(\"x\") | join(_b | mat(\"y\"), material_mode=\"transfer\")\n"));
+    assert_eq!(s.get_part("p").expect("p").materials.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["x", "y"]);
+    let e = eval("a = box(1) | join(box(1, at=(3,0,0)), material_mode=\"index\")").expect_err("the other way");
+    assert!(e.contains("keeps its own materials"), "{e}");
     let e = eval("a = join([1, 2])").expect_err("no parts");
     assert!(e.contains("requires target mesh as first argument"), "{e}");
 }
