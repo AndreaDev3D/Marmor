@@ -186,6 +186,7 @@ All three answers are `CLEAR`. The 5 degree test matters most: hinges fail just 
 
 - **Wide enough to see.** A real 4 mm car gap disappears beyond 2 m. Draw it 6 to 8 mm wide on a model seen from 3 m, or put it in the texture.
 - **Long press lines are geometry.** A painted line less than 2 texels wide breaks into dashes that read as stitching. A cut 3.2 mm wide and 2.4 mm deep with steep walls costs 12 to 20 triangles on a panel and stays crisp in every level; V grooves at 45 degrees vanish, because weighted normals smooth them away. `mat("gap", color=..., faces="tag:bool:cut")` darkens the inside of all cuts at once.
+- **On a curved skin the same:** make the seam a thin closed outline (1.5 mm wide), lay it on the skin, give it 1.2 mm of depth and cut with it: `cut(slot | mat("gap", color="#1C1B1A"), material_mode="transfer")`. All seams of a drone, 84 cm of them, cost 2,100 triangles. Painted seams of 2 texels looked like cord wherever they ran diagonally over the texture.
 - **Grooves cost.** Two rings and a hatch take the hull below from 324 to 2,288 triangles. For many lines use decals or a trim sheet (`marmor-environments`).
 - **Let a line run past the edge** by a few millimetres. It then leaves the part straight and open, also over a rim that is already rounded.
 - **Lines follow the structure:** over frames, right round the body, meeting at right angles. Sheets do not end in the middle.

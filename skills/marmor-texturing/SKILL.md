@@ -81,8 +81,9 @@ bake(resolution=1024)
 
 - **Paint chips that look real** are two strokes along the same ragged zigzag: a dark one, then a thinner light grey one on top. `falloff=0.1` gives a hard edge, 1 a soft stain. Hang chips from an edge. Three sharp ones beat an even haze of `edge_wear`.
 - **Rust runs** down from bolts, hinges and seams: `rust(source="tag:bolts", length=)`.
-- **Rust starts somewhere.** At an edge, a screw, a seam or a chip it is widest and darkest, and it fades away from there. Marks that begin in the open middle of a panel read as brush strokes. Two layers: a soft cloud at the source (opacity 0.35, `falloff=1`), then a few runs of 1 to 3 mm with a dark start. Runs only on steep faces and straight down; a bonnet or a wing top gets the stain at its edge and nothing else.
+- **Rust starts somewhere.** At an edge, a screw, a seam or a chip it is widest and darkest, and it fades away from there. Marks that begin in the open middle of a panel read as brush strokes. Two layers: a soft cloud at the source (opacity 0.35, `falloff=1`), then a few runs of 1 to 3 mm with a dark start. Runs only on steep faces and straight down; a bonnet or a wing top gets the stain at its edge and nothing else. A soft fold between two flat faces of one panel is no edge: a stain there looks as lost as in the middle. Six to eight runs for each side of a machine are enough. On a leaning face leave them out, a truly vertical run looks diagonal there.
 - **Rust stops above a warning band.** Soft strokes smear crisp stripes. Short stretched noise at the lower edge of a panel reads as grass.
+- **Dirt goes round things:** a stroke of about 1 cm radius along the outline of a plate, along the lower edge, behind an arm. The same stain in the middle of a panel reads as a cloud.
 - **Rust that looks sprayed on,** as in most concept drawings, is fine speckle that thickens towards the bottom. Stack layers with a small `scale`; one layer with a large `scale` looks like camouflage:
 
 ```marmor
@@ -235,7 +236,7 @@ In the `bake:` line, `covering` should be over 45 %; `uv="unwrap"` makes new UVs
 - **Used glass needs a picture.** A visor or windscreen in one even tint looks like a black hole. Draw a colour picture with the opacity in its A channel and lay it on from the front: `uv_project("view", view="front") | mat("visor", color_map="visor_c.png", normal_map="visor_n.png", roughness=0.07, alpha_mode="blend")`. What to draw: lighter sky colour at the top, dark middle, warm ground light at the bottom, a rim of dust 1 to 2 cm wide along the frame, about 40 hair-thin scratches. Opacity 0.7 in the middle, 0.9 in the dust. Choose the colours a step lighter and greyer than the drawing shows them, because the dark room behind the glass pulls them down. Measure the width of the dust on the curved glass, not in the picture, or it grows into a wide patch at the sides. Leave `transmission` out when the model goes to Unity: plain opacity draws the same everywhere.
 - **A screen looks milky** when its cover glass is light: a white pane at `alpha=0.16` lays 16 % white over the picture. Take near black (`#0B1214`, alpha 0.1), with the picture under it at roughness 0.35.
 - **Liquid** is a part of its own, slightly smaller than the inside of the vessel.
-- **Lamps:** `mat("lamp", color=, emissive=, emissive_strength=3)`. They glow and light nothing; the engine needs a real light there.
+- **Lamps:** `mat("lamp", color=, emissive=, emissive_strength=3)`. They glow and light nothing; the engine needs a real light there. A lamp that is on has a near-white core over most of the glass and colour only at the rim; one flat light blue looks like a sticker.
 - Model what is behind the glass. An empty dark box behind a windscreen is what makes a model look fake.
 
 ## 8. Check It

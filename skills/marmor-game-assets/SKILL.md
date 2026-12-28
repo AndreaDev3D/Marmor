@@ -168,6 +168,7 @@ car                      one root node
 - **To change level**, show every node ending in the same `_LODn` across the whole asset and hide the others.
 - **Joint data** (`type`, `axis`, `limits`, parent) sits in `extras.marmor_joint`. No engine reads it by itself.
 - **Collision** leaves moving parts out: wheels and doors need colliders in the engine. A convex hull also closes every opening.
+- **Look at the collision shape before you hand it over.** `"convex_parts"` makes one hull for each connected shell: a drone got one block between its four legs and a wedge over its cargo bay. Make your own then: `collision="none"`, and after `game_ready(..., name="table")` one piece for each hull, `table_top_collision = box(30, 20, 8, z0=12) | group("table")`, `table_leg_FL_collision = convex_hull([...]) | group("table")`. A door carries its own: `door_collision = box(...) | joint("door", "fixed")`. One node for each piece, because Unity makes one convex collider from each mesh.
 
 Write a `PIVOTS.md` next to the model whenever something moves: part, parent, motion, axis, range, pivot, all in the file's axes, and which parts the game has to drive itself.
 
