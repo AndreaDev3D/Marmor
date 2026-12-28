@@ -57,6 +57,8 @@ section(flange, 0.0)
     const bytes = await exportMesh(flangeCode, fmt, { strict: true });
     assert.ok(bytes instanceof Uint8Array && bytes.length > 100, `export ${fmt} non-empty`);
   }
+  // Several files do not fit into one array of bytes.
+  await assert.rejects(() => exportMesh(flangeCode, "gltf", { strict: true }), /only the native program writes; use \.glb/);
   const png = await renderPng(flangeCode, 256, { strict: true });
   assert.equal(png[0], 0x89);
   assert.equal(png[1], 0x50); // PNG signature
