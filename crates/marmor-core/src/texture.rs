@@ -671,7 +671,8 @@ pub fn profile_files(name: &str, m: &MaterialMaps, profile: Profile) -> Vec<(Str
     if let Some(t) = &m.clearcoat_map {
         raw("Clearcoat", t);
     }
-    if let Some(t) = &m.sheen_map {
+    // URP's Lit shader has no sheen.
+    if let Some(t) = m.sheen_map.as_ref().filter(|_| profile != Profile::Unity) {
         raw("Sheen", t);
     }
     if let Some(t) = &m.iridescence_map {

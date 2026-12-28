@@ -78,6 +78,20 @@ impl Engine {
         matches!(self, Self::Unreal | Self::Godot)
     }
 
+    /// A part without the effects that the engine's importer leaves out and whose pictures would only
+    /// take memory there: Unity's glTFast knows no sheen.
+    fn dress(self, m: &Arc<PolyMesh>) -> Arc<PolyMesh> {
+        let soft = |x: &crate::mesh::Material| x.maps.as_ref().is_some_and(|p| p.finish.has_sheen() || p.sheen_map.is_some());
+        if self != Self::Unity || !m.materials.iter().any(soft) {
+            return Arc::clone(m);
+        }
+        let mut out = PolyMesh::clone(m);
+        for maps in out.materials.iter_mut().filter_map(|x| x.maps.as_mut()).map(Arc::make_mut) {
+            (maps.finish.sheen, maps.finish.sheen_roughness, maps.sheen_map) = ([0.0; 3], 0.0, None);
+        }
+        Arc::new(out)
+    }
+
     /// The name of hull `k` of `n`.
     fn hull_name(self, asset: &str, k: usize, n: usize) -> String {
         match self {
@@ -133,7 +147,7 @@ impl Group {
 }
 
 /// Does a name fit a pattern in which `*` stands for any letters?
-pub(crate) fn fits(pattern: &str, name: &str) -> bool {
+pub fn fits(pattern: &str, name: &str) -> bool {
     let Some((first, rest)) = pattern.split_once('*') else { return pattern == name };
     let Some(mut left) = name.strip_prefix(first) else { return false };
     let mut rest = rest.split('*').peekable();
@@ -458,7 +472,7 @@ type Named = (String, Arc<PolyMesh>);
 fn paint_on_glass(scene: &mut Scene, names: &[String], o: &GameOptions, diag: f64, stands: &dyn Fn(&str) -> Option<Arc<PolyMesh>>, fixed: &mut [Named], moving: &mut [Named]) -> Result<(String, f64), String> {
     let (mut said, mut images) = (Vec::new(), std::collections::BTreeMap::new());
     for g in 0..=o.groups.len() {
-        let of = |g: usize| -> Vec<Named> { names.iter().filter(|n| home(&o.groups, n) == g).filter_map(|n| Some((n.clone(), Arc::clone(scene.get_part(n).ok()?)))).collect() };
+        let of = |g: usize| -> Vec<Named> { names.iter().filter(|n| home(&o.groups, n) == g).filter_map(|n| Some((n.clone(), o.engine.dress(scene.get_part(n).ok()?)))).collect() };
         let own = of(g);
         let painted: Vec<bool> = own.iter().map(|(_, m)| bake::has_painted_glass(m)).collect();
         if !painted.contains(&true) {
@@ -517,9 +531,13 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     // Glass keeps its own mesh and material; parts on a joint stay separate so they can move.
     let (mut fixed, mut moving, mut clear) = (Vec::new(), Vec::new(), Vec::new());
     for n in &names {
-        let m = Arc::clone(scene.get_part(n).map_err(|e| e.to_string())?);
+        let own = Arc::clone(scene.get_part(n).map_err(|e| e.to_string())?);
+        let m = o.engine.dress(&own);
         let see = m.materials.iter().any(bake::is_see_through) && m.faces.iter().all(|f| m.materials.get(f.mat_id as usize).is_some_and(bake::is_see_through));
         if see {
+            if !o.keep_source && !Arc::ptr_eq(&own, &m) {
+                scene.redress_part(n, PolyMesh::clone(&m)).map_err(|e| e.to_string())?;
+            }
             clear.push(n.clone());
         } else if scene.part_rig(n).is_some() {
             moving.push((n.clone(), m));
@@ -539,7 +557,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let (glass_line, glass_bytes) = paint_on_glass(scene, &names, o, diag, &stands, &mut fixed, &mut moving)?;
     // Hair and leaves of one piece: a mesh for each level instead of one for each part.
     let mut sets: Vec<cards::Set> = Vec::new();
-    let glass: Vec<(String, Arc<PolyMesh>)> = clear.iter().filter(|n| scene.part_rig(n).is_none()).filter_map(|n| Some((n.clone(), Arc::clone(scene.get_part(n).ok()?)))).collect();
+    let glass: Vec<(String, Arc<PolyMesh>)> = clear.iter().filter(|n| scene.part_rig(n).is_none()).filter_map(|n| Some((n.clone(), o.engine.dress(scene.get_part(n).ok()?)))).collect();
     let mut taken: Vec<String> = std::iter::once(o.name.clone()).chain(o.groups.iter().map(|g| format!("{}_{}", o.name, g.name))).chain(names.iter().cloned()).collect();
     for (g, group) in std::iter::once(None).chain(o.groups.iter().map(Some)).enumerate().take(if o.groups.is_empty() { 0 } else { usize::MAX }) {
         let own: Vec<(&str, &PolyMesh)> = glass.iter().filter(|p| home(&o.groups, &p.0) == g).map(|(n, m)| (n.as_str(), &**m)).collect();

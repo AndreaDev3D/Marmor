@@ -476,6 +476,26 @@ fn collision_shapes_have_the_names_their_engine_reads() {
     assert_eq!(s.merged_scene_mesh().expect("scene").faces.len(), s.get_part("crate_LOD0").expect("LOD0").faces.len());
 }
 
+/// Unity's glTFast leaves sheen out but would load its pictures; every other engine gets it.
+#[test]
+fn an_asset_for_unity_brings_no_sheen() {
+    let parts = "seat = box(1,1,1) | mat(\"velvet\", color=\"#802020\", sheen=\"#FFCCCC\", sheen_roughness=0.4) | paint(\"#222222\", mask=\"top\")\n\
+        frame = box(1,1,1,at=(3,0,0)) | smart_mat(\"steel\")\n\
+        dome = sphere(0.5, at=(0, 0, 2)) | mat(\"shade\", color=\"#FFFFFF\", alpha=0.4, sheen=\"#FFFFFF\")\n";
+    let files = |args: &str| {
+        let s = run(&format!("{parts}game_ready(target_tris=200, texture_size=64, name=\"chair\", ao_rays=4{args})"));
+        let glb = String::from_utf8_lossy(&s.export_scene_glb_bytes(true).expect("a .glb")).into_owned();
+        let folder = |p| s.texture_files(p).into_iter().map(|f| f.0).filter(|f| f.contains("Sheen")).count();
+        (glb.contains("KHR_materials_sheen"), glb.matches("_Sheen").count(), folder(marmor_core::texture::Profile::Unity), folder(marmor_core::texture::Profile::Gltf))
+    };
+    assert_eq!(files(", engine=\"unity\""), (false, 0, 0, 0));
+    for other in ["", ", engine=\"three\"", ", engine=\"unreal\""] {
+        let (extension, pictures, unity, gltf) = files(other);
+        assert!(extension && pictures > 0 && gltf > 0, "{other}: {pictures} pictures, {gltf} files");
+        assert_eq!(unity, 0, "URP Lit has no sheen");
+    }
+}
+
 #[test]
 fn every_part_of_a_preview_keeps_its_own_shading_and_colours() {
     let s = run("a = box(1,1,1)\nb = sphere(1, at=(3,0,0)) | smooth(180) | vcolor(\"c\", (1,0,0))\nc = box(1,1,1,at=(6,0,0)) | bevel(all,0.1,2) | smooth(35) | average_normals()");
