@@ -131,6 +131,22 @@ bake(resolution=1024)
 - **Judge colour in the photo look.** The plain preview darkens every colour by about a quarter (`#DCCDB0` shows as `#A29883`). Compare the middle value of the same patch in the drawing and in `iso+photo=24`.
 - **Small parts need a finer pattern.** The wear of a smart material is sized for things of a metre: on a buckle of 8 cm one blot covers a whole side. Give parts under 20 cm `scale=12` to `22`, and clean hero shells `rust=0`.
 - **Warning stripes on a tilted or round part** are one stroke for each stripe (`warning` above, without `snap`). A decal stretches there.
+- **Stripes round a collar with corners** climb at 45 degrees on the unrolled wall, with a point at every corner. They run on across the edges and stay sharp on every face (`collar` below).
+- **Braided hose, knurled grip:** two crossing stripe layers along the part's own UVs. A `grid` stretches there, because a tube's UVs run from 0 to 1 whatever its length. `n` threads round, `m = length / (2 * pi * r / n) * 0.8` turns along. The path needs evenly spaced points; for a straight grip take a `tube` with a few points, not a `cyl`.
+
+```marmor
+units("cm")
+def threads(p, n, m, col) = p | paint(col, pattern="stripes", mapping="uv", scale=1/sqrt(n*n+m*m), angle=90-deg(atan2(m, n)), width=0.3, opacity=0.75)
+  | paint(col, pattern="stripes", mapping="uv", scale=1/sqrt(n*n+m*m), angle=deg(atan2(m, n))-90, width=0.3, opacity=0.75)
+hose = tube([(2.6*i, 0, 4*sin(0.4*i)) for i in range(17)], r=1.1, segs=16) | mat("braid", color="#8B8780", metallic=0.35, roughness=0.5) | threads(12, 66, "#3A3430")
+_side = 2 * 8 * sin(pi/8)      # width of one face of the collar: the stripe climbs by as much
+collar = cyl(8, 9, segs=8) | rot(0, 0, 22.5) | bevel(all, 0.4, 2) | smart_mat("painted_steel", color="#DE7A3C", wear=0.2, rust=0, dirt=0.2, scale=14)
+  | paint("#2B2825", radius=1.05, falloff=0.06, stroke=[[(8*cos(pi*k/4+pi/8), 8*sin(pi*k/4+pi/8), _side*(k-j-1)) for k in range(j, j+4)] for j in range(8)]) | move(20, 0, -16)
+bake(resolution=1024)
+```
+
+- **Wear from corners, not from masks.** When a script knows the corners of a panel, it can draw along them: press lines 1.3 to 2 cm beside a fold (`radius=0.085, height=-0.05`), rust as three to five lines that start at an edge, chips as five to seven cuts parallel to the fold, long on the edge and shorter further in.
+- **Left and right:** mirror the shape, then paint each side with its own marks. A mirrored finished part shows the same chips twice, and that is seen at once from the front.
 - **Stitches** are short strokes on the surface: 4 mm long, 2.5 mm apart, 0.5 mm in radius, `height=0.02`, `snap=true` (`strap` above).
 - **The edge of a layer** is set by `softness=` on `mask="noise"` and by `falloff=` on a stroke. The other one is refused or does nothing.
 - **Printed things are strokes.** Circuit tracks, vias, seams, scales on a dial: `paint(stroke=[path, path], radius=0.115, height=0.02)` with corner points measured on the drawing. A bundle of tracks is one path and copies beside it, so the gaps stay even. A via is three round dots, large to small: ring, metal, hole.
@@ -163,6 +179,8 @@ key = box(16, 3, 10, at=(28, -4, -14)) | bevel(all, 0.8, 2) | smart_mat("soft_pl
 key_print = text3d("PLAY", 3, 0.12) | rot(90, 0, 0) | align(x, center, 28) | align(y, max, -5.53) | align(z, center, -14) | mat("print", color="#2B2B2B")
 bake(resolution=512, focus=["screen"], focus_scale=4)
 ```
+
+**A label without a visible plate:** give one whole flat face to a part of its own (tag the face, `separate("body", by="selection", faces="tag:side", prefix="label")`), with the same material and seed, and put it into `focus=`. The paint is computed in space, so it runs on without a seam, and the border lies on a real edge. A rectangle in the middle of the face shows.
 
 The gap of 0.03 mm behind `key_print` cannot be seen and avoids a failed boolean. For a glowing screen give the bright layers `emissive=`; they come out as an emission map.
 
@@ -197,6 +215,7 @@ In the `bake:` line, `covering` should be over 45 %; `uv="unwrap"` makes new UVs
 
 - **Glass** keeps its own material and is not baked: `mat("glass", color=(0.8, 0.9, 0.95), alpha=0.25, roughness=0.05)`, or `transmission=0.9, ior=1.5` for renderers that bend light. It casts no shade on what is behind it.
 - **Used glass needs a picture.** A visor or windscreen in one even tint looks like a black hole. Draw a colour picture with the opacity in its A channel and lay it on from the front: `uv_project("view", view="front") | mat("visor", color_map="visor_c.png", normal_map="visor_n.png", roughness=0.07, alpha_mode="blend")`. What to draw: lighter sky colour at the top, dark middle, warm ground light at the bottom, a rim of dust 1 to 2 cm wide along the frame, about 40 hair-thin scratches. Opacity 0.7 in the middle, 0.9 in the dust. Choose the colours a step lighter and greyer than the drawing shows them, because the dark room behind the glass pulls them down. Measure the width of the dust on the curved glass, not in the picture, or it grows into a wide patch at the sides. Leave `transmission` out when the model goes to Unity: plain opacity draws the same everywhere.
+- **A screen looks milky** when its cover glass is light: a white pane at `alpha=0.16` lays 16 % white over the picture. Take near black (`#0B1214`, alpha 0.1), with the picture under it at roughness 0.35.
 - **Liquid** is a part of its own, slightly smaller than the inside of the vessel.
 - **Lamps:** `mat("lamp", color=, emissive=, emissive_strength=3)`. They glow and light nothing; the engine needs a real light there.
 - Model what is behind the glass. An empty dark box behind a windscreen is what makes a model look fake.
@@ -219,5 +238,6 @@ In the `bake:` line, `covering` should be over 45 %; `uv="unwrap"` makes new UVs
 | Black interior | Occlusion reaches too far | `ao_distance=0.25` |
 | Black behind a door or in a mouth once it opens | Shade was measured with it shut | `ao_pose="open:0.5"` |
 | Lettering is mush | Too few pixels | Section 5 |
+| Bright dashes on the narrow chamfers of rings, caps and gauges after `game_ready` | The part is sharp from 30 degrees, the baked model blends up to about 45, and the chamfer has too few texels to make up for it | `smooth(44)` on the part before the bake |
 | A joined piece lost its colour | Plain `add` | `material_mode="transfer"` |
 | `islands do not fit` | Thousands of tiny parts | A larger texture, even for a draft |

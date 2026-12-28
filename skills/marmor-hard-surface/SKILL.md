@@ -57,6 +57,21 @@ Dark smudges on flat faces come from corner normals that lean over the bevel. Th
 
 **Cuts into curved surfaces shade badly:** the new corners lie on straight facets. A hole in the side of a cylinder put the normals off by up to 7 degrees at 24 segments, 3.4 at 48, 1.8 at 96. So take 48 or more on a shiny round body with holes. Better, put the hole in a **flat pad**, as real castings do, or cover its edge with a flange or bezel (section 6). Bevel after the cut: a cut through a bevel ends its band in slivers.
 
+**A shiny shell (car, drone, helmet): let the thinned mesh carry the normals of the fine one, and cut afterwards.** `cut` keeps the normals it finds and gives the new walls their own. In the other order the pocket's walls inherit the hull's normals and turn black. A hull of 10,000 triangles then reflects like one of 20,000.
+
+**The stripe test** shows dents and bent shading that no grey picture shows: chrome on the shell, a row of thin lamps above it, a photograph. The stripes must run on evenly, also right beside an opening.
+
+```marmor
+units("cm")
+_fine = box(24, 40, 12) | subsurf(4) | smooth()
+shell = _fine | decimate(0.4) | smooth(35) | data_transfer(_fine, data=["normals"], loop_mapping="polyinterp_nearest") | cut(box(9, 14, 20, at=(0, 4, 8)))
+  | mat("test", color="#C9CCCF", metallic=1, roughness=0.03)
+_lamp = box(90, 1.2, 0.4) | mat("lamp", color="#FFFFFF", emissive="#FFFFFF", emissive_strength=4)
+lamps = inst(_lamp, at=[(0, -45 + 6*i, 45) for i in range(16)])
+```
+
+`marmor render shell.marmor --scene --mode photo --eye 0,-60,34 --look 0,0,0 --fov 26 --size 1200x800 --out stripes.png`
+
 **Smooth and faceted pieces in one part:** each keeps its look when you join or cut them. Give every piece its shading first (`flat()`, `smooth()`, a bevel), then `add` it. A cut leaves crisp rims.
 
 ## 4. Edges Tell How It Was Made
@@ -205,6 +220,18 @@ vent = box(0.44, 0.3, 0.03, z0=-0.018) | bevel(vertical, 0.02, 3) | bevel(top_ri
   | on_hull(0.32, -0.3) | mat("dark", color="#30373A", roughness=0.6)
 ```
 
+**Folded sheet panels** (fairings, covers, armour of a machine). Tried on a hover quad of 2.3 m:
+
+- Name the corners in pixels of the drawing, list the faces, and let a small script print one `polyhedron`: the outer corners, and inner corners solved from the planes of the faces, so the sheet is equally thick everywhere. One tag per face.
+- **Move the fourth corner into the plane of the other three** before building. 2 mm off already shows as a diagonal crease.
+- Then `bevel("(tag:f0 and tag:f1) or (tag:skin and tag:rim)", 0.5, 2)` rounds only the folds and the outer rim. Sheet 9.5 mm, radius 5 mm and gaps of 3.4 mm look like pressed steel; sheet 5 mm with radius 2 mm looks like folded card.
+- **A dark strip behind every gap,** 15 mm to each side and 0.3 mm into the sheets. Without it daylight shines through some gaps from some directions.
+- After a hole in a large bevelled face, end the part with `weighted_normal()`, or its shading smears over the whole face.
+
+**Covers, frames and doors on a curved skin** are better laid on than cut out: draw the outline flat, chamfer it there, cast every point onto the skin and lift it along the normal. The chamfer must be smaller than the smallest corner radius. **A door in a curved skin is one flat plane:** fit it to the skin in the doorway and blend the skin into it round the edge. The wall of the frame runs along the direction in which the door opens, or the door pinches in the first degrees.
+
+**Look at a cut before you believe a gap.** `intersect(box(20, 0.4, 30))` through door, frame and seal, each in its own colour, showed in one picture a door 1 mm larger than its hole and a seal that closed the whole doorway. From outside both looked perfect.
+
 ## 7. High to Low
 
 Both models side by side: 6,130 triangles on the left, 116 on the right. Finish with `del("detailed")`.
@@ -237,6 +264,8 @@ Lay the cage out in near-square cells (`marmor-topology`, section 4), then set e
 | Share of the cell | 57 % | 45 % | 31 % | 20 % | 11 % | 7 % | 0 |
 
 - **Creases are cheaper than extra loops,** says OpenSubdiv's guide, but only a program that reads them keeps them. Loops survive every export.
+- **Creases run as closed chains.** One that ends in the open leaves a dark dimple.
+- **A cage does not lie on the drawing, its smooth surface does.** With measured points as cage points a hull missed the drawing by 3 mm on average and 12 at worst. Solve the cage in your script (least squares on the Catmull-Clark weights) so that the smooth surface goes through the points: 0.02 mm.
 - **A tight loop on a round body flattens the surface beside it** and shows as a band in the reflection. Use a crease there.
 
 ## 9. Three Sizes of Detail, and Empty Space
@@ -277,6 +306,7 @@ fittings = flange() | rot(0, 90, 0) | move(-0.21, 0.3, 0.17) | join(flange() | m
 5. `--view iso+clay`: no smudges, no facets.
 6. `marmor render --scene --view front --scale 200 --size 800x800 --mode mask --out mask.png`: you can still tell what it is.
 7. Every part is held by something you can point at.
+8. **From angles nobody uses:** along each face, from below, from behind. A mark on a knob hung 2 mm in the air and never showed from the front.
 
 | You see | Cause | Fix |
 |---|---|---|

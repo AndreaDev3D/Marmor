@@ -211,6 +211,7 @@ animate("bump", "squeeze", shape=[(i / 16, (long(0) - long(up(i))) / 80) for i i
 
 - **The spring is a shape key, not a scaled part:** scaling makes the wire flat. Its upper end stays, every other point moves up by its share.
 - **With a rocker and pull rods** between arm and shock there is no short formula. Solve it in the script that writes the model (two circles meet in the pin), and write the solved keys into the clip.
+- **A strut on a swinging arm:** let the script find the arm's angle at which the strut is shorter by the spring's stroke, and write arm, strut, rod and spring as five keys each. The strut's joint needs 0.05 degrees of slack at its limits; it first turns a hair the other way.
 - **Look at the ends of the travel, not only at rest.** Bake the pose into a copy (`rot` and `move` about the pivots) and lint that. On a motocross bike rest was clean, and full travel showed a rod hitting its own bracket, a shock at the end of its bore and a tyre in the splash flap. The outer fork tubes must be bored through the clamps, or the sliders have nowhere to go.
 - **The chain is one rigid part on the swinging arm.** At full travel it cuts a few millimetres into the front sprocket; say so. Link plates stay a little wider than the sprocket's teeth. Four turns of the front sprocket per turn of the wheel is close to real, and only whole turns loop.
 - **Steering is one part:** bars, clamps, fork tubes, fender, number plate, lamp. Weld it from finished pieces with `add(piece, material_mode="transfer")`, so each keeps its paint; levers and throttle stay separate.
@@ -281,6 +282,7 @@ Far away, parts and see-through materials cost more than triangles: join body, d
 
 - `size=` matches the real vehicle; the tyres' lowest point is z = 0; `wheel_*` pivots are the wheels' middles.
 - The dummy fits: head under the roof, hands on the wheel, feet at the pedals.
+- **Sweep every joint in numbers.** 322 moved copies (steering x lean x suspension) in one script took a minute and found 40 collisions that no picture showed. On a drone five of seven kinds of joint touched something half way, and one had the wrong sign.
 - `clearance` is CLEAR for doors at 5 degrees and fully open, front wheels at both locks, every wheel at full travel.
 - Lint shows no `PART_INTERSECTION` and no `Z_FIGHT`. "Disconnected shells" is right for a pair of lamps, wrong for a body.
 - `--view right+rig` and `top+rig`: every axis goes through its hinge or hub, every lamp's arrow points out.

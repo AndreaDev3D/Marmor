@@ -34,6 +34,7 @@ Set up one table before the first line of code:
 2. Trust the view that agrees with a second one, then the larger and more detailed one. Usually that is the side.
 3. Mark the other as `"informational": true` in the fit file, and tell the user which one you followed.
 4. Before you give one up, look for the shape that satisfies both. A panel 98 px wide from above and 119 px from the front may simply lean.
+5. For the overlay stretch the weaker view once to the landmarks of the stronger one (nose, axles, tail) and keep that corrected picture.
 
 **A set of sheets (whole figure plus close-ups of its parts) rarely shares one scale.** The scale bars of the close-ups of one astronaut made his belt 96 cm wide on a body with 54 cm of room, and his jetpack 60 cm instead of 38. Measure every part on the sheet of the whole first, work out one scale per close-up from that (`part's width on the figure / its pixels on the close-up`), and ignore the printed bar. **Sizes and places from the whole, shapes and details from the close-up.** Say so to the user, and which sheet won.
 
