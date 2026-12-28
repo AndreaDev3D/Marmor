@@ -200,6 +200,7 @@ Which muscles move together, as face researchers list them, in ARKit names:
 - **Few triangles hurt a mouth first.** `game_ready()` looks at every key at full while it simplifies, so no face turns over in one. Still look at the open mouth on every level, and give the head more triangles or a `lods` list that ends higher if the lips lose their curve.
 - **Keep the face a part of its own**, cut at the neck or behind the ears, when the body is large: every key is stored for the whole part it is on, about 24 bytes for each vertex of the file.
 - Many keys on a far level are wasted: at 5 m a face needs the jaw and the blink.
+- **Look at blink and smile on every level.** On a hero head of 9,260 triangles the lids still closed at 2,250 and 1,276; at 294 they no longer did. Show such a level only where the head is less than about 25 pixels high.
 - `extras.targetNames` in the `.glb` carries the names, which is what the engines below search for.
 
 | Program | One shape by hand |
@@ -211,6 +212,29 @@ Which muscles move together, as face researchers list them, in ARKit names:
 | Roblox | Heads move by joints and need at least 17 face poses; shape keys are not read |
 
 Only Blender (`.glb` and USD) was tried here; the rest is from documentation.
+
+### A realistic painted head
+
+Worked out on a hero head: skin 9,260 triangles, 35 keys, skin texture 2048. Order: measure the drawing in cm, net, outline from front and side, lids and mouth, keys with a crossing test, sculpt, paint, brows and lashes, bake.
+
+- **Settle arguments with a measurement.** The width of a jaw was discussed by eye for rounds; measuring the ink line on the sheet took a minute.
+- **Eye:** ball radius 1.7 cm, iris 0.62, pupil 0.31, a dark rim 0.07 wide round the iris. The upper lid covers the top of the iris, or the face stares. A thick dark line along the lid does more than the lashes.
+- **Closed lid:** the upper one ends 0.035 cm below the edge of the lower one and 0.17 cm deep, less at the corners.
+- **Upper teeth hang 0.3 to 0.4 cm below the edge of the lip,** or no teeth show in "ah". Shade them with the mouth open (`ao_pose=`): brightness of the teeth went from 47 to 81 of 255.
+- **Limit every key** so that far points do not move at all, and test for crossing faces on the exported `.glb`, single keys and mixes.
+
+| Skin layer (light skin) | Colour | Opacity |
+|---|---|---|
+| Base; light areas | `#EEBE9F`; `#F3D3B8` | 1; soft |
+| Cheeks; nose and ears | `#CB6A54`; `#C76450` | 0.38 |
+| Shade between brow, eye and nose | `#7E4838` | 0.5 |
+| Beard: two soft layers, then grain (noise, scale 0.042 cm) | `#85776F`; `#3E3733` | 0.17 each; 0.5 |
+| Lips, and the line between them | `#C97C69`, `#A0624F` | soft |
+| Freckles; scratches 0.03 cm wide | `#B4654C`; `#A04E3C` | 0.12; 0.52 |
+
+- **After sculpting every stroke needs `snap=true`.** Without it the paint stays under the raised skin and looks too weak, not missing. That is hard to notice.
+- **Two overlapping strokes darken twice.** Split a face into halves with `faces="x>0"` and `faces="x<0"`.
+- **Eight faces in one picture:** bake once, put the head into one file eight times in eight poses, and take all pictures from it.
 
 ## 10. Checks
 

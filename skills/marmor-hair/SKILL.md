@@ -114,7 +114,9 @@ Test every pair of cards (does an edge of one go through a triangle of the other
 - **Brows** are not a strip. Per side 5 rows of 17 small cards, half width 0.21 cm at the nose and half of that outside, 0.6 to 1 cm long. **The hair turns along the brow:** almost upright at the nose (82 degrees), flat and slightly down outside (-34).
 - **Upper lashes:** 13 cards per eye, 0.5 to 0.7 cm, curling up. **Lower:** 8 cards, 0.27 cm. Build both from the line of the lid, so they follow when the lid is edited.
 - **Upper and lower lashes are two parts.** In one part a full blink is refused, because it passes through itself.
-- **They need the keys of the skin:** the same names, each point moved as the skin below it (`marmor-faces`). Check brow up, brow down and blink.
+- **Paint the brow first, then lay the cards.** Three strokes along the brow (radius 0.27 cm, `falloff=0.6`, `snap=true`) in the colour of the hair at 90 % opacity; at 72 % every gap still looks like skin. About 100 cards per side then only break up the edge: a main field, a flat row along the lower edge, ten short upright ones at the inner end.
+- **Hang the hairs on the finished skin, not on the cage.** A sculpted frown muscle stood 0.23 cm in front of the cage and swallowed 122 of 1,616 hair points: the brow had holes. Measure the height on the exported skin and stay 0.06 cm in front of it. To tell a buried hair from a missing one, draw the brows once without the skin.
+- **Brows and lashes need the keys of the skin:** the same names, each point moved as the skin below it (`marmor-faces`). Check brow up, brow down and blink.
 - **Stubble** is paint on the skin, cooler and darker, no cards. A beard is built as in section 3, from the chin outwards.
 
 ## 6. Helmets, Bones, Engines
