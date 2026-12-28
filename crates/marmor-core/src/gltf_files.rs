@@ -18,6 +18,7 @@ pub(crate) struct Gltf {
     pub json: String,
     pub bin: Vec<u8>,
     /// The images that are not in `bin`: their files, in the folder [`FOLDER`].
+    #[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "only the native program writes several files"))]
     pub images: Vec<(String, Arc<Texture>)>,
 }
 
