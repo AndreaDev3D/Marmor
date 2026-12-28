@@ -1129,7 +1129,9 @@ impl Net {
             })
         };
         let corners: Vec<[u32; 3]> = p.tris.iter().map(|t| t.v.map(&mut id)).collect();
-        let mut edges: HashMap<(u32, u32), SmallVec<[(u32, u8); 2]>> = crate::hash::map_for(corners.len() * 2);
+        // The triangles at each edge, and which of their edges it is.
+        type Beside = SmallVec<[(u32, u8); 2]>;
+        let mut edges: HashMap<(u32, u32), Beside> = crate::hash::map_for(corners.len() * 2);
         for (t, c) in corners.iter().enumerate() {
             for k in 0..3 {
                 let (a, b) = (c[k], c[(k + 1) % 3]);

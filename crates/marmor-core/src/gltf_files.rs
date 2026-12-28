@@ -64,7 +64,6 @@ fn file_name(name: &str) -> String {
 }
 
 /// How a model in separate files names them.
-#[cfg_attr(target_arch = "wasm32", expect(dead_code, reason = "only the native program writes several files"))]
 pub(crate) struct Apart<'a> {
     /// The URI of the buffer.
     pub bin: String,

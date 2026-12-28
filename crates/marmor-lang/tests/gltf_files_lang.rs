@@ -169,10 +169,14 @@ fn export(dir: &Folder, code: &str, to: &str) -> Result<(), String> {
     let code = code.replace("DIR", &dir.0.to_string_lossy().replace('\\', "/"));
     eval_script(&mut s, Dialect::Pipe, &code).expect(&code);
     s.export_scene_path(&dir.0.join(to)).map_err(|e| e.to_string())?;
-    // The files show what the .glb shows.
-    let (files, glb) = (together(&dir.0.join(to)), chunks(&s.export_scene_glb_bytes(true).expect("a .glb")));
-    assert!(files.0 == glb.0 && files.1 == glb.1, "{to} is not the model");
+    shows(&dir.0.join(to), &s);
     Ok(())
+}
+
+/// The files show what the `.glb` shows.
+fn shows(gltf: &Path, s: &Scene) {
+    let (files, glb) = (together(gltf), chunks(&s.export_scene_glb_bytes(true).expect("a .glb")));
+    assert!(files.0 == glb.0 && files.1 == glb.1, "{} is not the model", gltf.display());
 }
 
 #[test]
