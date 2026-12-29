@@ -380,6 +380,7 @@ What nineteen models showed in a playable Unity scene (6000.7, URP, glTFast 6.21
 | Everything pink in Unity | `.glb` was imported before URP or HDRP was switched on | *Reimport* the `.glb` |
 | Grey block over the model, or a boiling surface | Collision shape or all levels drawn | Section 4 |
 | Wet, plastic look | Roughness as sRGB, or smoothness taken for roughness | Flag off, right slot |
+| Torn shell: hard steps between light and dark, holes that no mesh check finds | Normal picture imported as colour. Unity does it silently in every folder the import script does not know: 22 of 679 pictures in one project | Section 3: script before the folder; afterwards read the `sRGBTexture:` line in each normal and ORM picture's `.meta`, it must be 0 |
 | Dull and washed out | Base colour not marked sRGB, or tone mapping twice | Flag on, one tone mapping |
 | Metal is black | No environment to mirror | Sky, reflection probe, `scene.environment` |
 | Lines at UV borders | Tangents made anew, or padding too small | Keep the file's tangents; `padding=` |
