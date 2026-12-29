@@ -40,6 +40,10 @@ What an edge costs, measured on a box (vertices as the graphics card counts them
 
 A hard edge is not free either: every corner is stored once per side.
 
+**Thin diagonal lines on a flat face** are folded triangles, not paint. In one set of shelves and boxes they came from `bevel(vertical, ...) | bevel(sharp, ...)`; `bevel(top, ...) | bevel(bottom, ...)` on the same blocks had none.
+
+**Never name a part `top`, `front` or like another face.** `faces=top` then gets a shape, and the error says "expected string".
+
 ## 3. Normals: Flat Faces Must Stay Flat
 
 Dark smudges on flat faces come from corner normals that lean over the bevel. They must follow the **large** face.

@@ -132,6 +132,15 @@ bake(resolution=512)
 
 Fold the leaf along its middle row, bend it down towards the tip, and make two or three different leaves instead of copying one twenty times.
 
+**Reeds, grass, plumes.** A thin closed core and 3 to 4 crossed cards round it, one picture of fine hairs with alpha, cutoff 0.4. About 200 triangles a plume; further away 3, then 2 cards, the core stays.
+
+- Bend the normals of the cards half away from the stalk and a little up, or every single card shows in the light.
+- Where the picture is empty, fill its colour with the colour of the hairs, not black. A dark edge appears in the small levels of the texture otherwise.
+- A card is two sheets back to back, 3 to 4 mm apart, when the engine's material does not turn the normal on back faces; one sheet is dark on one side.
+- Rings on stalks, trunks and horns: uneven distances, thin, broken by noise. Even dark rings look printed.
+
+**Bone, driftwood, a tree trunk far away need no bake.** One drawn picture that repeats along the length, box mapped, and a darker strip of it for the inside of holes. A dusty foot on such a thing is the same pattern tinted with at most 35 % of the ground's colour, with a noisy border. A strip with a pattern of its own shows a line in the sun, and brown reads as a sock.
+
 ## 6. Rocks, Ore and Minerals
 
 Rock breaks along planes, so it starts from flat faces, not from limbs. The steps are the same: blocks, sculpt, quads, bake.
@@ -179,6 +188,16 @@ features(rock)
 - **Break along the blocks it was modelled from.** One shape `_off` = the lumps grown by half the seam, with noise. The base is `rock | cut(_off)`; the lumps share `rock | intersect(_off)`, each pair divided by one cutter, once with `cut`, once with `intersect`. Neighbours then own the very same face: no gap, no overlap.
 - **Two cutters that run nearly side by side leave shreds.** Let them differ by several cm where they are not meant to cut, and count the loose shells of every piece after each change.
 - **`ao_alone=["base", "lump_*"]`,** or every break face is baked black. One collision hull per piece.
+
+**Layered rock: arches, towers, cliff pieces**
+
+- Flat-faced blocks (`convex_hull(..., planar=true)`), cut level into beds, melted with `sdf_union(blend=0.06)`, noise of three sizes, `to_mesh`, `decimate`. A core a little behind the faces closes the joints from inside.
+- **It looks like masonry** when many blocks have one size and every bed is cut into its own small cubes. It looks like rock with few large blocks of different height, ledges of 3 to 8 % instead of joints, ONE slanting crack per side, wider feet and tops at different heights. Two cracks that mirror each other look like teeth, two holes side by side like a face.
+- **Every piece of a kit uses the same table of bed heights.** The lines then run on from piece to piece and hide the seams.
+- Give each piece its own `seed`, or a change to one moves all blocks after it.
+- **Run the lowest blocks at least 1 m into the ground.** Blocks that began 0.4 m above it left black gaps, seen only at eye level.
+- `decimate` stops at about 5 % of the faces in one step: make the next level from the last one.
+- Measure an opening on the collision shape, not on the drawing.
 
 **Veins, ore, crystals: they are inside the rock, and a crack shows them**
 
@@ -250,6 +269,16 @@ game_ready(target_tris=6000, texture_size=1024, name="limb")
 - For a quick look, bake only the parts you changed at half `resolution`. Judge the finished look at full size.
 - `softness=0.5` on every large `mask="noise"` layer. The default edge is for chipped paint and gives skin camouflage spots.
 - Blend the borders of the tags: one stroke along the border ring with `falloff=1` in the colour of the neighbour.
+
+**Hard and soft animals**
+
+- **Hard ones (crawlers, beetles): separate parts on pivots,** no skin. Measure the travel of each joint until one part meets the next and hand these numbers to whoever animates.
+- **Write each piece as one formula of two numbers** (round and along), coarse for the game mesh, fine for the bake. Low and high then fit without any fitting, and the next animal of the kind is a new table of measures; a second crawler took 25 minutes from the drawing to the bake.
+- **Soft ones (rays, fish): one skin,** `armature(..., weights="none")` and one `vgroup("bone", expr=...)` per bone, as ramps along the wing. Bend it and look at the stretch of the edges; 0.6 to 1.6 was fine to the eye.
+- **Size of the pattern:** noise of 5 % of the animal's length looks like rust, 15 to 30 % like skin.
+- **An eye is one dark colour and one light dot.** Noise in it reads as dirt.
+- **Teeth, thorns, twigs start on the surface itself.** Calculate the foot with the formula of the surface; a guessed height looks right from one side and floats from the other.
+- **Roots and veins on a mound are the surface, lifted along lines,** not tubes: no boolean, and forks cost nothing.
 
 **Test it before you hand it over**
 

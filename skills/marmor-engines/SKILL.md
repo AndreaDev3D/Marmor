@@ -26,6 +26,7 @@ The `.glb` is in metres, right-handed, Y up. Marmor's front (-Y) becomes +Z, as 
 - **Roblox:** the importer's *Scale Unit* starts at studs, so a door of 2 m is 2 studs high. Put `| scale(1/0.28)` on every part, and compare with a character.
 - **Never repair a scale on the node in the engine.** Physics, bones and children inherit it. Correct `units()` and export again.
 - **Nodes have scale 1.** Only `inst(..., scale=)` writes a scale into its nodes. That is fine for stones and leaves, wrong for anything with physics or children.
+- **Handing over places and directions to Unity:** a point `(x, y, z)` of the script is `(-x, z, -y)` there. Unity turns in the order Z, X, Y, so a capsule along the direction `d` needs `x = atan2(d.z, d.y)`, `z = asin(-d.x)`. Calculate one back before you trust a list.
 
 ## 2. The Test Card
 
@@ -347,6 +348,9 @@ What nineteen models showed in a playable Unity scene (6000.7, URP, glTFast 6.21
 - **Order:** the script for the textures (section 3) compiles first, then `Textures/` and the `.bin`, refresh, then the `.gltf`. Three or four models at a time.
 - **To replace a model, write over the files of the same names and keep the `.meta` files:** prefab, colliders and scripts survive. Compare node names, pivots and material names of both `.gltf` files first (20 lines of Python); a renamed node loses its script without a word.
 - On a slow disk ask for uses of a file as text, by its GUID. `AssetDatabase.GetDependencies` over a folder froze the editor for 9 minutes.
+- **Mesh and pictures go in together** when places in the picture have moved. The new mesh with the old picture put the inside of the eye holes on the feet of a skeleton. If the game still shows the old look, force the import of the picture.
+- **A pattern that repeats by metres suits cliffs, not pebbles.** A stone of 0.5 m shows a tenth of it and looks blown up. Give small stones a material of their own: finer repeat, about 0.6 of the relief.
+- **A lit window went dark** when its material became see-through in Unity: the pane lost its glow. Look at such things at night, and light the room behind the glass instead.
 
 **Size and touch**
 
@@ -367,6 +371,7 @@ What nineteen models showed in a playable Unity scene (6000.7, URP, glTFast 6.21
 
 - Look at hands, feet and contact points from 50 cm in the engine. Open fingers were on five pictures of the whole figure, and nobody had seen them.
 - Walk it with the real keys once. A script that sets positions never finds the rail that catches the shoulder.
+- Drive every vehicle over the real ground once, both ways. A road that three vehicles drove without trouble had a lip on which the lowest car hung with its belly.
 
 ## Faults and Cures
 

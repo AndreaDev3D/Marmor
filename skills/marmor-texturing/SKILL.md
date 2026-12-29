@@ -206,6 +206,9 @@ bake(resolution=512, focus=["screen"], focus_scale=4)
 
 The gap of 0.03 mm behind `key_print` cannot be seen and avoids a failed boolean. For a glowing screen give the bright layers `emissive=`; they come out as an emission map.
 
+- **Will the word fit?** `text_decal` is about 3.8 times its `size` wide for four letters. Measure the free field between ribs, handles and latches first; a baked word under a latch costs a new bake.
+- **On a bent sheet** give `face="top"` and a position. With a point a little beside the surface the picture is missing, without a warning.
+
 ## 6. Bake
 
 | | `bake()` | `game_ready()` |
@@ -240,6 +243,7 @@ In the `bake:` line, `covering` should be over 45 %; `uv="unwrap"` makes new UVs
 - **A screen looks milky** when its cover glass is light: a white pane at `alpha=0.16` lays 16 % white over the picture. Take near black (`#0B1214`, alpha 0.1), with the picture under it at roughness 0.35.
 - **Liquid** is a part of its own, slightly smaller than the inside of the vessel.
 - **Lamps:** `mat("lamp", color=, emissive=, emissive_strength=3)`. They glow and light nothing; the engine needs a real light there. A lamp that is on has a near-white core over most of the glass and colour only at the rim; one flat light blue looks like a sticker.
+- **A lamp behind glass is two parts from the start:** a bright core and a clear cover with `transmission`. One glowing dome looks like painted plastic, and after the bake it is too late.
 - Model what is behind the glass. An empty dark box behind a windscreen is what makes a model look fake.
 
 ## 8. Check It

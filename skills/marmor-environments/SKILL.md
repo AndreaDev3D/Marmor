@@ -166,6 +166,14 @@ clearance(_walk, room_collision)
 - **Floors:** one part per storey, or slabs that touch exactly; `marmor lint` reports cracks as `GRAZING_GAP`.
 - **Sills and steps:** at most 0.25 m, or the player stops there; many controllers climb 0.3 m by default. A container on a pallet base has a sill of 0.34 m: add a ramp, or say so when you hand it over.
 - **Doors that open:** separate parts with a `joint` (core skill). Leave room for handle and trim, and put the hinge at the outer face of a deep frame.
+- **A thing one can enter needs more texture than its outside asks for.** 2048 px on a hut of 4.4 m gave 100 px per m: fine from outside, soft from the first step inside.
+
+**Replacing the furniture of a finished hall** (shelves, benches, boxes that are part of a baked model)
+
+- Read the box of every old thing first and build the new one to that size, pivot on the floor in the middle. The layout is then a list of centre and turn, and nobody walks into something new.
+- Take the old things out piece by piece: join points at the same place, find the loose shells, remove a shell only when its whole box lies inside the box of the thing. Cutting by single triangles bites into posts and floor. Do the same for every level and the collision shape.
+- Check: triangles before, minus taken out, equals after; then rays down to the floor and out to the walls at every place.
+- Keep the old hall in the scene, switched off, until somebody has walked and driven through the new one.
 
 ## 6. A Large Hall: Draw Calls and Levels
 
