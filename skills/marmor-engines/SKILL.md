@@ -366,12 +366,22 @@ What nineteen models showed in a playable Unity scene (6000.7, URP, glTFast 6.21
 - Small kit pieces want a `LODGroup` only to vanish, at 120 to 180 m. One shadow of a flood light cost about 1 ms of the main thread.
 - 4096 px on things seen from 3 m: six models at 2048 would save 432 of 1,204 MB. Decide by the distance of play, before the bake.
 - Measure with the editor's own scene window closed.
+- **A single measured time is worth nothing.** The same picture took 7.1 and later 3.7 ms, because the graphics card changes its clock. Measure with and without the part in turns and take the middle of the differences.
 
 **Looking**
 
 - Look at hands, feet and contact points from 50 cm in the engine. Open fingers were on five pictures of the whole figure, and nobody had seen them.
 - Walk it with the real keys once. A script that sets positions never finds the rail that catches the shoulder.
 - Drive every vehicle over the real ground once, both ways. A road that three vehicles drove without trouble had a lip on which the lowest car hung with its belly.
+- **Many pictures from the Unity editor without Play: a few per step.** A loop of `RenderPipeline.SubmitRenderRequest` inside one step crashed the editor, because the memory of drawn pictures is only freed between two steps. Walk through `EditorApplication.update`, call `QueuePlayerLoopUpdate()` after each, and stop at a fixed limit of memory and pictures.
+
+**Small traps**
+
+- A number like `1e9` in the *Properties* block of a shader is a parse error; a compile check of the HLSL alone does not see it. Write 1000000.
+- **A skinned file is shown in the pose in which the skin was bound** (Blender does so as well), which need not be the rest pose of its bones. For a jaw or a lid write down from which pose the angles count.
+- **Bones with a rest rotation of their own** (eyelids): turn them in the script on top of the rest rotation, never set the angle alone.
+- Unity turns in the order Z, X, Y. Calculate one placed capsule or lamp back before you write a list of forty.
+- The sheen picture of cloth materials is not read by URP. Use plain `mat` with `paint` layers there.
 
 ## Faults and Cures
 

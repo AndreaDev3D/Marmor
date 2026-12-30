@@ -224,6 +224,13 @@ Either one is the **last** statement. Until then previews show plain colours and
 - **`ao_pose=`** measures shade in another pose: `"open:0.5"` is the clip `open` at half a second, `"jawOpen"` a shape key. For whatever opens in the game: doors, drawers, hatches, mouths. Baked shut, their insides stay black. A list keeps the lightest value of all its poses: `ao_pose=["rest", "bend:1"]` for a figure, so that neither a strap at rest nor the calf in the hollow of a bent knee leaves a black patch.
 - **`cage=`** is how far the bake looks for a surface. With layers close behind each other (lettering, panels over a shell) use 0.004 m, or a part shows the colour of what lies behind it.
 
+- **A part that no `mat` or `paint` reaches is baked in the default grey** (199, 204, 214), without a warning. Look for that colour after the bake: a yellow gland had become a grey egg.
+- **A soft fold is no edge.** Rust and chips belong on rims, corners and seams; on the fold between two flat faces of one panel they read as floating dirt.
+- **A decal on a bent sheet** wants `face="top"` and a place (right, up). With a point a little beside the surface the picture is missing, without a warning.
+- **A stroke along a sculpted groove** has to be computed on the same points as the groove. From a coarser grid it dives in and out and becomes a row of dots.
+- **Foil:** a fine mesh with triangle waves in several directions (flat faces, sharp folds) and a plain metal at roughness 0.3. Rounded ridges look like stone.
+- **Bags and cloth:** a loft of rings with the creases in it, dense, baked down. Creases narrower than the distance of the rings turn jagged. Straps are strips laid on top, not cut out of a grown skin.
+
 **From high to low:** paint and model the detail on one mesh, then read it onto a simple one in the same place.
 
 ```marmor

@@ -19,7 +19,7 @@ This file is the core: how to run it, the language, and the rules for every mode
 | A face that talks, blinks or shows feelings; blend shapes, visemes, lip sync | `marmor-faces` |
 | Hair, fringe, mane | `marmor-hair` |
 | Eyebrows, lashes, stubble, moustache, beard | `marmor-facial-hair` |
-| **Anything that grew or eroded:** trees, bark, plants, fruit, creatures (also rigged ones), bones, rocks, ore; a shape looks too smooth or regular; the user asks to sculpt | `marmor-organic`: follow its steps in order |
+| **Anything that grew or eroded:** trees, bark, plants, fruit, animals and creatures (fur, horns, hoofs, fins, tails, eyelids, a mouth that opens, bones to animate), skeletons, rocks, ore; a shape looks too smooth or regular; the user asks to sculpt | `marmor-organic`: follow its steps in order |
 | The user gave a picture, turnaround sheet or blueprint | `marmor-reference` |
 | Good topology, quads, retopology, low poly, subdivision, bending parts | `marmor-topology` |
 | The user gave a texture, label or logo; unwrapping; stretched or mirrored pictures | `marmor-uv` |

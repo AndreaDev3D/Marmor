@@ -160,6 +160,16 @@ inst(_cap, name="cap", at=[(1.5,0,1), (3,0,2.5)], rot=[(0,-90,0), (0,0,180)])
 - Ends lie on the grid, also after a bend: bend radius plus straight part = 0.5 m.
 - The same rule for rails (one post per piece), fences, cables, kerbs and gutters: half-open pieces plus one closing piece.
 
+### Round kits: domes, tubes, round doors
+
+- Draw the section with numbers first and let a script check every clearance. Three sizes on a sheet can look wrong together and still fit, once you know from where to where they are measured.
+- **A flat window in a round tube:** lay the frame flat with points exactly where the bend will fall, then bend it: 432 triangles. Cutting a finished bevelled frame gave 3,700 and looked the same.
+- **Small bolts** are six-sided cones with round normals: 6 triangles instead of 16. In rings of 24 that was a tenth of the kit.
+- **Leave out faces that lie between two plates.** The frame of a dome went from 10,400 to 5,500 triangles, with nothing to be seen.
+- **Turn a hinged door in steps and measure the smallest gap.** A flat leaf in a round wall ran 15 mm into its frame; no picture showed it.
+- A way of width `w` through a circle of diameter `d` is only `sqrt(d*d - w*w)` high.
+- **Walk the box twice:** through the visible model and through the collision shapes. Only the second found a bend whose collision was bent to the other side.
+
 ## 7. Textures, Blending, Repetition
 
 One tile for walls, one for floors and one trim sheet dress a whole kit; how to make them is in `marmor-environments`, sections 1 to 3. For kits:

@@ -308,6 +308,10 @@ eyeball = sphere(1.2) | rot(90, 0, 0) | smooth() | mat("sclera", color="#EDE8E2"
 
 Shut is `pose([("LidUpper",(36,0,0)), ("LidLower",(-5,0,0))])`, 0.12 mm clear of the ball. The corners weigh 0: if they move, the cheek tears along.
 
+- **Always look at the lid half shut and shut,** from the side as well. Lift it until it clears the ball in all three positions.
+- **Weights so that both edges meet:** calculate for each point of the edge how far it has to turn, and take that share of the bone's full angle. A plain ramp leaves a slit in the middle or lets the lids cross at the corners.
+- Animals (large dark eyes, lids in fur, a mouth for eating): `marmor-organic`, section 8.
+
 - **Mouth:** closed rings on the inner edge of the lips, on the red border and outside it, evenly spaced and close together in the corners. Behind them a bag that closes the inside; teeth and tongue as parts. One more line runs from the wing of the nose round the corner of the mouth, where a smile folds. Model the mouth slightly open, or `heat` ties the lips together.
 - **Speech, blinks and expressions** are shape keys, moved by clips: the skill `marmor-faces` has a talking head to copy, the names that face tracking reads, and the timing. MetaHumans keep their 669 shapes only on the first level.
 
@@ -361,6 +365,8 @@ game_ready(target_tris=30000, texture_size=2048, name="hero", engine="unity",
 **Hair as cards:** two sheets of one part may not cross, so sort the cards into parts `head_hair_1`, `head_hair_2`, ... in which none do, all with the same `mat("hair", color_map="strands.png", alpha_mode="mask", double_sided=true)`. With `groups=` they come out as one mesh for each level, and lower levels drop whole cards. Put `("hair", ["head_hair_*"])` before the head's group: then a helmet can hide the hair, and brows and lashes stay on the face.
 
 Below that count it bends the joints while it simplifies, so elbows and knees keep their edges: an arm of 90 triangles bent by 100 degrees kept 86 % of its volume, against 52 % when only the straight arm was looked at. **Write the clips before `game_ready`**; it looks at them as well. Then bend the lowest level by hand once: `arm_LOD2 | pose("LeftLowerArm", (0, 0, -100))`.
+
+**Far levels fall apart from the small things first.** With one common budget the boots broke into pieces and the backpack floated above the back. Give each region (head, hands, boots, gear, body) its own number of triangles, as groups or as parts reduced one by one, and look at the lowest level large once. A list of parts by name forgets parts: compare its picture with the near level.
 
 | Where | Triangles | Bones |
 |---|---|---|

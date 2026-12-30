@@ -175,6 +175,13 @@ clearance(_walk, room_collision)
 - Check: triangles before, minus taken out, equals after; then rays down to the floor and out to the walls at every place.
 - Keep the old hall in the scene, switched off, until somebody has walked and driven through the new one.
 
+**Things a person uses or gets into** (a pod, a cockpit, a charging bay)
+
+- **Measure what goes in before you draw the space.** A buggy of 2.53 m with its light bar would not have fitted under 2.4 m.
+- **Test with the figure itself, not with its height:** lay it down, bend the back, close the lid in steps, take the smallest gap.
+- Show a station with the thing it serves inside. An empty bay explains nothing.
+- **What one can enter needs more texture than its outside asks for:** 2048 px on a hut of 4.4 m gave 100 px per metre, soft from 9 m on.
+
 ## 6. A Large Hall: Draw Calls and Levels
 
 ```marmor

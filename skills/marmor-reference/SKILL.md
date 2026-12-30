@@ -42,6 +42,11 @@ Set up one table before the first line of code:
 - Ask for "exactly the same object in every view at the same scale", plain light, no perspective, and write the size in cm into the request. **Trust that number, not the scale bar in the picture;** the bar was wrong on both sheets we measured.
 - Then ask for close-ups of the same object, with the first sheet attached, one area per picture.
 - Such a sheet contradicts itself: a pickaxe had its latch on the blade in one view and on the point in the other. Follow the front view, write the guess down, and leave the wrong piece out of that view (`parts` in the fit file).
+- **Give the size of the comparison figure as a share of the picture height** ("one fifteenth"). "Small" gives a third, and heights in metres are not understood.
+- **Measure the finished sheet against its own figure.** Furniture and doors came out 1.3 to 1.7 times too big, animals half as large as real ones. Write the true sizes into a small text file beside the sheet and build from that.
+- **For anything with a face ask for a second sheet of the head:** eyes, ears, nose, open mouth. The request names what must not appear as well ("no armour, no spikes, no scenery, labels only").
+- Fantasy to leave out: straps, clips and pipes that hold nothing. Ask the user before you build them.
+- **Save every picture the user gives into a `reference/` folder beside the model at once,** with a name that says what it shows. The next person has only the folder.
 
 ## 3. List the Details, Then Build in Passes
 

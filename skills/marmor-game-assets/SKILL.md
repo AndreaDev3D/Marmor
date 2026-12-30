@@ -84,6 +84,13 @@ Rules:
 
 Copies: `mirror(x)` joins the copy to the original when it touches the centre plane. For a separate right-hand part use `scale(-1, 1, 1)`. `game_ready` refuses `inst` copies; use `array(..., union=false)` or real parts.
 
+**Changing a model that is already baked**
+
+- **New part for an old model:** read sizes and material lines from the old script, build the part in its place on the whole model, and move the pivot only at the export. It fits at the first try.
+- **Swapping a small part** (another fruit, handle, badge) needs no new bake: put the finished part with its own picture into the `.glb` in place of the old one, then look at the joint from close by.
+- **Cutting a piece loose:** in every level, close the cut with a lid. To take things out, remove whole loose pieces whose box lies inside the thing. Removing single triangles bites into posts and floors.
+- **"Nothing cuts through anything" does not see a piece that was forgotten** and hangs in the air. Look with the door open, from outside and inside.
+
 ## 4. Vehicles
 
 Metres, front facing **-Y**, up +Z, ground at z = 0, origin between the axles. The `.glb` then has +Z forward and +Y up, with the car's left at +X.
@@ -213,6 +220,9 @@ crawler
 | The door's edge cuts into the body | Pivot inside the panel | Move it outside the skin |
 | A handle stays behind when the door opens | No joint | `joint("door", "fixed")` |
 | A part cannot be moved in the engine | It had no joint and was merged | Add one and rebuild |
+| One door costs five draw calls | Handle, hinges and lock are parts of their own on the door | Make them one part: `add(handle, material_mode="transfer")` on the door keeps every paint |
+| A light ring or lamp strip falls to pieces from LOD1 on | It lies in a groove | Let it stand out by 1 mm |
+| Black dots at poles and caps | Normals of length 0 | Count them in the exported file and give them the direction of their face |
 | Two wheels at once after changing level | The old level is still visible | One `_LODn` everywhere |
 | `game_ready` says islands do not fit | Thousands of tiny parts | `texture_size=2048`, also for drafts |
 | Lint reports overlaps only after `game_ready` | The first level was reduced | `target_tris` above the model's own count |

@@ -292,10 +292,21 @@ From one astronaut with a jetpack, about thirty clips, played in Unity.
 - Breath belongs to the ribs, not to the upper chest: 1 degree there moved the muzzle by 0.6.
 - Give a part of the pitch to the arms when something hangs on the back, and test yaw and pitch together: 30 left and 45 up were free alone and collided together.
 
+**Hands that take hold of something** (door, handlebar, ladder)
+
+- **Lock the hand to the thing only while it holds it.** On the way there and back it keeps the turn against the forearm that it has in the first and last moment of the hold. Without this rule a hand spun at 21,000 degrees a second, with it at 1,000 to 1,500.
+- **Do not write the way of the elbow by hand.** At each moment try some 48 places on the circle the elbow can take, and choose the way with the least twist: from 176 degrees down to 45.
+- **What a hand holds lies beside or in front of the shoulder, never behind it.** A roof handle 0.55 m behind looked right in the picture and was far outside what a shoulder can do.
+- **No leg longer than 0.985 of its length,** or thigh and shin jump in their twist. Lower the hips by 2 to 3 cm.
+- Beside a motorbike the body turns about 30 degrees towards it. At 60 the hand on the grip bends 99.
+- **A leg that swings in over a sill** needs the knee 35 to 40 degrees outwards, and the boot hangs on the shin, not on a fixed direction.
+- **"Is this point inside the body?"** cannot be read from the nearest face: beside thin ribs, points in the air count as inside. Count how often the closed surface winds round the point.
+
 **Into Unity's Humanoid**
 
 - **One-shots need 120 keys a second, loops 60.** Unity draws curves between keys, Marmor straight lines: with 60 the sole slid 1.05 cm in the push-off, with 120 0.31.
 - **A finger has four numbers there.** A grip made of free bone turns comes back changed (thumb 35 mm off). Solve grips inside the muscle values, or set the last joints by script after the animation.
+- **Look at the muscle values before you bake a clip:** they should stay within -1 and 1, without a jump between two keys. Turning the elbow 40 degrees further out brought one from -2.9 to -1.4 without moving the hand.
 - Bake root rotation, height and place into the pose, height *not* from the feet, or the soles leave the ground.
 - `load("figure.glb")` drops the skeleton, so `animate()` finds no bone. Put the clips on a small doll with the same `armature(bones=[...])` and copy the channels into the figure by bone name.
 

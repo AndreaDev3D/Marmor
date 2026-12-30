@@ -41,6 +41,14 @@ A bevel before the cuts leaves the new edges sharp; a large one after the cuts r
 - **A gap is as good as a join.** Lettering, badges, screws and trim can sit 0.03 mm (or a thousandth of the part) in front of the surface as shells of their own. Nobody sees the gap and nothing can fail.
 - `join(b)` keeps separate shells in one part and refuses overlaps, `add(b)` fuses them. `add(b, material_mode="transfer")` keeps each piece's own material and paint.
 
+- **`join` takes 64 parts at most,** none of which overlap. More keys, bolts or teeth: two parts, or `add` them in groups first.
+- **A closed `revolve` outline that does not touch the axis ends on its first point,** or the ring cuts itself.
+- **Bevel a plate before the cuts.** For a pressed edge use a cutter that gets narrower downwards (`loft` of two outlines): its slope is the bevel.
+- **Thin diagonal lines on a flat bevelled plate are folded faces,** not paint. `bevel(top, ...) | bevel(bottom, ...)` does without them where `bevel(vertical, ...) | bevel(sharp, ...)` had them.
+- **Do not name a part `top` or `front`:** the name then hides the word for the face, and `faces=top` fails.
+- **Rows of points from a script (`sheet`, `polyhedron`) that cross themselves:** mostly at the rim, where the points lie closer together than the noise is high. Let noise and steps fade out over the last 5 %. End rings that get a lid stay round and flat. Write metres with five places: with three a fine mesh rounds to 1 mm and crosses itself.
+- **Test each fine shell alone** before you join it to the rest. One folded barnacle stopped a whole body after two minutes.
+
 ## 4. Housings: Two Halves, Seam, Openings, Posts
 
 ```marmor
@@ -147,6 +155,7 @@ Sizes that are often wrong: M3 screw head 5.5 mm, USB-C 9 x 3.2 mm, key travel 2
 | Check | Good |
 |---|---|
 | Every part line | `WT=ok NM=0`; `size=` is what you planned |
+| Something that should stand by itself (a helmet, a bag, a stone) | It lies on the largest downward face of its convex hull. Measure that face and turn it level; by eye a slanted collar stayed 15 degrees off |
 | `--critique` (MCP: `inspect({lint: true})`) | No `PART_INTERSECTION` except parts meant to sink in, no `Z_FIGHT`, no `FLOATING_SHELL` and no `FLOATING_PART` you did not intend |
 | `clearance(a, b)` for everything that opens or slides | `CLEAR` |
 | `--view quad`, then `iso` at 1000 px | Compare with the picture or the plan |
