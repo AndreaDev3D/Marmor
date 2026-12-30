@@ -449,6 +449,50 @@ Noise gives felt, long scratches give wood. A coat is thousands of single locks 
 
 **Weights:** compare real distances to the bones, not distances divided by the size of the bone. Otherwise the outer toes hang on the wrong leg, and nobody sees it in the standing pose.
 
+### The functions made for animals
+
+Each step above has a function. Points can be read from the reference sheet in pixels; scale the finished parts at the end. Reference: `marmor spec --topic procedural`.
+
+| Step | Function |
+|---|---|
+| Trunk, neck, legs, toes, tail in one skin | `sdf_cones(ROWS, mirror="x")`, a row is `(x0,y0,z0,r0, x1,y1,z1,r1, blend, squash, 1 or -1 to cut)`. Write the left half only |
+| Fins, webs, back plates | `sdf_plates([outlines], t, taper=)`, melted in with `sdf_union(blend=)` |
+| Muscles, brow, folds, gills, overlapping plates | `sdf_displace(expr=, bound=)` with `strokes(LIST)`, `bump()`, `table()`, `sum(... for ... in LIST)` |
+| A mouth that opens | `sdf_mouth(hinge=, front=, open=, corner=, upper=, lower=)`, last step before `to_mesh`. It is handed over shut, with the weights of the bone `jaw` |
+| Eyelids | `eyelids(head, at=, r=, look=, corner=)` and `eyelid_bones(...)` with the same eye. The log names the angle that shuts each |
+| Weights | `armature(weights="capsules", radii=[...], keep="jaw")`. Radius 0 for the eyelid bones, or a shut eye pulls the head along |
+| Scales, stripes, spots, gums, wet skin | `paint(expr=)` with a colour, `roughness=` or `height=` |
+
+- **Paint the lids with the same formulas as the head** (one `def` for both). In a colour of their own they look like rings.
+- Name what many layers ask for, `RAISED = "at(flesh)"`: it is worked out once per point. The depth under the plain head finds gums and throat, the height over the plain flesh finds plates, fins and gills.
+- `voxel` at most the radius of the thinnest tip, or claws break into crumbs. Try shapes at one and a half times the final voxel and small textures; the paint of 40 layers is most of the time.
+- Teeth: short `tube`s with their root in the gum, tongue: `sdf_cones` in a stretched space, then `scale` it flat. Each gets `vgroup("jaw")` or `vgroup("head")` and the same bones with `weights="none"`; `game_ready` joins all to one skin.
+- **Teeth of a wild animal are never clean.** Store the way from root to tip once, `WAY = "x = abs(x); along(ROOTS)"` with one row `(root, tip)` a tooth, and disturb it with noise before each step: ivory, then yellow over the lower half, brown over the lower third, nearly black tartar right at the gum, a few spots, fine streaks lengthwise, a paler worn tip. Rough at the root, glossy at the tip. Look at the line where the tooth leaves the gum, not at the whole tooth: the root is hidden, so stains painted too low are never seen. The same for claws and hooves, with dirt instead of tartar.
+- **Seams of teeth, claws and horns face inwards:** `hide_seams(toward=middle of the mouth)`, or stripes show on the front of the fangs. Neighbours need a gap between their roots. See the UV skill, section 3.
+- `smooth()` on teeth and claws, or the bake shows their flat sides.
+- **Colour versions:** bake them all again together after any change of shape or weights. The layout of the texture changes with them, and an old colour picture no longer fits.
+
+```marmor
+BODY = [(0,0,0,1.1, 0,-2.6,0.1,0.85), (0,-2.6,0.1,0.85, 0,-4.4,-0.1,0.55), (0,0,0,1.1, 0,3,-0.2,0.35)]
+BROW = [(0.5,-3.2,0.8, 0.75,-2.4,0.85, 0.25, 0.12), (-0.5,-3.2,0.8, -0.75,-2.4,0.85, 0.25, 0.12)]
+STRIPES = [(-0.6, 0.12), (0.1, 0.18), (0.9, 0.2), (1.7, 0.14), (2.4, 0.1)]
+SCALES = "smoothstep(0, 0.35, cells(x*7, y*5, z*7))"
+INSIDE = "smoothstep(0.05, 0.09, -at(head))*(y < -2.2)"   # how deep under the skin of the shut head: the mouth
+def hide(part) = part | mat("skin", "#5C7F78", 0, 0.45) | paint("#B9B48F", expr="smoothstep(0.1, -0.6, nz)") | paint("#24393B", expr="0.8*max(bump(y - at_, w) for at_, w in STRIPES)*(nz > -0.2)")
+  | paint("#B8707A", expr="INSIDE") | paint(roughness=0.2, expr="INSIDE") | paint(height=0.02, expr="SCALES*(1 - INSIDE)")
+head = sdf_cones(BODY, blend=0.6) | sdf_displace(expr="strokes(BROW)", bound=0.15)
+skin = head | sdf_mouth(hinge=(0,-2.1,-0.1), front=(0,-5,-0.35), open=28, corner=0.6, wall=0.14, roof=0.2, floor=0.2, lip=0.05) | to_mesh(voxel=0.05, threshold=0)
+  | hide()
+def lid(s) = eyelids(head, at=(s*0.66,-2.85,0.5), r=0.24, look=(s*0.9,-0.35,0.25), corner=(0,-1,-0.3), names=("lid_up"+side(s), "lid_low"+side(s))) | hide()
+def side(s) = "_L" if s > 0 else "_R"
+def lid_bones(s) = eyelid_bones(at=(s*0.66,-2.85,0.5), r=0.24, look=(s*0.9,-0.35,0.25), corner=(0,-1,-0.3), names=("lid_up"+side(s), "lid_low"+side(s)))
+BONES = [("body",(0,2,0),(0,-1,0)), ("head",(0,-1.6,0),(0,-4.5,0.1),"body"), ("jaw",(0,-2.1,-0.1),(0,-4.6,-0.4),"head")] + lid_bones(1) + lid_bones(-1)
+skin = skin | armature(bones=BONES, weights="capsules", radii=[1.1, 0.8, 0.5, 0, 0, 0, 0], keep="jaw")
+lids = [lid(1), lid(-1)] | armature(bones=BONES, weights="none")
+eyes = [sphere(0.24) | move(s*0.66,-2.85,0.5) | mat("eye", "#1A1210", 0, 0.05) for s in (1,-1)] | vgroup("head") | armature(bones=BONES, weights="none")
+skin = skin | pose("jaw", (24,0,0), contact=true)
+```
+
 ### Levels, colours, pictures
 
 | | Close | Middle | Far |
@@ -465,6 +509,8 @@ Noise gives felt, long scratches give wood. A coat is thousands of single locks 
 
 | Looks wrong | Cause | Do |
 |---|---|---|
+| Thin stripes on teeth or horns | Seams of the texture on the visible side | `hide_seams(toward=)` |
+| Teeth too clean, like a toy | One colour | Stains by the way from root to tip, darkest at the gum |
 | Horn, fin, tail or claw looks glued on | Added as an object on smooth skin | Same field: swelling first, then the part, then folds round its foot |
 | Ears stuck on | Separate parts pushed in | Same field, wide `blend`, hollow into the head |
 | Coat like straw | Locks too thick and stiff, all in one direction | A third narrower, bend and vary them, finest on the face |

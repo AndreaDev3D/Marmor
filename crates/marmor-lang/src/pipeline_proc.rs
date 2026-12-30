@@ -21,6 +21,7 @@ use std::sync::Arc;
 #[path = "pipeline_sdf.rs"]
 mod sdf_ops;
 pub(super) use sdf_ops::voxel_note;
+pub(super) use sdf_ops::formula as sdf_formula;
 #[path = "pipeline_meshops.rs"]
 mod mesh_ops;
 #[path = "pipeline_multires.rs"]

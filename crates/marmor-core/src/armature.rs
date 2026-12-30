@@ -75,6 +75,64 @@ pub fn auto_weights(mesh: &mut PolyMesh, bones: &[Bone], falloff: f64) -> Result
     Ok(())
 }
 
+/// Weights for a body with limbs of different girth: each bone is a capsule of its own radius, and
+/// a vertex goes to the bone whose capsule it sticks out of least, softly shared with the ones
+/// nearly as close (`share`: how much further, in radii of the nearest, a bone still counts).
+/// Groups named in `keep` stay as they are (a jaw, eyelids); the capsules share what they leave.
+/// A bone with radius 0 belongs to other parts of the animal and holds nothing here.
+pub fn capsule_weights(mesh: &mut PolyMesh, bones: &[Bone], radii: &[f64], share: f64, keep: &[String]) -> Result<(), String> {
+    let free: Vec<usize> = (0..bones.len()).filter(|k| radii[*k] > 0.0 && !keep.contains(&bones[*k].name)).collect();
+    if free.is_empty() {
+        return Err("no bone is left to hold the skin: give one a radius and leave it out of keep=".into());
+    }
+    let mut left = vec![1.0f64; mesh.verts.len()];
+    for k in keep {
+        if !bones.iter().any(|b| b.name == *k) {
+            return Err(format!("keep= names {k}, which is not a bone"));
+        }
+        // A bone that holds nothing here (an eyelid, for the body) needs no group.
+        let Some(w) = crate::attributes::point_weights(mesh, k) else { continue };
+        left.iter_mut().zip(w).for_each(|(l, w)| *l = (*l - w).fmax(0.0));
+    }
+    let verts = &mesh.verts;
+    const CHUNK: usize = 4096;
+    let rows: Vec<Vec<(usize, f64)>> = crate::bake::parallel(verts.len().div_ceil(CHUNK), |c| {
+        let part = &verts[c * CHUNK..((c + 1) * CHUNK).min(verts.len())];
+        part.iter()
+            .map(|p| {
+                let out: Vec<(usize, f64)> = free.iter().map(|&k| (k, seg_dist(*p, bones[k].head, bones[k].tail) - radii[k])).collect();
+                let near = out.iter().copied().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((free[0], 0.0));
+                let mut w: Vec<(usize, f64)> = out
+                    .into_iter()
+                    .map(|(k, d)| {
+                        let t = (d - near.1) / (radii[near.0] * share);
+                        (k, (-t * t).fexp())
+                    })
+                    .filter(|w| w.1 > 0.02)
+                    .collect();
+                w.sort_by(|a, b| b.1.total_cmp(&a.1));
+                w.truncate(4usize.saturating_sub(keep.len().min(1)));
+                let sum: f64 = w.iter().map(|w| w.1).sum();
+                w.iter().map(|w| (w.0, w.1 / sum)).collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    })
+    .concat();
+    for &k in &free {
+        crate::attributes::remove(mesh, &bones[k].name);
+        let mut g = crate::vgroups::Group::open(mesh, &bones[k].name)?;
+        for (i, r) in rows.iter().enumerate() {
+            if let Some((_, w)) = r.iter().find(|w| w.0 == k) {
+                if w * left[i] > 0.0 {
+                    g.set(i, w * left[i]);
+                }
+            }
+        }
+        g.write(mesh);
+    }
+    Ok(())
+}
+
 /// Rotation matrix (rows) from Euler XYZ degrees (applied X, then Y, then Z).
 pub fn euler_rows(deg: Vec3) -> [Vec3; 3] {
     let (sx, cx) = deg.x.to_radians().fsin_cos();

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Whole animals:** `sdf_cones` (a body of round cones in one field), `sdf_plates` (fins, webs, back plates), `sdf_mouth`
+  (a mouth that is handed over shut and opens with the bone `jaw`), `eyelids` and `eyelid_bones` (lids that grow out of
+  the head and shut without touching the eyeball), and `armature(weights="capsules")` for bodies much thicker than their
+  legs. See the organic skill, section 8.
+- **Formulas:** `paint(expr="...")` paints by a formula of the place, and `sdf_displace(expr=)` understands the same
+  language: named steps, lists of the script (`sum(... for a, b in LIST)`, `table`, `near`, `strokes`), fields
+  (`at(head)`), scales (`cells`) and noise. What several layers ask for at one point is worked out once.
+- **Hidden seams:** `hide_seams(toward=(x,y,z))` on teeth, horns, claws and hoses. `bake` and `game_ready` then open each
+  piece with one cut on the side that looks to that point, on every level of detail, instead of laying it out in flat
+  patches with seams all around. `hide_seams(expr=)` says by a formula where nobody looks.
+- **Bigger models:** a part may have 1,000,000 faces (200,000 before; unchanged in the browser).
 - **Characters in pieces:** `game_ready(groups=[("head", ["head_*"], 2048), ("helmet", ["helmet_*"], 512, 0.1)])` gives
   each group its own mesh, levels, textures and shape keys on one shared skeleton, so that an engine can hide the helmet
   or swap the gear. What comes off leaves no shade on the rest. See

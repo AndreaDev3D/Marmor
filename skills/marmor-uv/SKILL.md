@@ -69,6 +69,20 @@ Front faces -Y, up is +Z. "Upright" means the picture's top points up and text r
 
 `marked 0 edge(s)` in the log means the selector missed the mesh.
 
+**Teeth, horns, claws, spikes, hoses that get baked:** `| hide_seams(toward=(x,y,z))`. `bake` and `game_ready` lay a part out themselves, and without this a tooth falls into four or more patches with thin stripes between them, on the front as well. With it every piece is opened by **one** cut on the side that looks to the point, and its closed foot is cut off along its rim. It holds for all levels of detail.
+
+- **The point is where nobody stands:** the middle of the mouth for teeth, the middle of the head for horns, the palm for claws, the wall behind a pipe. By formula: `hide_seams(expr="smoothstep(0, 1, -nz)")`, 1 = nobody looks here (this one: the underside).
+- **Pieces of one part must not touch.** Two teeth with overlapping roots are welded into one body, and that has no single line to open it. Leave a gap between the roots.
+- For long parts only. A body with legs comes back as flat patches: cut it with `seam()`.
+- Check: the log of `game_ready` counts the islands. Expect two to four for each tooth: the side in one, and small ones for the foot that hides in the gum.
+
+```marmor
+_place = [(-0.9,-0.25), (-0.35,-0.6), (0.35,-0.6), (0.9,-0.25)]
+teeth = [tube([(x, y, 0), (1.05*x, 1.1*y, 0.5), (x, 0.9*y, 1.1)], r=[0.2, 0.17, 0.02], segs=16) for x, y in _place] | smooth()
+  | hide_seams(toward=(0, 0.6, 0.5)) | mat("tooth", "#DCCFA8", 0, 0.24) | paint("#7A4E22", expr="0.85*smoothstep(0.5, 0.2, z + 0.3*(noise(x*4, y*4, z*2) - 0.5))")
+game_ready(target_tris=400, texture_size=512, lods=[1, 0.5], name="teeth", collision="none")
+```
+
 | Method | Use it for | What we measured |
 |---|---|---|
 | `unwrap()` with no seams | Boxes and machine parts, quick and automatic | A small figure fell into 46 pieces: useless to paint on |

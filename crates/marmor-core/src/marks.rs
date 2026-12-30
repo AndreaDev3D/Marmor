@@ -228,7 +228,7 @@ pub(crate) type EdgeFacePair = ((usize, usize), usize, usize, [usize; 4]);
 
 /// Face pairs across each interior edge, with the corner indices of the edge's ends in both
 /// faces: `(f, g, ca_f, cb_f, ca_g, cb_g)` for edge vertices `a`, `b`.
-pub(crate) fn edge_face_pairs(mesh: &PolyMesh) -> Vec<EdgeFacePair> {
+pub fn edge_face_pairs(mesh: &PolyMesh) -> Vec<EdgeFacePair> {
     let mut occ: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::default();
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();

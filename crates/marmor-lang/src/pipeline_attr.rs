@@ -89,7 +89,7 @@ pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
         "vcolor_rotate" => &["faces", "ccw", "name"],
         "vcolor_reverse" => &["faces", "name"],
         "vcolor_convert" => &["name", "domain", "type"],
-        "armature" => &["bones", "weights", "falloff", "envelope"],
+        "armature" => &["bones", "weights", "falloff", "envelope", "radii", "share", "keep"],
         "pose" => &["rot", "preserve_volume", "vertex_groups", "envelopes", "vgroup", "invert_vgroup", "contact"],
         "bone" => &[
             "roll", "connect", "deform", "envelope", "envelope_weight", "envelope_multiply", "segments", "mapping", "ease", "roll_in", "roll_out",
@@ -170,7 +170,7 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "vcolor_rotate" => "vcolor_rotate(\"face sel\", ccw=false, name=\"layer\") (Rotate Colors: corner colours turn one corner inside each face)",
         "vcolor_reverse" => "vcolor_reverse(\"face sel\", name=\"layer\") (Reverse Colors)",
         "vcolor_convert" => "vcolor_convert(\"layer\", domain=\"point\"|\"corner\", type=\"float\"|\"byte\") (Convert Color Attribute)",
-        "armature" => "armature(bones=[(\"name\", (hx,hy,hz), (tx,ty,tz)[, \"parent\"][, roll]), ...] | \"joints\", weights=\"auto\"|\"heat\"|\"envelope\"|\"none\", falloff=2, envelope=(0.1, 0.05, 0.25))",
+        "armature" => "armature(bones=[(\"name\", (hx,hy,hz), (tx,ty,tz)[, \"parent\"][, roll]), ...] | \"joints\", weights=\"auto\"|\"heat\"|\"envelope\"|\"none\", falloff=2, envelope=(0.1, 0.05, 0.25)) or weights=\"capsules\", radii=r|[r, ...], share=0.33, keep=[\"group\", ...]",
         "pose" => "pose(\"bone\", (rx, ry, rz), \"bone2\", angle_z, ..., preserve_volume=false, vertex_groups=true, envelopes=false, vgroup=, invert_vgroup=, contact=false) or pose([(\"bone\", (rx, ry, rz)), ...]) (world-axis rotations on top of the pose_bone() channels; pose() alone applies those; contact=true lets skin touch skin)",
         "bone" => "bone(\"name\", roll=deg, connect=, deform=, envelope=(head_r, tail_r, dist), envelope_weight=1, envelope_multiply=, segments=1, mapping=\"straight\"|\"curved\", ease=(1, 1), roll_in=, roll_out=, inherit_end_roll=, curve_in=(x, z), curve_out=(x, z), scale_in=(x,y,z), scale_out=, scale_easing=, handle_start=\"auto\"|\"absolute\"|\"relative\"|\"tangent\", handle_start_bone=, handle_start_scale=(x,y,z), handle_start_ease=, handle_end..)",
         "pose_bone" => "pose_bone(\"name\", rot=(rx,ry,rz), loc=(x,y,z), scale=(x,y,z), ease=(in, out), roll_in=, roll_out=, curve_in=(x, z), curve_out=(x, z), scale_in=, scale_out=) (bone axes; pose() applies)",
@@ -2533,12 +2533,33 @@ fn armature_op(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String
             }
             marmor_core::armature::envelope_weights(&mut out, &bones, rh, rt, d).map_err(|e| format!("{ctx}: {e}"))?
         }
+        "capsules" | "capsule" => {
+            let radii = match kw.get("radii") {
+                Some(Val::Num(r)) => vec![*r; bones.len()],
+                Some(Val::List(l)) => l.iter().map(|r| r.as_num(ctx)).collect::<Result<Vec<_>, _>>()?,
+                _ => return Err(format!("{ctx}: weights=\"capsules\" needs radii=: how thick the body is round the bones, one number or one a bone")),
+            };
+            if radii.len() != bones.len() || !radii.iter().all(|r| *r >= 0.0) {
+                return Err(format!("{ctx}: radii= needs {} numbers, one a bone, 0 for a bone that holds nothing here (got {})", bones.len(), radii.len()));
+            }
+            let share = kw.get("share").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.33);
+            if !(0.01..=4.0).contains(&share) {
+                return Err(format!("{ctx}: share must be in 0.01..4"));
+            }
+            let keep = match kw.get("keep") {
+                None => Vec::new(),
+                Some(Val::Str(s)) => vec![s.clone()],
+                Some(Val::List(l)) => l.iter().map(|k| k.as_str(ctx).map(str::to_string)).collect::<Result<Vec<_>, _>>()?,
+                Some(_) => return Err(format!("{ctx}: keep= takes the names of vertex groups")),
+            };
+            marmor_core::armature::capsule_weights(&mut out, &bones, &radii, share, &keep).map_err(|e| format!("{ctx}: {e}"))?
+        }
         "none" | "groups" => {
             for b in &bones {
                 marmor_core::vgroups::ensure(&mut out, &b.name).map_err(|e| format!("{ctx}: {e}"))?;
             }
         }
-        o => return Err(format!("{ctx}: weights must be \"auto\", \"heat\", \"envelope\" or \"none\" (got '{o}')")),
+        o => return Err(format!("{ctx}: weights must be \"auto\", \"heat\", \"envelope\", \"capsules\" or \"none\" (got '{o}')")),
     }
     let names: Vec<String> = bones.iter().map(|b| b.name.clone()).collect();
     at::set_bones(&mut out, bones);

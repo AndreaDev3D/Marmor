@@ -5,14 +5,18 @@
 use super::super::{check_allowed_kwargs, check_positional_count, tokenize, Parser, Tok, Val};
 use marmor_core::math::Vec3;
 use marmor_core::noise::{self as nz, Texture};
+use marmor_core::eyelids::Eye;
+use marmor_core::fmath::Fmath;
+use marmor_core::formula::{Formula, Named, Rows};
 use marmor_core::sdf::{self as sd, Sdf, SdfTexture, ToMeshOpts};
+use marmor_core::sdf_body::{Cone, Cones, Mouth, MouthShape, Plates};
 use marmor_core::PolyMesh;
 use marmor_core::hash::HashMap;
 use std::sync::Arc;
 
 /// SDF functions (also pipe ops on an SDF value or a part).
 pub(crate) const FUNCS: &[&str] =
-    &["sdf", "sdf_points", "sdf_union", "sdf_cut", "sdf_intersect", "sdf_offset", "sdf_shell", "sdf_smooth", "sdf_displace", "to_mesh"];
+    &["sdf", "sdf_points", "sdf_union", "sdf_cut", "sdf_intersect", "sdf_offset", "sdf_shell", "sdf_smooth", "sdf_displace", "sdf_cones", "sdf_plates", "sdf_mouth", "to_mesh", "eyelids", "eyelid_bones"];
 
 fn allowed_kwargs(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
@@ -23,6 +27,11 @@ fn allowed_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "sdf_shell" => &["sdf", "t", "thickness"],
         "sdf_smooth" => &["sdf", "r", "radius"],
         "sdf_displace" => &["sdf", "strength", "texture", "tex", "scale", "octaves", "roughness", "feature", "midlevel", "seed", "expr", "bound"],
+        "sdf_cones" => &["rows", "blend", "mirror"],
+        "sdf_plates" => &["outlines", "t", "thickness", "taper", "mirror"],
+        "sdf_mouth" => &["sdf", "hinge", "front", "up", "open", "corner", "lip", "round", "wall", "roof", "floor", "bowl", "soft", "upper", "lower", "skin", "plain"],
+        "eyelids" => &["head", "at", "r", "look", "corner", "width", "height", "point", "reach", "meet", "names", "rest", "segs", "rows"],
+        "eyelid_bones" => &["at", "r", "look", "corner", "width", "height", "point", "meet", "names", "parent"],
         "to_mesh" => &["sdf", "voxel", "voxel_size", "adaptivity", "threshold"],
         "offset" => &["part", "d", "distance", "voxel", "voxel_size", "join", "segments", "adaptivity"],
         _ => return None,
@@ -36,6 +45,9 @@ fn max_positional(name: &str) -> usize {
         "sdf_union" | "sdf_cut" | "sdf_intersect" => 3,
         "sdf_offset" | "sdf_shell" | "sdf_smooth" | "offset" => 2,
         "sdf_displace" => 3,
+        "sdf_cones" => 1,
+        "sdf_plates" => 2,
+        "sdf_mouth" | "eyelids" => 1,
         _ => 0,
     }
 }
@@ -80,10 +92,10 @@ pub(crate) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String,
 
 /// A pipe step on an SDF value (or a part piped into an `sdf_*` op / `to_mesh`). `None` = not ours.
 pub(crate) fn pipe(p: &mut Parser, cur: &Val, op: &str, pos: &[Val], kw: &HashMap<String, Val>, line: usize) -> Option<Result<Val, String>> {
-    let ours = FUNCS.contains(&op) && op != "sdf";
+    let ours = FUNCS.contains(&op) && op != "sdf" && op != "eyelid_bones";
     match cur {
         Val::Sdf(_) if !ours => Some(Err(format!(
-            "line {line}: | {op}(): an sdf value only takes sdf_union, sdf_cut, sdf_intersect, sdf_offset, sdf_shell, sdf_smooth, sdf_displace and to_mesh"
+            "line {line}: | {op}(): an sdf value only takes sdf_union, sdf_cut, sdf_intersect, sdf_offset, sdf_shell, sdf_smooth, sdf_displace, sdf_mouth, eyelids and to_mesh"
         ))),
         Val::Sdf(_) | Val::Mesh(_) if ours => {
             let ctx = format!("line {line}: | {op}()");
@@ -183,7 +195,19 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
                     }
                 }
                 let src = e.as_str(ctx)?.to_string();
-                compile(&src, ctx)?;
+                let bound = |kw: &HashMap<String, Val>| {
+                    num(kw.get("bound"), None, "bound", ctx).map_err(|_| format!("{ctx}: expr= needs bound= (the largest |growth| the expression gives)")).map(f64::abs)
+                };
+                // A formula runs on all cores; what it cannot say (macros, parts) is read token by token.
+                match formula(p, &src) {
+                    Ok(f) if f.uses_normal() => return Err(format!("{ctx}: nx ny nz are not known inside a field; use them in paint(expr=)")),
+                    Ok(f) => return wrap(Sdf::Formula(a, Arc::new(f), bound(kw)?)),
+                    Err(e) => {
+                        if compile(&src, ctx).and_then(|t| eval_at(p, &t, &src, Vec3::new(0.1, 0.2, 0.3), ctx)).is_err() {
+                            return Err(format!("{ctx}: expr: {e}"));
+                        }
+                    }
+                }
                 let bound = num(kw.get("bound"), None, "bound", ctx)
                     .map_err(|_| format!("{ctx}: expr= needs bound= (the largest |growth| the expression gives)"))?;
                 return wrap(Sdf::Expr(a, src, bound.abs()));
@@ -208,6 +232,148 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
                 seed: nz::seed_bits(num(kw.get("seed"), Some(0.0), "seed", ctx)?),
             };
             wrap(Sdf::Displace(a, t))
+        }
+        "sdf_cones" => {
+            let rows = match arg(pos, kw, 0, &["rows"]) {
+                Some(Val::List(r)) if !r.is_empty() => r,
+                _ => return Err(format!("{ctx}: needs rows (x0,y0,z0,r0, x1,y1,z1,r1[, blend[, squash[, 1 | -1]]])")),
+            };
+            let blend = num(kw.get("blend"), Some(0.0), "blend", ctx)?;
+            let mut list = Vec::with_capacity(rows.len());
+            for (i, r) in rows.iter().enumerate() {
+                let v = numbers(r).filter(|v| (8..=11).contains(&v.len()) && v.iter().all(|x| x.is_finite()));
+                let v = v.ok_or_else(|| format!("{ctx}: row {i} needs 8 to 11 numbers: x0,y0,z0,r0, x1,y1,z1,r1[, blend[, squash[, 1 | -1]]]"))?;
+                let c = Cone {
+                    a: Vec3::new(v[0], v[1], v[2]),
+                    ra: v[3],
+                    b: Vec3::new(v[4], v[5], v[6]),
+                    rb: v[7],
+                    blend: v.get(8).copied().unwrap_or(blend),
+                    squash: v.get(9).copied().unwrap_or(1.0),
+                    cut: v.get(10).is_some_and(|s| *s < 0.0),
+                };
+                if c.ra < 0.0 || c.rb < 0.0 || c.ra + c.rb <= 0.0 || c.blend < 0.0 || c.squash <= 0.0 {
+                    return Err(format!("{ctx}: row {i}: radii and blend must be >= 0 (one radius above 0) and squash > 0"));
+                }
+                list.push(c);
+            }
+            if list[0].cut {
+                return Err(format!("{ctx}: the first row must add a cone, not cut one"));
+            }
+            wrap(Sdf::Cones(Arc::new(Cones { list, mirror: mirrored(kw, ctx)? })))
+        }
+        "sdf_plates" => {
+            let points = |v: &Val| match v {
+                Val::List(c) => c.iter().map(|p| p.as_vec3(ctx).ok()).collect::<Option<Vec<Vec3>>>(),
+                _ => None,
+            };
+            let outlines = match arg(pos, kw, 0, &["outlines"]) {
+                Some(v @ Val::List(l)) => points(v).map(|p| vec![p]).or_else(|| l.iter().map(points).collect()),
+                _ => None,
+            };
+            let outlines = outlines.ok_or_else(|| format!("{ctx}: needs an outline [(x,y,z), ...] or a list of outlines"))?;
+            let t = num(arg(pos, kw, 1, &["t", "thickness"]), None, "thickness t", ctx)?;
+            let taper = num(kw.get("taper"), Some(0.0), "taper", ctx)?;
+            if t <= 0.0 || !(0.0..=2.0).contains(&taper) {
+                return Err(format!("{ctx}: thickness must be > 0 and taper 0..2 (thicker by that much a unit inwards)"));
+            }
+            wrap(Sdf::Plates(Arc::new(Plates::new(&outlines, t, taper, mirrored(kw, ctx)?).map_err(|e| format!("{ctx}: {e}"))?)))
+        }
+        "sdf_mouth" => {
+            let head = sdf_arg(arg(pos, kw, 0, &["sdf"]), "sdf", ctx)?;
+            let plain = match kw.get("plain") {
+                Some(v) => sdf_arg(Some(v), "plain", ctx)?,
+                None => Arc::clone(&head),
+            };
+            let at = |k: &str| kw.get(k).ok_or_else(|| format!("{ctx}: missing {k}=(x,y,z)")).and_then(|v| v.as_vec3(ctx));
+            let (hinge, front) = (at("hinge")?, at("front")?);
+            let len = (front - hinge).len();
+            let n = |k: &str, d: f64| num(kw.get(k), Some(d), k, ctx).and_then(|v| if v >= 0.0 { Ok(v) } else { Err(format!("{ctx}: {k} must be >= 0 (got {v})")) });
+            let line = |k: &str| match kw.get(k) {
+                None => Ok(Vec::new()),
+                Some(Val::List(l)) => l.iter().map(|p| p.as_vec3(ctx)).collect::<Result<Vec<_>, _>>(),
+                Some(_) => Err(format!("{ctx}: {k} must be a list of points on the lip, joint to front")),
+            };
+            let lip = n("lip", 0.02 * len)?.fmax(1e-9);
+            let skin = match kw.get("skin").map(numbers) {
+                None => None,
+                Some(Some(v)) if v.len() == 3 && v.iter().all(|x| *x > 0.0) => Some((v[0], v[1], v[2])),
+                Some(_) => return Err(format!("{ctx}: skin must be (reach in front of the corner, depth under the cheek, thickness)")),
+            };
+            let shape = MouthShape {
+                hinge,
+                front,
+                up: kw.get("up").map_or(Ok(Vec3::Z), |v| v.as_vec3(ctx))?,
+                open: n("open", 30.0)?,
+                corner: n("corner", 0.25 * len)?,
+                lip,
+                round: n("round", 3.0 * lip)?.fmax(1e-9),
+                wall: n("wall", 0.065 * len)?,
+                roof: n("roof", 0.07 * len)?,
+                floor: n("floor", 0.08 * len)?,
+                bowl: n("bowl", 0.04 * len)?,
+                soft: n("soft", 0.2 * len)?.fmax(1e-9),
+                upper: line("upper")?,
+                lower: line("lower")?,
+                skin,
+            };
+            wrap(Sdf::Mouth(Arc::new(Mouth::new(head, plain, shape).map_err(|e| format!("{ctx}: {e}"))?)))
+        }
+        "eyelids" | "eyelid_bones" => {
+            let dir = |k: &str| kw.get(k).ok_or_else(|| format!("{ctx}: missing {k}=(x,y,z)")).and_then(|v| v.as_vec3(ctx));
+            let list = |k: &str, d: &[f64]| -> Result<Vec<f64>, String> {
+                match kw.get(k) {
+                    None => Ok(d.to_vec()),
+                    Some(Val::Num(v)) if *v > 0.0 => Ok(vec![*v; d.len()]),
+                    Some(v) => numbers(v).filter(|v| v.len() == d.len() && v.iter().all(|x| *x > 0.0)).ok_or_else(|| format!("{ctx}: {k} takes {} numbers > 0", d.len())),
+                }
+            };
+            let (w, h, pt, re) = (list("width", &[1.15, 1.05])?, list("height", &[0.45, 0.45])?, list("point", &[1.3, 1.1])?, list("reach", &[1.7, 1.6, 1.45, 1.4])?);
+            let eye = Eye {
+                at: dir("at")?,
+                r: num(kw.get("r"), None, "radius r", ctx)?,
+                look: dir("look")?,
+                corner: dir("corner")?,
+                width: [w[0], w[1]],
+                height: [h[0], h[1]],
+                point: [pt[0], pt[1]],
+                reach: [re[0], re[1], re[2], re[3]],
+                meet: num(kw.get("meet"), Some(0.36), "meet", ctx)?,
+            };
+            if eye.r <= 0.0 || !(0.0..=1.0).contains(&eye.meet) || w.iter().chain(&h).any(|a| *a > 1.5) {
+                return Err(format!("{ctx}: r must be > 0, meet 0..1, width and height up to 1.5 radians"));
+            }
+            let names = match kw.get("names") {
+                None => ["lid_up".to_string(), "lid_low".to_string()],
+                Some(Val::List(l)) if l.len() == 2 => [l[0].as_str(ctx)?.to_string(), l[1].as_str(ctx)?.to_string()],
+                Some(_) => return Err(format!("{ctx}: names takes (\"upper lid bone\", \"lower lid bone\")")),
+            };
+            if name == "eyelid_bones" {
+                let parent = kw.get("parent").map(|v| v.as_str(ctx).map(str::to_string)).transpose()?.unwrap_or_else(|| "head".into());
+                let bones = eye.bones().map_err(|e| format!("{ctx}: {e}"))?;
+                p.scene.push_note(format!("eyelid_bones: shut at {}={:.1}, {}={:.1} degrees about each bone's own x axis", names[0], bones[0].shut, names[1], bones[1].shut));
+                let v3 = |v: Vec3| Val::List(vec![Val::Num(v.x), Val::Num(v.y), Val::Num(v.z)]);
+                return Ok(Val::List(bones.iter().zip(&names).map(|(b, n)| Val::List(vec![Val::Str(n.clone()), v3(b.head), v3(b.tail), Val::Str(parent.clone()), Val::Num(b.roll)])).collect()));
+            }
+            let head = sdf_arg(arg(pos, kw, 0, &["head"]), "head", ctx)?;
+            let count = |k: &str, d: f64, lo: f64, hi: f64| num(kw.get(k), Some(d), k, ctx).and_then(|v| if v.fract() == 0.0 && (lo..=hi).contains(&v) { Ok(v as usize) } else { Err(format!("{ctx}: {k} must be a whole number {lo}..{hi} (got {v})")) });
+            let (segs, rows) = (count("segs", 48.0, 8.0, 256.0)?, count("rows", 16.0, 4.0, 96.0)?);
+            let op_id = p.scene.next_op();
+            let lids = eye.lids(&head, segs, rows, op_id).map_err(|e| format!("{ctx}: {e}"))?;
+            let mut mesh = lids.mesh;
+            let rest = kw.get("rest").map(|v| v.as_str(ctx).map(str::to_string)).transpose()?.unwrap_or_else(|| "head".into());
+            for (k, n) in [&names[0], &names[1], &rest].into_iter().enumerate() {
+                let mut g = marmor_core::vgroups::Group::open(&mut mesh, n).map_err(|e| format!("{ctx}: {e}"))?;
+                for (i, w) in lids.weights.iter().enumerate() {
+                    let w = if k < 2 { w[k] } else { 1.0 - w[0] - w[1] };
+                    if w > 1e-6 {
+                        g.set(i, w);
+                    }
+                }
+                g.write(&mut mesh);
+            }
+            p.scene.push_note(format!("eyelids: shut at {}={:.1}, {}={:.1} degrees about each bone's own x axis; bones from eyelid_bones() with the same eye", names[0], lids.bones[0].shut, names[1], lids.bones[1].shut));
+            Ok(Val::Mesh(mesh))
         }
         "to_mesh" => {
             let a = sdf_arg(arg(pos, kw, 0, &["sdf"]), "sdf", ctx)?;
@@ -267,6 +433,37 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
         }
         _ => Err(format!("{ctx}: unknown sdf function")),
     }
+}
+
+/// A row of numbers.
+fn numbers(v: &Val) -> Option<Vec<f64>> {
+    match v {
+        Val::List(l) => l.iter().map(|x| if let Val::Num(n) = x { Some(*n) } else { None }).collect(),
+        _ => None,
+    }
+}
+
+fn mirrored(kw: &HashMap<String, Val>, ctx: &str) -> Result<bool, String> {
+    match kw.get("mirror") {
+        None | Some(Val::Bool(false)) => Ok(false),
+        Some(Val::Bool(true)) => Ok(true),
+        Some(Val::Str(s)) if s == "x" => Ok(true),
+        Some(_) => Err(format!("{ctx}: mirror must be \"x\": the list then describes the side with x > 0")),
+    }
+}
+
+/// A formula that reads the script's numbers, lists of rows, fields and texts by name.
+pub(crate) fn formula(p: &Parser, src: &str) -> Result<Formula, String> {
+    Formula::parse(src, &mut |name| {
+        Some(match p.vars.get(name)? {
+            Val::Num(v) => Named::Num(*v),
+            Val::Bool(b) => Named::Num(f64::from(*b)),
+            Val::Str(s) => Named::Formula(s.clone()),
+            Val::Sdf(f) => Named::Field(Arc::clone(f)),
+            Val::List(l) => Named::Rows(Rows::new(&l.iter().map(numbers).collect::<Option<Vec<_>>>()?).ok()?),
+            Val::Mesh(_) => return None,
+        })
+    })
 }
 
 fn compile(src: &str, ctx: &str) -> Result<Vec<(Tok, usize)>, String> {

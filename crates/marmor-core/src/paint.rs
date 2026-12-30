@@ -10,6 +10,7 @@
 
 use crate::attributes::{self as at, AttrType, Domain, Role};
 use crate::fmath::Fmath;
+use crate::formula::{Formula, Point};
 use crate::geomask::EdgeField;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::{Material, PolyMesh};
@@ -292,6 +293,8 @@ pub enum Mask {
     /// The relief of a sculpted surface: where it lies below (`below`) or stands above its own
     /// average over `reach`, from `lo` to `hi` as fractions of `reach`.
     Relief { reach: f64, below: bool, lo: f64, hi: f64 },
+    /// A formula of the place on the surface; what it gives is cut to 0..1.
+    Formula(Arc<Formula>),
     /// Everything the inner mask leaves out.
     Not(Box<Mask>),
 }
@@ -1196,6 +1199,10 @@ impl Mask {
                 let v = s.relief.get(*reach);
                 plain(smoothstep(*lo, *hi, if *below { -v } else { v }))
             }
+            Mask::Formula(f) => {
+                let v = f.eval(&Point { p: s.rest, n: s.rest_n, d: 0.0, ao: s.occlusion });
+                plain(if v.is_finite() { v } else { 0.0 })
+            }
             Mask::Not(m) => plain(1.0 - m.eval(s).0),
         }
     }
@@ -1205,7 +1212,7 @@ impl Mask {
         match self {
             Mask::Stroke { .. } | Mask::Gradient { .. } | Mask::Facing { .. } | Mask::Occlusion { .. } | Mask::Relief { .. } => 0,
             Mask::Pattern { .. } | Mask::Pick { .. } | Mask::EdgeWear { .. } | Mask::Dust { .. } | Mask::Decal(_) => 1,
-            Mask::Noise { .. } | Mask::Dirt { .. } | Mask::Streaks { .. } | Mask::Scratches { .. } => 2,
+            Mask::Noise { .. } | Mask::Dirt { .. } | Mask::Streaks { .. } | Mask::Scratches { .. } | Mask::Formula(_) => 2,
             Mask::Not(m) => m.effort(),
         }
     }
@@ -1231,6 +1238,7 @@ impl Mask {
     fn needs_occlusion(&self) -> bool {
         match self {
             Mask::Dirt { .. } | Mask::Dust { .. } | Mask::Occlusion { .. } => true,
+            Mask::Formula(f) => f.uses_ao(),
             Mask::Not(m) => m.needs_occlusion(),
             _ => false,
         }

@@ -705,8 +705,12 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             if m.faces.len() < sizes[i].0 && !m.own_uvs {
                 crate::sheet::carry_uvs(&mut m, source[i], false);
             }
+            let hidden = crate::seam_hide::carried(&m, source[i]);
             m.attrs = Default::default();
             m.marks = Default::default();
+            if let Some(w) = hidden {
+                crate::seam_hide::set(&mut m, &w);
+            }
             // Smooth shading over the simplified shape; the normal map restores the hard detail.
             m.smooth_angle_deg = Some(m.smooth_angle_deg.unwrap_or(40.0).fmax(40.0));
             // Large faces lead, so a plate stays flat beside its small bevel instead of leaning into it.

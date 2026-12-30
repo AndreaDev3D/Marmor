@@ -993,10 +993,16 @@ fn unwrap_islands(m: &PolyMesh, faces: &[usize], k: u32, boost: f64) -> Result<V
     }
     let mut w = m.clone();
     w.marks = Default::default();
+    let mut flat = faces.to_vec();
+    if crate::seam_hide::is_marked(m) {
+        flat = crate::seam_hide::open_shells(&mut w, faces)?;
+    }
     w.attrs = Default::default();
     let chosen: crate::hash::HashSet<usize> = faces.iter().copied().collect();
-    let o = crate::uv_project::SmartOptions { faces: Some(faces.to_vec()), ..Default::default() };
-    crate::uv_project::smart_project(&mut w, &o)?;
+    if !flat.is_empty() {
+        let o = crate::uv_project::SmartOptions { faces: Some(flat), ..Default::default() };
+        crate::uv_project::smart_project(&mut w, &o)?;
+    }
     let mut out = Vec::new();
     let islands = crate::marks::uv_islands(&w).into_iter().map(|isl| isl.into_iter().filter(|f| chosen.contains(f)).collect::<Vec<_>>());
     for isl in split_folds(&w, islands.collect()) {

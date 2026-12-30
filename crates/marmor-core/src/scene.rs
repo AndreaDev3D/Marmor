@@ -294,7 +294,8 @@ impl Scene {
             draft: false,
             allow_fs_import: true,
             fs_import_root: None,
-            max_faces_per_part: 200_000,
+            // A sculpted animal is baked from more than half a million faces.
+            max_faces_per_part: if cfg!(target_arch = "wasm32") { 200_000 } else { 1_000_000 },
             max_statements: 4_096,
             assets: BTreeMap::new(),
             query_notes: Vec::new(),

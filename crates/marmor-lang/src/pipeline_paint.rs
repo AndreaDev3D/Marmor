@@ -46,7 +46,7 @@ pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
         ],
         "paint" => &[
             "color", "metallic", "roughness", "emissive", "emissive_strength", "height", "opacity", "faces", "tag", "mask", "amount", "softness", "scale", "pattern", "width",
-            "angle", "mapping", "image", "stroke", "snap", "radius", "falloff", "seed", "weathered", "stretch", "blend", "flatten", "clearcoat", "clearcoat_roughness", "pick",
+            "angle", "mapping", "image", "stroke", "snap", "radius", "falloff", "seed", "weathered", "stretch", "blend", "flatten", "clearcoat", "clearcoat_roughness", "pick", "expr",
         ],
         "edge_wear" => &["width", "amount", "irregularity", "reveal", "primer", "depth", "seed", "faces", "tag"],
         "dirt" => &["amount", "cavities", "bottom", "radius", "color", "seed", "faces", "tag"],
@@ -510,6 +510,10 @@ fn paint_layer(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, tag: Tag, 
             o => return Err(format!("{ctx}: unknown mask '{o}' (use noise, cells, stones, pebbles, rings, bands, veins, cracks, edges, cavities, crevices, ridges, occlusion, up, down, top, bottom; \"not up\" inverts)")),
         };
         l.masks.push(if not { Mask::Not(Box::new(m)) } else { m });
+    }
+    if let Some(src) = text(kw, "expr", ctx)? {
+        let f = super::proc_ops::sdf_formula(p, src).map_err(|e| format!("{ctx}: expr: {e}"))?;
+        l.masks.push(Mask::Formula(Arc::new(f)));
     }
     if kw.contains_key("softness") && !l.masks.iter().any(|m| matches!(m, Mask::Noise { kind: NoiseKind::Fbm, .. } ) || matches!(m, Mask::Not(b) if matches!(**b, Mask::Noise { kind: NoiseKind::Fbm, .. }))) {
         return Err(format!("{ctx}: softness= sets the edge of mask=\"noise\"; for the edge of a stroke use falloff="));

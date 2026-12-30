@@ -24,6 +24,7 @@ pub(super) const OPS: &[&str] = &[
     "seam",
     "clear_seam",
     "seams_from_islands",
+    "hide_seams",
     "pack_islands",
     "average_island_scale",
     "minimize_stretch",
@@ -87,6 +88,7 @@ pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
         ],
         "seam" | "clear_seam" => &["edges"],
         "seams_from_islands" => &["mark_seams", "mark_sharp"],
+        "hide_seams" => &["toward", "expr"],
         "pack_islands" => &[
             "margin", "rotate", "rotate_method", "shape", "margin_method", "scale", "faces", "merge_overlap", "pin", "pin_method", "udim_source",
             "region",
@@ -140,7 +142,7 @@ pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
 pub(super) fn max_positional(op: &str) -> Option<usize> {
     Some(match op {
         "seam" | "clear_seam" | "minimize_stretch" | "uv_map" => 1,
-        "seams_from_islands" | "average_island_scale" => 0,
+        "seams_from_islands" | "average_island_scale" | "hide_seams" => 0,
         "pack_islands" | "uv_project" | "follow_active_quads" | "smart_project" | "uv_rectify" => 1,
         "uv_warp" | "lightmap_pack" | "clear_custom_normals" => 0,
         "uv_pin" => 1,
@@ -162,6 +164,7 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "seam" => "seam(\"edge selector\")",
         "clear_seam" => "clear_seam(\"edge selector\") or clear_seam() for all",
         "seams_from_islands" => "seams_from_islands(mark_seams=true, mark_sharp=false)",
+        "hide_seams" => "hide_seams(toward=(x,y,z)) or hide_seams(expr=\"formula, 1 = nobody looks here\")",
         "pack_islands" => "pack_islands(margin=0.001, rotate=true, rotate_method=\"any\"|\"cardinal\"|\"axis_aligned\"|\"axis_aligned_x\"|\"axis_aligned_y\", shape=\"concave\"|\"convex\"|\"aabb\", margin_method=\"scaled\"|\"add\"|\"fraction\", scale=true, merge_overlap=false, pin=false, pin_method=\"locked\"|\"scale\"|\"rotation\"|\"rotation_scale\", udim_source=\"closest_udim\"|\"original_aabb\"|\"custom_region\", region=((u0,v0),(u1,v1)), faces=)",
         "average_island_scale" => "average_island_scale(scale_uv=false, shear=false, faces=)",
         "minimize_stretch" => "minimize_stretch(iterations=0, fill_holes=true, blend=0, faces=)",
@@ -325,6 +328,7 @@ pub(super) fn dispatch(
         "unwrap" | "uv" if unwrap_is_extended(mesh, kw) => unwrap(p, mesh, pos, kw, ctx),
         "seam" | "clear_seam" => seam(p, mesh, op, pos, kw, ctx),
         "seams_from_islands" => seams_from_islands(p, mesh, kw, ctx),
+        "hide_seams" => hide_seams(p, mesh, kw, ctx),
         "pack_islands" => pack_islands(p, mesh, pos, kw, ctx),
         "average_island_scale" => average_island_scale(p, mesh, kw, ctx),
         "minimize_stretch" => minimize_stretch(p, mesh, pos, kw, ctx),
@@ -422,6 +426,25 @@ fn seams_from_islands(p: &mut Parser, mesh: &PolyMesh, kw: &HashMap<String, Val>
     let sh = kw_bool(kw, "mark_sharp", false, ctx)?;
     let n = marks::seams_from_islands(&mut out, s, sh).map_err(|e| format!("{ctx}: {e}"))?;
     p.scene.push_note(format!("seams_from_islands: {n} island border edge(s) marked"));
+    Ok(out)
+}
+
+/// Where a bake may cut the part open: on the side towards a point, or where a formula says 1.
+fn hide_seams(p: &mut Parser, mesh: &PolyMesh, kw: &HashMap<String, Val>, ctx: &str) -> Result<PolyMesh, String> {
+    use marmor_core::formula::Point;
+    let mut out = mesh.clone();
+    match (kw.get("toward"), kw.get("expr")) {
+        (Some(v), None) => {
+            let at = v.as_vec3(ctx)?;
+            marmor_core::seam_hide::mark(&mut out, &|q, n| 0.5 + 0.5 * n.dot((at - q).normalized()))
+        }
+        (None, Some(Val::Str(s))) => {
+            let f = super::proc_ops::sdf_formula(p, s).map_err(|e| format!("{ctx}: expr: {e}"))?;
+            marmor_core::seam_hide::mark(&mut out, &|q, n| f.eval(&Point { p: q, n, ..Default::default() }))
+        }
+        _ => return Err(format!("{ctx}: needs toward=(x,y,z), the point the seams face, or expr=\"...\"")),
+    }
+    .map_err(|e| format!("{ctx}: {e}"))?;
     Ok(out)
 }
 

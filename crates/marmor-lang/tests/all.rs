@@ -4,6 +4,8 @@
 
 #[path = "agent_habits_lang.rs"]
 mod agent_habits_lang;
+#[path = "animal_lang.rs"]
+mod animal_lang;
 #[path = "animation_lang.rs"]
 mod animation_lang;
 #[path = "ao_alone_lang.rs"]
