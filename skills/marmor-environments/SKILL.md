@@ -95,6 +95,39 @@ texel_density()
 - **Straight pipes and handrails:** the strip wraps once round, so its height is `2 * pi * r` (0.18 m for r = 0.028). Map every bar **before** joining, as `railing` in section 6 does; mapped after joining, the strip was enlarged 4 to 16 times. It follows bent pipes too.
 - **Far railings, gratings, fences:** `trim_sheet(..., cutout=true)` turns the gaps into holes, so a flat box of 12 triangles looks like a whole railing.
 
+### Repeat the detail, not the pixels: strips on a large thing
+
+A tent, a sail, a hull or a long wall is so large that its one texture has 2 to 5 pixels per centimetre. A seam painted into it is a blur, and a 4K or 8K texture only moves the blur a little. Lay the detail on top instead, as a thin strip that wears one small, sharp piece again and again:
+
+| On a storm tent 2.6 m long | Pixels per cm on the seam | Memory |
+|---|---|---|
+| Seam painted into the common 4096 texture | 5 | 448 MB with all maps and levels |
+| Strip with a 512 sheet that repeats every 12.8 cm | 40 | 5 MB more, one draw call more |
+
+1. **Model one short piece at real size** along x, facing -Y: the hem with its fold, the stitches as real small rods, the teeth of a zip. Choose `size` as a multiple of every step on it (stitches every 0.8, teeth every 0.4: `size=12.8`), or the pattern breaks at each repeat. All pieces of one model share one sheet, so they cost one draw call together.
+2. **Lay a ribbon of quads on the surface**, 0.1 to 0.4 cm above it, its long edges lower than its middle so that no side wall shows. It has to follow the *faces* of the surface, not the ideal curve: take the same rows, and between two columns the straight line. A ribbon on the ideal curve dives in and out.
+3. **`uv_trim("sheet", "strip", along="grid")`** runs the strip along the ribbon however it bends. The other ways judge each surface by its direction, and on a curved ribbon some stretches come out turned and enlarged ten times. Give a closed thin ribbon a tag for its top and use `faces="tag:top"`.
+4. Give the ribbon the same `vgroup()` or weights as the surface below, and it folds with it.
+5. `game_ready` leaves strips as they are and says `shared sheets kept`. No paint on them afterwards: that sends them back into the bake.
+
+```marmor
+units("cm")
+_band = box(26, 0.12, 3.2) | mat("tape", color="#75734F", roughness=0.95) | paint("#5F5E43", opacity=0.6, mask="noise", amount=0.45, scale=3)
+_row = cyl(0.085, 0.52, segs=8) | rot(0, 90, 0) | array(32, (0.8, 0, 0)) | move(-12.4, -0.08, 0) | mat("thread", color="#B9B08A", roughness=0.8)
+_seam = join(_band, (_row | move(0, 0, 0.8)), (_row | move(0, 0, -0.8)))
+trim_sheet("sewing", ["_seam"], size=12.8, resolution=512)
+R = 60
+def arc(r, a) = (r*sin(a*pi/180), r*cos(a*pi/180))
+cloth = extrude2d([arc(R, a) for a in range(-60, 61, 6)] + [arc(R - 1, a) for a in range(60, -61, -6)], -40, 40) | rot(90, 0, 0) | smooth(40) | mat("canvas", color="#7D7B5A", roughness=0.95) | paint("#66664A", opacity=0.6, mask="noise", amount=0.45, scale=26)
+_p = [(arc(R + [0.05, 0.3, 0.05][j], a)[0], 1.6*(j - 1), arc(R + [0.05, 0.3, 0.05][j], a)[1]) for a in range(-60, 61, 6) for j in range(3)]
+seam = polyhedron(_p, [[k*3 + j, k*3 + 3 + j, k*3 + 4 + j, k*3 + 1 + j] for k in range(20) for j in range(2)]) | uv_trim("sewing", "seam", along="grid")
+game_ready(target_tris=1200, texture_size=1024, name="cloth", collision="none")
+```
+
+**Large walls and floors work the same way round:** the wall wears a tile that repeats (section 2), which is sharp but looks stamped. Break the pattern with things on top: a strip along the foot and the top, a patch, a crack, a repaired plate, a stain, a sign, each a thin piece 0.2 to 0.5 cm in front of the wall. A handful of different ones, turned and spaced unevenly, hides the repeat of a whole hall. `trim_sheet(..., cutout=true)` gives pieces with holes and torn edges. Do not use `decal()` or `paint()` on the wall itself for this: a part that wears a sheet and gets paint is baked again and loses its sharpness.
+
+**When to use what:** repeats along a line (seams, welds, zips, rivets, cables, kerbs): strip. Repeats over an area (cloth weave, brick, concrete): tile. Once only (a number, a scar): the common texture or one small piece on top. Seen from more than 5 m only: paint it into the texture, a strip is wasted there.
+
 ## 4. A Modular Kit
 
 1. **Grid:** 4 m (or 2) wide, storey 3 m. It must be a whole multiple of the tile's `size`, or the pattern breaks at every joint.

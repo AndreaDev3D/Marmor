@@ -310,7 +310,7 @@ Shut is `pose([("LidUpper",(36,0,0)), ("LidLower",(-5,0,0))])`, 0.12 mm clear of
 
 - **Always look at the lid half shut and shut,** from the side as well. Lift it until it clears the ball in all three positions.
 - **Weights so that both edges meet:** calculate for each point of the edge how far it has to turn, and take that share of the bone's full angle. A plain ramp leaves a slit in the middle or lets the lids cross at the corners.
-- Animals (large dark eyes, lids in fur, a mouth for eating): `marmor-organic`, section 8.
+- Animals (large dark eyes, lids in fur, a mouth for eating): `marmor-animals`.
 
 - **Mouth:** closed rings on the inner edge of the lips, on the red border and outside it, evenly spaced and close together in the corners. Behind them a bag that closes the inside; teeth and tongue as parts. One more line runs from the wing of the nose round the corner of the mouth, where a smile folds. Model the mouth slightly open, or `heat` ties the lips together.
 - **Speech, blinks and expressions** are shape keys, moved by clips: the skill `marmor-faces` has a talking head to copy, the names that face tracking reads, and the timing. MetaHumans keep their 669 shapes only on the first level.

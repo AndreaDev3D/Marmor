@@ -13,6 +13,7 @@ A UV map says which spot of a picture lands on which spot of the model. Command 
 |---|---|
 | Only `smart_mat`, `paint`, `decal`, `text_decal` | Nothing. `bake()` and `game_ready()` make the UVs. |
 | A logo or picture on one spot | `decal("logo.png", face="front", position=(0, 0.3), size=0.5)`, then `bake()`. No UVs. |
+| A fine detail that repeats along a line on a large thing (seam, zip, weld, rivets) | No bigger texture: a strip on top with a small sheet, `uv_trim(..., along="grid")`. `marmor-environments`, section 3. |
 | A tiling photo (brick, wood, metal) | Section 4: `uv_tile` or a `tile_sheet`. No unwrap. |
 | Certain faces must show certain parts of an image (atlas, label sheet) | Section 5: `uv_fit`. No unwrap. |
 | Someone paints the texture in Photoshop, Krita or Substance | Unwrap (section 3), export the layout, apply the painted file (section 6). |

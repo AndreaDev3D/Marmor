@@ -13,6 +13,8 @@ pub const SKILLS: &[(&str, &str)] = &[
     ("marmor", include_str!("../../../SKILL.md")),
     skill!("marmor-modeling"),
     skill!("marmor-organic"),
+    skill!("marmor-animals"),
+    skill!("marmor-plants"),
     skill!("marmor-reference"),
     skill!("marmor-topology"),
     skill!("marmor-uv"),

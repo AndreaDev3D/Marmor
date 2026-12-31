@@ -127,6 +127,7 @@ marmor render flask_studio.marmor --scene --out flask.png --mode photo+light=dar
 | Four sides for the engineer | `--view quad --size 2048` |
 | Triangles for the game team | `--view iso+tris` plus the counts from the report |
 | Joints, bones and sockets for the animator | `--view right+rig`, or `right+rig@open:0.4` in a pose |
+| Several places in one picture | `--eye A --look B --fov 30 --eye C --look D`: one sheet; what is not said again stays |
 | Cut-out for a page | `--mode photo --eye ... --bg transparent`: the shadow stays, half see-through |
 | Size | A picture with something everybody knows next to it: a hand, a coin, a person of 1.8 m |
 
@@ -171,6 +172,8 @@ Export the baked model once as `.glb` and photograph a script that only loads it
 | Lamp is a flat pale patch | `emissive_strength` for lighting, not for looking at | 1 to 3 where the camera sees it, more on a hidden lamp |
 | Blurred print | Too few texels | `focus=`, or a larger bake |
 | Everything grey and tired | Fill as strong as key, or dirt on everything | Section 4; less `dirt` |
+
+**Is it the new picture?** Remove the old file before you render, or compare its time with the model. A picture from before the bake has fooled us more than once.
 
 Look at the picture at full size, then at 100 pixels wide. Small, the silhouette and the light must still read; large, the materials must.
 

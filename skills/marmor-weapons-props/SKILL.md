@@ -207,6 +207,14 @@ bake(resolution=512)
 - The dark zone on the handle is a stroke with a radius larger than the handle, so it goes round it.
 - Judge wear from the distance of play, then once at arm's length. New, used and wrecked versions are the same script with other numbers.
 
+### Things to pick up from nature
+
+- **A bundle reads at once, a heap does not.** Four to six pieces, two cords with a knot, the ends not in line. Cord: `tube(..., closed=true)` with thin slanted stripes in the relief.
+- **Show the other side of one piece:** bark with its pale inside on top, one plank turned. Without it a pile of bark looked like a loaf of bread.
+- **Bark:** thin curved strips from a field, plates from `cells` stretched along the grain as real relief, not only as paint. Tear the ends with a rough `sdf_cut`. Moving the end faces outwards with noise makes them swell.
+- **Boards:** grain lines and saw marks on the wide faces, rings on the ends, one knot, one chip in an end. Put the rings on `abs(nx)>0.6` and the lines on the rest.
+- **Leaves you hold in the hand** are thin closed bodies, not cut-out cards: a grid with a fold along the middle, then `solidify`. Let the waves fade towards the tip, or the thin walls cut through each other.
+
 ## 7. Hero or Background
 
 A hero prop is picked up, turned and lit in close-up. A background prop fills a shelf. Decide per item, before you model.

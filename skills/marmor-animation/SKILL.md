@@ -319,6 +319,8 @@ marmor render robot.marmor --scene --out hero.gif --view iso+photo=16+light=soft
 ffmpeg -i hero.gif -vf "scale=trunc(iw/2)*2:-2" -pix_fmt yuv420p hero.mp4                 # for sites that want video
 ```
 
+A thing that opens and shuts (a tent, a door, a hatch) shows best from one fixed camera, there and back: `--view iso@unfold --eye X,Y,Z --look X,Y,Z --size 960x720 --out unfold.gif`, once for each clip. The script is worked out once for the whole clip, not once per picture. Then join the pictures: the clips in order, half a second to a second of rest between them, and the same pictures backwards.
+
 For a real film: 24 pictures a second as `.png`, then a video program:
 
 ```bash

@@ -311,7 +311,34 @@ fittings = flange() | rot(0, 90, 0) | move(-0.21, 0.3, 0.17) | join(flange() | m
   | wall() | mat("dark", color="#2F3639", roughness=0.5)
 ```
 
-## 10. Before You Hand Over
+## 10. Machines From a Drawing
+
+A hall full of machines (lift, compressor, console, crane), each small on one sheet. What made them look like real engineering:
+
+1. **Ask what the machine does before you draw a box.** Where does the force go, what turns, where does the air, oil or current come in, how does somebody mend it? A compressor is a tank on saddles, a motor, a guarded belt, a pump with cooling ribs and one pipe back to the tank. Each answer is a part, and none of them is decoration.
+2. **Measure the old model first when you replace one:** box, pivot, travel of each moving part. Build on those numbers and the new one fits at the first try.
+3. **Outlines instead of boxes.** Post, bracket, cabinet side: one real profile through `extrude2d` in the direction it was rolled, bent or cut. Turned parts through `revolve`. Boxes with bevels only for covers.
+4. **What sells the size:** foot plates with anchor bolts, gussets at the foot of each post, lifting eyes, hinges and a lock on every door, louvres, a cable that goes into the floor in clips. Bolts sit where two parts meet, in the corners.
+5. **A dark gap below** (a plinth 3 to 5 cm further in) puts a cabinet on the floor.
+6. **Colour by job, after the drawing.** One main colour a machine, dark trim for feet and vents, one signal colour for all that moves or is gripped, red only for stop. Give neighbours different main colours, or the hall looks like one block. No drawing of the colours: ask before the bake, a repaint costs a bake for each machine.
+7. **Hazard stripes as thin plates of their own** (parallelograms 1 to 2 mm proud) keep a sharp edge at any texture size. Painted ones on a 15 m beam are soft.
+8. **Screens:** dark glass, and on it thin glowing bars, columns and blocks as geometry or paint in `focus`. No readable text needed.
+9. **Labels need a margin:** the word at most 80 % of the plate, or its first and last letter are cut off.
+10. **Check the texture line of the bake.** `texture 381 px per m, covering 60 %` is healthy; a few pixels per metre or a covering below 10 % is a fault in one part, not a reason for a bigger picture.
+11. **A wall full of things is a list of things.** Pipes, boxes, lamps and vents that came as one mesh are worth more as separate models, each with its pivot on the wall or on the ground: the same twenty pieces then dress every other building.
+12. **Small pieces: one script with variants** (`gen.py paint monitor`), so that colours, bolts and helpers are written once. Give each variant its own texture scale; the grain of a big cabinet looks wrong on a telephone.
+13. **Louvres:** the distance between slats must be larger than the height of a slat, or they touch and `join` refuses them. Put a black plate behind them, not an open hole.
+14. **Look at a hanging thing from its own height.** A lamp with its pivot at the ceiling plate lies below the ground of the usual picture, and half of it is missing there.
+
+### A New Paint on a Finished Model
+
+- Keep the shape, the nodes and the clips. Cut the triangles along the edges of the new colour areas, and give the inside a second material with a texture that repeats. A field of tiles stays sharp this way at any distance; a repaint of one big picture does not.
+- Each colour area must be a convex outline. Split an L or a bay into two outlines, or the cut runs across the hull.
+- A cut puts new corners on one side of an edge only. Afterwards insert them into the neighbour triangle too, and unite corners closer than 0.03 mm. Then count open edges: the number must be the same as before the paint.
+- Compare old and new file by name: nodes, places, clips, overall size. Only materials and triangles may differ.
+- Keep the old export in a folder beside it until the owner has seen the new one.
+
+## 11. Before You Hand Over
 
 1. `WT=ok NM=0` for every part; no `left sharp` or `clamped` in the log where you wanted a bevel.
 2. `--critique`: `PART_INTERSECTION` only where parts are meant to sink in; no `Z_FIGHT`.

@@ -21,7 +21,7 @@ All numbers come from one short cut (man, side-swept fringe, drawn from four vie
 
 For the middle way build the mass first in grey, without any picture, and compare outlines. Ours met the drawing with 90 to 97 % overlap before the first strand was drawn. A wrong silhouette never gets better through strands.
 
-**The coat of an animal is not a haircut.** Short fur is sculpted lock by lock and baked, with a few solid tufts for the outline: `marmor-organic`, section 8. Cards only for its mane.
+**The coat of an animal is not a haircut.** Short fur is sculpted lock by lock and baked, with a few solid tufts for the outline: `marmor-animals`. Cards only for its mane.
 
 ## 2. Plan the Cut
 

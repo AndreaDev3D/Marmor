@@ -41,7 +41,8 @@ game_ready(target_tris=20000, texture_size=2048, lods=[1.0, 0.45, 0.18], collisi
 | `ao_distance` | 0.25 for a car, or its cabin turns black |
 | `ao_pose` | For whatever opens: `"open:0.5"` (the clip `open` at 0.5 s) or `"jawOpen"` (a shape key). Shade measured shut leaves door frames and mouths black. `remove_hidden` then also keeps what shows only when open. For limbs a list, `["rest", "bend:1"]`: shade stays only where every pose is dark |
 | `ao_map`, `ao_map_size` | Only for models with repeating sheets: one small shadow map for the whole model on the second UV set, on by default. `false` for kit pieces. See `marmor-environments`, section 8 |
-| `focus`, `focus_scale` | Screens, dials and labels: up to 16 times the pixels |
+| `focus`, `focus_scale` | Screens, dials, labels, eyes: up to 16 times the pixels |
+| `focus_tris` | The same parts get up to 16 times more triangles than their size asks for: round eyes on a big animal |
 | `remove_hidden=true` | Drops whole parts that cannot be seen from outside, not single faces. Not for models that open |
 
 While working use `texture_size=512` and one level, `lods=[1.0]`; run the full call at the end.
@@ -75,14 +76,17 @@ Rules:
 2. **Model everything closed, straight and at rest.** Limits count from there: degrees for `revolute`, model units for `prismatic`.
 3. **Pivot = the real hinge.** The middle of the axle for a wheel, the pin for a lever, the edge of the panel for a door, slightly outside the skin. A pivot inside a panel drives its edge into the frame. For a panel in a deep frame take the outer face of the frame.
 4. **Test the direction and the whole way**, with `clearance` on turned copies as above: closed, just opened (5 to 10 degrees, where most hinges fail), half, fully open. `CLEAR` is good, `INTERSECTING` needs another pivot or more gap. `_` names stay out of the export.
-5. **What rides along** (glass, handles, mirrors, lamps that switch) gets `joint("door", "fixed")`. Without it, it stays behind in the body.
+5. **What rides along** (glass, handles, mirrors, lamps that switch) gets `joint("door", "fixed")`. Without it, it stays behind in the body. Then add `join_fixed=true` to `game_ready`: what is fixed to a moving part becomes one mesh with it, on every level. A lift with 12 parts on its arms went from 14 draw calls to 2. Leave it out when the game must reach such a part by its name, to hide it, light it or stretch it.
 6. **Leave room.** 0.3 mm or more round pins and drums on small objects, 5 to 10 mm round car panels. A slide needs a hollow as long as its travel.
 7. **Parts that press in** need a pocket behind them; doors need the inside of the frame modelled, because it will be seen.
 8. **Movements that meet are tested together:** steering at full lock and full bump, a crane at the corners of its travel. A crane is three nested `prismatic` joints: bridge, trolley, hook.
-9. **Clips, if the game wants them:** `animate("open", "door", [(0, 0), (1.2, -100)])` puts the movement in the file, one line per moving part, and `--view iso@open` shows four moments of it, `--out open.gif` plays it. Timing, walk cycles, loops in each engine: the `marmor-animation` skill.
-10. **Sliding doors:** leave room for handles, bolts and trim, not only for the panel, and check what the open leaf covers.
+9. **What is stretched stays on its own:** the ropes of a crane are scaled when the hook goes down, so they are a part with the pivot at their upper end, not joined with the hook.
+10. **Clips, if the game wants them:** `animate("open", "door", [(0, 0), (1.2, -100)])` puts the movement in the file, one line per moving part, and `--view iso@open` shows four moments of it, `--out open.gif` plays it. Timing, walk cycles, loops in each engine: the `marmor-animation` skill.
+11. **Sliding doors:** leave room for handles, bolts and trim, not only for the panel, and check what the open leaf covers.
 
 Copies: `mirror(x)` joins the copy to the original when it touches the centre plane. For a separate right-hand part use `scale(-1, 1, 1)`. `game_ready` refuses `inst` copies; use `array(..., union=false)` or real parts.
+
+**A second tool of the same family** (axe after pickaxe): write a small program that takes the finished script and replaces only the part that differs. Handle, grips, sockets, scale and paint stay the same to the millimetre, and every hand pose fits.
 
 **Changing a model that is already baked**
 
