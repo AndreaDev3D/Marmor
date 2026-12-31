@@ -74,7 +74,7 @@ fn max_positional(op: &str) -> usize {
         "box_trim" => 3,
         "connect" | "split" | "rip" | "collapse" | "delete_edge_loop" => 1,
         "groove" => 3,
-        "join" => 64,
+        "join" => 1024,
         "grid_fill" => 0,
         "snap_to_symmetry" => 4,
         _ => 0,

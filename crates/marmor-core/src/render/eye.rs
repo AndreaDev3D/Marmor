@@ -2,7 +2,7 @@
 //! Shows what a preview from far away hides, above all how blurred a texture is up close.
 
 use super::overlay::{self, ViewStyle, Wire};
-use super::{collect, shows_back, Framebuffer, Marks, RenderTri, StudioLights, TexShade, TriTex, OPAQUE_LIGHT, TRANSLUCENT_LIGHT};
+use super::{collect, shows_back, Framebuffer, Marks, RenderTri, StudioLights, TexShade, OPAQUE_LIGHT, TRANSLUCENT_LIGHT};
 use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::mesh::PolyMesh;
@@ -243,7 +243,7 @@ fn draw(fb: &mut Framebuffer, piece: &Piece, t: &RenderTri, v: &View<'_>, vp: (i
         let slots = tex.slots();
         fb.raster_tri_shaded(piece.p, vp, opaque, |b1, b2| {
             let (b, dist) = at(b1, b2);
-            tex.at(b, &s, |k, uv| slots[k].as_ref().map(|i| i.sample(uv, TriTex::lod(i, unit[k] * dist * dist))))
+            tex.at(b, &s, |k, uv| slots[k].as_ref().map(|i| i.sample_patch(uv, unit[k] * dist * dist)))
         });
         return;
     }

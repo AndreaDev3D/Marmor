@@ -861,9 +861,8 @@ fn layouts_cross(targets: &[&PolyMesh], faces: &[Vec<usize>]) -> bool {
 /// The layout that a part has, as one piece at the texel density of the others, and how much of
 /// the box around it is filled.
 fn block(m: &PolyMesh, faces: &[usize], k: u32, boost: f64) -> (Island, f64) {
-    let area3: f64 = faces.iter().map(|&f| m.face_area(f)).sum();
     let area2: f64 = faces.iter().map(|&f| uv_area(&m.faces[f].uvs)).sum();
-    let s = if area2 > 1e-18 { (area3 / area2).sqrt() * boost } else { 0.0 };
+    let s = unit_scale(m, faces) * boost;
     let mut i = Island { corners: Vec::new(), pts: Vec::new(), size: [0.0; 2], low: [0.0; 2] };
     for &f in faces {
         i.take(k, f, &m.faces[f].uvs, s);
@@ -872,6 +871,33 @@ fn block(m: &PolyMesh, faces: &[usize], k: u32, boost: f64) -> (Island, f64) {
     let fill = area2 * s * s / (i.size[0] * i.size[1]).fmax(1e-300);
     (i, fill)
 }
+
+/// The scale that brings the UVs of `faces` to model units, by area. Triangles without width have
+/// areas that are only rounding, and their quotient can be anything: one of them, 25 cm long, was laid
+/// out kilometres long and left no pixels for the rest. So the edges set a limit: no layout gets much
+/// longer than the edges it shows.
+fn unit_scale(m: &PolyMesh, faces: &[usize]) -> f64 {
+    let (mut area3, mut area2, mut len3, mut len2) = (0.0, 0.0, 0.0, 0.0);
+    for face in faces.iter().map(|&f| (f, &m.faces[f])).filter(|(_, x)| x.uvs.len() == x.verts.len()) {
+        let (f, x) = face;
+        area3 += m.face_area(f);
+        area2 += uv_area(&x.uvs);
+        for i in 0..x.verts.len() {
+            let j = (i + 1) % x.verts.len();
+            len3 += (m.verts[x.verts[j]] - m.verts[x.verts[i]]).len();
+            let (du, dv) = ((x.uvs[j][0] - x.uvs[i][0]) as f64, (x.uvs[j][1] - x.uvs[i][1]) as f64);
+            len2 += (du * du + dv * dv).sqrt();
+        }
+    }
+    if area2 <= 1e-18 || len2 <= 0.0 {
+        return 0.0;
+    }
+    (area3 / area2).sqrt().fmin(LONGEST_EDGES * len3 / len2)
+}
+
+/// How much longer than on the model the edges of a layout may be, all together. Unwrapping by area
+/// stays far below that, also where it stretches.
+const LONGEST_EDGES: f64 = 4.0;
 
 fn uv_area(uv: &[[f32; 2]]) -> f64 {
     (0..uv.len()).map(|i| (uv[i], uv[(i + 1) % uv.len()])).map(|(p, q)| p[0] as f64 * q[1] as f64 - q[0] as f64 * p[1] as f64).sum::<f64>().abs() * 0.5
@@ -1006,16 +1032,7 @@ fn unwrap_islands(m: &PolyMesh, faces: &[usize], k: u32, boost: f64) -> Result<V
     let mut out = Vec::new();
     let islands = crate::marks::uv_islands(&w).into_iter().map(|isl| isl.into_iter().filter(|f| chosen.contains(f)).collect::<Vec<_>>());
     for isl in split_folds(&w, islands.collect()) {
-        let (mut area3, mut area2) = (0.0, 0.0);
-        for &f in &isl {
-            let uv = &w.faces[f].uvs;
-            if uv.len() != w.faces[f].verts.len() {
-                continue;
-            }
-            area3 += w.face_area(f);
-            area2 += uv_area(uv);
-        }
-        let s = if area2 > 1e-18 { (area3 / area2).sqrt() * boost } else { 0.0 };
+        let s = unit_scale(&w, &isl) * boost;
         let mut i = Island { corners: Vec::new(), pts: Vec::new(), size: [0.0; 2], low: [0.0; 2] };
         for &f in &isl {
             i.take(k, f, &w.faces[f].uvs, s);
@@ -1171,6 +1188,8 @@ fn band_cells(cells: &[Cell], side: usize, rows: usize) -> Vec<Vec<u32>> {
 struct Hit {
     tri: u32,
     b: [f64; 3],
+    /// The back of a surface that is seen from both sides.
+    back: bool,
 }
 
 /// The targets as rays meet them: one tree per target when each reads only its own source, or one of
@@ -1195,7 +1214,15 @@ fn project(src: &Surface, over: &[TriBvh], k: u32, p: Vec3, n: Vec3, cage: f64, 
         let (d20, d21) = (d.dot(e1), d.dot(e2));
         let det = (d00 * d11 - d01 * d01).fmax(1e-300);
         let (v, w) = ((d11 * d20 - d01 * d21) / det, (d00 * d21 - d01 * d20) / det);
-        Hit { tri: face as u32, b: [1.0 - v - w, v, w] }
+        Hit { tri: face as u32, b: [1.0 - v - w, v, w], back: false }
+    };
+    // Leaves drawn on cards: where the picture is empty one looks through, and both sides count.
+    let empty = |h: &Hit| {
+        let t = &src.tris[h.tri as usize];
+        src.mats[t.mat as usize].maps.as_ref().is_some_and(|m| match (m.alpha, &m.base_color) {
+            (crate::texture::AlphaMode::Mask(cut), Some(x)) => read(x, m.uv.apply(t.uv_at(h.b)), None)[3] < cut,
+            _ => false,
+        })
     };
     // From the cage inwards: the outermost surface facing the same way is the visible one. It may
     // lie deeper than the cage is high, as the floor of a recess does.
@@ -1215,11 +1242,22 @@ fn project(src: &Surface, over: &[TriBvh], k: u32, p: Vec3, n: Vec3, cage: f64, 
     // The closest surface so far, and whether the outermost one clearly belongs elsewhere.
     let mut best: Option<(usize, Vec3)> = None;
     let mut foreign = false;
-    for turn in 0..10 {
+    let (mut turn, mut holes) = (0, 0);
+    while turn < 10 && holes < 200 {
         if turn >= 6 && best.is_none() {
             break;
         }
         let Some(h) = bvh.raycast_range(from, -n, 1e-7, left, None) else { break };
+        let step = h.t + cage * 1e-5;
+        let there = hit(h.face_idx, h.point);
+        if empty(&there) {
+            (from, left, holes) = (from - n * step, left - step, holes + 1);
+            continue;
+        }
+        let back = !near && src.mats[src.tris[there.tri as usize].mat as usize].double_sided;
+        if back && h.normal.dot(n) < -0.05 {
+            return Some(Hit { back, ..there });
+        }
         if h.normal.dot(n) > 0.05 && best.is_none_or(|b| off(h.point) < off(b.1)) {
             // The outermost is only given up for a closer one, so it may be judged strictly.
             let own = own(h.point);
@@ -1231,9 +1269,7 @@ fn project(src: &Surface, over: &[TriBvh], k: u32, p: Vec3, n: Vec3, cage: f64, 
                 best = Some((h.face_idx, h.point));
             }
         }
-        let step = h.t + cage * 1e-5;
-        from = from - n * step;
-        left -= step;
+        (from, left, turn) = (from - n * step, left - step, turn + 1);
     }
     if let Some((face, at)) = best {
         return Some(hit(face, at));
@@ -1341,7 +1377,7 @@ impl Rays<'_> {
                         let q = lerp3(&c.p, w);
                         inside[i] = m;
                         let n = lerp3(&c.n, w).normalized();
-                        let hit = c.same.map(|tri| Hit { tri, b: w }).or_else(|| project(src, over, c.target, q, n, cage, true));
+                        let hit = c.same.map(|tri| Hit { tri, b: w, back: false }).or_else(|| project(src, over, c.target, q, n, cage, true));
                         let q = if c.same.is_some() { q } else { hit.as_ref().map_or(q, |h| lerp3(&src.tris[h.tri as usize].p, h.b)) };
                         let turn = paint::cell_rand(x as i64, y as i64, 1, 0xA0);
                         let there = world.posed.zip(hit.as_ref()).map(|(s, h)| {
@@ -2031,10 +2067,10 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                         }
                         seen = true;
                         let n = lerp3(&c.n, b).normalized();
-                        let (tri, sb) = match c.same {
-                            Some(t) => (t, b),
+                        let (tri, sb, back) = match c.same {
+                            Some(t) => (t, b, false),
                             None => match project(&src, &over, c.target, lerp3(&c.p, b), n, cage, !o.cutout) {
-                                Some(h) => (h.tri, h.b),
+                                Some(h) => (h.tri, h.b, h.back),
                                 None => {
                                     missed += usize::from(a.n == 0);
                                     continue;
@@ -2043,6 +2079,7 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
                         };
                         let t = &src.tris[tri as usize];
                         let sn = if c.same.is_some() { n } else { lerp3(&t.n, sb).normalized() };
+                        let sn = if back { -sn } else { sn };
                         let mut occ = masks.read(&masks.occlusion, c.island, sx, sy, side);
                         let mut texel = None;
                         if held[c.target as usize] {
@@ -2310,4 +2347,28 @@ fn work_out(targets: &[&PolyMesh], source: Option<&[&PolyMesh]>, context: &[&Pol
         glass: Vec::new(),
     };
     Ok(Kept { uvs: atlas.uvs, maps, glow: glow.then_some(strength), report })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mesh of one triangle with these corners and UVs.
+    fn triangle(at: [[f64; 3]; 3], uvs: [[f32; 2]; 3]) -> PolyMesh {
+        let mut m = PolyMesh::new();
+        m.verts.extend(at.iter().map(|p| Vec3::new(p[0], p[1], p[2])));
+        let f = m.add_face(vec![0, 1, 2], 0, None);
+        m.faces[f].uvs = uvs.to_vec();
+        m
+    }
+
+    #[test]
+    fn a_triangle_without_width_does_not_grow_in_the_layout() {
+        let normal = triangle([[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 2.0, 0.0]], [[0.0, 0.0], [0.5, 0.0], [0.0, 0.5]]);
+        assert!((unit_scale(&normal, &[0]) - 4.0).abs() < 1e-9, "by area, as before");
+        // 25 cm long and a hair wide; its UVs lie on a line but for rounding.
+        let sliver = triangle([[0.0, 0.0, 0.0], [0.25, 0.0, 0.0], [0.1, 1e-4, 0.0]], [[0.0, 0.0], [0.25, 0.0], [0.1, 1e-14]]);
+        let long = unit_scale(&sliver, &[0]) * 0.25;
+        assert!(long <= 0.25 * LONGEST_EDGES * 1.01, "laid out {long} m long");
+    }
 }

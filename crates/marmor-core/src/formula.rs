@@ -660,7 +660,7 @@ fn call(f: Fun, a: &[Term], s: &mut State) -> f64 {
             }
             let seed = or(3, 0.0) as i64;
             match f {
-                // The noise of the script itself, -1..1.
+                // The noise of the script itself, 0..1.
                 Fun::Noise => crate::noise::fbm(Vec3::new(p[0], p[1], p[2]), 1, 0.5, 0),
                 Fun::Folds => 1.0 - (2.0 * value_noise(p, seed) - 1.0).abs(),
                 Fun::Cells => cell(p, seed).0,

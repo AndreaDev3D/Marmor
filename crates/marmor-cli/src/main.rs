@@ -33,7 +33,7 @@ fn print_help() {
            marmor lint [--unit UNIT] [--strict|--no-strict] [--no-fs] [--allow-import-dir DIR] [--raw-box] [--json] [--dialect pipe|compact] [file|-]\n\
            marmor render [--scene] [--no-fs] [--allow-import-dir DIR] [--size 512] [--view quad|front|back|right|left|top|iso] --out preview.png [file|-]\n\
            marmor render ... --view VIEW --scale PX_PER_UNIT --size WxH [--center X,Y,Z | --origin-px PX,PY] [--right AX --up AX] [--mode shaded|mask] [--bg studio|white|transparent] --out view.png\n\
-           marmor render ... --eye X,Y,Z --look X,Y,Z [--fov 60] --size WxH [--mode blur] --out view.png\n\
+           marmor render ... --eye X,Y,Z --look X,Y,Z [--fov 60] [--eye ... --look ...] --size WxH [--mode blur] --out view.png\n\
            marmor fit --ref calibration.json [--tol PX] [--parts a,b] [--out fit.png] [--overlay-scale 2] [--no-overlay] [--json] [--validate] [file|-]\n\
            marmor draw [--scene] [--no-fs] [--allow-import-dir DIR] --out blueprint.svg [file|-]\n\
            marmor render | eval | draw | lint ... model.(glb|obj|stl)   a finished model instead of a script\n\
@@ -63,7 +63,8 @@ fn print_help() {
                                  front|back|right|left|top|bottom (or --right/--up axes) and --size WxH;\n\
                                  --center X,Y,Z = model point at the image centre (or --origin-px of the model origin)\n\
            --eye X,Y,Z           Stand there and look at --look X,Y,Z, as in a first-person game; --fov 60 is the\n\
-                                 angle from top to bottom; --mode blur shows where images are magnified\n\
+                                 angle from top to bottom; --mode blur shows where images are magnified.\n\
+                                 Each further --eye is one more picture on the same sheet\n\
            --mode mask           Flat silhouette instead of studio shading;  --bg transparent: alpha background\n\
            --ref JSON            (fit) Reference calibration: per view image, crop, origin_px, px_per_unit, right/up\n\
                                  axes, traced outline/outline_px polylines or a mask image (see marmor spec --topic fit)\n\
@@ -356,6 +357,7 @@ fn main() {
         v
     };
 
+    let mut shots: Vec<serde_json::Map<String, serde_json::Value>> = Vec::new();
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
@@ -383,6 +385,10 @@ fn main() {
             }
             "--eye" | "--look" => {
                 need(i, "X,Y,Z (model units)");
+                // One more --eye is one more picture; what is not said again stays as it was.
+                if args[i] == "--eye" && cam_json.contains_key("eye") {
+                    shots.push(["eye", "look", "fov"].iter().filter_map(|k| Some((k.to_string(), cam_json.get(*k)?.clone()))).collect());
+                }
                 cam_json.insert(args[i].trim_start_matches('-').into(), serde_json::json!(nums(&args[i + 1], 3, &args[i])));
                 i += 2;
             }
@@ -603,6 +609,8 @@ fn main() {
         cam_json.clear();
     }
     let film = render_path.as_ref().and_then(|p| p.extension()).is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+    // The cameras before the last one: all their pictures go into one file.
+    let mut earlier: Vec<marmor_core::render::MeasuredSpec> = Vec::new();
     let measured: Option<marmor_core::render::MeasuredSpec> = if cam_json.is_empty() {
         None
     } else {
@@ -629,13 +637,22 @@ fn main() {
         };
         let wh = if raw.contains(['x', 'X', ',']) { nums(raw, 2, "--size") } else { vec![nums(raw, 1, "--size")[0]; 2] };
         cam_json.insert("size".into(), serde_json::json!(wh));
-        match marmor_core::render::MeasuredSpec::from_json(&serde_json::Value::Object(cam_json)) {
-            Ok(s) => Some(s),
-            Err(e) => {
+        if film && !shots.is_empty() {
+            eprintln!("ERR: a film has one camera; give --eye once");
+            process::exit(2);
+        }
+        let spec = |cam: serde_json::Map<String, serde_json::Value>| {
+            marmor_core::render::MeasuredSpec::from_json(&serde_json::Value::Object(cam)).unwrap_or_else(|e| {
                 eprintln!("ERR: {e}");
                 process::exit(2);
-            }
+            })
+        };
+        for s in std::mem::take(&mut shots) {
+            let mut cam = cam_json.clone();
+            cam.extend(s);
+            earlier.push(spec(cam));
         }
+        Some(spec(cam_json))
     };
     if measured.is_none() && render_size_raw.as_deref().is_some_and(|s| s.contains(['x', 'X', ','])) {
         eprintln!("ERR: --size WxH needs a measured camera (--scale); preview renders are square");
@@ -694,7 +711,6 @@ fn main() {
     }
 
     // A model instead of a script: to look at it, draw it or check it, also when parts of it touch.
-    // A .gltf is none that can be read, and the error says so.
     let model = in_file.as_deref().filter(|p| [".glb", ".gltf", ".obj", ".stl"].iter().any(|e| p.to_ascii_lowercase().ends_with(e)));
     let strict = strict.unwrap_or(model.is_none());
     let src = match in_file.as_deref() {
@@ -813,15 +829,16 @@ fn main() {
                 process::exit(if out.report.pass { 0 } else { 4 });
             }
             if let (Some(png), Some(spec)) = (&render_path, &measured) {
-                let res = scene
-                    .render_measured_bytes(None, export_scene, spec)
-                    .map_err(|e| e.to_string())
+                let shoot = |s: &marmor_core::render::MeasuredSpec| scene.render_measured_bytes(None, export_scene, s).map_err(|e| e.to_string());
+                let res = if earlier.is_empty() { shoot(spec) } else { earlier.iter().chain([spec]).map(shoot).collect::<Result<Vec<_>, _>>().and_then(|p| marmor_core::render::contact_sheet(&p)) }
                     .and_then(|b| std::fs::write(png, b).map_err(|e| e.to_string()));
                 if let Err(e) = res {
                     eprintln!("ERR: render failed: {e}");
                     process::exit(1);
                 }
-                eprintln!("NOTE: measured render {} -> {}", spec.describe(), png.display());
+                for s in earlier.iter().chain([spec]) {
+                    eprintln!("NOTE: measured render {} -> {}", s.describe(), png.display());
+                }
                 if let Some(note) = scene.camera_note(spec) {
                     eprintln!("NOTE: {note}");
                 }

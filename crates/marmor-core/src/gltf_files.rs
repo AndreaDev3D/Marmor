@@ -3,6 +3,7 @@
 
 use crate::hash::HashSet;
 use crate::texture::Texture;
+use serde_json::Value;
 use std::collections::BTreeSet;
 #[cfg(not(target_arch = "wasm32"))]
 use std::io::{Read, Write};
@@ -49,6 +50,91 @@ impl Gltf {
         }
         out
     }
+}
+
+/// The path in a URI of a `.gltf`, below the folder of the file.
+fn beside(uri: &str) -> Result<PathBuf, String> {
+    let wrong = || format!("the .gltf names a file outside its own folder, or none that can be read: '{}'", uri.chars().take(80).collect::<String>());
+    let (b, mut out, mut i) = (uri.as_bytes(), Vec::with_capacity(uri.len()), 0);
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = b.get(i + 1..i + 3).filter(|h| h.iter().all(u8::is_ascii_hexdigit)).and_then(|h| std::str::from_utf8(h).ok());
+            out.push(hex.and_then(|h| u8::from_str_radix(h, 16).ok()).ok_or_else(wrong)?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    let path = String::from_utf8(out).map_err(|_| wrong())?;
+    if path.is_empty() || path.contains([':', '\\', '\0']) || path.starts_with('/') || path.split('/').any(|p| p == "..") {
+        return Err(wrong());
+    }
+    Ok(PathBuf::from(path))
+}
+
+/// A `.gltf` with the files beside it as one `.glb`, and the files that were read.
+pub(crate) fn as_glb(file: &Path) -> Result<(Vec<u8>, Vec<PathBuf>), String> {
+    let folder = file.parent().unwrap_or(Path::new(""));
+    let most = crate::import::MAX_GLB_BYTES;
+    let mut files = vec![file.to_path_buf()];
+    let mut read = |path: PathBuf, so_far: usize| -> Result<Vec<u8>, String> {
+        let len = std::fs::metadata(&path).map_err(|e| format!("cannot read '{}' of the .gltf: {e}", path.display()))?.len();
+        if len > most.saturating_sub(so_far) as u64 {
+            return Err(format!("the .gltf and its files exceed the max size ({most} bytes)"));
+        }
+        let bytes = std::fs::read(&path).map_err(|e| format!("cannot read '{}' of the .gltf: {e}", path.display()))?;
+        files.push(path);
+        Ok(bytes)
+    };
+    // A link in the folder may not lead out of it.
+    let inside = |uri: &str| -> Result<PathBuf, String> {
+        let path = folder.join(beside(uri)?);
+        let home = std::fs::canonicalize(if folder.as_os_str().is_empty() { Path::new(".") } else { folder });
+        match (std::fs::canonicalize(&path), home) {
+            (Ok(p), Ok(home)) if !p.starts_with(&home) => Err(format!("the .gltf names a file outside its own folder: '{uri}'")),
+            _ => Ok(path),
+        }
+    };
+    let json = read(file.to_path_buf(), 0)?;
+    let mut g: Value = serde_json::from_slice(&json).map_err(|e| format!("glTF JSON parse: {e}"))?;
+    let mut bin: Vec<u8> = Vec::new();
+    let mut starts = Vec::new();
+    for b in g.get("buffers").and_then(Value::as_array).into_iter().flatten() {
+        let uri = b.get("uri").and_then(Value::as_str).ok_or("a buffer of the .gltf names no file")?;
+        starts.push(bin.len());
+        bin.extend(read(inside(uri)?, bin.len())?);
+        bin.resize(bin.len().next_multiple_of(4), 0);
+    }
+    for v in g.get_mut("bufferViews").and_then(Value::as_array_mut).into_iter().flatten() {
+        let from = v.get("buffer").and_then(Value::as_u64).and_then(|i| starts.get(i as usize)).ok_or("a view of the .gltf names no buffer")?;
+        let at = v.get("byteOffset").and_then(Value::as_u64).unwrap_or(0).saturating_add(*from as u64);
+        v["buffer"] = 0.into();
+        v["byteOffset"] = at.into();
+    }
+    let mut views = Vec::new();
+    let first = g.get("bufferViews").and_then(Value::as_array).map_or(0, Vec::len);
+    for image in g.get_mut("images").and_then(Value::as_array_mut).into_iter().flatten() {
+        let Some(uri) = image.get("uri").and_then(Value::as_str).map(str::to_string) else { continue };
+        let bytes = read(inside(&uri)?, bin.len())?;
+        let jpeg = bytes.starts_with(&[0xFF, 0xD8]);
+        if let Some(o) = image.as_object_mut() {
+            o.remove("uri");
+            o.insert("bufferView".into(), (first + views.len()).into());
+            o.insert("mimeType".into(), if jpeg { "image/jpeg" } else { "image/png" }.into());
+        }
+        views.push(serde_json::json!({ "buffer": 0, "byteOffset": bin.len(), "byteLength": bytes.len() }));
+        bin.extend(bytes);
+        bin.resize(bin.len().next_multiple_of(4), 0);
+    }
+    if !views.is_empty() {
+        match g.get_mut("bufferViews").and_then(Value::as_array_mut) {
+            Some(l) => l.extend(views),
+            None => g["bufferViews"] = views.into(),
+        }
+    }
+    g["buffers"] = serde_json::json!([{ "byteLength": bin.len() }]);
+    Ok((Gltf { json: g.to_string(), bin, images: Vec::new() }.glb(), files))
 }
 
 /// `name` as a file name that every system takes, Windows too, at most 100 bytes long.

@@ -447,7 +447,7 @@ const MAX_TOTAL_COMP_STEPS: usize = 8192;
 const MAX_MACRO_DEPTH: usize = 16;
 /// Stops a script that runs away (macros of macros multiply at every level); a generated character
 /// uses some thousands.
-const MAX_MACRO_CALLS: usize = 16_384;
+const MAX_MACRO_CALLS: usize = 65_536;
 
 /// Count-like arguments (segs, levels, n, degree) must be whole non-negative integers.
 fn whole_count(v: f64, ctx: &str) -> Result<usize, String> {
@@ -1887,6 +1887,10 @@ impl<'a> Parser<'a> {
                 let first = items.remove(0).as_mesh(ctx)?;
                 if items.is_empty() {
                     return Ok(first);
+                }
+                // Open surfaces enclose nothing, so a boolean cannot melt them: leaves, cards and cloths are put side by side.
+                if first.surface || items.iter().any(|v| matches!(v, Val::Mesh(m) if m.surface)) {
+                    return self.apply_pipe_op(first, "join", vec![Val::List(items)], HashMap::default(), line);
                 }
                 self.listed_from.first = 2;
                 let keep_looks = HashMap::from_iter([("material_mode".to_string(), Val::Str("transfer".into()))]);

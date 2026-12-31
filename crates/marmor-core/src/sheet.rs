@@ -204,6 +204,60 @@ pub fn bake_tile(name: &str, part: (&str, &PolyMesh), size: f64, o: &BakeOptions
     Ok(Sheet { name: name.into(), material, size: [size, size], strips: Vec::new() })
 }
 
+/// `sides` upright see-through pictures of `part`, crossed on its middle axis: what a tree or a bush
+/// is from far away. Each picture is two triangles and all share one square texture, side by side.
+pub fn bake_billboard(name: &str, part: &PolyMesh, sides: usize, o: &BakeOptions, cache: &mut MaskCache) -> Result<PolyMesh, String> {
+    if part.faces.is_empty() {
+        return Err("the part is empty".into());
+    }
+    let b = part.aabb();
+    let middle = Vec3::new((b.min.x + b.max.x) * 0.5, (b.min.y + b.max.y) * 0.5, 0.0);
+    let (pad, share) = (o.padding.unwrap_or((o.resolution / 256).max(2)) as f64 / o.resolution as f64, 1.0 / sides as f64);
+    let turn = |k: usize| 180.0 * k as f64 * share;
+    let (mut turned, mut windows) = (Vec::new(), Vec::new());
+    for k in 0..sides {
+        let mut m = part.clone();
+        m.translate_object(-middle);
+        m.rotate_object_deg(0.0, 0.0, -turn(k));
+        let b = m.aabb();
+        let (low, high) = ([b.min.x, b.min.z], [b.max.x, b.max.z]);
+        if high[0] - low[0] <= 0.0 || high[1] - low[1] <= 0.0 {
+            return Err("the part is flat and has no height or width to photograph".into());
+        }
+        let f = Facing { up: Vec3::Z, n: Vec3::new(0.0, -1.0, 0.0), low, high, front: -b.min.y, depth: b.size().y };
+        let u = k as f64 * share;
+        windows.push(Window { low, high, uv: [u + pad, pad, u + share - pad, 1.0 - pad], f });
+        turned.push(m);
+    }
+    let parts: Vec<&PolyMesh> = turned.iter().collect();
+    let mut material = shoot(name, &parts, &windows, [0.0; 3], o, true, cache)?;
+    material.double_sided = true;
+    // Relief needs the light of the picture's own plane, and these sheets are lit as a crown is.
+    if let Some(maps) = material.maps.as_mut().map(Arc::make_mut) {
+        maps.normal = None;
+    }
+    let mut out = PolyMesh::new();
+    out.materials = vec![material];
+    for (k, w) in windows.iter().enumerate() {
+        let mut q = PolyMesh::new();
+        let v = [(w.low[0], w.low[1]), (w.high[0], w.low[1]), (w.high[0], w.high[1]), (w.low[0], w.high[1])].map(|(x, z)| q.add_vert(Vec3::new(x, 0.0, z)));
+        q.rotate_deg(0.0, 0.0, turn(k));
+        let v = v.map(|i| out.add_vert(q.verts[i] + middle));
+        out.add_face(v.to_vec(), 0, None);
+        let last = out.faces.len() - 1;
+        out.faces[last].uvs = [[w.uv[0], w.uv[1]], [w.uv[2], w.uv[1]], [w.uv[2], w.uv[3]], [w.uv[0], w.uv[3]]].map(|p| p.map(|x| x as f32)).into_iter().collect();
+    }
+    out.origin = part.origin;
+    out.surface = true;
+    // Lit from above and from its side, as the round plant is, whichever sheet one looks at.
+    let normals: Vec<Vec<Vec3>> = out.faces.iter().map(|f| f.verts.iter().map(|&v| {
+        let d = out.verts[v] - middle;
+        (Vec3::new(d.x, d.y, 0.0).normalized() * 0.6 + Vec3::Z).normalized()
+    }).collect()).collect();
+    crate::marks::set_custom_normals(&mut out, &normals);
+    Ok(out)
+}
+
 /// Put UVs back on the faces of `low`, a simplified `high`, that wear a sheet (`all`: on every
 /// face): every corner reads the picture where it lies on the original.
 pub fn carry_uvs(low: &mut PolyMesh, high: &PolyMesh, all: bool) {

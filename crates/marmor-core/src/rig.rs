@@ -66,7 +66,7 @@ impl JointKind {
     pub fn parse(s: &str) -> Result<Self, String> {
         match s.trim().to_lowercase().as_str() {
             "fixed" | "weld" | "rigid" => Ok(Self::Fixed),
-            "revolute" | "hinge" | "rotate" | "spin" => Ok(Self::Revolute),
+            "revolute" | "continuous" | "hinge" | "rotate" | "spin" => Ok(Self::Revolute),
             "prismatic" | "slide" | "slider" | "linear" => Ok(Self::Prismatic),
             other => Err(format!("unknown joint type '{other}' (valid: fixed, revolute, prismatic)")),
         }

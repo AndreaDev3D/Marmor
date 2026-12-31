@@ -282,3 +282,29 @@ fn a_gltf_without_files_is_refused_with_the_way_out() {
         assert!(e.contains("only the native program writes; use .glb"), "{e}");
     }
 }
+
+#[test]
+fn a_gltf_reads_back_like_the_glb() {
+    let dir = Folder::new("read_back");
+    let s = run("units(\"cm\")\na = sphere(2, 24) | mat(\"p\", color=\"#884422\") | paint(\"#22AA44\", mask=\"noise\", scale=2)\ngame_ready(target_tris=200, texture_size=64, lods=[1], name=\"a\", collision=\"none\")");
+    s.export_scene_path(&dir.0.join("a.gltf")).expect("the .gltf");
+    s.export_scene_path(&dir.0.join("a.glb")).expect("the .glb");
+    let load = |f: &str| {
+        let p = dir.0.join(f).to_string_lossy().replace('\\', "/");
+        run(&format!("units(\"cm\")\nb = load(\"{p}\")"))
+    };
+    let (g, b) = (load("a.gltf"), load("a.glb"));
+    let (g, b) = (g.get_part("b").expect("b"), b.get_part("b").expect("b"));
+    assert_eq!(g.verts.iter().map(|v| [v.x, v.y, v.z]).collect::<Vec<_>>(), b.verts.iter().map(|v| [v.x, v.y, v.z]).collect::<Vec<_>>());
+    assert_eq!(g.faces.len(), b.faces.len());
+    let images = |m: &marmor_core::mesh::PolyMesh| m.materials.iter().filter(|m| m.maps.is_some()).count();
+    assert!(images(g) > 0 && images(g) == images(b));
+    // No file outside the folder of the model.
+    for bad in ["../a.bin", "/a.bin", "C:/a.bin", "%2e%2e/a.bin"] {
+        let mut j: Value = serde_json::from_slice(&std::fs::read(dir.0.join("a.gltf")).expect("the .gltf")).expect("JSON");
+        j["buffers"][0]["uri"] = bad.into();
+        std::fs::write(dir.0.join("bad.gltf"), j.to_string()).expect("written");
+        let e = marmor_core::import::import_mesh(&dir.0.join("bad.gltf")).expect_err(bad);
+        assert!(e.contains("outside its own folder"), "{bad}: {e}");
+    }
+}

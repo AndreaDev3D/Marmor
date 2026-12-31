@@ -803,6 +803,52 @@ fn a_simplified_part_holds_up_in_its_shapes() {
 }
 
 #[test]
+fn focus_tris_gives_small_parts_more_triangles() {
+    let eye = |extra: &str| {
+        let s = run(&format!("skin = sphere(1, segs=96)\neye = sphere(0.1, segs=48, at=(0,-1.3,0))\ngame_ready(target_tris=2000, texture_size=128, lods=[1, 0.5], collision=\"none\", name=\"a\"{extra})"));
+        ["a_LOD0", "a_LOD1"].map(|n| {
+            let m = s.get_part(n).expect(n);
+            m.faces.iter().filter(|f| f.verts.iter().all(|&v| m.verts[v].y < -1.1)).count()
+        })
+    };
+    let (plain, more) = (eye(", focus=\"eye\""), eye(", focus=\"eye\", focus_tris=4"));
+    assert!((0..2).all(|i| more[i] > 2 * plain[i]), "{plain:?} -> {more:?}");
+    assert!(fails("a = box(1,1,1)\ngame_ready(focus_tris=2)").contains("needs focus="));
+}
+
+#[test]
+fn billboard_crosses_see_through_pictures() {
+    let s = run("tree = [cylinder(0.1, 2, at=(3,1,1)) | mat(\"bark\", color=\"#6b4a2f\"), sphere(0.8, at=(3,1,2.4)) | mat(\"leaf\", color=\"#3f7a35\")]\nfar = tree | billboard(sides=3, resolution=128)");
+    let far = s.get_part("far").expect("far");
+    assert_eq!(far.triangulated().faces.len(), 6);
+    let a = far.aabb();
+    assert!(a.min.z.abs() < 0.02 && (a.max.z - 3.2).abs() < 0.02 && ((a.min.x + a.max.x) * 0.5 - 3.0).abs() < 0.02, "{a:?}");
+    let m = &far.materials[0];
+    assert!(m.double_sided && far.faces.iter().all(|f| f.uvs.len() == 4));
+    // Beside the trunk the picture is empty, on the crown it is not.
+    let open = |m: &marmor_core::PolyMesh| {
+        let t = m.materials[0].maps.as_ref().and_then(|x| x.base_color.clone()).expect("picture");
+        let n = 32;
+        let empty = (0..n * n).filter(|i| t.sample([(i % n) as f32 / n as f32 + 0.01, (i / n) as f32 / n as f32 + 0.01], 0)[3] < 0.5).count();
+        empty as f64 / f64::from(n * n)
+    };
+    assert!((0.2..0.9).contains(&open(far)), "{}", open(far));
+    // One looks through the holes of a leaf that is drawn on a card, and sees its back too.
+    let s = run("_bars = [box(2.4, 0.1, 0.05, at=(0,-0.6+0.25*i,0)) | mat(\"bar\", color=\"#557733\") for i in range(6)] | move(0,0,0)\ntile_sheet(\"net\", \"_bars\", size=1, resolution=128, cutout=true)\ncard = grid(2, 2) | uv_tile(\"net\") | rot(90, 0, 0)\nback = card | rot(0, 0, 180)\na = card | billboard(sides=1, resolution=128)\nb = back | billboard(sides=1, resolution=128)");
+    for part in ["a", "b"] {
+        let share = open(s.get_part(part).expect(part));
+        assert!((0.3..0.8).contains(&share), "{part}: {share}");
+    }
+    assert!(fails("a = box(1,1,1) | billboard(sides=9)").contains("between 1 and 8"));
+}
+
+#[test]
+fn a_list_of_open_surfaces_is_one_part() {
+    let s = run("leaves = [grid(1, 0.2, nx=1, ny=1) | rot(0, 20, 0) | move(0, i, 0) for i in range(6)] | mat(\"leaf\", color=\"#3f7a35\")");
+    assert_eq!(s.get_part("leaves").expect("leaves").faces.len(), 6);
+}
+
+#[test]
 fn focus_gives_a_part_more_texels() {
     let area = |extra: &str| {
         let s = run(&format!("wall = box(2,0.1,2)\nscreen = box(0.2,0.1,0.2, at=(0,-0.2,0))\n{extra}"));
@@ -1167,4 +1213,29 @@ fn a_joined_part_that_loses_its_paint_says_so() {
     assert!(notes(&format!("{tube}a = box(1, 1, 0.2) | add(t)")).contains(lost));
     assert!(!notes(&format!("{tube}a = box(1, 1, 0.2) | add(t, material_mode=\"transfer\")")).contains(lost));
     assert!(!notes(&format!("{tube}a = t | add(box(1, 1, 0.2))")).contains(lost));
+}
+
+/// Bolts and a handle on a door become one mesh with it, what is bolted to the frame becomes part of
+/// the frame, and a lever that turns on the handle now hangs on the door.
+#[test]
+fn parts_on_fixed_joints_join_what_carries_them() {
+    let code = |more: &str| format!("frame = box(2,0.4,2,at=(0,0,1)) | mat(\"steel\", color=\"#808080\")\nsign = box(0.4,0.05,0.2,at=(0,0.3,1.5)) | mat(\"steel\") | joint(\"frame\", \"fixed\")\ndoor = box(0.9,0.1,1.8,at=(0,-0.4,1)) | mat(\"steel\") | joint(\"frame\", \"revolute\", axis=\"z\", pivot=(0.45,-0.4,1))\nhandle = box(0.1,0.1,0.3,at=(-0.3,-0.55,1)) | mat(\"steel\") | joint(\"door\", \"fixed\")\nbolt = box(0.05,0.05,0.05,at=(-0.3,-0.65,1.1)) | mat(\"steel\") | joint(\"handle\", \"fixed\")\nlever = box(0.3,0.05,0.05,at=(-0.2,-0.7,0.9)) | mat(\"steel\") | joint(\"handle\", \"continuous\", axis=\"y\", pivot=(-0.3,-0.7,0.9))\ngame_ready(target_tris=400, texture_size=128, samples=1, lods=[1,0.5], collision=\"none\", name=\"gate\"{more})");
+    let s = run(&code(", join_fixed=true"));
+    let mut names = s.part_names();
+    names.sort();
+    assert_eq!(names, ["door", "door_LOD1", "gate_LOD0", "gate_LOD1", "lever", "lever_LOD1"]);
+    let rig = |n: &str| s.part_rig(n).unwrap_or_else(|| panic!("no rig on {n}"));
+    assert_eq!(rig("lever").parent.as_deref(), Some("door"));
+    let part = |n: &str| s.get_part(n).unwrap_or_else(|e| panic!("{n}: {e}")).aabb();
+    for l in ["door", "door_LOD1"] {
+        assert!((part(l).min.y + 0.675).abs() < 0.03 && (part(l).max.z - 1.9).abs() < 0.03, "{l}: {:?}", part(l));
+    }
+    assert!((part("gate_LOD0").max.y - 0.325).abs() < 0.01, "the sign stands still with the frame");
+    let log = s.observe(0.0, None).text;
+    assert!(log.contains("2 part(s) on a fixed joint joined"), "{log}");
+    // Without the switch they stay apart, and the log says what that costs.
+    let s = run(&code(""));
+    assert!(s.get_part("bolt").is_ok() && s.get_part("sign").is_ok());
+    let log = s.observe(0.0, None).text;
+    assert!(log.contains("2 of them only hang on another one"), "{log}");
 }

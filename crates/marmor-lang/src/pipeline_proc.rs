@@ -35,13 +35,13 @@ pub(super) const FUNCS: &[&str] =
     &["scatter", "scatter_volume", "points_of", "raycast", "proximity", "sample_surface", "dist_to"];
 
 /// Generic names also handled here; they stay redefinable by `def` so older scripts keep working.
-const SOFT_FUNCS: &[&str] = &["len", "sum", "bbox", "volume", "area", "centroid", "exp", "log", "pow", "min", "max", "clamp", "floor", "ceil", "round", "sign"];
+const SOFT_FUNCS: &[&str] = &["len", "sum", "bbox", "volume", "area", "centroid", "exp", "log", "pow", "min", "max", "clamp", "smoothstep", "floor", "ceil", "round", "sign"];
 
 /// The functions that give a value inside a formula (`attr(expr=)`, `set_position`, ...), for its
 /// "did you mean" hint.
 pub(super) const IN_FORMULA: &[&str] = &[
     "abs", "acos", "area", "asin", "atan", "atan2", "bbox", "ceil", "centroid", "clamp", "cos", "deg", "dist_to", "exp", "floor", "len",
-    "log", "max", "min", "noise", "pick", "pow", "proximity", "rad", "rand", "random", "raycast", "round", "sample_surface", "sign", "sin",
+    "log", "max", "min", "noise", "pick", "pow", "proximity", "rad", "rand", "random", "raycast", "round", "sample_surface", "sign", "sin", "smoothstep",
     "sqrt", "sum", "tan", "volume", "voronoi",
 ];
 
@@ -110,6 +110,7 @@ fn allowed_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "pow" => &["x", "y"],
         "min" | "max" => &[],
         "clamp" => &["x", "lo", "hi"],
+        "smoothstep" => &["from", "to", "v"],
         "len" | "sum" => &["list"],
         _ => return None,
     })
@@ -124,7 +125,7 @@ fn max_positional(name: &str) -> usize {
         "bbox" | "volume" | "area" | "centroid" => 1,
         "exp" | "log" | "floor" | "ceil" | "round" | "sign" => 1,
         "pow" => 2,
-        "clamp" => 3,
+        "clamp" | "smoothstep" => 3,
         "min" | "max" => 64,
         "len" | "sum" => 1,
         _ => 0,
@@ -384,6 +385,19 @@ fn maths(name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Resul
             let lo = num(arg(pos, kw, 1, &["lo"]), 0.0, "lo", ctx)?;
             let hi = num(arg(pos, kw, 2, &["hi"]), 1.0, "hi", ctx)?;
             x()?.fmax(lo).fmin(hi)
+        }
+        // The same order of arguments as in a paint formula; `from` > `to` runs the other way.
+        "smoothstep" => {
+            let get = |i: usize, key: &str| num(arg(pos, kw, i, &[key]), f64::NAN, key, ctx);
+            let (from, to, v) = (get(0, "from")?, get(1, "to")?, get(2, "v")?);
+            if from.is_nan() || to.is_nan() || v.is_nan() {
+                return Err(format!("{ctx}: smoothstep(from, to, v) needs three numbers"));
+            }
+            if from == to {
+                return Err(format!("{ctx}: smoothstep needs from and to to differ (got {from})"));
+            }
+            let t = ((v - from) / (to - from)).fmax(0.0).fmin(1.0);
+            t * t * (3.0 - 2.0 * t)
         }
         _ => {
             // min / max of numbers or of one list of numbers.

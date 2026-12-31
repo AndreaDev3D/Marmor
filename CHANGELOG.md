@@ -5,13 +5,37 @@
 - **Whole animals:** `sdf_cones` (a body of round cones in one field), `sdf_plates` (fins, webs, back plates), `sdf_mouth`
   (a mouth that is handed over shut and opens with the bone `jaw`), `eyelids` and `eyelid_bones` (lids that grow out of
   the head and shut without touching the eyeball), and `armature(weights="capsules")` for bodies much thicker than their
-  legs. See the organic skill, section 8.
+  legs. New skill `marmor-animals`.
 - **Formulas:** `paint(expr="...")` paints by a formula of the place, and `sdf_displace(expr=)` understands the same
   language: named steps, lists of the script (`sum(... for a, b in LIST)`, `table`, `near`, `strokes`), fields
   (`at(head)`), scales (`cells`) and noise. What several layers ask for at one point is worked out once.
+- **`smoothstep(from, to, v)` in shape formulas too** (`set_position`, `attr`, radii), with the order of a paint formula.
 - **Hidden seams:** `hide_seams(toward=(x,y,z))` on teeth, horns, claws and hoses. `bake` and `game_ready` then open each
   piece with one cut on the side that looks to that point, on every level of detail, instead of laying it out in flat
   patches with seams all around. `hide_seams(expr=)` says by a formula where nobody looks.
+- **Pictures of baked models without false edges:** `render` reads a relief image (normal map) in the blended directions it
+  was baked in, as game engines do. Before, the borders of the texture layout showed as edges on smooth skin.
+- **`focus_tris` in `game_ready`:** the parts in `focus` get more triangles, not only more pixels: round eyes on a big
+  animal.
+- **Plants, far away:** `billboard(sides=3)` takes upright pictures of a tree, a bush or a tuft of grass and crosses them:
+  6 triangles that hold the shade of the plant and keep its wind weights. `trim_sheet(cutout=true)` counts both sides of a
+  leaf now, crossing cards are no mistake any more, and `join([...])` puts many open sheets together. New skill
+  `marmor-plants`.
+- **`join_fixed=true` in `game_ready`:** what hangs on a moving part by a `"fixed"` joint (the handle on a door, the pads on
+  a lift) becomes one mesh with it, on every level, instead of a draw call of its own.
+- **Seams, zips and welds that bend:** `uv_trim("sheet", "strip", along="grid")` runs a strip along a ribbon of quads,
+  whichever way it goes, at its real size. A small sharp piece that repeats replaces a huge texture. See the environments
+  skill, section 3.
+- **`load("model.gltf")`** and `render model.gltf` read a `.gltf` with its files beside it, as they read a `.glb`. Files
+  outside its own folder are refused.
+- **Correction in the reference:** `noise(x, y, z)` in formulas goes from 0 to 1 with a mean of 0.5.
+- **Several cameras in one call:** `render --eye … --look … --eye … --look …` gives one sheet of pictures.
+- **`"continuous"` joints** are understood as joints that turn without an end.
+- **Triangles without width no longer blur a texture:** one of them could be laid out kilometres long, and the rest of the
+  model shared a few pixels. The size of a texture island is now limited by the length of its edges.
+- **Photos outdoors keep their sky:** `photo` treated a camera among trees as one in a room and hid the light of the sky.
+  A room now needs a ceiling above the camera.
+- **Longer scripts:** up to 65,536 calls of own functions (`def`) in one script, for generated plants and rocks.
 - **Bigger models:** a part may have 1,000,000 faces (200,000 before; unchanged in the browser).
 - **Characters in pieces:** `game_ready(groups=[("head", ["head_*"], 2048), ("helmet", ["helmet_*"], 512, 0.1)])` gives
   each group its own mesh, levels, textures and shape keys on one shared skeleton, so that an engine can hide the helmet

@@ -707,6 +707,8 @@ pub enum Along {
     Level,
     /// Bottom to top.
     Up,
+    /// Along a ribbon of quads, whichever way it bends: [`crate::uv_rectify::uv_ribbon`].
+    Grid,
 }
 
 impl Along {
@@ -715,7 +717,8 @@ impl Along {
             "long" | "auto" => Self::Long,
             "level" | "across" | "x" => Self::Level,
             "up" | "z" => Self::Up,
-            o => return Err(format!("along '{o}' (use \"long\", \"level\" or \"up\")")),
+            "grid" | "ribbon" => Self::Grid,
+            o => return Err(format!("along '{o}' (use \"long\", \"level\", \"up\" or \"grid\")")),
         })
     }
 }

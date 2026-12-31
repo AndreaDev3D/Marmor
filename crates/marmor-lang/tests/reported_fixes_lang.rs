@@ -144,8 +144,8 @@ fn a_long_script_may_call_thousands_of_macros() {
     let s = scene(&format!("def twice(a) = a * 2\n{lines}b = box(x3, 1, 1)"));
     let wide = part(&s, "b").aabb().size().x;
     assert!((wide - 2.0 * f64::from((0..3000).filter(|i| i % 7 == 3).max().expect("one"))).abs() < 1e-9, "{wide}");
-    let macros: String = (1..7).map(|i| format!("def m{i}(a) = m{0}(a) + m{0}(a) + m{0}(a) + m{0}(a) + m{0}(a)\n", i - 1)).collect();
-    let text = error(&format!("def m0(a) = a\n{macros}b = box(m6(1), 1, 1)"));
+    let macros: String = (1..8).map(|i| format!("def m{i}(a) = m{0}(a) + m{0}(a) + m{0}(a) + m{0}(a) + m{0}(a)\n", i - 1)).collect();
+    let text = error(&format!("def m0(a) = a\n{macros}b = box(m7(1), 1, 1)"));
     assert!(text.contains("total macro calls exceed limit"), "{text}");
 }
 

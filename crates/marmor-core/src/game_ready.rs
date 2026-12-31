@@ -9,6 +9,7 @@ use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::mesh::PolyMesh;
 use crate::render::{silhouette_mask, MeasuredCamera};
+use crate::rig::JointKind;
 use crate::scene::Scene;
 use crate::timing;
 use std::sync::Arc;
@@ -117,12 +118,17 @@ pub struct GameOptions {
     /// Leave out parts no ray from outside reaches.
     pub remove_hidden: bool,
     pub keep_source: bool,
+    /// Parts on a `fixed` joint become one mesh with the part that carries them.
+    pub join_fixed: bool,
     pub bake: BakeOptions,
     /// Surfaces on shared sheets get one occlusion map for the whole asset on a second UV set.
     pub ao_map: bool,
     /// Its side in pixels at full detail (`None`: from the size of the surface).
     pub ao_map_size: Option<usize>,
     pub ao_strength: f32,
+    /// How many times more triangles the parts in `bake.focus` get than their size asks for (1: as
+    /// the others). They keep it on every level.
+    pub focus_tris: f64,
     /// Pieces with a mesh and textures of their own. Parts in none of them form the asset's main mesh.
     pub groups: Vec<Group>,
 }
@@ -159,6 +165,52 @@ pub fn fits(pattern: &str, name: &str) -> bool {
         left = &left[at + word.len()..];
     }
     true
+}
+
+/// Does the part hang, over fixed joints only, on a part that does not move?
+fn stands_still(scene: &Scene, part: &str) -> bool {
+    let mut n = part.to_string();
+    for _ in 0..scene.part_rigs().len() + 1 {
+        let Some(rig) = scene.part_rig(&n) else { return true };
+        let (Some(j), Some(p)) = (rig.joint, &rig.parent) else { return false };
+        if j.kind != JointKind::Fixed || scene.get_part(p).is_err() {
+            return false;
+        }
+        n.clone_from(p);
+    }
+    false
+}
+
+/// Each moving part that hangs on another one by fixed joints only, with the part that carries it.
+/// Parts with bones and those of another group stay on their own.
+fn carriers(scene: &Scene, o: &GameOptions, moving: &[Named]) -> Vec<(String, String)> {
+    let mesh = |n: &str| moving.iter().find(|m| m.0 == n).map(|m| &m.1);
+    let found = moving.iter().filter(|(_, m)| crate::attributes::bones(m).is_empty()).filter_map(|(n, _)| {
+        let mut at = n.as_str();
+        for _ in 0..moving.len() {
+            let Some(rig) = scene.part_rig(at) else { break };
+            let (Some(j), Some(p)) = (rig.joint, rig.parent.as_deref()) else { break };
+            if j.kind != JointKind::Fixed || home(&o.groups, p) != home(&o.groups, n) || mesh(p).is_none_or(|m| !crate::attributes::bones(m).is_empty()) {
+                break;
+            }
+            at = p;
+        }
+        (at != n).then(|| (n.clone(), at.to_string()))
+    });
+    found.collect()
+}
+
+/// One mesh out of a moving part and what is bolted to it.
+fn bolted(parts: &[&PolyMesh]) -> Result<PolyMesh, String> {
+    let mut all = PolyMesh::new();
+    for m in parts {
+        all.smooth_angle_deg = m.smooth_angle_deg;
+        all.weighted_normals = m.weighted_normals;
+        all.append_mesh(m);
+    }
+    ao::carry_second_set(&mut all, parts);
+    crate::shape_keys::join(&mut all, parts)?;
+    Ok(all)
 }
 
 /// One mesh per level of the asset: the main one, or that of a group.
@@ -559,6 +611,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         return Err("instances (inst) are not supported yet; use array(..., union=false) or separate parts".into());
     }
     let names: Vec<String> = if names.is_empty() { scene.part_names() } else { names.to_vec() };
+    if o.join_fixed && o.keep_source {
+        return Err("join_fixed=true makes one mesh of parts that keep_source=true wants to keep; use one of them".into());
+    }
     // Glass keeps its own mesh and material; parts on a joint stay separate so they can move.
     let (mut fixed, mut moving, mut clear) = (Vec::new(), Vec::new(), Vec::new());
     for n in &names {
@@ -570,7 +625,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 scene.redress_part(n, PolyMesh::clone(&m)).map_err(|e| e.to_string())?;
             }
             clear.push(n.clone());
-        } else if scene.part_rig(n).is_some() {
+        } else if scene.part_rig(n).is_some() && !(o.join_fixed && stands_still(scene, n)) {
             moving.push((n.clone(), m));
         } else {
             fixed.push((n.clone(), m));
@@ -657,6 +712,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     }
     // Which parts bring a UV layout that can stay. The others are unwrapped, and the log says why.
     let layouts: Vec<Option<Result<(), String>>> = bake::parallel(parts.len(), |i| if o.bake.uv == UvMode::Unwrap { None } else { bake::own_layout(source[i]) });
+    // What is bolted to a moving part, and the part that carries it.
+    let carried = if o.join_fixed { carriers(scene, o, &moving) } else { Vec::new() };
+    let carrier = |n: &str| carried.iter().find(|c| c.0 == n).map(|c| c.1.as_str());
     // The texture that all levels of a piece wear when every part of it keeps its layout.
     let mut skins: Vec<Option<crate::mesh::Material>> = vec![None; pieces.len()];
     let posed: Vec<Vec<Option<Arc<PolyMesh>>>> = poses.iter().map(|s| names_of_parts.iter().map(|n| stands(s, n)).collect()).collect();
@@ -664,7 +722,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let still: Vec<(&str, &PolyMesh)> = fixed.iter().map(|(n, m)| (n.as_str(), &**m)).chain(of_sets.iter().flatten().copied()).collect();
     let (bones, loose) = crate::armature::shared_bones(&still)?;
     let shapes = shapes_taken(scene, &names_of_parts, &source);
-    let sizes: Vec<(usize, f64)> = source.iter().map(|m| (tri_count(m), (0..m.faces.len()).map(|f| m.face_area(f)).sum::<f64>())).collect();
+    // A share grows with the root of the area, so a part that counts for `focus_tris` times as many
+    // triangles counts as that much bigger, squared.
+    let counts_for = |i: usize| if o.bake.focus.iter().any(|f| f == names_of_parts[i]) { o.focus_tris * o.focus_tris } else { 1.0 };
+    let sizes: Vec<(usize, f64)> = source.iter().enumerate().map(|(i, m)| (tri_count(m), counts_for(i) * (0..m.faces.len()).map(|f| m.face_area(f)).sum::<f64>())).collect();
     let before: usize = sizes.iter().map(|s| s.0).sum();
     let op = scene.next_op();
 
@@ -838,7 +899,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             tris_here += tris;
             if li == 0 {
                 meshes.iter().for_each(|m| shape.append_mesh(m));
-                draws += if still == 0 { 0 } else { materials_used(&joined) } + meshes[still..].iter().map(materials_used).sum::<usize>();
+                draws += if still == 0 { 0 } else { materials_used(&joined) } + named[still..].iter().zip(&meshes[still..]).filter(|(n, _)| carrier(n).is_none()).map(|(_, m)| materials_used(m)).sum::<usize>();
                 if o.groups.is_empty() && keys > 0 {
                     key_line = format!("; {keys} shape key(s) on all levels");
                 }
@@ -847,12 +908,17 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             }
             // A moving part keeps its name for the full level; the lower ones hang on it and follow.
             for (n, m) in named[still..].iter().zip(&meshes[still..]) {
+                if carrier(n).is_some() {
+                    continue;
+                }
+                let with: Vec<&PolyMesh> = std::iter::once(m).chain(named[still..].iter().zip(&meshes[still..]).filter(|(k, _)| carrier(k) == Some(*n)).map(|(_, m)| m)).collect();
+                let whole = if with.len() > 1 { bolted(&with)? } else { m.clone() };
                 let own = if o.keep_source { format!("{}_{n}", o.name) } else { n.to_string() };
                 if li == 0 {
-                    made.push((own, m.clone()));
+                    made.push((own, whole));
                 } else {
                     levels.push((format!("{own}_LOD{li}"), own));
-                    made.push((format!("{}_LOD{li}", levels[levels.len() - 1].1), m.clone()));
+                    made.push((format!("{}_LOD{li}", levels[levels.len() - 1].1), whole));
                 }
             }
             if !joined.faces.is_empty() {
@@ -955,6 +1021,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             scene.remove_part(n).map_err(|e| e.to_string())?;
         }
     }
+    for (n, on) in &carried {
+        scene.hand_over(n, on);
+        scene.remove_part(n).map_err(|e| e.to_string())?;
+    }
     let mut out_names = Vec::new();
     for (n, m) in made {
         scene.insert_asset_part(&n, m);
@@ -975,11 +1045,12 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let of_cards: Vec<(&str, Option<String>)> = sets.iter().flat_map(|s| s.parts.iter().map(|n| (n.as_str(), Some(format!("{}_LOD0", s.name))))).collect();
     let copies: Vec<(String, String)> = moving.iter().filter(|_| o.keep_source).map(|(n, _)| (n.clone(), format!("{}_{n}", o.name))).collect();
     let mut renamed: Vec<(String, String)> = fixed.iter().map(|p| (p.0.as_str(), level(&p.0))).chain(of_cards.iter().cloned()).filter_map(|(n, l)| Some((n.to_string(), l?))).collect();
-    renamed.extend(copies.iter().cloned());
+    renamed.extend(copies.iter().chain(&carried).cloned());
     scene.carry_clips(&renamed, o.keep_source);
     // Sockets go where the asset goes: engines hide levels of detail, so not on one of those,
     // except for Unreal, which reads the sockets of a mesh from the nodes below it.
     let merged: Vec<(&str, Option<String>)> = fixed.iter().map(|p| p.0.as_str()).chain(hidden.iter().map(String::as_str)).map(|n| (n, level(n))).chain(of_cards).collect();
+    let copies: Vec<(String, String)> = copies.into_iter().chain(carried.iter().cloned()).collect();
     scene.carry_sockets(&merged, &copies, (&o.name, level("")), o.keep_source || o.engine == Engine::Unreal, if o.engine == Engine::Unreal { "SOCKET_" } else { "" });
     // One node holds the levels, the collision shape, the glass and every moving part, so the
     // asset moves as a whole and a level can be switched off without taking the wheels with it.
@@ -1035,7 +1106,14 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     }
     if !moving.is_empty() {
         let with = if o.lods.len() > 1 { ", each with its own lower levels" } else { "" };
-        report.push_str(&format!("; {} moving part(s) kept separate{with}", moving.len()));
+        report.push_str(&format!("; {} moving part(s) kept separate{with}", moving.len() - carried.len()));
+        if !carried.is_empty() {
+            report.push_str(&format!("; {} part(s) on a fixed joint joined to the part that carries them", carried.len()));
+        }
+        let loose = if o.join_fixed { 0 } else { carriers(scene, o, &moving).len() };
+        if loose > 0 {
+            report.push_str(&format!("; {loose} of them only hang on another one with a fixed joint, each with a draw call of its own (join_fixed=true makes them one mesh with it)"));
+        }
     }
     if !hidden.is_empty() {
         let list = if hidden.len() > 6 { format!("{} and {} more", hidden[..6].join(", "), hidden.len() - 6) } else { hidden.join(", ") };

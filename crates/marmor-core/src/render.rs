@@ -917,6 +917,9 @@ fn collect(mesh: &PolyMesh, style: &ViewStyle) -> (Vec<RenderTri>, Vec<(usize, u
     };
     let mut tris: Vec<RenderTri> = Vec::with_capacity(mesh.faces.len() * 2);
     let face_tris = mesh.render_triangles();
+    // A relief image is read in the directions it was baked in.
+    let bumpy = mesh.materials.iter().any(|m| m.maps.as_ref().is_some_and(|x| x.normal.is_some()));
+    let tangents = corner_normals.as_ref().filter(|_| bumpy).map(|n| crate::bake::corner_tangents(mesh, n, &face_tris));
     let mut face_normals: Vec<Vec3> = Vec::with_capacity(mesh.faces.len());
     let mut edge_runs: Vec<(u64, u32)> = Vec::with_capacity(mesh.faces.len() * 4);
     for (fi, f) in mesh.faces.iter().enumerate() {
@@ -980,7 +983,7 @@ fn collect(mesh: &PolyMesh, style: &ViewStyle) -> (Vec<RenderTri>, Vec<(usize, u
                     trans: through,
                     double_sided,
                     blended: is_trans,
-                    tex: TriTex::new(mesh, second_uvs, fi, [ca, cb, cc]),
+                    tex: TriTex::new(mesh, second_uvs, fi, [ca, cb, cc]).map(|t| t.rounded(tangents.as_ref().map(|l| &l[fi][..]), [ca, cb, cc], [n0, n1, n2])),
                     sides: polygon_sides([ca, cb, cc], nv_f),
                     face: fi,
                     corners: [ca, cb, cc],
@@ -1156,9 +1159,34 @@ struct TriTex {
     /// Surface directions of +U and +V (unit; zero where the UVs are degenerate).
     tangent: Vec3,
     bitangent: Vec3,
+    /// The directions of +U at the corners as the bake and the engines blend them, and the side
+    /// +V lies on. Without them every triangle bends the light its own way, and the borders of the
+    /// layout show as edges on a smooth skin.
+    round: Option<([Vec3; 3], f64)>,
 }
 
 impl TriTex {
+    /// Take over the corner directions `t` ([`crate::bake::corner_tangents`]).
+    fn rounded(mut self, t: Option<&[[f32; 4]]>, corners: [usize; 3], normals: [Vec3; 3]) -> Self {
+        let plain = self.maps.uv.rotate_deg == 0.0 && self.maps.uv.scale.iter().all(|s| *s > 0.0);
+        if let Some(t) = t.filter(|_| plain && self.tangent != Vec3::ZERO) {
+            let at = corners.map(|c| Vec3::new(f64::from(t[c][0]), f64::from(t[c][1]), f64::from(t[c][2])));
+            if at.iter().all(|a| a.dot(self.tangent) > 0.0) {
+                let side = normals[0].cross(self.tangent).dot(self.bitangent);
+                self.round = Some((at, if side < 0.0 { -1.0 } else { 1.0 }));
+            }
+        }
+        self
+    }
+
+    /// The directions of +U and +V at barycentric weights `b` under the shading normal `n`.
+    fn axes(&self, b: [f32; 3], n: Vec3) -> (Vec3, Vec3) {
+        self.round.map_or((self.tangent, self.bitangent), |(t, side)| {
+            let u = t[0] * f64::from(b[0]) + t[1] * f64::from(b[1]) + t[2] * f64::from(b[2]);
+            (u, n.cross(u) * side)
+        })
+    }
+
     /// `second`: the mesh's second UV map, when a material reads it.
     fn new(mesh: &PolyMesh, second: Option<&[Vec<[f32; 2]>]>, fi: usize, corners: [usize; 3]) -> Option<Self> {
         let f = &mesh.faces[fi];
@@ -1175,7 +1203,7 @@ impl TriTex {
             (Vec3::ZERO, Vec3::ZERO)
         };
         let uv2 = second.filter(|_| maps.occlusion_uv2).map(|l| corners.map(|c| l[fi].get(c).copied().unwrap_or([0.0, 0.0])));
-        Some(Self { maps: std::sync::Arc::clone(maps), uv, uv2, tangent, bitangent })
+        Some(Self { maps: std::sync::Arc::clone(maps), uv, uv2, tangent, bitangent, round: None })
     }
 
     /// Texture reduction per image so about one texel lands on each pixel. `per_px` is the UV area
@@ -1234,7 +1262,8 @@ impl TriTex {
             if let Some(t) = read(1) {
                 let k = 2.0 * m.normal_strength as f64;
                 let (x, y, z) = ((t[0] as f64 - 0.5) * k, (t[1] as f64 - 0.5) * k, t[2] as f64 * 2.0 - 1.0);
-                n = (self.tangent * x + self.bitangent * y + n * z.fmax(1e-3)).normalized();
+                let (u, v) = self.axes([b0, b1, b2], n);
+                n = (u * x + v * y + n * z.fmax(1e-3)).normalized();
             }
             let occ = read(2).map_or(1.0, |t| 1.0 + m.ao_strength * (t[0] - 1.0));
             let em = read(3).unwrap_or([1.0; 4]);
@@ -1594,6 +1623,26 @@ pub fn encode_png_rgb_bytes(w: u32, h: u32, rgb: &[u8]) -> Vec<u8> {
 /// Encode an 8-bit RGBA raster (row-major, top row first, straight alpha) as PNG bytes.
 pub fn encode_png_rgba(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     encode_png_px(w, h, rgba, 4)
+}
+
+/// Pictures of one size in one picture, two in a row, or three when there are more than four.
+pub fn contact_sheet(pngs: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+    let all = pngs.iter().map(|p| crate::image::decode_image(p)).collect::<Result<Vec<_>, _>>()?;
+    let Some((w, h)) = all.first().map(|p| (p.width, p.height)) else { return Err("no pictures to put together".into()) };
+    if all.iter().any(|p| (p.width, p.height) != (w, h)) {
+        return Err("the pictures of one sheet need one size".into());
+    }
+    let across = if all.len() > 4 { 3 } else { all.len().min(2) };
+    let (wide, high) = (w * across, h * all.len().div_ceil(across));
+    let mut out = vec![0u8; wide * high * 4];
+    for (k, p) in all.iter().enumerate() {
+        let (x, y) = (k % across * w, k / across * h);
+        for (row, line) in p.rgba.chunks_exact(w * 4).enumerate() {
+            let at = ((y + row) * wide + x) * 4;
+            out[at..at + w * 4].copy_from_slice(line);
+        }
+    }
+    Ok(encode_png_rgba(wide as u32, high as u32, &out))
 }
 
 /// Encode an 8-bit greyscale raster as PNG bytes.

@@ -11,6 +11,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::marks::{self, EdgeMark};
 use crate::math::Vec3;
 use crate::mesh::{edge_key, PolyMesh};
+use crate::uv_lay::{Strip, StripOptions};
 use crate::uv_pack::{PackOptions, PackShape};
 use crate::uv_unwrap::{pack_islands, PackIslandsOptions, UdimSource};
 use std::collections::{BTreeMap, VecDeque};
@@ -86,6 +87,36 @@ pub fn uv_rectify(mesh: &mut PolyMesh, faces: Option<&[usize]>, region: Option<[
         pack_islands(mesh, &opts, Some(&sel), &PackIslandsOptions { udim: UdimSource::Region([0.0; 2], [1.0; 2]), ..Default::default() })?;
     }
     Ok(Rectified { pieces: pieces.len(), quads: sel.len(), stretch, uneven: pieces.iter().map(|p| p.uneven).fold(1.0, |a, b| a.fmax(b)) })
+}
+
+/// Lay a strip of a sheet that repeats every `size` along ribbons: pieces of `faces` that are one
+/// grid of quads each, a seam on cloth, the tape of a zip, a weld round a pipe. The strip runs along
+/// the longer side of the grid and fills the other one, however the ribbon bends. Returns how much
+/// the strip was scaled on each piece, as [`crate::uv_lay::lay_strip`] does.
+pub fn uv_ribbon(mesh: &mut PolyMesh, faces: &[usize], strip: &Strip, size: f64, o: &StripOptions) -> Result<Vec<f64>, String> {
+    if let Some(&f) = faces.iter().find(|&&f| mesh.faces[f].verts.len() != 4) {
+        return Err(format!("along=\"grid\" follows quads, and a face{} is none; choose the ribbon with faces=", near(mesh, f)));
+    }
+    let mut grown = Vec::new();
+    for p in pieces(mesh, faces, Vec3::Z)? {
+        let size_of = |k: usize| p.at[k].last().copied().unwrap_or(0.0);
+        let turn = size_of(1) > size_of(0);
+        let wide = size_of(usize::from(!turn)).fmax(1e-300);
+        let grow = if o.real && wide <= strip.height { 1.0 } else { wide / strip.height };
+        let (dv, mid) = ((strip.v1 - strip.v0) / (strip.height * grow), (strip.v0 + strip.v1) * 0.5);
+        for (f, cells) in &p.faces {
+            let place = |c: &Cell| {
+                let (x, y) = (p.at[0][(c.0 - p.first.0) as usize], p.at[1][(c.1 - p.first.1) as usize]);
+                // A quarter turn, not a swap: the picture is not mirrored.
+                let (along, across) = if turn { (y, wide - x) } else { (x, y) };
+                let side = if o.flip { -1.0 } else { 1.0 };
+                [((along / grow + o.offset) / size) as f32, (mid + side * (across - wide * 0.5) * dv) as f32]
+            };
+            mesh.faces[*f].uvs = cells.iter().map(place).collect();
+        }
+        grown.push(grow);
+    }
+    Ok(grown)
 }
 
 fn near(mesh: &PolyMesh, f: usize) -> String {

@@ -117,7 +117,7 @@ fn a_gltf_in_place_of_a_script_is_named_and_not_parsed() {
     let path = file.to_str().expect("a path");
     for args in [vec!["eval", path], vec!["lint", path], vec!["render", path, "--out", "never.png"]] {
         let (code, _, err) = run_marmor(&args, "");
-        assert!(code != 0 && err.contains("export the model as .glb") && !err.contains("unexpected character"), "{args:?}: {err}");
+        assert!(code != 0 && err.contains("missing meshes") && !err.contains("unexpected character"), "{args:?}: {err}");
     }
     let _ = std::fs::remove_file(&file);
 }
@@ -147,4 +147,24 @@ fn render_answers_with_the_picture_and_what_is_wrong() {
     let (_, out, _) = run_marmor(&["eval", "--scene", "-"], two);
     assert!(out.contains("- a: ") && out.contains("tags: "), "{out}");
     std::fs::remove_file(&png).ok();
+}
+
+#[test]
+fn several_cameras_give_one_sheet() {
+    let dir = std::env::temp_dir().join(format!("marmor_cameras_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("folder");
+    let size = |name: &str, more: &[&str]| {
+        let out = dir.join(name);
+        let mut args = vec!["render", "-", "--scene", "--size", "64x48", "--mode", "shaded", "--out", out.to_str().expect("path"), "--eye", "3,-3,2", "--look", "0,0,0"];
+        args.extend(more);
+        let (code, o, e) = run_marmor(&args, "b = box(1,1,1) | mat(\"steel\")\n");
+        assert_eq!(code, 0, "{o}{e}");
+        let png = std::fs::read(&out).expect("picture");
+        let at = |i: usize| u32::from_be_bytes([png[i], png[i + 1], png[i + 2], png[i + 3]]);
+        (at(16), at(20))
+    };
+    assert_eq!(size("one.png", &[]), (64, 48));
+    let two = size("two.png", &["--eye", "-3,-3,1"]);
+    assert!(two.0 >= 128 && two.1 >= 48, "two pictures side by side: {two:?}");
+    std::fs::remove_dir_all(&dir).ok();
 }

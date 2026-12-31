@@ -506,3 +506,35 @@ fn an_occlusion_map_on_the_second_uv_set_comes_back_from_a_file() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(files.iter().filter(|f| f.ends_with("_AO_UV2.png")).count(), 1, "{files:?}");
 }
+
+#[test]
+fn a_strip_follows_a_ribbon_that_bends() {
+    // A ribbon 4 wide over an arc of 90 degrees, r = 40, in 9 steps of 2 quads.
+    let code = format!(
+        "units(\"cm\")\n{}_p = [((40*sin(90*k/9*pi/180)), 2*j - 2, 40*cos(90*k/9*pi/180)) for k in range(10) for j in range(3)]\n\
+         tape = polyhedron(_p, [[k*3+j, k*3+3+j, k*3+4+j, k*3+1+j] for k in range(9) for j in range(2)]) | uv_trim(\"m\", \"rail\", along=\"grid\")",
+        TRIM.replace("size=2", "size=32")
+    );
+    let (s, text) = run(&code);
+    assert!(!text.contains("enlarged"), "{text}");
+    let m = s.get_part("tape").expect("tape");
+    let all: Vec<[f32; 2]> = m.faces.iter().flat_map(|f| f.uvs.iter().copied()).collect();
+    let span = |k: usize| (all.iter().map(|t| f64::from(t[k])).fold(f64::INFINITY, |a, b| a.fmin(b)), all.iter().map(|t| f64::from(t[k])).fold(f64::NEG_INFINITY, |a, b| a.fmax(b)));
+    // The strip lies in rows 128 to 192 of 512, and the ribbon fills just that.
+    let (low, high) = span(1);
+    assert!((low - 0.625).abs() < 1e-4 && (high - 0.75).abs() < 1e-4, "{low} {high}");
+    // As long as the ribbon: nine chords of 10 degrees. The strip is 4 high, so it has its real size.
+    let (from, to) = span(0);
+    let long = 9.0 * 2.0 * 40.0 * 5.0f64.to_radians().fsin();
+    assert!(((to - from) - long / 32.0).abs() < 1e-3, "{from} {to}");
+    // Every quad stands the right way round in the picture.
+    for f in &m.faces {
+        let t = &f.uvs;
+        let area: f32 = (0..4).map(|i| t[i][0] * t[(i + 1) % 4][1] - t[(i + 1) % 4][0] * t[i][1]).sum();
+        assert!(area > 0.0);
+    }
+    // A closed band has no beginning.
+    let e = fails(&format!("{TRIM}_p = [(cos(k*pi/4), sin(k*pi/4), z) for k in range(8) for z in (0, 0.3)]\n\
+         a = polyhedron(_p, [[k*2, (k*2+2) % 16, (k*2+3) % 16, k*2+1] for k in range(8)]) | uv_trim(\"m\", \"rail\", along=\"grid\")"));
+    assert!(e.contains("no grid that lies flat"), "{e}");
+}

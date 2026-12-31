@@ -17,7 +17,7 @@ const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_GLB_BYTES: usize = 256 * 1024 * 1024;
 /// Normals of a file within this angle of Marmor's own shading are that shading.
 const SAME_SHADING_DEG: f64 = 1.0;
-const MAX_IMPORT_FACES: usize = 200_000;
+const MAX_IMPORT_FACES: usize = if cfg!(target_arch = "wasm32") { 200_000 } else { 1_000_000 };
 const NOT_A_TREE: &str = "the nodes of the GLB are not a tree: some hang under several others, or under themselves";
 
 fn ensure_outward_winding_if_closed(mesh: &mut PolyMesh) {
@@ -1429,8 +1429,8 @@ pub fn import_mesh_bytes_opts(bytes: &[u8], ext: &str, opts: &ImportOptions, loa
             Some(d) => read_stl_bytes_opts(bytes, d),
             None => Err("an STL file is always welded (it stores every triangle's corners apart); give a weld distance or leave weld= out".into()),
         },
-        "gltf" => Err("a .gltf keeps its buffer and its images in files beside it, and only .glb, .obj and .stl can be read: export the model as .glb, which holds them".into()),
-        other => Err(format!("unsupported import extension '.{other}' (supported: .glb, .obj, .stl)")),
+        "gltf" => Err("a .gltf keeps its buffer and its images in files beside it, and can only be read from its folder on disk: attach the model as .glb, which holds them".into()),
+        other => Err(format!("unsupported import extension '.{other}' (supported: .glb, .gltf, .obj, .stl)")),
     }
 }
 
@@ -1451,6 +1451,9 @@ pub fn import_mesh_opts(path: &Path, opts: &ImportOptions) -> Result<PolyMesh, S
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("");
+    if ext.eq_ignore_ascii_case("gltf") {
+        return import_mesh_bytes_opts(&crate::gltf_files::as_glb(path)?.0, "glb", opts, &|_: &str| None);
+    }
     let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     if ext.eq_ignore_ascii_case("obj") {
         // `.mtl` libraries next to the file.

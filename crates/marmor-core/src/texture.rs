@@ -154,6 +154,26 @@ impl Texture {
         bilinear(img, uv[0] * img.width as f32 - 0.5, (1.0 - uv[1]) * img.height as f32 - 0.5, true)
     }
 
+    /// The colour over a patch of the UV square of size `area`, blended between the two nearest
+    /// reductions, so that neighbouring triangles do not jump from sharp to soft.
+    pub fn sample_patch(&self, uv: [f32; 2], area: f32) -> [f32; 4] {
+        let Some((w, h)) = self.size() else { return [1.0; 4] };
+        let mut texels = (area * (w * h) as f32).sqrt() / 1.2;
+        let mut lod = 0;
+        while texels >= 2.0 && lod < 16 {
+            texels *= 0.5;
+            lod += 1;
+        }
+        let a = self.sample(uv, lod);
+        // From 1 to 2 texels on a straight line.
+        let t = texels - 1.0;
+        if t.is_nan() || t <= 0.0 {
+            return a;
+        }
+        let b = self.sample(uv, lod + 1);
+        std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t.clamp(0.0, 1.0))
+    }
+
     /// [`Self::sample`] without repeating: past the border the edge pixels go on.
     pub fn sample_clamped(&self, uv: [f32; 2], lod: usize) -> [f32; 4] {
         let Some(img) = self.level(lod) else { return [1.0; 4] };

@@ -113,12 +113,20 @@ impl CachedPart {
 
     fn self_ix_check(&self) -> OverlapCheck {
         *self.self_ix.get_or_init(|| {
+            if leaves_on_cards(&self.mesh) {
+                return OverlapCheck::Clear;
+            }
             crate::boolean::check_self_intersections(
                 &self.mesh,
                 crate::boolean::SELF_INTERSECTION_BUDGET,
             )
         })
     }
+}
+
+/// Sheets with a cut-out picture are meant to cross: that is how a bush gets its body.
+fn leaves_on_cards(mesh: &PolyMesh) -> bool {
+    mesh.surface && mesh.materials.iter().any(|m| m.maps.as_ref().is_some_and(|x| matches!(x.alpha, crate::texture::AlphaMode::Mask(_))))
 }
 
 /// Strict checks for an open-surface part (see [`crate::surface`]): manifold edges, consistent
@@ -135,6 +143,9 @@ fn strict_surface_check(name: &str, mesh: &PolyMesh, inv: &MeshInvariants, what:
             "invalid {what}surface (CW={}, NM={}, degenerate={}, NaN={}){diag}",
             inv.consistent_winding, inv.non_manifold_edges, inv.degenerate_faces, inv.nan_verts
         )));
+    }
+    if leaves_on_cards(mesh) {
+        return Ok(());
     }
     match crate::boolean::check_self_intersections_with_witness(mesh, crate::boolean::SELF_INTERSECTION_BUDGET) {
         (OverlapCheck::Clear, _) => Ok(()),
@@ -449,7 +460,7 @@ impl Scene {
     /// in scene units (`None`: every point of the file stays its own vertex).
     pub fn load_asset_mesh_opts(&self, path_or_key: &str, opts: &crate::import::ImportOptions) -> Result<PolyMesh, String> {
         let ext = Path::new(path_or_key).extension().and_then(|s| s.to_str());
-        let is_glb = ext.map_or(self.assets.contains_key(path_or_key), |e| e.eq_ignore_ascii_case("glb"));
+        let is_glb = ext.map_or(self.assets.contains_key(path_or_key), |e| e.eq_ignore_ascii_case("glb") || e.eq_ignore_ascii_case("gltf"));
         let k = self.unit.meters_per_unit();
         // A `.glb` is read in metres: a weld distance given in scene units is converted (the
         // default weld stays the file-unit grid it always was).
@@ -470,6 +481,12 @@ impl Scene {
         } else {
             let target_path = Path::new(path_or_key);
             self.files_read.note(target_path);
+            let read = |file: &Path| {
+                if !ext.is_some_and(|e| e.eq_ignore_ascii_case("gltf")) {
+                    return crate::import::import_mesh_opts(file, opts);
+                }
+                crate::import::import_mesh_bytes_opts(&self.read_gltf(file)?, "glb", opts, &|_: &str| None)
+            };
             if let Some(ref root) = self.fs_import_root {
                 let canon_root = std::fs::canonicalize(root).map_err(|e| {
                     format!(
@@ -485,9 +502,9 @@ impl Scene {
                         root.display()
                     ));
                 }
-                crate::import::import_mesh_opts(&canon_file, opts)?
+                read(&canon_file)?
             } else {
-                crate::import::import_mesh_opts(target_path, opts)?
+                read(target_path)?
             }
         };
         self.settle_loaded(&mut mesh, is_glb);
@@ -501,6 +518,13 @@ impl Scene {
         let mesh = self.load_asset_mesh_opts(path_or_key, &crate::import::ImportOptions { known, ..opts.clone() });
         self.textures.adopt(crate::import::images_read());
         mesh
+    }
+
+    /// A `.gltf` with its files as a `.glb`. The files count as read: no export writes over them.
+    fn read_gltf(&self, file: &Path) -> Result<Vec<u8>, String> {
+        let (glb, files) = crate::gltf_files::as_glb(file)?;
+        files.iter().for_each(|f| self.files_read.note(f));
+        Ok(glb)
     }
 
     /// Pixels of the images of a scene that may be decoded.
@@ -520,13 +544,17 @@ impl Scene {
         mesh.own_uvs = mesh.faces.iter().all(|f| f.uvs.len() == f.verts.len());
     }
 
-    /// Open a finished model: every mesh of a `.glb` becomes a part under its own name, an `.obj` or
+    /// Open a finished model: every mesh of a `.glb` or `.gltf` becomes a part under its own name, an `.obj` or
     /// `.stl` the one part `model`. Lower levels and collision shapes stay out, as in `load()`.
     pub fn open_model(&mut self, path_or_key: &str) -> Result<(), String> {
         let opts = crate::import::ImportOptions { pixels: self.most_pixels(), known: self.textures.known(self.most_pixels()), ..Default::default() };
-        let is_glb = Path::new(path_or_key).extension().is_some_and(|e| e.eq_ignore_ascii_case("glb"));
-        let parts = if is_glb {
-            let bytes = self.read_asset_bytes(path_or_key, "model", crate::import::MAX_GLB_BYTES as u64)?;
+        let is = |ext: &str| Path::new(path_or_key).extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
+        let parts = if is("glb") || is("gltf") {
+            // For a .gltf this checks that the file may be read; its own files lie in its folder.
+            let mut bytes = self.read_asset_bytes(path_or_key, "model", crate::import::MAX_GLB_BYTES as u64)?;
+            if is("gltf") && !self.assets.contains_key(path_or_key) {
+                bytes = self.read_gltf(Path::new(path_or_key))?;
+            }
             let mut parts = crate::import::read_glb_parts(&bytes, &opts)?;
             self.textures.adopt(crate::import::images_read());
             parts.iter_mut().for_each(|(_, m)| self.settle_loaded(m, true));
@@ -1370,6 +1398,13 @@ impl Scene {
             self.set_part_group(n, path).map_err(|e| e.to_string())?;
         }
         Ok(())
+    }
+
+    /// What hung on the part `from` hangs on `to` from now on.
+    pub(crate) fn hand_over(&mut self, from: &str, to: &str) {
+        for rig in self.part_rigs.values_mut().filter(|r| r.parent.as_deref() == Some(from)) {
+            rig.parent = Some(to.to_string());
+        }
     }
 
     /// Give each copy (second name) the pivot and joint of its original (first name). A copy hangs

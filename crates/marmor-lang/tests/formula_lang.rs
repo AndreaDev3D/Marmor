@@ -45,12 +45,23 @@ fn an_unknown_function_in_a_formula_lists_what_works_there() {
         "abs(x)", "acos(0.5)", "area(ball)", "asin(0.5)", "atan(x)", "atan2(y, x)", "pick(bbox(ball, get=\"min\"), 0)", "ceil(x)", "pick(centroid(ball), 0)", "clamp(x, 0, 1)",
         "cos(x)", "deg(x)", "dist_to(ball)", "exp(x)", "floor(x)", "len([1, 2])", "log(2)", "max(x, y)", "min(x, y)", "noise(x, y, z)", "pick([1, 2], 0)", "pow(2, x)",
         "proximity(ball, get=\"dist\")", "rad(x)", "rand(0, 1, index)", "random(index)", "raycast(ball, (0, 0, 9), (0, 0, -1), get=\"dist\")", "round(x)",
-        "pick(sample_surface(ball, (x, y, z), get=\"point\"), 0)", "sign(x)", "sin(x)", "sqrt(2)", "sum([1, 2])", "tan(x)", "volume(ball)", "voronoi(x, y, z)",
+        "pick(sample_surface(ball, (x, y, z), get=\"point\"), 0)", "sign(x)", "sin(x)", "smoothstep(0, 1, x)", "sqrt(2)", "sum([1, 2])", "tan(x)", "volume(ball)", "voronoi(x, y, z)",
     ] {
         if let Err(e) = eval(&format!("ball = sphere(1, segs=8)\np = box(1, 1, 1) | attr(\"a\", expr='{f}')")) {
             panic!("{f}: {e}");
         }
     }
+}
+
+#[test]
+fn smoothstep_in_a_shape_reads_like_smoothstep_in_paint() {
+    let s = eval("a = smoothstep(-1, 1, -2)\nb = smoothstep(-1, 1, -0.5)\nc = smoothstep(-1, 1, 0)\nd = smoothstep(-1, 1, 2)").expect("numbers");
+    assert_eq!(["a", "b", "c", "d"].map(|n| s.scalars()[n]), [0.0, 0.15625, 0.5, 1.0]);
+    // From the larger to the smaller number it falls: the bar is lifted on the left only.
+    let s = eval("p = box(4, 1, 1) | subdivide(3) | set_position(\"(x, y, z + smoothstep(1, -1, x))\")").expect("a bar");
+    let bb = s.get_part("p").expect("p").aabb();
+    assert_eq!((bb.min.z, bb.max.z), (-0.5, 1.5));
+    assert!(fails("p = box(1, 1, 1) | set_position(\"(x, y, z*smoothstep(1, 1, x))\")").contains("to differ"));
 }
 
 #[test]

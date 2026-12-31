@@ -1156,7 +1156,7 @@ impl<'a> Scene<'a> {
             let uv = at(&tex.uv);
             let slant = d.dot(t.face_n).abs().fmax(0.25);
             let patch = (width * width / slant) as f32 * t.uv_area[0];
-            let read = |img: &Option<Arc<Texture>>| img.as_ref().map(|i| i.sample(uv, TriTex::lod(i, patch)));
+            let read = |img: &Option<Arc<Texture>>| img.as_ref().map(|i| i.sample_patch(uv, patch));
             if let Some(c) = read(&maps.base_color) {
                 s.base = mul(s.base, lin3([c[0], c[1], c[2]]));
             }
@@ -1184,7 +1184,8 @@ impl<'a> Scene<'a> {
             if let Some(c) = read(&maps.normal) {
                 let k = 2.0 * maps.normal_strength as f64;
                 let (x, y, z) = ((c[0] as f64 - 0.5) * k, (c[1] as f64 - 0.5) * k, c[2] as f64 * 2.0 - 1.0);
-                n = (tex.tangent * x + tex.bitangent * y + n * z.fmax(1e-3)).normalized();
+                let (u, v) = tex.axes(b, n);
+                n = (u * x + v * y + n * z.fmax(1e-3)).normalized();
             }
             s.t = tex.tangent;
         }
@@ -1661,7 +1662,7 @@ impl Pixel {
 }
 
 /// Take a photo of `mesh` in `w` x `h` pixels: RGBA over the backdrop, where alpha tells how much
-/// the model and its shadow cover. `room`: the camera stands inside the model. `clear`: leave the
+/// the model and its shadow cover. `room`: the camera stands within the bounds of the model, perhaps in a room. `clear`: leave the
 /// backdrop out, so the picture can be laid over another.
 fn take(mesh: &PolyMesh, shot: &Shot, [w, h]: [usize; 2], photo: &Photo, style: &ViewStyle, room: bool, clear: bool) -> Result<Vec<u8>, String> {
     let sky = Sky::new(photo.light, shot.cam());
@@ -1673,6 +1674,14 @@ fn take(mesh: &PolyMesh, shot: &Shot, [w, h]: [usize; 2], photo: &Photo, style: 
     let samples = photo.samples.clamp(1, MAX_SAMPLES);
     let bounds = mesh.aabb();
     let size = bounds.size().len();
+    // A room has a ceiling: outdoors, among trees on their ground, one sees the sky above.
+    let room = room && match shot {
+        Shot::Eye { at, .. } => {
+            let up = |x: f64, y: f64| scene.cast(*at, Vec3::new(x, y, 1.0).normalized(), f64::INFINITY).is_some();
+            [(0.0, 0.0), (0.9, 0.1), (-0.9, -0.1), (0.1, -0.9), (-0.1, 0.9), (0.4, 0.5), (-0.4, 0.5), (0.4, -0.5), (-0.4, -0.5)].iter().filter(|(x, y)| up(*x, *y)).count() >= 7
+        }
+        Shot::Flat { .. } => false,
+    };
     let fwd = shot.cam().fwd;
     // Parallel rays start before the model.
     let far = [bounds.min, bounds.max].iter().map(|p| p.dot(fwd)).fold(f64::INFINITY, |a, b| a.fmin(b)) - size * 2.0;
@@ -1914,6 +1923,21 @@ mod tests {
         assert!(dark > 30, "{dark} pixels in shadow");
         // The same picture again, to the last bit.
         assert!(take(&m, &shot, [w, h], &photo, &ViewStyle::default(), false, false).unwrap() == pic);
+    }
+
+    #[test]
+    fn only_a_ceiling_makes_a_room() {
+        // Ground and a tall post: the camera stands within the bounds, but under the open sky.
+        let slab = |x: f64, y: f64, z: f64, up: f64| { let mut m = crate::primitives::make_box(x, y, z, 1); m.translate(Vec3::new(0.0, 0.0, up)); m };
+        let mut yard = slab(20.0, 20.0, 0.1, -0.05);
+        yard.append_mesh(&slab(0.2, 0.2, 4.0, 2.0));
+        let mut hall = yard.clone();
+        hall.append_mesh(&slab(20.0, 20.0, 0.1, 4.05));
+        let shot = Shot::Eye { cam: cam(), at: Vec3::new(3.0, -3.0, 1.6), focal: 40.0, lens: 0.0, focus: 4.0 };
+        let photo = Photo { samples: 4, light: Light::Sun, ..Default::default() };
+        let pic = |m: &PolyMesh, room: bool| take(m, &shot, [48, 32], &photo, &ViewStyle::default(), room, false).unwrap();
+        assert!(pic(&yard, true) == pic(&yard, false), "outdoors it is the same photo");
+        assert!(pic(&hall, true) != pic(&hall, false), "under a ceiling it is not");
     }
 
     #[test]

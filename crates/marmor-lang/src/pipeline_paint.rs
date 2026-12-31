@@ -21,7 +21,7 @@ use std::sync::Arc;
 pub(super) const OPS: &[&str] =
     &[
         "smart_mat", "paint", "edge_wear", "dirt", "dust", "rust", "scratches", "wet", "snow", "moss", "stains", "peel", "sun_fade", "soot", "smudges", "frost", "oil", "mud",
-        "cracks", "decal", "text_decal", "serial", "mesh_maps", "bake",
+        "cracks", "decal", "text_decal", "serial", "mesh_maps", "bake", "billboard",
     ];
 
 /// Effects whose one bare number is how much of it there is.
@@ -34,8 +34,8 @@ pub(super) const CALLS: &[&str] = &["bake", "game_ready"];
 
 const BAKE_KEYS: &[&str] = &["resolution", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "ao_alone", "maps", "uv", "cage", "name", "from", "parts", "atlas", "focus", "focus_scale"];
 const GAME_KEYS: &[&str] = &[
-    "target_tris", "texture_size", "lods", "collision", "collision_tris", "engine", "remove_hidden", "keep_source", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "ao_alone", "maps", "uv", "cage", "focus",
-    "focus_scale", "ao_map", "ao_map_size", "ao_strength", "groups",
+    "target_tris", "texture_size", "lods", "collision", "collision_tris", "engine", "remove_hidden", "keep_source", "join_fixed", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "ao_alone", "maps", "uv", "cage", "focus",
+    "focus_scale", "focus_tris", "ao_map", "ao_map_size", "ao_strength", "groups",
 ];
 
 pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
@@ -74,13 +74,14 @@ pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
         ],
         "mesh_maps" => &["curvature", "ao", "thickness", "position", "normal", "id", "height", "resolution", "show", "samples", "ao_rays", "ao_distance", "padding", "uv", "name"],
         "bake" => BAKE_KEYS,
+        "billboard" => &["sides", "resolution", "padding", "samples", "ao_rays", "ao_distance", "name"],
         _ => return None,
     })
 }
 
 pub(super) fn max_positional(op: &str) -> Option<usize> {
     Some(match op {
-        "smart_mat" | "decal" | "text_decal" | "serial" | "paint" | "bake" => 1,
+        "smart_mat" | "decal" | "text_decal" | "serial" | "paint" | "bake" | "billboard" => 1,
         o if EFFECTS.contains(&o) => 1,
         "mesh_maps" => 0,
         _ => return None,
@@ -113,7 +114,8 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "serial" => "serial(\"IND-0842\", face=\"front\", size=, position=) (small stencilled text, lower right by default)",
         "mesh_maps" => "mesh_maps(curvature=true, ao=true, thickness=false, position=false, normal=false, id=false, resolution=1024, show=\"curvature\")",
         "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, ao_pose=\"clip:0.5\"|\"shape key\"|\"rest\"|[...], maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true, focus=[\"screen\"], focus_scale=3, ao_alone=[\"pouch_*\"])",
-        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", collision_tris=300, name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\"|\"rest\"|[...], ao_alone=[\"pouch_*\"], uv=\"unwrap\")",
+        "billboard" => "billboard(sides=3, resolution=1024, name=\"billboard\") (upright see-through pictures of a plant, crossed on its middle: the level for far away)",
+        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", collision_tris=300, name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, join_fixed=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, focus_tris=1, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\"|\"rest\"|[...], ao_alone=[\"pouch_*\"], uv=\"unwrap\")",
         _ => return None,
     })
 }
@@ -224,6 +226,7 @@ pub(super) fn dispatch(p: &mut Parser, mesh: &PolyMesh, op: &str, pos: &[Val], k
         match op {
             "bake" => return bake_part(p, mesh, pos, kw, ctx),
             "mesh_maps" => return mesh_maps(p, mesh, kw, ctx),
+            "billboard" => return billboard(p, mesh, pos, kw, ctx),
             _ => {}
         }
         // `dirt(0.5)`: the one bare number of an effect is how much of it there is.
@@ -1148,6 +1151,25 @@ fn bake_part(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, ctx: &str) -
     out.meshes.into_iter().next().ok_or_else(|| format!("{ctx}: nothing was baked"))
 }
 
+fn billboard(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, ctx: &str) -> Result<PolyMesh, String> {
+    let sides = match pos.first().or_else(|| kw.get("sides")) {
+        Some(v) => v.as_num(ctx)?,
+        None => 3.0,
+    };
+    if sides.fract() != 0.0 || !(1.0..=8.0).contains(&sides) {
+        return Err(format!("{ctx}: sides must be a whole number between 1 and 8 (got {sides})"));
+    }
+    let name = text(kw, "name", ctx)?.unwrap_or("billboard").to_string();
+    let mut o = bake_options(p, kw, "resolution", 1024, &name, ctx)?;
+    if !kw.contains_key("ao_rays") {
+        // The plant's own pictures hold their shade already, and leaves on cards would shade like boards.
+        o.rays = 0;
+    }
+    let out = marmor_core::sheet::bake_billboard(&name, mesh, sides as usize, &o, &mut p.scene.bake_masks).map_err(|e| format!("{ctx}: {e}"))?;
+    p.scene.push_note(format!("billboard '{name}': {sides} crossed pictures, {0}x{0} px, {1} triangles", o.resolution, sides * 2.0));
+    Ok(out)
+}
+
 fn mesh_maps(p: &mut Parser, mesh: &PolyMesh, kw: &Kw, ctx: &str) -> Result<PolyMesh, String> {
     let mut o = bake_options(p, kw, "resolution", 1024, "maps", ctx)?;
     let kinds = [("curvature", MapKind::Curvature), ("ao", MapKind::Ao), ("thickness", MapKind::Thickness), ("position", MapKind::Position), ("normal", MapKind::WorldNormal), ("id", MapKind::Id), ("height", MapKind::Height)];
@@ -1265,10 +1287,15 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
                 collision_tris: kw.contains_key("collision_tris").then(|| whole(&kw, "collision_tris", 300, 4, 100_000, ctx)).transpose()?,
                 remove_hidden: flag(&kw, "remove_hidden", false, ctx)?,
                 keep_source: flag(&kw, "keep_source", false, ctx)?,
+                join_fixed: flag(&kw, "join_fixed", false, ctx)?,
                 bake: bake_options(p, &kw, "texture_size", 2048, "asset", ctx)?,
                 ao_map: flag(&kw, "ao_map", true, ctx)?,
                 ao_map_size: ao_map_size(p, &kw, "ao_map_size", ctx)?,
                 ao_strength: num(&kw, "ao_strength", 1.0, 0.0, 1.0, ctx)? as f32,
+                focus_tris: match (num(&kw, "focus_tris", 1.0, 1.0, 16.0, ctx)?, kw.contains_key("focus")) {
+                    (t, false) if t > 1.0 => return Err(format!("{ctx}: focus_tris= needs focus=[\"part\", ...]")),
+                    (t, _) => t,
+                },
                 groups: groups(p, kw.get("groups"), ctx)?,
             };
             let list = part_list(&kw, None, ctx)?;

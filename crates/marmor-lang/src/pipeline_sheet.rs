@@ -45,7 +45,7 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "tile_sheet" => "tile_sheet(\"concrete\", \"_part\", size=4, resolution=2048) or tile_sheet(\"brick\", color_map=\"brick.png\", normal_map=, size=2)",
         "trim_sheet" => "trim_sheet(\"metal\", [\"_panel\", \"_rivets\"], size=4, resolution=2048, cutout=false) or trim_sheet(\"metal\", color_map=\"m.png\", strips=[(\"rail\", 0, 128), ...pixel rows from the top], size=2)",
         "uv_tile" => "uv_tile(\"sheet\" | size=units per repeat, faces=, scale=1, turn=0, offset=(0,0), up=, wrap=\"auto\"|\"flat\"|\"round\", tint=)",
-        "uv_trim" => "uv_trim(\"sheet\", \"strip\", faces=, along=\"long\"|\"level\"|\"up\", flip=false, real=false, offset=0, up=, wrap=, tint=)",
+        "uv_trim" => "uv_trim(\"sheet\", \"strip\", faces=, along=\"long\"|\"level\"|\"up\"|\"grid\", flip=false, real=false, offset=0, up=, wrap=, tint=)",
         "uv_fit" => "uv_fit(\"faces\", px=(x, y, w, h) from the image's top left | region=((u0,v0),(u1,v1)), fit=\"stretch\"|\"contain\"|\"cover\", turn=0|90|180|270, flip=false, group=\"each\"|\"all\", image=(w, h), up=, wrap=)",
         "texel_density" => "part | texel_density(512, faces=, texture=2048) sets pixels per metre; texel_density(part), texel_density() for the scene measure",
         _ => return None,
@@ -194,13 +194,22 @@ fn trim(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &Kw, ctx: &str) -> Res
         real: flag(kw, "real", false, ctx)?,
         offset: kw.get("offset").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(0.0),
     };
-    let mut charts = cut(mesh, &list, kw, ctx)?;
-    if !kw.contains_key("up") {
-        // Along the beam itself, however it leans.
-        charts.iter_mut().for_each(Chart::square);
-    }
-    wear(&mut out, &s, &list, kw, ctx)?;
-    let grown = uv_lay::lay_strip(&mut out, &mut charts, &strip, s.size[0], &o);
+    let grown = if o.along == Along::Grid {
+        if kw.contains_key("up") || kw.contains_key("wrap") {
+            return Err(format!("{ctx}: along=\"grid\" follows the quads of the ribbon; leave up= and wrap= out"));
+        }
+        let grown = marmor_core::uv_rectify::uv_ribbon(&mut out, &list, &strip, s.size[0], &o).map_err(|e| format!("{ctx}: {e}"))?;
+        wear(&mut out, &s, &list, kw, ctx)?;
+        grown
+    } else {
+        let mut charts = cut(mesh, &list, kw, ctx)?;
+        if !kw.contains_key("up") {
+            // Along the beam itself, however it leans.
+            charts.iter_mut().for_each(Chart::square);
+        }
+        wear(&mut out, &s, &list, kw, ctx)?;
+        uv_lay::lay_strip(&mut out, &mut charts, &strip, s.size[0], &o)
+    };
     let (mut large, mut worst) = (0, 1.0f64);
     for g in grown {
         large += usize::from(g > 2.0);

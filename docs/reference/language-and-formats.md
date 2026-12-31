@@ -1194,8 +1194,10 @@ game_ready(target_tris=600, texture_size=512, lods=[1.0, 0.4], name="drum")
 - **Ambient occlusion map:** when parts wear [shared sheets](#tiles-trim-sheets-and-texel-density), the corners and contacts of the whole model are baked into one small image on a second UV set, where every face has its own place. The `.glb` reads it through `occlusionTexture.texCoord = 1`; an engine can use the same UVs for baked light. A sheet's own fine occlusion moves into its colour. Baked props keep the occlusion of their atlas, and a moving part shades only itself.
   - `ao_map=false` leaves it out. `ao_map_size=` sets its side (64 to 4096, at most 2048 on the server and in WASM); by default it aims at 32 px per metre and takes up to 2048 px. Lower LODs get smaller ones.
   - `ao_strength=1` (0 to 1) says how much of it shows, `ao_distance=` how far away a surface still shades: a fifth of the model by default, and at most 2.5 m.
-- `focus=` and `focus_scale=` work as in `bake()`.
+- `focus=` and `focus_scale=` work as in `bake()`. `focus_tris=3` gives the same parts about three times more triangles
+  (1 to 16) on every level: eyes stay round on a big animal, whose skin would take nearly all of the budget.
 - `remove_hidden=true` drops whole parts that cannot be seen from outside. `keep_source=true` keeps the original parts.
+- `join_fixed=true` makes every part on a `fixed` joint one mesh with the moving part that carries it, on every level: a door with its bolts, handle and glass frame is one draw call. Without it each of them stays a node of its own; the log counts them. Parts that are bolted to something that stands still go into the asset's main mesh. What hung on a joined part (a lever on a handle), and its sockets, go on with the carrier. Not together with `keep_source=true`; parts with bones stay separate.
 - Copies made with `inst` are refused; use `array(..., union=false)` or separate parts.
 
 The same script gives the same pixels every time. Bake last: edits to the shape after a bake keep the old images.
@@ -1234,12 +1236,13 @@ texel_density()
 | `trim_sheet("name", ["_a", "_b"], size=, resolution=)` | Each part, modelled along x at real size, becomes a horizontal strip that repeats along its length. The first is at the top. `cutout=true` turns the gaps into holes. |
 | `tile_sheet("name", color_map="brick.png", normal_map=, orm_map=, ..., size=2)` | The same from your own pictures. `size` is the real width the picture shows. |
 | `trim_sheet("name", color_map="metal.png", strips=[("rail", 0, 128), ("panel", 140, 600)], size=2)` | Your own trim sheet; each strip is its name and its first and last pixel row, counted from the top. |
+| `tree \| billboard(sides=3, resolution=1024, name="tree_far")` | Upright see-through pictures of a plant, crossed on its middle axis, side by side on one square texture: two triangles each. The last level of a tree, a bush or a tuft of grass. The pictures hold the shade already. Not for thick trunks and other solid shapes, there the crossing shows. |
 | `texel_density()`, `texel_density(["a", "b"])` | Reports the pixels per metre of the scene or of some parts, and names the lowest. |
 
 | Operation | Meaning |
 |---|---|
 | `uv_tile("concrete", faces=, scale=1, turn=0, offset=(0,0), up=, wrap="auto", tint=)` | Lays the texture on at real size, by position in the model, so that neighbours continue each other. Round bodies are unrolled with the seam at the back. `uv_tile(size=2)` does it for a picture the part already has. |
-| `uv_trim("metal", "rail", faces=, along="long", flip=false, real=false, offset=0, up=, wrap=, tint=)` | The strip fills the width of each surface and runs along it. `real=true` keeps its real size, `along` is `"long"`, `"level"` or `"up"`. |
+| `uv_trim("metal", "rail", faces=, along="long", flip=false, real=false, offset=0, up=, wrap=, tint=)` | The strip fills the width of each surface and runs along it. `real=true` keeps its real size, `along` is `"long"`, `"level"`, `"up"`, or `"grid"` for a ribbon that bends (a seam on cloth, the tape of a zip, a weld): the strip follows its quads, along the longer side of the grid. |
 | `uv_fit("front", px=(x,y,w,h), fit="stretch", turn=0, flip=false, group="each", image=, up=, wrap=)` | A rectangle of a picture on each selected surface: labels, screens, signs. `px` counts pixels from the picture's top left, `region=((u0,v0),(u1,v1))` is the same in UV units, neither means the whole picture. `fit` is `"stretch"`, `"cover"` or `"contain"`. |
 | `texel_density(512, faces=, texture=2048)` | Scales each UV island about its own middle to that density. |
 
@@ -1263,7 +1266,7 @@ Add `+wire`, `+tris`, `+clay`, `+rig` or `+density` to any `view`, in the comman
 | `iso@open:0.8`, `iso@open` | A [clip](#animation-clips) at 0.8 s, or four moments of it |
 | `iso` or `iso@open` into a `.gif` | A [film](#films): the model turning once, or the clip playing |
 
-A camera at eye height shows what a player sees: `--eye X,Y,Z --look X,Y,Z --fov 60 --size 1280x720 --mode shaded`, in MCP `camera: {eye: [x,y,z], look: [x,y,z], fov: 60, size: [1280,720], mode: "shaded"}`. `mode` is `shaded`, `wire`, `tris`, `clay`, `density` or `blur`; overlays may also stand in the view (`--view iso+wire`); `blur` colours each pixel by how far its texture is enlarged there, green for sharp and red for blurred, and reports the shares.
+A camera at eye height shows what a player sees: `--eye X,Y,Z --look X,Y,Z --fov 60 --size 1280x720 --mode shaded`, in MCP `camera: {eye: [x,y,z], look: [x,y,z], fov: 60, size: [1280,720], mode: "shaded"}`. `mode` is `shaded`, `wire`, `tris`, `clay`, `density` or `blur`; overlays may also stand in the view (`--view iso+wire`); several cameras, each `--eye … --look …` with its own `--fov`, give one sheet of pictures (what is not said again stays); `blur` colours each pixel by how far its texture is enlarged there, green for sharp and red for blurred, and reports the shares.
 
 ### Photographs
 
@@ -1447,7 +1450,7 @@ cells = scatter_volume(box(2, 2, 2), spacing=0.5)
 | `dist_to(part[, p], signed=false)` | Geometry Proximity distance | Distance from `p` to the surface (negative inside with `signed=true`). Inside a per-vertex expression (`displace(expr=)`, `set_position`, `density_expr`) it measures from the vertex. |
 | `bbox(part, get=)`, `volume(part)`, `area(part)`, `centroid(part)` | Bounding Box, Mesh Info | `((min), (max))` or one of `"min"`, `"max"`, `"size"`, `"center"`; enclosed volume; surface area; centre of the volume (of the area for an open surface). |
 
-`get="point"`, `"normal"`, `"dist"`, `"hit"` or `"face"` returns one item; `pick(list, i)` reads items of a result. A part named directly as the first argument is passed by reference and its search tree is cached, so `dist_to(other)` in an expression over thousands of vertices stays fast. Maths helpers: `exp`, `log`, `pow`, `min`, `max` (numbers or one list), `clamp(x, lo, hi)`, `floor`, `ceil`, `round` (half away from zero), `sign` (-1, 0 or 1), `len`, `sum`.
+`get="point"`, `"normal"`, `"dist"`, `"hit"` or `"face"` returns one item; `pick(list, i)` reads items of a result. A part named directly as the first argument is passed by reference and its search tree is cached, so `dist_to(other)` in an expression over thousands of vertices stays fast. Maths helpers: `exp`, `log`, `pow`, `min`, `max` (numbers or one list), `clamp(x, lo, hi)`, `floor`, `ceil`, `round` (half away from zero), `sign` (-1, 0 or 1), `len`, `sum`. `smoothstep(from, to, v)` gives a soft step from 0 to 1, with `from` > `to` it falls; paint formulas use the same order.
 
 ```text
 ground = box(10, 10, 0.2, at=(0, 0, -0.1))
@@ -1483,7 +1486,7 @@ fat = box(1, 0.6, 0.4) | offset(0.1)
 
 ### Animal bodies
 
-One skin for the whole animal, a mouth that opens and eyes that shut. A worked example stands in the organic skill, section 8; `marmor spec --topic sculpt` has the short form.
+One skin for the whole animal, a mouth that opens and eyes that shut. A worked example stands in the skill `marmor-animals`; `marmor spec --topic sculpt` has the short form.
 
 | Function | What it does |
 |---|---|
@@ -1498,7 +1501,7 @@ One skin for the whole animal, a mouth that opens and eyes that shut. A worked e
 | In a formula | Value |
 |---|---|
 | `bump(v, width)`, `smoothstep(from, to, v)`, `mix(a, b, share)`, `clamp(v[, lo, hi])` | Soft hill, soft step, blend, limit |
-| `noise(x,y,z)`, `mottle(x,y,z[, seed[, octaves]])`, `folds(x,y,z[, seed])` | Noise -1 to 1, blotches 0 to 1, creases 0 to 1 |
+| `noise(x,y,z)`, `mottle(x,y,z[, seed[, octaves]])`, `folds(x,y,z[, seed])` | Noise 0 to 1 (0.5 on average), blotches 0 to 1, creases 0 to 1 |
 | `cells(x,y,z[, seed])`, `cell_id(x,y,z[, seed])` | Scales: 0 in the groove, up to about 0.6 in the middle; a random number for each |
 | `table(v, LIST)`, `polygon(u, v, LIST)` | Smooth curve through rows (v, value); signed distance to an outline |
 | `near(LIST)`, `along(LIST)`, `strokes(LIST)` | Distance to the nearest segment, the way along it, soft strokes added up |
@@ -1824,6 +1827,6 @@ marmor eval --scene --out drum.usdz --out drum.usda drum.marmor
 
 A bone or part whose name has characters that USD does not allow (`arm.L`) is written as `arm_L`; the full name is kept as the display name. A colour layer under a colour image is not written.
 
-Import (`load("path.glb|obj|stl", yup=, weld=, parts=)`): of a game asset with levels only the full level is read, without its lower levels and collision shapes; `parts=["crate_LOD1"]` or `parts=["head_*"]` chooses parts of a `.glb` by name. The vertices keep the file's order (an OBJ's `v` lines that faces use, in turn; a GLB's POSITION accessors, primitive by primitive), so a part read twice from files of one topology lines up vertex for vertex (`shape_key(from=)`), and an OBJ written by Marmor reads back with the same indices. Points closer than 1e-5 are welded into one vertex by default (the first of them in the file); `weld=false` keeps every point of an OBJ or GLB (an OBJ whose seams repeat points then stays open there), and a number is the weld distance (scene units). An STL stores each triangle's corners apart and is always welded.
+Import (`load("path.glb|gltf|obj|stl", yup=, weld=, parts=)`): of a game asset with levels only the full level is read, without its lower levels and collision shapes; `parts=["crate_LOD1"]` or `parts=["head_*"]` chooses parts of a `.glb` by name. The vertices keep the file's order (an OBJ's `v` lines that faces use, in turn; a GLB's POSITION accessors, primitive by primitive), so a part read twice from files of one topology lines up vertex for vertex (`shape_key(from=)`), and an OBJ written by Marmor reads back with the same indices. Points closer than 1e-5 are welded into one vertex by default (the first of them in the file); `weld=false` keeps every point of an OBJ or GLB (an OBJ whose seams repeat points then stays open there), and a number is the weld distance (scene units). An STL stores each triangle's corners apart and is always welded.
 
 A loaded part looks as it does in its file. Where the normals of a `.glb` are Marmor's own shading (flat, `smooth()` or the usual 30 degrees, to within 1 degree), the part takes that setting and later edits shade as usual. Other normals of a `.glb`, and `vn` on every corner of an `.obj`, become custom normals, as in Blender; `flat() | smooth()` drops them and shades anew. A `.glb` may be 256 MB (its JSON 32 MB, an `.obj` or `.stl` 32 MB). The images of a scene are decoded up to 128 megapixels, eight of 4096 px (32 on the server and in WASM), of each file the colours of all materials first; a warning names those that are kept in the file but not shown or baked. An image that the scene has already, as when one file is read twice, counts once. However many models a scene holds, each `load()` may decode 32 megapixels of new images, and the images of loaded models take nothing from the limit of `mat(color_map=)`. A file whose shells lie in each other is refused as one part, except one that Marmor wrote (several parts of a scene, or a group of `game_ready`): it comes back in to be painted, moved and exported; a boolean on it still needs clean shells. In a file that Marmor wrote only points of the same part are welded, so parts that lie flush stay two bodies.
