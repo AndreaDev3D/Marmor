@@ -108,7 +108,7 @@ fn weights(m: &PolyMesh) -> Vec<f64> {
 fn run(name: &str, ratio: f64, tri: bool, factor: f64, sym: bool) -> PolyMesh {
     let (m, e) = base(name);
     let w = weights(&m);
-    let o = CollapseOpts { ratio, target_faces: None, weights: (factor > 0.0).then_some((&w[..], factor)), symmetry: sym.then_some(0), triangulate: tri, edges: Some(e), poses: &[], keep_uvs: false };
+    let o = CollapseOpts { ratio, target_faces: None, weights: (factor > 0.0).then_some((&w[..], factor)), symmetry: sym.then_some(0), triangulate: tri, edges: Some(e), poses: &[], keep_uvs: false, detail: None };
     decimate_blender(&m, &o, 1).expect("decimate test")
 }
 
@@ -123,7 +123,7 @@ fn dump_seq() {
     let sym = std::env::var("MARMOR_DEC_SYM").is_ok().then_some(0);
     let mut out = Vec::new();
     for t in tmin..=tmax {
-        let o = CollapseOpts { ratio: 0.5, target_faces: Some(t), weights: None, symmetry: sym, triangulate: true, edges: e, poses: &[], keep_uvs: false };
+        let o = CollapseOpts { ratio: 0.5, target_faces: Some(t), weights: None, symmetry: sym, triangulate: true, edges: e, poses: &[], keep_uvs: false, detail: None };
         let r = decimate_blender(&m, &o, 1).expect("decimate test");
         let vs: Vec<String> = r.verts.iter().map(|p| format!("[{:?}, {:?}, {:?}]", p.x, p.y, p.z)).collect();
         out.push(format!("\"{t}\": [{}]", vs.join(", ")));
@@ -184,7 +184,7 @@ fn dump_own() {
         let f: Vec<String> = m.faces.iter().map(|f| format!("{:?}", f.verts.to_vec())).collect();
         let mut res = Vec::new();
         for (ratio, tri, sym) in [(0.3, false, false), (0.6, false, false), (0.9, false, false), (0.3, true, false), (0.1, false, false), (0.3, false, true), (0.5, false, true)] {
-            let o = CollapseOpts { ratio, target_faces: None, weights: None, symmetry: sym.then_some(0), triangulate: tri, edges: None, poses: &[], keep_uvs: false };
+            let o = CollapseOpts { ratio, target_faces: None, weights: None, symmetry: sym.then_some(0), triangulate: tri, edges: None, poses: &[], keep_uvs: false, detail: None };
             let r = decimate_blender(m, &o, 1).expect("decimate test");
             let q = r.faces.iter().filter(|f| f.verts.len() == 4).count();
             let asym = r.verts.iter().map(|p| r.verts.iter().map(|w| (*w - Vec3::new(-p.x, p.y, p.z)).len()).fold(f64::MAX, f64::fmin)).fold(0.0, f64::fmax);
@@ -208,7 +208,7 @@ fn own_primitives_match_blender() {
     ];
     for &(name, ratio, tri, nv, nf, nq) in cases {
         let m = if name == "sphere" { marmor_core::primitives::make_sphere(1.0, 32, 16, 1) } else { marmor_core::primitives::make_cylinder(1.0, 2.0, 32, 1) };
-        let o = CollapseOpts { ratio, target_faces: None, weights: None, symmetry: None, triangulate: tri, edges: None, poses: &[], keep_uvs: false };
+        let o = CollapseOpts { ratio, target_faces: None, weights: None, symmetry: None, triangulate: tri, edges: None, poses: &[], keep_uvs: false, detail: None };
         let r = decimate_blender(&m, &o, 1).expect("decimate test");
         let q = r.faces.iter().filter(|f| f.verts.len() == 4).count();
         assert_eq!((r.verts.len(), r.faces.len(), q), (nv, nf, nq), "{name} {ratio} triangulate={tri}");

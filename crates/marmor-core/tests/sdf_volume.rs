@@ -16,7 +16,7 @@ fn solid(m: &marmor_core::PolyMesh) {
 }
 
 fn mesh(s: &Sdf, voxel: f64) -> marmor_core::PolyMesh {
-    let m = sd::to_mesh(s, &ToMeshOpts { voxel: Some(voxel), adaptivity: 0.0 }, &mut |_, _| Ok(0.0), 1).expect("test fixture is valid");
+    let m = sd::to_mesh(s, &ToMeshOpts { voxel: Some(voxel), adaptivity: 0.0, ..Default::default() }, &mut |_, _| Ok(0.0), 1).expect("test fixture is valid");
     solid(&m);
     m
 }
@@ -77,7 +77,7 @@ fn sdf_booleans_match_the_mesh_booleans() {
     // Disjoint intersection is empty.
     let mut far = make_box(1.0, 1.0, 1.0, 4);
     far.translate(Vec3::new(10.0, 0.0, 0.0));
-    let e = sd::to_mesh(&Sdf::Intersect(part(&a), part(&far), 0.0), &ToMeshOpts { voxel: None, adaptivity: 0.0 }, &mut |_, _| Ok(0.0), 1);
+    let e = sd::to_mesh(&Sdf::Intersect(part(&a), part(&far), 0.0), &ToMeshOpts { voxel: None, adaptivity: 0.0, ..Default::default() }, &mut |_, _| Ok(0.0), 1);
     assert!(e.is_err());
 }
 
@@ -102,7 +102,7 @@ fn shell_smooth_and_displace() {
     assert_eq!(d1.verts, d2.verts);
     assert!((d1.signed_volume() / true_v - 1.0).abs() < 0.2);
     // A callback displacement grows uniformly: the same as an offset.
-    let grown = sd::to_mesh(&Sdf::Expr(part(&s), "g".into(), 0.1), &ToMeshOpts { voxel: Some(0.03), adaptivity: 0.0 }, &mut |_, _| Ok(0.1), 1).unwrap();
+    let grown = sd::to_mesh(&Sdf::Expr(part(&s), "g".into(), 0.1), &ToMeshOpts { voxel: Some(0.03), adaptivity: 0.0, ..Default::default() }, &mut |_, _| Ok(0.1), 1).unwrap();
     let off = mesh(&Sdf::Offset(part(&s), 0.1), 0.03);
     assert!((grown.signed_volume() / off.signed_volume() - 1.0).abs() < 1e-9);
 }
@@ -111,7 +111,7 @@ fn shell_smooth_and_displace() {
 fn adaptivity_reduces_faces_and_stays_solid() {
     let s = Sdf::Offset(part(&make_box(1.0, 1.0, 1.0, 1)), 0.1);
     let fine = mesh(&s, 0.03);
-    let coarse = sd::to_mesh(&s, &ToMeshOpts { voxel: Some(0.03), adaptivity: 0.8 }, &mut |_, _| Ok(0.0), 1).unwrap();
+    let coarse = sd::to_mesh(&s, &ToMeshOpts { voxel: Some(0.03), adaptivity: 0.8, ..Default::default() }, &mut |_, _| Ok(0.0), 1).unwrap();
     solid(&coarse);
     assert!(coarse.faces.len() < fine.faces.len() / 2, "{} vs {}", coarse.faces.len(), fine.faces.len());
     assert!((coarse.signed_volume() / fine.signed_volume() - 1.0).abs() < 0.02);

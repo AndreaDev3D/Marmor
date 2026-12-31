@@ -80,7 +80,9 @@ pub fn auto_weights(mesh: &mut PolyMesh, bones: &[Bone], falloff: f64) -> Result
 /// nearly as close (`share`: how much further, in radii of the nearest, a bone still counts).
 /// Groups named in `keep` stay as they are (a jaw, eyelids); the capsules share what they leave.
 /// A bone with radius 0 belongs to other parts of the animal and holds nothing here.
-pub fn capsule_weights(mesh: &mut PolyMesh, bones: &[Bone], radii: &[f64], share: f64, keep: &[String]) -> Result<(), String> {
+/// `web` > 0: what sticks out of the nearest capsule by more than this is thin skin stretched between
+/// bones (a wing, the web of a foot); it is shared by the distance to each, evenly from bone to bone.
+pub fn capsule_weights(mesh: &mut PolyMesh, bones: &[Bone], radii: &[f64], share: f64, web: f64, keep: &[String]) -> Result<(), String> {
     let free: Vec<usize> = (0..bones.len()).filter(|k| radii[*k] > 0.0 && !keep.contains(&bones[*k].name)).collect();
     if free.is_empty() {
         return Err("no bone is left to hold the skin: give one a radius and leave it out of keep=".into());
@@ -102,11 +104,13 @@ pub fn capsule_weights(mesh: &mut PolyMesh, bones: &[Bone], radii: &[f64], share
             .map(|p| {
                 let out: Vec<(usize, f64)> = free.iter().map(|&k| (k, seg_dist(*p, bones[k].head, bones[k].tail) - radii[k])).collect();
                 let near = out.iter().copied().min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((free[0], 0.0));
+                let thin = if web > 0.0 { ((near.1 - web) / web).clamp(0.0, 1.0) } else { 0.0 };
                 let mut w: Vec<(usize, f64)> = out
                     .into_iter()
                     .map(|(k, d)| {
                         let t = (d - near.1) / (radii[near.0] * share);
-                        (k, (-t * t).fexp())
+                        let q = if thin > 0.0 { near.1 / d } else { 0.0 };
+                        (k, (-t * t).fexp() * (1.0 - thin) + q * q * thin)
                     })
                     .filter(|w| w.1 > 0.02)
                     .collect();

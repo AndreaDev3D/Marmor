@@ -29,10 +29,10 @@ fn allowed_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "sdf_displace" => &["sdf", "strength", "texture", "tex", "scale", "octaves", "roughness", "feature", "midlevel", "seed", "expr", "bound"],
         "sdf_cones" => &["rows", "blend", "mirror"],
         "sdf_plates" => &["outlines", "t", "thickness", "taper", "mirror"],
-        "sdf_mouth" => &["sdf", "hinge", "front", "up", "open", "corner", "lip", "round", "wall", "roof", "floor", "bowl", "soft", "upper", "lower", "skin", "plain"],
+        "sdf_mouth" => &["sdf", "hinge", "front", "up", "open", "corner", "lip", "round", "wall", "roof", "floor", "bowl", "soft", "upper", "lower", "skin", "neck", "side", "plain"],
         "eyelids" => &["head", "at", "r", "look", "corner", "width", "height", "point", "reach", "meet", "names", "rest", "segs", "rows"],
         "eyelid_bones" => &["at", "r", "look", "corner", "width", "height", "point", "meet", "names", "parent"],
-        "to_mesh" => &["sdf", "voxel", "voxel_size", "adaptivity", "threshold"],
+        "to_mesh" => &["sdf", "voxel", "voxel_size", "adaptivity", "threshold", "fine"],
         "offset" => &["part", "d", "distance", "voxel", "voxel_size", "join", "segments", "adaptivity"],
         _ => return None,
     })
@@ -65,6 +65,23 @@ fn num(v: Option<&Val>, def: Option<f64>, what: &str, ctx: &str) -> Result<f64, 
         Ok(x)
     } else {
         Err(format!("{ctx}: {what} must be finite (got {x})"))
+    }
+}
+
+/// `fine=(x0, y0, z0, x1, y1, z1, voxel)` or a list of them.
+fn fine_boxes(v: Option<&Val>, ctx: &str) -> Result<Vec<sd::Fine>, String> {
+    let bad = || format!("{ctx}: fine= takes (x0,y0,z0, x1,y1,z1, voxel) or a list of them");
+    let one = |v: &Val| -> Result<sd::Fine, String> {
+        let Val::List(t) = v else { return Err(bad()) };
+        let n: Vec<f64> = t.iter().map(|x| x.as_num(ctx)).collect::<Result<_, _>>().map_err(|_| bad())?;
+        let &[a, b, c, d, e, f, voxel] = n.as_slice() else { return Err(bad()) };
+        let (p, q) = (Vec3::new(a, b, c), Vec3::new(d, e, f));
+        Ok(sd::Fine { min: p.min(q), max: p.max(q), voxel })
+    };
+    match v {
+        None => Ok(Vec::new()),
+        Some(Val::List(l)) if l.iter().all(|x| matches!(x, Val::List(_))) => l.iter().map(one).collect(),
+        Some(v) => Ok(vec![one(v)?]),
     }
 }
 
@@ -300,6 +317,13 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
                 Some(Some(v)) if v.len() == 3 && v.iter().all(|x| *x > 0.0) => Some((v[0], v[1], v[2])),
                 Some(_) => return Err(format!("{ctx}: skin must be (reach in front of the corner, depth under the cheek, thickness)")),
             };
+            let limit = |key: &str, what: &str| match kw.get(key).map(numbers) {
+                None => Ok(None),
+                Some(Some(v)) if v.len() == 2 && v[0] > 0.0 && v[1] > v[0] => Ok(Some((v[0], v[1]))),
+                Some(_) => Err(format!("{ctx}: {key} must be ({what} where nothing moves any more)")),
+            };
+            let neck = limit("neck", "depth of the jaw under its lip, depth")?;
+            let side = limit("side", "half the width of the head, distance from its middle")?;
             let shape = MouthShape {
                 hinge,
                 front,
@@ -316,6 +340,8 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
                 upper: line("upper")?,
                 lower: line("lower")?,
                 skin,
+                neck,
+                side,
             };
             wrap(Sdf::Mouth(Arc::new(Mouth::new(head, plain, shape).map_err(|e| format!("{ctx}: {e}"))?)))
         }
@@ -404,6 +430,7 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
             if !(0.0..=1.0).contains(&adaptivity) {
                 return Err(format!("{ctx}: adaptivity must be 0..1 (got {adaptivity})"));
             }
+            let fine = fine_boxes(kw.get("fine"), ctx)?;
             let op_id = p.scene.next_op();
             let mut cache: HashMap<String, Vec<(Tok, usize)>> = HashMap::default();
             let mut ev = |src: &str, q: Vec3| -> Result<f64, String> {
@@ -412,7 +439,7 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
                 }
                 eval_at(p, &cache[src], src, q, ctx)
             };
-            let m = sd::to_mesh(&a, &ToMeshOpts { voxel, adaptivity }, &mut ev, op_id).map_err(|e| if e.starts_with("line ") { e } else { format!("{ctx}: {e}") })?;
+            let m = sd::to_mesh(&a, &ToMeshOpts { voxel, adaptivity, fine }, &mut ev, op_id).map_err(|e| if e.starts_with("line ") { e } else { format!("{ctx}: {e}") })?;
             let mut note = voxel_note("to_mesh", h, &how, a.smallest_part(), "voxel");
             if threshold != 0.0 {
                 note.push_str(&format!("; threshold {threshold} (the surface sits {threshold} outside the field's zero level; threshold=0 meshes the zero level)"));

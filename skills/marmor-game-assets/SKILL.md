@@ -42,6 +42,7 @@ game_ready(target_tris=20000, texture_size=2048, lods=[1.0, 0.45, 0.18], collisi
 | `ao_pose` | For whatever opens: `"open:0.5"` (the clip `open` at 0.5 s) or `"jawOpen"` (a shape key). Shade measured shut leaves door frames and mouths black. `remove_hidden` then also keeps what shows only when open. For limbs a list, `["rest", "bend:1"]`: shade stays only where every pose is dark |
 | `ao_map`, `ao_map_size` | Only for models with repeating sheets: one small shadow map for the whole model on the second UV set, on by default. `false` for kit pieces. See `marmor-environments`, section 8 |
 | `focus`, `focus_scale` | Screens, dials, labels, eyes: up to 16 times the pixels |
+| `attr("detail", expr=)` on a part, before `game_ready` | Triangles stay that many times smaller at a place inside one part: beak, face, hands (2 to 3 is plenty) |
 | `focus_tris` | The same parts get up to 16 times more triangles than their size asks for: round eyes on a big animal |
 | `remove_hidden=true` | Drops whole parts that cannot be seen from outside, not single faces. Not for models that open |
 

@@ -122,6 +122,8 @@ mod export_colours_lang;
 mod extrude_inset_lang;
 #[path = "face_restore_lang.rs"]
 mod face_restore_lang;
+#[path = "feathers_lang.rs"]
+mod feathers_lang;
 #[path = "fields_lang.rs"]
 mod fields_lang;
 #[path = "fillet_seam_lang.rs"]

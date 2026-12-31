@@ -501,6 +501,8 @@ pub struct CollapseOpts<'a> {
     /// Marmor's own, for a mesh of triangles: its UV layout stays. A seam gets shorter only along
     /// itself, and every corner keeps its place in the image.
     pub keep_uvs: bool,
+    /// Marmor's own, one number a vertex: how many times shorter the edges stay there than elsewhere.
+    pub detail: Option<&'a [f64]>,
 }
 
 /// A shape that a mesh takes later: a shape key at full, a bent arm.
@@ -764,6 +766,8 @@ struct Decim {
     q: Vec<Quadric>,
     w: Option<Vec<f32>>,
     w_factor: f32,
+    /// What a collapse costs more at a vertex ([`CollapseOpts::detail`]).
+    dear: Option<Vec<f32>>,
     heap: Heap,
     sym: Option<Vec<Option<usize>>>,
     poses: Vec<Pose>,
@@ -834,6 +838,9 @@ impl Decim {
                 let there = p.of(at, a, b, fac).map(f64::from);
                 cost = cost.fmax((p.q[a].eval(there) + p.q[b].eval(there)).abs() as f32);
             }
+        }
+        if let Some(d) = &self.dear {
+            cost *= d[a].fmax(d[b]);
         }
         let (pa, pb) = (self.bm.verts[a].co, self.bm.verts[b].co);
         if cost < TOPOLOGY_FALLBACK_EPS {
@@ -1028,6 +1035,9 @@ impl Decim {
             moved.into_iter().for_each(|(at, uv)| l.uv[at] = uv);
             l.fixed[v_other] |= l.fixed[v_clear];
             l.seam[e] = false;
+        }
+        if let Some(d) = self.dear.as_mut() {
+            d[v_other] = d[v_other].fmax(d[v_clear]);
         }
         if let Some(w) = self.w.as_mut() {
             w[v_other] = ((fac * w[v_other]) + (1.0 - fac) * w[v_clear]).clamp(0.0, 1.0);
@@ -1465,7 +1475,10 @@ pub(crate) fn decimate_collapse(mesh: &PolyMesh, o: &CollapseOpts) -> (Vec<Vec3>
     let w = o.weights.filter(|(_, f)| *f > 0.0).map(|(w, _)| (0..nv).map(|i| w.get(i).copied().unwrap_or(0.0) as f32).collect::<Vec<f32>>());
     #[expect(clippy::cast_possible_truncation, reason = "single precision factor")]
     let w_factor = o.weights.map_or(0.0, |(_, f)| f as f32);
-    let mut d = Decim { bm, layout, q, w, w_factor, heap: Heap::new(ne), sym: None, poses, pressed: false };
+    // The error of a curved surface grows with the sixth power of the length of its edges.
+    #[expect(clippy::cast_possible_truncation, reason = "costs are single precision in Blender")]
+    let dear = o.detail.map(|d| (0..nv).map(|i| d.get(i).copied().unwrap_or(1.0).clamp(0.25, 8.0).powi(6) as f32).collect::<Vec<f32>>());
+    let mut d = Decim { bm, layout, q, w, w_factor, dear, heap: Heap::new(ne), sym: None, poses, pressed: false };
     for e in 0..ne {
         if d.bm.edges[e].alive {
             d.edge_cost(e);

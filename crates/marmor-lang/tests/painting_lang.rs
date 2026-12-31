@@ -803,6 +803,20 @@ fn a_simplified_part_holds_up_in_its_shapes() {
 }
 
 #[test]
+fn a_detail_layer_keeps_small_triangles_in_one_place_of_a_part() {
+    let half = |detail: &str| {
+        let s = run(&format!("a = sphere(1, segs=96) {detail} | mat(\"m\", \"#808080\", 0, 0.5)\ngame_ready(target_tris=1200, texture_size=64, lods=[1], collision=\"none\", name=\"t\")"));
+        let m = s.get_part("t_LOD0").expect("made").clone();
+        let up = m.verts.iter().filter(|v| v.z > 0.3).count();
+        let low = m.verts.iter().filter(|v| v.z < -0.3).count();
+        (up as f64 / low as f64, m.faces.len())
+    };
+    let (plain, fine) = (half(""), half("| attr(\"detail\", expr=\"2.5 if z > 0 else 1\")"));
+    assert!((plain.0 - 1.0).abs() < 0.3, "{plain:?}");
+    assert!(fine.0 > 3.0 && fine.1 <= 1300, "{fine:?}");
+}
+
+#[test]
 fn focus_tris_gives_small_parts_more_triangles() {
     let eye = |extra: &str| {
         let s = run(&format!("skin = sphere(1, segs=96)\neye = sphere(0.1, segs=48, at=(0,-1.3,0))\ngame_ready(target_tris=2000, texture_size=128, lods=[1, 0.5], collision=\"none\", name=\"a\"{extra})"));

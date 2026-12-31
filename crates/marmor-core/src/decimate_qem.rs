@@ -31,7 +31,7 @@ pub fn decimate_with(
     triangulate: bool,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
-    let o = CollapseOpts { ratio: target_ratio.clamp(0.05, 1.0), target_faces, weights, symmetry, triangulate, edges: None, poses: &[], keep_uvs: false };
+    let o = CollapseOpts { ratio: target_ratio.clamp(0.05, 1.0), target_faces, weights, symmetry, triangulate, edges: None, poses: &[], keep_uvs: false, detail: None };
     decimate_blender(mesh, &o, op_id)
 }
 

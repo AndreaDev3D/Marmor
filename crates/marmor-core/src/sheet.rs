@@ -148,7 +148,8 @@ fn too_short(name: &str, way: &str, has: f64, size: f64) -> String {
 }
 
 /// A trim sheet `size` long and high from `parts` (name, model). Each part is one strip, modelled at
-/// real size along x and longer than the sheet; the first lies at the top.
+/// real size along x and longer than the sheet; the first lies at the top. With `cutout` a shorter
+/// one holds single pieces between x = 0 and `size`.
 pub fn bake_trim(name: &str, parts: &[(String, &PolyMesh)], size: f64, o: &BakeOptions, cutout: bool, cache: &mut MaskCache) -> Result<Sheet, String> {
     if parts.is_empty() {
         return Err("a trim sheet needs at least one strip".into());
@@ -165,10 +166,16 @@ pub fn bake_trim(name: &str, parts: &[(String, &PolyMesh)], size: f64, o: &BakeO
         }
         let f = facing(m);
         let long = f.high[0] - f.low[0];
-        if long < size * OVERHANG {
+        // Single things with air round them (feathers, leaves): x = 0 is the left edge of the picture.
+        let single = cutout && long < size * OVERHANG;
+        if !single && long < size * OVERHANG {
             return Err(too_short(n, "long", long, size));
         }
-        let (mid, height) = ((f.low[0] + f.high[0]) * 0.5, f.high[1] - f.low[1]);
+        if single && (f.low[0] < -1e-6 * size || f.high[0] > size * (1.0 + 1e-6)) {
+            let r = |x: f64| crate::render::fmt_num((x * 1000.0).round() / 1000.0);
+            return Err(format!("'{n}' runs from x={} to {}: a strip of single pieces must lie between x=0 and size={}", r(f.low[0]), r(f.high[0]), r(size)));
+        }
+        let (mid, height) = (if single { size * 0.5 } else { (f.low[0] + f.high[0]) * 0.5 }, f.high[1] - f.low[1]);
         let top: f64 = row + pad;
         let (v1, v0) = (1.0 - top / side, 1.0 - (top + height * px) / side);
         row = (top + height * px + pad).ceil();

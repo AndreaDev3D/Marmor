@@ -5,6 +5,8 @@
 use super::paint_ops::{bake_options, flag, length, num, text, Kw};
 use super::{check_allowed_kwargs, check_positional_count, material_from, Parser, Val};
 use marmor_core::fmath::Fmath;
+use marmor_core::feathers::{Cards, Cell, Feather, Key, Row};
+use marmor_core::math::Vec3;
 use marmor_core::render::fmt_num;
 use marmor_core::selector::FaceSelector;
 use marmor_core::sheet::{self, Sheet};
@@ -14,7 +16,7 @@ use marmor_core::PolyMesh;
 use std::sync::Arc;
 
 pub(super) const OPS: &[&str] = &["uv_tile", "uv_trim", "uv_fit", "texel_density"];
-pub(super) const CALLS: &[&str] = &["tile_sheet", "trim_sheet", "texel_density"];
+pub(super) const CALLS: &[&str] = &["tile_sheet", "trim_sheet", "texel_density", "feather", "feather_row"];
 
 const BAKED: &[&str] = &["size", "resolution", "padding", "samples", "ao_rays", "ao_distance", "maps", "cage", "cutout", "part", "parts"];
 const IMAGES: &[&str] = &[
@@ -44,6 +46,8 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
     Some(match op {
         "tile_sheet" => "tile_sheet(\"concrete\", \"_part\", size=4, resolution=2048) or tile_sheet(\"brick\", color_map=\"brick.png\", normal_map=, size=2)",
         "trim_sheet" => "trim_sheet(\"metal\", [\"_panel\", \"_rivets\"], size=4, resolution=2048, cutout=false) or trim_sheet(\"metal\", color_map=\"m.png\", strips=[(\"rail\", 0, 128), ...pixel rows from the top], size=2)",
+        "feather" => "feather(length, (front, rear) width, tip=0.5, quill=0.12, down=0.12, barbs=110, lean=1, splits=3, bend=0, shaft=, seed=0)",
+        "feather_row" => "feather_row([(x,y,z, dx,dy,dz, length, width), ...from the body to the tip of the wing], count, sheet=\"feathers\", strip=\"name\" | (\"name\", u0, u1) | [several, in turn], under=, up=(0,0,1), cup=0.08, droop=0.03, roll=0, stack=0, segs=(5,2), taper=(0.5,1), vary=0.03, bones=[...], seed=0)",
         "uv_tile" => "uv_tile(\"sheet\" | size=units per repeat, faces=, scale=1, turn=0, offset=(0,0), up=, wrap=\"auto\"|\"flat\"|\"round\", tint=)",
         "uv_trim" => "uv_trim(\"sheet\", \"strip\", faces=, along=\"long\"|\"level\"|\"up\"|\"grid\", flip=false, real=false, offset=0, up=, wrap=, tint=)",
         "uv_fit" => "uv_fit(\"faces\", px=(x, y, w, h) from the image's top left | region=((u0,v0),(u1,v1)), fit=\"stretch\"|\"contain\"|\"cover\", turn=0|90|180|270, flip=false, group=\"each\"|\"all\", image=(w, h), up=, wrap=)",
@@ -86,6 +90,112 @@ fn find(p: &Parser, name: &str, ctx: &str) -> Result<Arc<Sheet>, String> {
         let have = if have.is_empty() { "make one first with tile_sheet(...) or trim_sheet(...)".to_string() } else { format!("there are {}", have.join(", ")) };
         format!("{ctx}: there is no sheet '{name}'; {have}")
     })
+}
+
+const FEATHER: &[&str] = &["length", "width", "tip", "quill", "down", "barbs", "lean", "splits", "bend", "shaft", "seed"];
+const ROW: &[&str] = &["keys", "count", "sheet", "strip", "under", "up", "cup", "droop", "roll", "stack", "segs", "taper", "vary", "bones", "tint", "seed"];
+
+fn whole(kw: &Kw, k: &str, v: Option<&Val>, d: usize, lo: usize, hi: usize, ctx: &str) -> Result<usize, String> {
+    let x = v.or_else(|| kw.get(k)).map_or(Ok(d as f64), |v| v.as_num(ctx))?;
+    if x.fract() == 0.0 && (lo as f64..=hi as f64).contains(&x) { Ok(x as usize) } else { Err(format!("{ctx}: {k} must be a whole number {lo}..{hi} (got {})", fmt_num(x))) }
+}
+
+fn feather(p: &mut Parser, pos: &[Val], kw: &Kw, ctx: &str) -> Result<Val, String> {
+    check_allowed_kwargs(kw, FEATHER, ctx)?;
+    check_positional_count(pos.len(), Some(2), Some(FEATHER), ctx)?;
+    let length = pos.first().or_else(|| kw.get("length")).ok_or(format!("{ctx}: missing length"))?.as_num(ctx)?;
+    let width = match pos.get(1).or_else(|| kw.get("width")) {
+        None => [length * 0.06, length * 0.11],
+        Some(v @ Val::List(_)) => pair(v, "width", ctx)?,
+        Some(v) => [v.as_num(ctx)? * 0.5; 2],
+    };
+    let f = Feather {
+        length,
+        width,
+        tip: num(kw, "tip", 0.5, 0.0, 1.0, ctx)?,
+        quill: num(kw, "quill", 0.12, 0.0, 0.8, ctx)?,
+        down: num(kw, "down", 0.12, 0.0, 1.0, ctx)?,
+        barbs: whole(kw, "barbs", None, 110, 8, 600, ctx)?,
+        lean: num(kw, "lean", 1.0, 0.0, 4.0, ctx)?,
+        splits: whole(kw, "splits", None, 3, 0, 24, ctx)?,
+        bend: num(kw, "bend", 0.0, -1.0, 1.0, ctx)?,
+        shaft: num(kw, "shaft", length * 0.018, 0.0, f64::MAX, ctx)?,
+        seed: num(kw, "seed", 0.0, -1e6, 1e6, ctx)?,
+    };
+    let op = p.scene.next_op();
+    f.mesh(op).map(Val::Mesh).map_err(|e| format!("{ctx}: {e}"))
+}
+
+/// `"name"`, `("name", u0, u1)` or a list of these: where on the sheet the pictures lie.
+fn cells(s: &Sheet, v: &Val, ctx: &str) -> Result<Vec<Cell>, String> {
+    let one = |n: &str, u: [f64; 2]| s.strip(n).map(|s| Cell { u, v: [s.v0, s.v1] }).map_err(|e| format!("{ctx}: {e}"));
+    match v {
+        Val::List(l) if l.len() == 3 && matches!(l[1], Val::Num(_)) => Ok(vec![one(l[0].as_str(ctx)?, [l[1].as_num(ctx)?, l[2].as_num(ctx)?])?]),
+        Val::List(l) if !l.is_empty() => Ok(l.iter().map(|v| cells(s, v, ctx)).collect::<Result<Vec<_>, _>>()?.concat()),
+        v => Ok(vec![one(v.as_str(ctx)?, [0.0, 1.0])?]),
+    }
+}
+
+fn feather_row(p: &mut Parser, pos: &[Val], kw: &Kw, ctx: &str) -> Result<Val, String> {
+    check_allowed_kwargs(kw, ROW, ctx)?;
+    check_positional_count(pos.len(), Some(2), Some(ROW), ctx)?;
+    let shape = || format!("{ctx}: the first argument is a list of rows (x,y,z, dx,dy,dz, length, width)");
+    let Some(Val::List(l)) = pos.first().or_else(|| kw.get("keys")) else { return Err(shape()) };
+    let keys = l.iter().map(|k| {
+        let Val::List(k) = k else { return Err(shape()) };
+        let k: Vec<f64> = k.iter().map(|v| v.as_num(ctx)).collect::<Result<_, _>>()?;
+        if k.len() != 8 || k.iter().any(|x| !x.is_finite()) { return Err(shape()) }
+        Ok(Key { root: Vec3::new(k[0], k[1], k[2]), dir: Vec3::new(k[3], k[4], k[5]), length: k[6], width: k[7] })
+    }).collect::<Result<Vec<_>, String>>()?;
+    let sheet = find(p, kw.get("sheet").ok_or(format!("{ctx}: needs sheet=\"name\" of a trim_sheet(..., cutout=true)"))?.as_str(ctx)?, ctx)?;
+    let bones = match kw.get("bones") {
+        None => Vec::new(),
+        Some(Val::List(l)) => l.iter().map(|v| v.as_str(ctx).map(str::to_string)).collect::<Result<Vec<_>, _>>()?,
+        Some(v) => vec![v.as_str(ctx)?.to_string()],
+    };
+    let segs = kw.get("segs").map_or(Ok([5.0, 2.0]), |v| pair(v, "segs", ctx))?;
+    if segs.iter().any(|s| s.fract() != 0.0 || !(1.0..=32.0).contains(s)) {
+        return Err(format!("{ctx}: segs takes two whole numbers 1..32 (along, across)"));
+    }
+    let taper = kw.get("taper").map_or(Ok([0.5, 1.0]), |v| pair(v, "taper", ctx))?;
+    if taper.iter().any(|t| !(0.0..=1.0).contains(t)) {
+        return Err(format!("{ctx}: taper takes two shares 0..1 (at the quill, at the tip)"));
+    }
+    let any = 1e9;
+    let row = Row {
+        keys,
+        count: whole(kw, "count", pos.get(1), 1, 1, 2000, ctx)?,
+        up: kw.get("up").map_or(Ok(Vec3::Z), |v| v.as_vec3(ctx))?,
+        cup: num(kw, "cup", 0.08, -2.0, 2.0, ctx)?,
+        droop: num(kw, "droop", 0.03, -2.0, 2.0, ctx)?,
+        roll: num(kw, "roll", 0.0, -180.0, 180.0, ctx)?,
+        stack: num(kw, "stack", 0.0, -any, any, ctx)?,
+        segs: segs.map(|s| s as usize),
+        taper,
+        vary: num(kw, "vary", 0.03, 0.0, 1.0, ctx)?,
+        seed: num(kw, "seed", 0.0, -1e6, 1e6, ctx)?,
+        cells: cells(&sheet, kw.get("strip").ok_or(format!("{ctx}: needs strip=, the picture on the sheet (it has {})", sheet.strip_names()))?, ctx)?,
+        under: kw.get("under").map_or(Ok(Vec::new()), |v| cells(&sheet, v, ctx))?,
+        bones: bones.len(),
+    };
+    let op = p.scene.next_op();
+    let Cards { mut mesh, weights } = row.cards(op).map_err(|e| format!("{ctx}: {e}"))?;
+    let all: Vec<usize> = (0..mesh.faces.len()).collect();
+    wear(&mut mesh, &sheet, &all, kw, ctx)?;
+    // One card for each side lies where the other lies: each shows its own face alone.
+    mesh.materials.iter_mut().for_each(|m| m.double_sided = row.under.is_empty());
+    for (k, n) in bones.iter().enumerate() {
+        let mut g = marmor_core::vgroups::Group::open(&mut mesh, n).map_err(|e| format!("{ctx}: {e}"))?;
+        for (i, &(b, t)) in weights.iter().enumerate() {
+            let w = if b == k { 1.0 - t } else if b + 1 == k { t } else { 0.0 };
+            if w > 1e-6 {
+                g.set(i, w);
+            }
+        }
+        g.write(&mut mesh);
+    }
+    mesh.own_uvs = true;
+    Ok(Val::Mesh(mesh))
 }
 
 fn wear(mesh: &mut PolyMesh, s: &Sheet, list: &[usize], kw: &Kw, ctx: &str) -> Result<(), String> {
@@ -312,7 +422,12 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
     if !CALLS.contains(&name) || matches!(pos.first(), Some(Val::Mesh(_))) {
         return None;
     }
-    let res = if name == "texel_density" { measure_scene(p, pos, kw, ctx) } else { make(p, name, pos, kw, ctx) };
+    let res = match name {
+        "texel_density" => measure_scene(p, pos, kw, ctx),
+        "feather" => feather(p, pos, kw, ctx),
+        "feather_row" => feather_row(p, pos, kw, ctx),
+        _ => make(p, name, pos, kw, ctx),
+    };
     Some(res.map_err(|e| with_usage(name, e)))
 }
 

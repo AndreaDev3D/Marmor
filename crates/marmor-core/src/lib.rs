@@ -35,6 +35,7 @@ pub mod displace_blender;
 pub mod edit;
 pub mod export;
 pub mod eyelids;
+pub mod feathers;
 pub mod extrude;
 pub(crate) mod inset_curve;
 pub mod features;

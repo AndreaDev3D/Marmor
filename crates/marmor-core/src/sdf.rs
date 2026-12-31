@@ -407,12 +407,23 @@ fn blend_txt(k: f64) -> String {
 /// Blender's default Voxel Size of Mesh to SDF Grid and Points to SDF Grid.
 pub const BLENDER_VOXEL: f64 = 0.3;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Default)]
 pub struct ToMeshOpts {
     /// Voxel size; `None` picks one from the size of the shape.
     pub voxel: Option<f64>,
     /// 0..1: merge faces in flat regions (Blender's adaptivity); 0 keeps the uniform voxel mesh.
     pub adaptivity: f64,
+    /// Boxes with a finer voxel (a face on a wide body). Outside of them the voxel grows back
+    /// slowly. Only for fields that are worked out point by point.
+    pub fine: Vec<Fine>,
+}
+
+/// A box of a body that gets a voxel of its own.
+#[derive(Debug, Clone, Copy)]
+pub struct Fine {
+    pub min: Vec3,
+    pub max: Vec3,
+    pub voxel: f64,
 }
 
 /// The sampled grid.
@@ -420,6 +431,25 @@ struct Grid {
     origin: Vec3,
     h: f64,
     n: [usize; 3],
+    /// The planes of an uneven grid; empty when every step is `h`.
+    at: [Vec<f64>; 3],
+}
+
+/// Planes of an uneven grid from `from` to at least `to`: `voxel` wide, finer inside the spans,
+/// a tenth of a step more for each step away from them.
+fn planes(from: f64, to: f64, voxel: f64, spans: &[(f64, f64, f64)], most: usize) -> Vec<f64> {
+    let step = |p: f64| {
+        spans.iter().fold(voxel, |s, &(a, b, v)| s.fmin(v + 0.1 * (a - p).fmax(p - b).fmax(0.0)))
+    };
+    let mut out = vec![from];
+    let mut p = from;
+    while p < to && out.len() <= most {
+        // Also ask one step ahead, so that the grid is fine before the box begins.
+        let s = step(p);
+        p += s.fmin(step(p + s));
+        out.push(p);
+    }
+    out
 }
 
 impl Grid {
@@ -430,7 +460,10 @@ impl Grid {
         (z * self.n[1] + y) * self.n[0] + x
     }
     fn pos(&self, x: usize, y: usize, z: usize) -> Vec3 {
-        self.origin + Vec3::new(x as f64, y as f64, z as f64) * self.h
+        if self.at[0].is_empty() {
+            return self.origin + Vec3::new(x as f64, y as f64, z as f64) * self.h;
+        }
+        Vec3::new(self.at[0][x], self.at[1][y], self.at[2][z])
     }
 }
 
@@ -453,17 +486,36 @@ pub fn to_mesh(sdf: &Sdf, o: &ToMeshOpts, expr: &mut ExprEval, op_id: u32) -> Re
     let margin = 2.0 * h;
     let origin = bb.min - Vec3::splat(margin);
     let span = size + Vec3::splat(2.0 * margin);
-    let n = [(span.x / h).ceil() as usize + 1, (span.y / h).ceil() as usize + 1, (span.z / h).ceil() as usize + 1];
+    let mut n = [(span.x / h).ceil() as usize + 1, (span.y / h).ceil() as usize + 1, (span.z / h).ceil() as usize + 1];
     let body = sdf.is_body();
     let (cells, nodes) = if body { (MAX_CELLS_BODY, MAX_NODES_BODY) } else { (MAX_CELLS_PER_AXIS, MAX_NODES) };
+    let mut at: [Vec<f64>; 3] = Default::default();
+    if !o.fine.is_empty() {
+        if !body {
+            return Err("fine= is for bodies (sdf_cones, sdf_plates and what grows on them); a field made from parts has one voxel everywhere".into());
+        }
+        if let Some(f) = o.fine.iter().find(|f| !(f.voxel.is_finite() && f.voxel > 0.0 && f.voxel <= h)) {
+            return Err(format!("the voxel of fine= must be above 0 and at most voxel={h:.4} (got {})", f.voxel));
+        }
+        let end = origin + span;
+        let along = |pick: fn(Vec3) -> f64| -> Vec<f64> {
+            let spans: Vec<(f64, f64, f64)> = o.fine.iter().map(|f| (pick(f.min), pick(f.max), f.voxel)).collect();
+            planes(pick(origin), pick(end), h, &spans, cells + 6)
+        };
+        at = [along(|p| p.x), along(|p| p.y), along(|p| p.z)];
+        n = [at[0].len(), at[1].len(), at[2].len()];
+    }
     if sdf.buried_mouth() {
         return Err("sdf_mouth must be the last step before to_mesh: add plates, growth and cuts to the head first".into());
     }
     if n.iter().any(|&k| k > cells + 5) || n[0] * n[1] * n[2] > nodes {
+        if !at[0].is_empty() {
+            return Err(format!("voxel {h:.4} with fine= needs more than {cells} cells on an axis or {nodes} in all ({}x{}x{}); use a smaller box or larger voxels", n[0], n[1], n[2]));
+        }
         let floor = (max_axis / cells as f64).fmax(h * (n[0] as f64 * n[1] as f64 * n[2] as f64 / nodes as f64).fcbrt());
         return Err(format!("voxel {h:.4} needs a {}x{}x{} grid (at most {cells} cells per axis and {nodes} in all); use voxel >= {floor:.4}", n[0], n[1], n[2]));
     }
-    let g = Grid { origin, h, n };
+    let g = Grid { origin, h, n, at };
     let mut val = if body {
         body_grid(sdf, &g)
     } else {
@@ -531,7 +583,6 @@ fn shut_mouth(mesh: &mut PolyMesh, m: &Mouth) -> Result<(), String> {
 fn body_grid(sdf: &Sdf, g: &Grid) -> Vec<f64> {
     const B: usize = 4;
     // Growth and a mouth change faster than one unit per unit; blocks that near are worked out.
-    let far = 4.0 * (0.5 * B as f64 * g.h * 3f64.sqrt());
     let layers = crate::bake::parallel(g.n[2].div_ceil(B), |lz| {
         let (z0, z1) = (lz * B, ((lz + 1) * B).min(g.n[2]));
         let row = g.n[0] * g.n[1];
@@ -539,8 +590,9 @@ fn body_grid(sdf: &Sdf, g: &Grid) -> Vec<f64> {
         for y0 in (0..g.n[1]).step_by(B) {
             for x0 in (0..g.n[0]).step_by(B) {
                 let (x1, y1) = ((x0 + B).min(g.n[0]), (y0 + B).min(g.n[1]));
-                let mid = g.pos(x0, y0, z0) + Vec3::splat(0.5 * (B - 1) as f64 * g.h);
-                let v = sdf.at(mid);
+                let (lo, hi) = (g.pos(x0, y0, z0), g.pos(x1 - 1, y1 - 1, z1 - 1));
+                let v = sdf.at((lo + hi) * 0.5);
+                let far = 4.0 * (0.5 * (hi - lo).len() + 0.5 * g.h * 3f64.sqrt());
                 let whole = v.abs() > far + sdf.jump();
                 for z in z0..z1 {
                     for y in y0..y1 {
@@ -969,12 +1021,13 @@ fn polygonize(g: &Grid, val: &mut [f64], op_id: u32) -> Result<PolyMesh, String>
                 let mut p = sum / cnt as f64;
                 // Pull onto the trilinear zero level, staying inside the cell.
                 let cmin = g.pos(x, y, z);
-                let cmax = cmin + Vec3::splat(h);
+                let cmax = g.pos(x + 1, y + 1, z + 1);
+                let cell = cmax - cmin;
                 let cv: [f64; 8] = std::array::from_fn(|c| val[corner(x, y, z, c)]);
                 for _ in 0..4 {
-                    let l = (p - cmin) / h;
+                    let l = Vec3::new((p.x - cmin.x) / cell.x, (p.y - cmin.y) / cell.y, (p.z - cmin.z) / cell.z);
                     let (f, grad) = trilinear(&cv, l.x, l.y, l.z);
-                    let grad = grad / h;
+                    let grad = Vec3::new(grad.x / cell.x, grad.y / cell.y, grad.z / cell.z);
                     let g2 = grad.len_sq();
                     if f.abs() < 1e-9 * h || g2 < 1e-18 {
                         break;
@@ -1115,7 +1168,7 @@ pub fn offset_with(mesh: &PolyMesh, d: f64, o: &OffsetOpts, op_id: u32) -> Resul
     let min_side = size.x.fmin(size.y).fmin(size.z);
     if d < 0.0 && -d * 2.0 >= min_side {
         // Not a proof of emptiness, but a part thinner than 2|d| everywhere vanishes.
-        let inner = to_mesh(&s, &ToMeshOpts { voxel: o.voxel, adaptivity }, &mut |_, _| Ok(0.0), op_id);
+        let inner = to_mesh(&s, &ToMeshOpts { voxel: o.voxel, adaptivity, ..Default::default() }, &mut |_, _| Ok(0.0), op_id);
         return inner.map_err(|_| format!("offset {d} removes the whole part (its thinnest side is {min_side:.4})"));
     }
     // Resolve the offset itself: at least 3 voxels across |d| when that stays affordable.
@@ -1125,5 +1178,5 @@ pub fn offset_with(mesh: &PolyMesh, d: f64, o: &OffsetOpts, op_id: u32) -> Resul
         let default = (max_axis / 96.0).fmin(min_side / 6.0);
         Some(fine.fmin(default).fmax(max_axis / MAX_CELLS_PER_AXIS as f64))
     });
-    to_mesh(&s, &ToMeshOpts { voxel: auto, adaptivity }, &mut |_, _| Ok(0.0), op_id)
+    to_mesh(&s, &ToMeshOpts { voxel: auto, adaptivity, ..Default::default() }, &mut |_, _| Ok(0.0), op_id)
 }

@@ -165,7 +165,8 @@ Each step above has a function. Points can be read from the reference sheet in p
 | Trunk, neck, legs, toes, tail in one skin | `sdf_cones(ROWS, mirror="x")`, a row is `(x0,y0,z0,r0, x1,y1,z1,r1, blend, squash, 1 or -1 to cut)`. Write the left half only |
 | Fins, webs, back plates | `sdf_plates([outlines], t, taper=)`, melted in with `sdf_union(blend=)` |
 | Muscles, brow, folds, gills, overlapping plates | `sdf_displace(expr=, bound=)` with `strokes(LIST)`, `bump()`, `table()`, `sum(... for ... in LIST)` |
-| A mouth that opens | `sdf_mouth(hinge=, front=, open=, corner=, upper=, lower=)`, last step before `to_mesh`. It is handed over shut, with the weights of the bone `jaw` |
+| A mouth that opens | `sdf_mouth(hinge=, front=, open=, corner=, upper=, lower=)`, last step before `to_mesh`. It is handed over shut, with the weights of the bone `jaw`. **`neck=(depth of the jaw, end)` whenever neck, chest or legs hang below the head**, or they turn with the jaw and come out in slices |
+| A fine face on a wide body | `to_mesh(voxel=2.5, fine=(x0,y0,z0, x1,y1,z1, 0.9))`: a box with small steps, one closed mesh. A box far outside in two axes makes only a slab fine: good for flat wings |
 | Eyelids | `eyelids(head, at=, r=, look=, corner=)` and `eyelid_bones(...)` with the same eye. The log names the angle that shuts each |
 | Weights | `armature(weights="capsules", radii=[...], keep="jaw")`. Radius 0 for the eyelid bones, or a shut eye pulls the head along |
 | Scales, stripes, spots, gums, wet skin | `paint(expr=)` with a colour, `roughness=` or `height=` |
@@ -200,6 +201,32 @@ eyes = [sphere(0.24) | move(s*0.66,-2.85,0.5) | mat("eye", "#1A1210", 0, 0.05) f
 skin = skin | pose("jaw", (24,0,0), contact=true)
 ```
 
+## Beaks, horn, claws: hard parts are straight
+
+A first beak came back as "wobbly": its axis had four measured points and its tips were soft little fingers.
+
+- **Lay a ruler on the reference image.** Upper edge and lip line of a beak are straight, or one single bow. Take the axis and the radius from these two lines: one cone, two at most. Many measured points make waves.
+- **It grows out of the head** (same field, wide `blend` at the root only), but blends of 1 to 3 along the horn itself keep its edges crisp.
+- **Blades and tips:** a chain of cones along a smooth curve (Catmull-Rom, 4 to 5 steps a point), the radius swelling once and then running to a point. `squash` 2 to 2.5 makes a broad flat blade. Thin flat plates look like cardboard here.
+- **A keel** along the ridge (`smoothstep(3.6, 0.3, x)`) and one groove from the nostril to the tip say "horn".
+- **Paint:** no scales, no wrinkles, no freckles. Fine lines lengthwise, a paler ridge, darker tips, roughness 0.25 to 0.3.
+- **Enough triangles:** `attr("detail", expr="2.3 if y < BEAK else 1")` before `game_ready`, or the simplified outline wobbles again. Test the hard part alone, without wings and legs: seconds instead of minutes.
+
+## Wings of skin, webs, sails
+
+Bats, flying reptiles, gliders, webbed feet. For feathers read `marmor-feathers`.
+
+- **Bones first:** upper arm, forearm, a short thumb with a claw at the wrist, then 3 or 4 long fingers that fan out from the wrist. The fingers are thin cones of the body, the skin lies between them and stands out a little less than they do.
+- **Skin:** `sdf_plates` between two neighbouring fingers, with a free edge that is hollowed by 5 % towards the wrist. One more piece runs from the last finger over the elbow to the flank, one in front from the shoulder to the wrist. Plates must be flat: cut each outline into triangles from the wrist. Thickness at least 1.3 voxels, melted in with a small `blend`.
+- **Weights:** `armature(weights="capsules", web=)` with `web` a little larger than the thickest finger. Without it each bit of skin sticks to the nearest finger, tears into steps and does not pleat.
+- **Folding:** the upper arm back along the body, the forearm forward again, the fingers back in a narrow fan (each about 10 degrees apart), then the whole wing tilted down against the flank. The skin then lies in pleats between the fingers. Test spread, half and folded: only the half pose shows a finger that turns the wrong way.
+- **The folded wing is a shell of its own.** Turning bones never folds a wide skin into the smooth wing of a resting animal: it crumples into shards. Sculpt the resting wing as its own part and let the two swap:
+  - Shape: the body cones made about 8 % thicker, minus the same body made smaller (`sdf_cut` with `sdf_offset`), cut with `sdf_intersect` to the outline of the wing seen from the side (`sdf_plates`, thick). It then hugs back and flank. Add thin cones for the finger tips that stick out behind and a thicker roll where the arm lies folded.
+  - Pleats: the angle around the wrist, `s = atan2(...)/6; s - floor(s)`, as height: a fan in which each fold lies over the next one. Let it fade towards the middle of the back.
+  - Bones: `fold_L` and `fold_R` under the chest. At rest the shell has scale 1 and the upper arms of the open wing have scale 0.03 **and are moved into the body** by about half its width: skin that belongs half to the body and half to the arm would otherwise stand out through the shell. In the air the shell has scale 0.01. Swap while the wing is half folded and moving fast.
+  - Bake: `ao_alone=["folds*"]`. In the rest pose the open arm goes through the shell, and without this both get black stains. Look at the shell from above and close: scraps of the open wing show there first.
+- **Paint:** darker or warmer towards the tip, thin branching veins from the fingers, paler between body and elbow, the pattern of the tip measured as a share of the wing's length, so that front and hind wings match. The underside warmer than the top.
+
 ## Levels, colours, pictures
 
 | | Close | Middle | Far |
@@ -227,4 +254,9 @@ skin = skin | pose("jaw", (24,0,0), contact=true)
 | Frightened stare | Light iris, small pupil | Dark, pupil half of the visible eye |
 | Eyeball comes through the lid | Lid on the smooth radius | Lift it, test it half shut |
 | Hair bunches on the shut lid | Long hair near the eye | The shortest hair of the body there |
+| Wobbly beak or horn | Axis with many measured points, too few triangles | One straight cone, `attr("detail")` |
+| Shut lids are ragged and leave gaps | Too few triangles left on them | `attr("detail", expr="4")` on the lids before `game_ready` |
+| Legs or neck in slices, wavy throat | They turn with the opening jaw | `sdf_mouth(neck=)` |
+| The front edge of a wing moves with the mouth, or spikes stay when the wing is shrunk | The jaw holds part of what stands beside the head | `sdf_mouth(side=(half width of the head, end))` |
+| Wing skin in steps when folded | Each point on one finger | `armature(web=)` |
 | Smeared corner of the mouth | Coat computed on the closed mouth | Compute it on the open form |

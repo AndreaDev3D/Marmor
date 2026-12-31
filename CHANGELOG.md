@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Feathers:** `feather` models one feather barb by barb, `trim_sheet(cutout=true)` now takes single pieces shorter than
+  the sheet, and `feather_row` lays rows of feather cards along a wing, with an underside of their own, front vanes to the
+  tip of the wing and stiff weights on the bones of the wing. New skill `marmor-feathers`.
+- **More triangles where they count, inside one part:** `attr("detail", expr="2.5 if y < -4 else 1")` tells `game_ready` how
+  many times smaller the triangles stay there: the beak or the face of an animal that is one body.
+- **Fine faces on wide animals:** `to_mesh(voxel=3, fine=(x0,y0,z0, x1,y1,z1, 1))` gives a box around the face a voxel of
+  its own, in the same closed mesh. Before, wide wings used up the grid and the lips came out coarse.
+- **Mouths of animals that stand:** `sdf_mouth(neck=(a, b))` ends the jaw below the head. Before, a neck or legs under the
+  head turned with it. `side=(a, b)` does the same for wings beside the head.
+- **Wing skin and webbed feet:** `armature(weights="capsules", web=)` shares skin that is stretched between bones by its
+  distance to each of them, so that it folds evenly.
 - **Whole animals:** `sdf_cones` (a body of round cones in one field), `sdf_plates` (fins, webs, back plates), `sdf_mouth`
   (a mouth that is handed over shut and opens with the bone `jaw`), `eyelids` and `eyelid_bones` (lids that grow out of
   the head and shut without touching the eyeball), and `armature(weights="capsules")` for bodies much thicker than their

@@ -21,6 +21,7 @@ This file is the core: how to run it, the language, and the rules for every mode
 | Eyebrows, lashes, stubble, moustache, beard | `marmor-facial-hair` |
 | **Anything that grew or eroded:** trunks and bark from close by, fruit, bones for a creature, skeletons, rocks, ore; a shape looks too smooth or regular; the user asks to sculpt | `marmor-organic`: follow its steps in order |
 | Animals, monsters, fish, insects: fur, horns, hoofs, fins, tails, eyelids, a mouth that opens | `marmor-animals`, then `marmor-organic` for the sculpting |
+| Wings, tails and crests with feathers | `marmor-feathers` |
 | Plants with leaves: trees, bushes, flowers, grass, ferns, vines, moss, corals, mushrooms; a land full of them, with a far picture and wind | `marmor-plants` |
 | The user gave a picture, turnaround sheet or blueprint | `marmor-reference` |
 | Good topology, quads, retopology, low poly, subdivision, bending parts | `marmor-topology` |

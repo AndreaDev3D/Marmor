@@ -333,9 +333,11 @@ fn simplify(m: &PolyMesh, target: usize, poses: &[OtherShape], op: u32) -> (Poly
     let volume = tri.signed_volume();
     let mut crossing: Option<PolyMesh> = None;
     let mut keep_uvs = m.own_uvs;
+    // `attr("detail", expr=)`: how many times smaller than elsewhere the triangles stay.
+    let detail = crate::attributes::point_weights(m, "detail").filter(|d| d.len() == tri.verts.len());
     while want < n && (crossing.is_none() || want <= target * 5 / 2) {
         let ratio = (want as f64 / n as f64).clamp(0.05, 1.0);
-        let how = CollapseOpts { ratio, target_faces: Some(want), weights: None, symmetry: None, triangulate: true, edges: None, poses, keep_uvs };
+        let how = CollapseOpts { ratio, target_faces: Some(want), weights: None, symmetry: None, triangulate: true, edges: None, poses, keep_uvs, detail: detail.as_deref() };
         if let Ok(mut out) = crate::decimate_qem::decimate_blender(&tri, &how, op) {
             if keep_uvs && out.faces.len() > want * 5 / 4 {
                 // The seams leave too little to take away. The budget comes first: read the UVs off

@@ -48,6 +48,24 @@ fn a_mirrored_body_is_the_same_on_both_sides_and_one_piece() {
 }
 
 #[test]
+fn a_fine_box_gives_a_face_small_steps_and_keeps_one_closed_mesh() {
+    let body = "sdf_cones([(-2,0,0,0.2, 2,0,0,0.2, 0.1), (0,0,0,0.5, 0,-0.8,0,0.3, 0.1)])";
+    let s = run(&format!("a = {body} | to_mesh(voxel=0.1, threshold=0)\nb = {body} | to_mesh(voxel=0.1, threshold=0, fine=(-0.4,-1.2,-0.4, 0.4,-0.6,0.4, 0.025))\nc = {body} | to_mesh(voxel=0.025, threshold=0)"));
+    let (plain, fine) = (solid(&s, "a"), solid(&s, "b"));
+    let face = |m: &marmor_core::PolyMesh| m.verts.iter().filter(|v| v.y < -0.7).count();
+    let tip = |m: &marmor_core::PolyMesh| m.verts.iter().filter(|v| v.x > 1.8).count();
+    assert!(face(fine) > 10 * face(plain), "{} {}", face(fine), face(plain));
+    assert!(tip(fine) < 8 * tip(plain), "{} {}", tip(fine), tip(plain));
+    assert_eq!(MeshInvariants::compute(fine).components, 1);
+    // big steps cut corners: the volume lies between the one of big steps everywhere and the one of small steps everywhere
+    let v = [plain, fine, solid(&s, "c")].map(|m| m.signed_volume());
+    assert!(v[0] < v[1] && v[1] < v[2] * 1.002, "{v:?}");
+    assert!((fine.aabb().min.y + 1.1).abs() < 0.005, "{:?}", fine.aabb());
+    assert!(err("a = sdf(box(1,1,1)) | to_mesh(voxel=0.1, fine=(0,0,0,1,1,1,0.05))").contains("for bodies"));
+    assert!(err(&format!("a = {body} | to_mesh(voxel=0.1, fine=(0,0,0,1,1,1,0.5))")).contains("at most voxel"));
+}
+
+#[test]
 fn a_cut_cone_makes_a_hole_and_squash_makes_it_flat() {
     let s = run("a = sdf_cones([(0,0,0,1, 0,0,0,1), (0,0,0.9,0.3, 0,0,1.2,0.3, 0.05, 1, -1)]) | to_mesh(voxel=0.05, threshold=0)\nb = sdf_cones([(0,0,0,1, 0,0,0,1, 0, 0.5)]) | to_mesh(voxel=0.05, threshold=0)");
     assert!(solid(&s, "a").aabb().max.z < 1.0 && solid(&s, "a").signed_volume() < 4.15);
@@ -183,4 +201,48 @@ fn a_horn_is_cut_open_once_on_the_hidden_side() {
     let (n, _) = islands(&format!("{HORN} | bake(resolution=128)"), "a");
     assert!(n > 3, "{n}");
     assert!(err("a = box(1,1,1) | hide_seams()").contains("toward="));
+}
+
+#[test]
+fn skin_between_two_fingers_is_shared_evenly() {
+    let s = run("f = sdf_cones([(0,0,0,0.1, 0,4,0,0.1), (3,0,0,0.1, 3,4,0,0.1)]) | sdf_union(sdf_plates([(0,0.2,0), (3,0.2,0), (3,3.8,0), (0,3.8,0)], 0.1)) | to_mesh(voxel=0.05, threshold=0)
+  | armature(bones=[(\"a\",(0,0,0),(0,4,0)), (\"b\",(3,0,0),(3,4,0))], weights=\"capsules\", radii=0.1, web=0.1)");
+    let m = s.get_part("f").expect("part");
+    let (a, b) = (point_weights(m, "a").expect("a"), point_weights(m, "b").expect("b"));
+    for (i, p) in m.verts.iter().enumerate() {
+        assert!((a[i] + b[i] - 1.0).abs() < 1e-5);
+        if (p.x - 1.5).abs() < 0.03 {
+            assert!((a[i] - 0.5).abs() < 0.05, "{} at {p:?}", a[i]);
+        }
+        if (p.x - 0.8).abs() < 0.03 {
+            assert!((0.7..0.97).contains(&a[i]), "{} at {p:?}", a[i]);
+        }
+        if p.x < 0.1 {
+            assert!(a[i] > 0.97, "{} at {p:?}", a[i]);
+        }
+    }
+}
+
+#[test]
+fn wings_beside_the_head_stay_where_they_are_when_the_mouth_opens() {
+    let body = "sdf_cones([(0,0,0,1, 0,-3,0,0.6, 0), (0,0.2,0,0.8, 0,0.4,-3,0.7, 0.3), (0,0.2,-1.5,0.3, 6,-1.5,-1.5,0.25, 0.2)], mirror=\"x\")";
+    let mouth = "sdf_mouth(hinge=(0,0.4,0), front=(0,-3.6,0), open=30, corner=1.2, wall=0.2, roof=0.25, floor=0.25, lip=0.05, neck=(1.1, 2.6), side=(1.2, 2.2))";
+    let s = run(&format!("a = {body} | {mouth} | to_mesh(voxel=0.12, threshold=0)\nb = {body} | to_mesh(voxel=0.12, threshold=0)"));
+    let jaw = marmor_core::attributes::point_weights(solid(&s, "a"), "jaw").expect("the jaw has a group");
+    let far = |m: &marmor_core::PolyMesh| m.verts.iter().filter(|v| v.x > 3.0).fold(0.0f64, |f, v| f.fmax(-v.y));
+    assert!(solid(&s, "a").verts.iter().zip(&jaw).all(|(v, w)| v.x.abs() < 2.4 || *w < 1e-6) && jaw.iter().any(|w| *w > 0.9));
+    assert!((far(solid(&s, "a")) - far(solid(&s, "b"))).abs() < 0.02);
+    assert!(err(&format!("a = {body} | {} | to_mesh()", mouth.replace("side=(1.2, 2.2)", "side=(2, 1)"))).contains("side must be"));
+}
+
+#[test]
+fn legs_under_the_head_stay_where_they_are_when_the_mouth_opens() {
+    let body = "sdf_cones([(0,0,0,1, 0,-3,0,0.6, 0), (0,0.2,0,0.8, 0,0.4,-3,0.7, 0.3), (0,0.4,-3,0.3, 0,0.4,-6,0.25, 0.2)])";
+    let mouth = "sdf_mouth(hinge=(0,0.4,0), front=(0,-3.6,0), open=30, corner=1.2, wall=0.2, roof=0.25, floor=0.25, lip=0.05, neck=(1.1, 2.6))";
+    let s = run(&format!("a = {body} | {mouth} | to_mesh(voxel=0.12, threshold=0)\nb = {body} | to_mesh(voxel=0.12, threshold=0)"));
+    let foot = |m: &marmor_core::PolyMesh| m.verts.iter().filter(|v| v.z < -4.0).fold((0.0f64, 0.0f64), |f, v| (f.0.fmax((v.y - 0.4).abs()), f.1.fmax(v.x.abs())));
+    let (a, b) = (foot(solid(&s, "a")), foot(solid(&s, "b")));
+    assert!((a.0 - b.0).abs() < 0.02 && (a.1 - b.1).abs() < 0.02, "{a:?} {b:?}");
+    assert_eq!(MeshInvariants::compute(solid(&s, "a")).components, 1);
+    assert!(err(&format!("a = {body} | {} | to_mesh()", mouth.replace("neck=(1.1, 2.6)", "neck=(2, 1)"))).contains("neck must be"));
 }

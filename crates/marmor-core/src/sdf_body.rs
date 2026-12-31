@@ -229,6 +229,11 @@ pub struct MouthShape {
     /// Skin stretched in the corner: how far it reaches in front of the corner, how deep under
     /// the cheek it lies, its thickness.
     pub skin: Option<(f64, f64, f64)>,
+    /// Where the jaw ends below: down to the first depth under its lip all moves with it, from
+    /// there to the second one nothing does (a neck and legs that hang below the head).
+    pub neck: Option<(f64, f64)>,
+    /// The same sideways from the middle of the head: wings and front legs beside it stay still.
+    pub side: Option<(f64, f64)>,
 }
 
 /// A head with a mouth. `plain`: the head without what grows on it, which the hollow follows.
@@ -289,19 +294,25 @@ impl Mouth {
     }
 
     /// How far a point of the open mouth turns about the joint to shut it.
-    fn turn(&self, a: f64, b: f64) -> f64 {
+    fn turn(&self, a: f64, b: f64, c: f64) -> f64 {
         let (r, k) = (a.fhypot(b), self.shape.soft);
-        self.open * (-b.fatan2(a) / self.open).clamp(0.0, 1.0) * smoothstep(0.02 * k, k, r) * smoothstep(-0.8 * k, k, a)
+        let mut t = self.open * (-b.fatan2(a) / self.open).clamp(0.0, 1.0) * smoothstep(0.02 * k, k, r) * smoothstep(-0.8 * k, k, a);
+        if let Some((from, to)) = self.shape.side {
+            t *= smoothstep(to, from, c.abs());
+        }
+        let Some((from, to)) = self.shape.neck else { return t };
+        let depth = -(a * self.open.fsin() + b * self.open.fcos());
+        t * smoothstep(to, from, depth)
     }
 
     /// Share of the jaw bone at a point of the open mouth.
     pub fn jaw(&self, p: Vec3) -> f64 {
-        let (a, b, _) = self.local(p);
-        self.turn(a, b) / self.open
+        let (a, b, c) = self.local(p);
+        self.turn(a, b, c) / self.open
     }
 
-    fn shut_local(&self, a: f64, b: f64) -> (f64, f64) {
-        let mut t = self.turn(a, b);
+    fn shut_local(&self, a: f64, b: f64, c: f64) -> (f64, f64) {
+        let mut t = self.turn(a, b, c);
         let up = t < 0.5 * self.open;
         if self.shape.skin.is_some() {
             // Stretched skin keeps a tiny fold: folded to nothing it would have no side to light.
@@ -315,17 +326,17 @@ impl Mouth {
     /// A point of the open mouth where it lies when the mouth is shut.
     pub fn shut(&self, p: Vec3) -> Vec3 {
         let (a, b, c) = self.local(p);
-        let (a, b) = self.shut_local(a, b);
+        let (a, b) = self.shut_local(a, b, c);
         self.world((a, b, c))
     }
 
     /// The field of the open mouth.
     pub(crate) fn at(&self, p: Vec3) -> f64 {
-        let (a, b, _) = self.local(p);
+        let (a, b, c) = self.local(p);
         let m = &self.shape;
         let q = self.shut(p);
         let head = self.head.at(q);
-        if a < -0.1 * self.len || b.abs() > 1.2 * self.len {
+        if a < -0.1 * self.len || b.abs() > 1.2 * self.len || m.side.is_some_and(|s| c.abs() > s.1) {
             return head;
         }
         let (r, ph, k) = (a.fhypot(b), b.fatan2(a), m.lip);
@@ -334,7 +345,7 @@ impl Mouth {
         let slot = smax(wedge, m.corner - r, m.round).fmax(-a);
         let mut o = smax(head, -slot, k);
         // The hollow behind the lips.
-        let (sin, cos) = self.turn(a, b).fsin_cos();
+        let (sin, cos) = self.turn(a, b, c).fsin_cos();
         let (ca, cb) = (a * cos - b * sin, a * sin + b * cos);
         let height = (cb - m.roof).fmax(-cb - m.floor);
         let inner = self.plain.at(q) + m.wall;
