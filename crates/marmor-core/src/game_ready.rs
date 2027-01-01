@@ -131,6 +131,9 @@ pub struct GameOptions {
     pub focus_tris: f64,
     /// Pieces with a mesh and textures of their own. Parts in none of them form the asset's main mesh.
     pub groups: Vec<Group>,
+    /// `(part, calm part)`: the levels of the first are made from the second, which has the same
+    /// shape without what belongs into the textures alone (cracks, grooves, pores).
+    pub stand_ins: Vec<(String, String)>,
 }
 
 /// A piece of an asset that an engine can hide, swap or give another shader: a helmet, a head with
@@ -385,6 +388,38 @@ fn simplify(m: &PolyMesh, target: usize, poses: &[OtherShape], op: u32) -> (Poly
     crossing.map_or((tri, false), |c| (c, true))
 }
 
+/// The calm shapes that stand in for the parts `names` when their levels are made.
+fn stand_ins(scene: &Scene, o: &GameOptions, names: &[&str], source: &[&PolyMesh], shapes: &[Vec<OtherShape>]) -> Result<Vec<Option<PolyMesh>>, String> {
+    let mut out = vec![None; names.len()];
+    for (part, calm) in &o.stand_ins {
+        let Some(i) = names.iter().position(|n| n == part) else {
+            return Err(format!("stand_in: '{part}' is not one of the baked parts ({})", names.join(", ")));
+        };
+        if out[i].is_some() {
+            return Err(format!("stand_in: '{part}' has two stand-ins; give it one"));
+        }
+        let mut m = PolyMesh::clone(scene.get_part(calm).map_err(|e| format!("stand_in: {e}"))?);
+        if !shapes[i].is_empty() {
+            return Err(format!("stand_in: '{part}' has bones, shape keys or a clip that changes its shape, and '{calm}' does not follow them; leave it out"));
+        }
+        if m.surface != source[i].surface {
+            return Err(format!("stand_in: '{part}' and '{calm}' must both be closed or both be open"));
+        }
+        let (a, b) = (source[i].aabb(), m.aabb());
+        let room = a.size().len() * 0.1;
+        if (a.min - b.min).len() > room || (a.max - b.max).len() > room {
+            return Err(format!("stand_in: '{calm}' must lie where '{part}' lies and be about as large; their bounds differ by more than a tenth"));
+        }
+        // It wears what the part wears: the bake reads the textures off the part.
+        m.materials.clone_from(&source[i].materials);
+        let last = m.materials.len().saturating_sub(1);
+        m.faces.iter_mut().filter(|f| f.mat_id as usize > last).for_each(|f| f.mat_id = 0);
+        m.own_uvs = false;
+        out[i] = Some(m);
+    }
+    Ok(out)
+}
+
 /// The part with every joint bent by 45 degrees, once each way across the bone, turning to and fro
 /// along a limb: a simplified elbow must keep the edges it bends at, whoever animates it later.
 fn bends(m: &PolyMesh) -> Vec<OtherShape> {
@@ -634,7 +669,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     if scene.total_instance_count() > 0 {
         return Err("instances (inst) are not supported yet; use array(..., union=false) or separate parts".into());
     }
-    let names: Vec<String> = if names.is_empty() { scene.part_names() } else { names.to_vec() };
+    let mut names: Vec<String> = if names.is_empty() { scene.part_names() } else { names.to_vec() };
+    // A stand-in lends its shape only.
+    names.retain(|n| !o.stand_ins.iter().any(|s| s.1 == *n));
     if o.join_fixed && o.keep_source {
         return Err("join_fixed=true makes one mesh of parts that keep_source=true wants to keep; use one of them".into());
     }
@@ -735,7 +772,8 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         return Err(format!("focus: '{f}' is not one of the baked parts ({})", names_of_parts.join(", ")));
     }
     // Which parts bring a UV layout that can stay. The others are unwrapped, and the log says why.
-    let layouts: Vec<Option<Result<(), String>>> = bake::parallel(parts.len(), |i| if o.bake.uv == UvMode::Unwrap { None } else { bake::own_layout(source[i]) });
+    let stood_for = |i: usize| o.stand_ins.iter().any(|s| s.0 == names_of_parts[i]);
+    let layouts: Vec<Option<Result<(), String>>> = bake::parallel(parts.len(), |i| if o.bake.uv == UvMode::Unwrap || stood_for(i) { None } else { bake::own_layout(source[i]) });
     // What is bolted to a moving part, and the part that carries it.
     let carried = if o.join_fixed { carriers(scene, o, &moving) } else { Vec::new() };
     let carrier = |n: &str| carried.iter().find(|c| c.0 == n).map(|c| c.1.as_str());
@@ -746,6 +784,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let still: Vec<(&str, &PolyMesh)> = fixed.iter().map(|(n, m)| (n.as_str(), &**m)).chain(of_sets.iter().flatten().copied()).collect();
     let (bones, loose) = crate::armature::shared_bones(&still)?;
     let shapes = shapes_taken(scene, &names_of_parts, &source);
+    let calm = stand_ins(scene, o, &names_of_parts, &source, &shapes)?;
     let soft = crate::bake::parallel(source.len(), |i| is_soft(source[i]));
     // A share grows with the root of the area, so a part that counts for `focus_tris` times as many
     // triangles counts as that much bigger, squared.
@@ -778,7 +817,9 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         let timed = timing::stage("game_ready: simplify the parts");
         let (low, crossing): (Vec<PolyMesh>, Vec<bool>) = bake::parallel(parts.len(), |i| {
             let keeps = matches!(layouts[i], Some(Ok(())));
-            let (mut m, crosses) = if keeps || !source[i].own_uvs {
+            let (mut m, crosses) = if let Some(calm) = &calm[i] {
+                simplify(calm, budget[i], &shapes[i], op)
+            } else if keeps || !source[i].own_uvs {
                 simplify(source[i], budget[i], &shapes[i], op)
             } else {
                 let mut plain = source[i].clone();
@@ -792,10 +833,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             // Without its layout the part is unwrapped and baked again: UVs read off the original
             // would run across its seams, into what the image shows beside them.
             m.own_uvs = keeps && m.own_uvs;
-            if m.faces.len() < sizes[i].0 && !m.own_uvs {
+            if calm[i].is_none() && m.faces.len() < sizes[i].0 && !m.own_uvs {
                 crate::sheet::carry_uvs(&mut m, source[i], false);
             }
-            let hidden = crate::seam_hide::carried(&m, source[i]);
+            let hidden = calm[i].is_none().then(|| crate::seam_hide::carried(&m, source[i])).flatten();
             m.attrs = Default::default();
             m.marks = Default::default();
             if let Some(w) = hidden {
@@ -1047,6 +1088,11 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         }
     }
     if !o.keep_source {
+        for (_, n) in &o.stand_ins {
+            if scene.get_part(n).is_ok() {
+                scene.remove_part(n).map_err(|e| e.to_string())?;
+            }
+        }
         for n in fixed.iter().map(|p| &p.0).chain(sets.iter().flat_map(|s| &s.parts)) {
             scene.remove_part(n).map_err(|e| e.to_string())?;
         }

@@ -7,6 +7,8 @@
   closed mesh, no boxes to place, no ragged edges where a wall is thinner than the voxel. Loose crumbs and bubbles of
   a few cubes, left over by relief, are dropped. Where two sheets come so close that the
   surface would cross itself, that spot is eased by itself instead of failing.
+- **A calm shape for the simple mesh:** `game_ready(stand_in=[("slab", "slab_plain")])` makes the levels from a part without
+  cracks and pores, and bakes the detailed part onto them. A cracked slab keeps a clean outline with 200 triangles.
 - **Light far levels for lattices:** the levels after the first close the smallest openings of a part, and cut its thinnest
   bars, when its many holes keep it far above its share of the triangles. Before, a thorn bush with 120 openings stopped
   at 4,700 triangles in every level. The part stays closed and in one piece. Frames and walls with fewer than

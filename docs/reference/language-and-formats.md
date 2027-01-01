@@ -1201,6 +1201,7 @@ game_ready(target_tris=600, texture_size=512, lods=[1.0, 0.4], name="drum")
   (1 to 16) on every level: eyes stay round on a big animal, whose skin would take nearly all of the budget.
 - `remove_hidden=true` drops whole parts that cannot be seen from outside. `keep_source=true` keeps the original parts.
 - `join_fixed=true` makes every part on a `fixed` joint one mesh with the moving part that carries it, on every level: a door with its bolts, handle and glass frame is one draw call. Without it each of them stays a node of its own; the log counts them. Parts that are bolted to something that stands still go into the asset's main mesh. What hung on a joined part (a lever on a handle), and its sockets, go on with the carrier. Not together with `keep_source=true`; parts with bones stay separate.
+- `stand_in=[("slab", "slab_plain")]` makes the levels of `slab` from `slab_plain`, the same shape without cracks, grooves or pores, and bakes the detailed part onto them. Few triangles then hold the outline instead of following every crack as dark spikes. Both parts lie in the same place and are about as large; the calm one lends its shape only and is taken out of the scene. Not for parts with bones or shape keys.
 - Copies made with `inst` are refused; use `array(..., union=false)` or separate parts.
 
 The same script gives the same pixels every time. Bake last: edits to the shape after a bake keep the old images.

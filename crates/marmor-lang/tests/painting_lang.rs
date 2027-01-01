@@ -1230,6 +1230,28 @@ fn a_joined_part_that_loses_its_paint_says_so() {
     assert!(!notes(&format!("{tube}a = t | add(box(1, 1, 0.2))")).contains(lost));
 }
 
+/// A groove belongs into the textures: the levels are made from the same block without it.
+#[test]
+fn a_calm_part_stands_in_for_a_cracked_one() {
+    let code = |stand: &str| {
+        format!(
+            "slab = box(2, 1, 0.4) | cut(box(0.1, 3, 0.4), at=(0.3, 0, 0.3)) | mat(\"stone\", color=\"#808080\")\nplain = box(2, 1, 0.4)\n\
+             game_ready(target_tris=200, texture_size=128, lods=[1.0, 0.5], name=\"s\", stand_in=[{stand}])"
+        )
+    };
+    let s = run(&code("(\"slab\", \"plain\")"));
+    let names = s.part_names();
+    assert!(!names.iter().any(|n| n == "plain" || n == "slab"), "{names:?}");
+    for l in ["s_LOD0", "s_LOD1"] {
+        let m = s.get_part(l).unwrap_or_else(|e| panic!("{l}: {e}"));
+        assert!(m.verts.iter().all(|v| v.z.abs() > 0.19), "{l} follows the groove");
+        assert!(m.materials[0].maps.as_ref().is_some_and(|t| t.has_textures()), "{l} wears the bake");
+    }
+    let wrong = |stand: &str| fails(&code(stand));
+    assert!(wrong("(\"slat\", \"plain\")").contains("'slat' is not one of the baked parts"));
+    assert!(wrong("\"slab\"").contains("stand_in is a list"));
+}
+
 /// Bolts and a handle on a door become one mesh with it, what is bolted to the frame becomes part of
 /// the frame, and a lever that turns on the handle now hangs on the door.
 #[test]
