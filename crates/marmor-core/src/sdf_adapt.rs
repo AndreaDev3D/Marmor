@@ -580,6 +580,25 @@ fn untangle(m: &mut PolyMesh, faces: &[Vec<u32>], h: f64) -> Result<(), String> 
     Ok(())
 }
 
+/// A mesh of an even grid without its loose crumbs: see [`specks`].
+pub(crate) fn without_specks(mesh: &PolyMesh, least: f64, op_id: u32) -> PolyMesh {
+    let mut faces: Vec<Vec<u32>> = mesh.faces.iter().map(|f| f.verts.iter().map(|v| *v as u32).collect()).collect();
+    let mut at: Vec<Corner> = mesh.verts.iter().map(|p| Corner { p: *p, lo: *p, hi: *p, free: 0.0 }).collect();
+    let before = at.len();
+    specks(&mut faces, &mut at, least);
+    if at.len() == before {
+        return mesh.clone();
+    }
+    let mut m = PolyMesh::new();
+    at.iter().for_each(|c| {
+        m.add_vert(c.p);
+    });
+    faces.iter().for_each(|f| {
+        m.add_face(f.iter().map(|&v| v as usize).collect::<smallvec::SmallVec<[usize; 4]>>(), op_id, Some("sdf"));
+    });
+    m
+}
+
 /// Drops loose crumbs and bubbles smaller than `least` in every direction: relief leaves them beside
 /// thin rims, and each one would cost triangles and a place in the texture. A sealed cavity counts by
 /// its volume: the slits left between blocks can be long, but nobody ever sees them.

@@ -451,8 +451,8 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
             let fine = fine_boxes(kw.get("fine"), ctx)?;
             let detail = kw.get("detail").map(|v| v.as_num(ctx)).transpose()?;
             let crumbs = kw.get("crumbs").map(|v| v.as_num(ctx)).transpose()?;
-            if crumbs.is_some_and(|c| !c.is_finite() || c < 0.0) || (crumbs.is_some() && detail.is_none()) {
-                return Err(format!("{ctx}: crumbs= is the size (>= 0) below which loose pieces are dropped; it needs detail="));
+            if crumbs.is_some_and(|c| !c.is_finite() || c < 0.0) {
+                return Err(format!("{ctx}: crumbs= is the size (>= 0) below which loose pieces are dropped"));
             }
             let op_id = p.scene.next_op();
             let mut cache: HashMap<String, Vec<(Tok, usize)>> = HashMap::default();

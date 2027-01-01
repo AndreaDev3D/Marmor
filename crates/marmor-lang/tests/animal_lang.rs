@@ -112,6 +112,9 @@ fn a_mesh_with_detail_adapts_by_itself_and_shuts_its_mouth() {
     assert!(a.faces.len() * 4 < b.faces.len(), "{} {}", a.faces.len(), b.faces.len());
     assert!((a.aabb().max.x - b.aabb().max.x).abs() < 0.02, "the thin arm keeps its tip");
     assert_eq!(MeshInvariants::compute(solid(&s, "h")).components, 1);
+    let two = "sdf(box(1,1,1)) | sdf_union(sdf(box(0.15,0.15,0.15) | move(1,0,0)), blend=0)";
+    let s = run(&format!("a = {two} | to_mesh(voxel=0.05, threshold=0)\nb = {two} | to_mesh(voxel=0.05, threshold=0, crumbs=0.3)\nc = {two} | to_mesh(voxel=0.05, threshold=0, crumbs=0.05)"));
+    assert_eq!(["a", "b", "c"].map(|n| MeshInvariants::compute(solid(&s, n)).components), [2, 1, 2], "crumbs= also works on an even grid");
     assert!(err("a = sdf(box(1,1,1)) | to_mesh(voxel=0.1, detail=0.05)").contains("asked at any point"));
     assert!(err(&format!("a = {body} | to_mesh(voxel=0.1, detail=0.5)")).contains("at most voxel"));
 }

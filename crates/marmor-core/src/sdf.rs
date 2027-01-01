@@ -425,7 +425,7 @@ pub struct ToMeshOpts {
     /// The mesh adapts: cubes of `voxel` where the body is calm, down to this size at thin walls,
     /// edges and small details. Only for fields that are worked out point by point.
     pub detail: Option<f64>,
-    /// With `detail`: loose pieces smaller than this are dropped (never less than five of the
+    /// Loose pieces smaller than this are dropped (with `detail` never less than five of the
     /// smallest cubes).
     pub crumbs: Option<f64>,
 }
@@ -503,7 +503,13 @@ pub fn to_mesh(sdf: &Sdf, o: &ToMeshOpts, expr: &mut ExprEval, op_id: u32) -> Re
             sdf.at_ok().map_err(|e| format!("detail= needs a field that can be asked at any point: {e}"))?;
             crate::sdf_adapt::mesh(sdf, bb, h, d, o.crumbs.unwrap_or(0.0), &o.fine, op_id)?
         }
-        None => even(sdf, o, bb, h, expr, op_id)?,
+        None => {
+            let m = even(sdf, o, bb, h, expr, op_id)?;
+            match o.crumbs {
+                Some(c) if c > 0.0 => crate::sdf_adapt::without_specks(&m, c, op_id),
+                _ => m,
+            }
+        }
     };
     if o.adaptivity > 0.0 {
         let a = o.adaptivity.clamp(0.0, 1.0);
