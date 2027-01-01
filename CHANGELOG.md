@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`join()` accepts parts that were already flawed**, such as strongly reduced levels loaded from a file. It still refuses
+  when the join itself would break a sound part, and the check of the scene reports the flawed part as before.
 - **A mesh that adapts to the shape:** `to_mesh(voxel=0.05, detail=0.01)` keeps large faces where a body is calm and takes
   small ones by itself at thin walls, edges, holes and little details, like dynamic topology in a sculpting program. One
   closed mesh, no boxes to place, no ragged edges where a wall is thinner than the voxel. Loose crumbs and bubbles of
