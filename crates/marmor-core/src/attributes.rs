@@ -978,7 +978,9 @@ impl AttrCarry {
                 vgroup_locks.push(g.clone());
             }
         }
-        out.attrs = Attributes { topo: h, layers: Vec::new(), bones, shape_meta, vgroup_locks, touching: false };
+        // What the op itself allowed stays: join(overlap=true), eyelids, feathers.
+        let touching = out.attrs.touching;
+        out.attrs = Attributes { topo: h, layers: Vec::new(), bones, shape_meta, vgroup_locks, touching };
         if specs.is_empty() || out.faces.is_empty() {
             return None;
         }

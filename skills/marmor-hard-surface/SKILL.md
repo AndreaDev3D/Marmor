@@ -342,6 +342,14 @@ A hall full of machines (lift, compressor, console, crane), each small on one sh
 
 A `revolve` profile that does not touch the axis must come back to its first point: repeat that point at the end. Left open, the profile is closed over the axis, and a wheel or a collar turns into a solid disc.
 
+### Walls That Lean: Cabins, Towers, Hoods
+
+Draw each wall flat, with its openings (`extrude2d(outline, 0, t, holes=[...])`), paint it there, then turn it into place. The frame, the glass and the door use the same turn, so all of them stay parallel. Let a tube or an angle cover the corner where two walls meet; do not try to mitre them. Keep two walls that share a plane 3 to 4 mm apart.
+
+### Parts That Are Meant to Reach Into Each Other
+
+`join()` refuses shells that overlap, and that is right for machines: union them or leave a gap. Where the overlap is meant and hidden, such as roots in the foot of a trunk or separately baked pieces of one body, say `join(a, b, overlap=true)`. Do not use it to silence the message for two plates in one plane: they flicker.
+
 ## 11. Before You Hand Over
 
 1. `WT=ok NM=0` for every part; no `left sharp` or `clamped` in the log where you wanted a bevel.
