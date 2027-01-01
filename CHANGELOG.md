@@ -36,6 +36,8 @@
   many times smaller the triangles stay there: the beak or the face of an animal that is one body.
 - **Fine faces on wide animals:** `to_mesh(voxel=3, fine=(x0,y0,z0, x1,y1,z1, 1))` gives a box around the face a voxel of
   its own, in the same closed mesh. Before, wide wings used up the grid and the lips came out coarse.
+- **Cutting planes between separate bodies:** `knife` no longer fails when its plane passes between two bodies of one part;
+  it leaves them uncut.
 - **Mouths of animals that stand:** `sdf_mouth(neck=(a, b))` ends the jaw below the head. Before, a neck or legs under the
   head turned with it. `side=(a, b)` does the same for wings beside the head.
 - **Wing skin and webbed feet:** `armature(weights="capsules", web=)` shares skin that is stretched between bones by its

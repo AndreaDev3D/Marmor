@@ -253,6 +253,7 @@ features(rock)
 - **Any shape one can write down:** `sdf_displace(expr="...; t = max(...); d - t", bound=B)` turns the field into the formula `t` (solid where `t < 0`). `B` has to cover the largest `|d - t|`, and the grid grows by it: put `sdf_intersect(sdf(box(...)))` behind it, that shrinks the grid to the box again. Pools with a rim, basalt columns, shells and icicles come from one line each.
 - Cut the flat foot in the field (`sdf_cut(box)`), not on the mesh. Let every stone reach 0.2 to 1 m under its pivot.
 - **`ao` in a paint formula is the shade itself: high = deep in a corner.** `smoothstep(0.32, 0.8, ao)` darkens the cracks; the other way round it paints the open faces.
+- Pebbles, crumbs and grains: `cells(...)` grows from 0 at the border of a cell to its middle, so a pebble is `smoothstep(0.16, 0.28, cells(P))*smoothstep(0.86, 0.90, cell_id(P))`. The opposite, high at the border, paints a net over the whole ground.
 - Cracks and veins: `cells(...)` is 0 in the groove and follows edges like real cracks. `abs(mottle(...) - 0.5) < small` makes closed loops that look like a drawn frame; for a vein take a tilted plane with noise, `abs((0.55*x+0.8*z)/s - 0.3 + 0.16*noise(...))`, times a `mottle` that breaks it.
 - Ice: dark blue in the depth, pale edges, a white crust on top (`nz`). Lava: glow only in the cracks and only near the ground. Lime stone: thin level rings (`sin(z/0.016 + 6*noise)`), ochre streaks that run down.
 - Helpers (`half`, `body`) stay in the scene and are baked too: `del("half")` before `game_ready`, one name for each `del`.

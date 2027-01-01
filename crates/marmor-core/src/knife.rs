@@ -632,14 +632,17 @@ pub fn knife_plane(
     let out = assemble(mesh, &arr, &[below, above], op_id, 0.0, false)
         .or_else(|_| assemble(mesh, &arr, &[below, above], op_id, 0.0, true))
         .map_err(|e| format!("knife: {e}"))?;
-    // A plane with part of the part on each side must leave edges in it: never return the part
-    // uncut without a word.
+    // A plane that runs through a face must leave edges in it: never return the part uncut without
+    // a word. A plane that only passes between separate bodies of one part cuts nothing.
     let tol = 1e-9 * scale_of(mesh);
     let side = |v: Vec3| {
         let d = n.dot(v) - offset;
         if d > tol { 1 } else if d < -tol { -1 } else { 0 }
     };
-    let crosses = mesh.verts.iter().any(|&v| side(v) > 0) && mesh.verts.iter().any(|&v| side(v) < 0);
+    let crosses = mesh.faces.iter().any(|f| {
+        let on = |w: i32| f.verts.iter().any(|&v| side(mesh.verts[v]) == w);
+        on(1) && on(-1)
+    });
     if crosses {
         let cut = out.faces.iter().any(|f| {
             let k = f.verts.len();

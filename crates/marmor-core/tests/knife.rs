@@ -267,6 +267,16 @@ fn plane_knife_keeps_one_solid() {
     // A plane missing the part.
     let (m, _) = knife_plane(&b, Vec3::Z, 3.0, Some("up"), Some("down"), 2).expect("knife miss");
     assert_eq!(m.faces.len(), 6);
+    // A plane between two separate bodies of one part cuts neither; through one of them it cuts that one.
+    let mut two = make_box(1.0, 1.0, 1.0, 1);
+    let mut up = make_box(1.0, 1.0, 1.0, 1);
+    up.verts.iter_mut().for_each(|v| v.z += 2.0);
+    two.append_mesh(&up);
+    let (m, _) = knife_plane(&two, Vec3::Z, 1.0, Some("up"), Some("down"), 2).expect("knife between bodies");
+    assert_eq!(m.faces.len(), 12);
+    assert_eq!(m.faces.iter().filter(|f| f.has_tag("up")).count(), 6);
+    let (m, _) = knife_plane(&two, Vec3::Z, 2.0, None, None, 2).expect("knife one of two bodies");
+    assert_eq!(m.faces.len(), 16);
 }
 
 struct Lcg(u64);
