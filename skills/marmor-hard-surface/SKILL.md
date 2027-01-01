@@ -205,7 +205,7 @@ All three answers are `CLEAR`. The 5 degree test matters most: hinges fail just 
 - Inside and outside of a hollow shell use the same grid, so an opening is a row of quads between them. `WT=ok` does not tell you that a hole broke through; `g=` does: 0 for a cap, 1 for a tube.
 - `polyhedron` wants its faces turned outwards. If `vol=` is negative, reverse every face.
 - Where a round part meets a shell at a shallow angle, give it a step of 1.5 to 4.5 mm. Without one the seam wanders and the two surfaces flicker through each other.
-- `join()` refuses shells that overlap. Union them with `add`, or leave a gap.
+- `join()` refuses shells that overlap. Union them with `add`, or leave a gap. It also refuses shells that share a wall, as two halves of a beam that meet in the middle. In a script that writes parts by loop, use `add` everywhere: it takes pieces that touch, overlap or stand apart.
 
 ```marmor
 units("m")

@@ -247,7 +247,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "scale_elements" => Some("scale_elements(\"top\", 0.5, domain=\"faces\"|\"edges\", axis=\"x\"|(x,y,z)) (defaults: every face, factor 1)"),
         "flip_faces" => Some("flip_faces(sel=) (open surfaces only)"),
         "split_edges" => Some("split_edges(\"top_rim\") (cut along the selected edges)"),
-        "to_mesh" => Some("sdf(part) | sdf_union(b, blend=) | ... | to_mesh(voxel=0.3|\"auto\", threshold=0.1, adaptivity=0, fine=(x0,y0,z0, x1,y1,z1, voxel))"),
+        "to_mesh" => Some("sdf(part) | sdf_union(b, blend=) | ... | to_mesh(voxel=0.3|\"auto\", threshold=0.1, adaptivity=0, fine=(x0,y0,z0, x1,y1,z1, voxel), detail=0.05)"),
         "tag" => Some("tag(\"face selector\", \"name\") then select with \"tag:name\""),
         "shear" => Some("shear(sel, factor, axis=\"x\", by=\"z\", pivot=\"median\"|(x,y,z), falloff=r)"),
         "push_pull" => Some("push_pull(sel, d, pivot=\"median\"|(x,y,z), falloff=r)  (d>0 away from the pivot)"),

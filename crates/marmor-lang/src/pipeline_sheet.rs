@@ -141,11 +141,19 @@ fn feather_row(p: &mut Parser, pos: &[Val], kw: &Kw, ctx: &str) -> Result<Val, S
     check_positional_count(pos.len(), Some(2), Some(ROW), ctx)?;
     let shape = || format!("{ctx}: the first argument is a list of rows (x,y,z, dx,dy,dz, length, width)");
     let Some(Val::List(l)) = pos.first().or_else(|| kw.get("keys")) else { return Err(shape()) };
-    let keys = l.iter().map(|k| {
+    let ups = match kw.get("up") {
+        None => vec![Vec3::Z; l.len()],
+        Some(Val::List(u)) if matches!(u.first(), Some(Val::List(_))) => u.iter().map(|v| v.as_vec3(ctx)).collect::<Result<Vec<_>, _>>()?,
+        Some(v) => vec![v.as_vec3(ctx)?; l.len()],
+    };
+    if ups.len() != l.len() {
+        return Err(format!("{ctx}: up= takes one direction, or one for each of the {} keys (got {})", l.len(), ups.len()));
+    }
+    let keys = l.iter().zip(ups).map(|(k, up)| {
         let Val::List(k) = k else { return Err(shape()) };
         let k: Vec<f64> = k.iter().map(|v| v.as_num(ctx)).collect::<Result<_, _>>()?;
         if k.len() != 8 || k.iter().any(|x| !x.is_finite()) { return Err(shape()) }
-        Ok(Key { root: Vec3::new(k[0], k[1], k[2]), dir: Vec3::new(k[3], k[4], k[5]), length: k[6], width: k[7] })
+        Ok(Key { root: Vec3::new(k[0], k[1], k[2]), dir: Vec3::new(k[3], k[4], k[5]), up, length: k[6], width: k[7] })
     }).collect::<Result<Vec<_>, String>>()?;
     let sheet = find(p, kw.get("sheet").ok_or(format!("{ctx}: needs sheet=\"name\" of a trim_sheet(..., cutout=true)"))?.as_str(ctx)?, ctx)?;
     let bones = match kw.get("bones") {
@@ -165,7 +173,6 @@ fn feather_row(p: &mut Parser, pos: &[Val], kw: &Kw, ctx: &str) -> Result<Val, S
     let row = Row {
         keys,
         count: whole(kw, "count", pos.get(1), 1, 1, 2000, ctx)?,
-        up: kw.get("up").map_or(Ok(Vec3::Z), |v| v.as_vec3(ctx))?,
         cup: num(kw, "cup", 0.08, -2.0, 2.0, ctx)?,
         droop: num(kw, "droop", 0.03, -2.0, 2.0, ctx)?,
         roll: num(kw, "roll", 0.0, -180.0, 180.0, ctx)?,

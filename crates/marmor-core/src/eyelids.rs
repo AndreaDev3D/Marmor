@@ -212,8 +212,41 @@ impl Eye {
         let (full, axis) = (self.shut(), e2.cross(ax));
         Ok([(axis, full[0]), (-axis, full[1])].map(|(x, a)| {
             let z = x.cross(ax);
-            let m = [[x.x, ax.x, z.x], [x.y, ax.y, z.y], [x.z, ax.z, z.z]];
+            let m = [x, ax, z].map(|c| [c.x, c.y, c.z]);
             LidBone { head: self.at, tail: self.at + ax * self.r, roll: mat3_vec_to_roll(&m, ax).to_degrees(), axis: x, shut: a.to_degrees() }
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::armature_blender::vec_roll_to_mat3;
+
+    /// The x axis of the finished bone must be the hinge of the lid, wherever the eye looks,
+    /// and the lids of one eye must turn about one line.
+    #[test]
+    fn the_bones_turn_about_the_hinge_for_every_look() {
+        for look in [[0.9, -0.436, 0.0], [0.999, -0.02, 0.035], [-0.999, -0.02, 0.035], [0.988, 0.124, 0.091], [0.3, -0.9, 0.4], [-0.5, 0.6, -0.2]] {
+            for tilt in [-0.2, 0.0, 0.1] {
+                let eye = Eye {
+                    at: Vec3::ZERO,
+                    r: 5.0,
+                    look: Vec3::from_array(look),
+                    corner: Vec3::new(0.0, -1.0, tilt),
+                    width: [1.12, 1.06],
+                    height: [0.86, 0.78],
+                    point: [1.1, 1.05],
+                    reach: [1.6, 1.55, 1.45, 1.4],
+                    meet: 0.35,
+                };
+                let bones = eye.bones().unwrap();
+                for b in &bones {
+                    let x = Vec3::from_array(vec_roll_to_mat3(b.tail - b.head, b.roll.to_radians())[0]);
+                    assert!((x - b.axis).len() < 1e-6, "look {look:?} tilt {tilt}: x {x:?}, hinge {:?}", b.axis);
+                }
+                assert!((bones[0].axis + bones[1].axis).len() < 1e-9);
+            }
+        }
     }
 }

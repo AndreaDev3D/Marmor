@@ -20,6 +20,7 @@ use crate::mesh::PolyMesh;
 use crate::noise::Texture;
 use crate::sampling::MeshSampler;
 use crate::sdf_body::{Cones, Mouth, Plates};
+use crate::sdf_hulls::Hulls;
 use smallvec::smallvec;
 use std::sync::Arc;
 
@@ -61,6 +62,7 @@ pub enum Sdf {
     Cones(Arc<Cones>),
     /// Thin flat plates: fins, webs, ears.
     Plates(Arc<Plates>),
+    Hulls(Arc<Hulls>),
     /// A head with a mouth: meshed open, handed over shut.
     Mouth(Arc<Mouth>),
 }
@@ -160,10 +162,10 @@ impl Sdf {
     /// Can the field be asked at any point, without a grid?
     pub fn at_ok(&self) -> Result<(), String> {
         match self {
-            Sdf::Cones(_) | Sdf::Plates(_) | Sdf::Mouth(_) => Ok(()),
+            Sdf::Cones(_) | Sdf::Plates(_) | Sdf::Hulls(_) | Sdf::Mouth(_) => Ok(()),
             Sdf::Union(a, b, _) | Sdf::Cut(a, b, _) | Sdf::Intersect(a, b, _) => a.at_ok().and(b.at_ok()),
             Sdf::Offset(a, _) | Sdf::Shell(a, _) | Sdf::Displace(a, _) | Sdf::Formula(a, _, _) => a.at_ok(),
-            Sdf::Part(_) | Sdf::Points(..) => Err("the field holds a part; only fields of sdf_cones and sdf_plates can be asked at a point".into()),
+            Sdf::Part(_) | Sdf::Points(..) => Err("the field holds a part; only fields of sdf_cones, sdf_plates and sdf_hulls can be asked at a point".into()),
             Sdf::Smooth(..) => Err("the field is smoothed over a grid (sdf_smooth); use blend= instead".into()),
             Sdf::Expr(..) => Err("the expression of sdf_displace uses more than a formula can".into()),
         }
@@ -174,6 +176,7 @@ impl Sdf {
         match self {
             Sdf::Cones(c) => c.at(p),
             Sdf::Plates(c) => c.at(p),
+            Sdf::Hulls(c) => c.at(p),
             Sdf::Mouth(m) => m.at(p),
             Sdf::Union(a, b, k) => smin(a.at(p), b.at(p), *k),
             Sdf::Cut(a, b, k) => -smin(-a.at(p), b.at(p), *k),
@@ -190,14 +193,14 @@ impl Sdf {
     }
 
     /// The most that growth and hollows can add to the field between two points close together.
-    fn jump(&self) -> f64 {
+    pub(crate) fn jump(&self) -> f64 {
         match self {
             Sdf::Union(a, b, _) | Sdf::Cut(a, b, _) | Sdf::Intersect(a, b, _) => a.jump().fmax(b.jump()),
             Sdf::Offset(a, _) | Sdf::Shell(a, _) | Sdf::Smooth(a, _) => a.jump(),
             Sdf::Displace(a, t) => a.jump() + t.strength.abs(),
             Sdf::Expr(a, _, b) | Sdf::Formula(a, _, b) => a.jump() + 2.0 * b.abs(),
             Sdf::Mouth(m) => m.head.jump(),
-            Sdf::Part(_) | Sdf::Points(..) | Sdf::Cones(_) | Sdf::Plates(_) => 0.0,
+            Sdf::Part(_) | Sdf::Points(..) | Sdf::Cones(_) | Sdf::Plates(_) | Sdf::Hulls(_) => 0.0,
         }
     }
 
@@ -219,12 +222,12 @@ impl Sdf {
         }
     }
 
-    fn has_mouth(&self) -> bool {
+    pub(crate) fn has_mouth(&self) -> bool {
         match self {
             Sdf::Mouth(_) => true,
             Sdf::Union(a, b, _) | Sdf::Cut(a, b, _) | Sdf::Intersect(a, b, _) => a.has_mouth() || b.has_mouth(),
             Sdf::Offset(a, _) | Sdf::Shell(a, _) | Sdf::Smooth(a, _) | Sdf::Displace(a, _) | Sdf::Expr(a, _, _) | Sdf::Formula(a, _, _) => a.has_mouth(),
-            Sdf::Part(_) | Sdf::Points(..) | Sdf::Cones(_) | Sdf::Plates(_) => false,
+            Sdf::Part(_) | Sdf::Points(..) | Sdf::Cones(_) | Sdf::Plates(_) | Sdf::Hulls(_) => false,
         }
     }
 
@@ -275,6 +278,7 @@ impl Sdf {
             Sdf::Expr(a, _, bound) | Sdf::Formula(a, _, bound) => a.bounds().and_then(|b| plain(grow(b, bound.abs()))),
             Sdf::Cones(c) => plain(c.bounds()),
             Sdf::Plates(c) => plain(c.bounds()),
+            Sdf::Hulls(c) => plain(c.bounds()),
             Sdf::Mouth(m) => m.bounds().and_then(plain),
         }
     }
@@ -282,7 +286,7 @@ impl Sdf {
     /// The largest blend size in the tree.
     fn max_blend(&self) -> f64 {
         match self {
-            Sdf::Part(_) | Sdf::Points(..) | Sdf::Plates(_) => 0.0,
+            Sdf::Part(_) | Sdf::Points(..) | Sdf::Plates(_) | Sdf::Hulls(_) => 0.0,
             Sdf::Cones(c) => c.blend(),
             Sdf::Mouth(m) => m.head.max_blend(),
             Sdf::Union(a, b, k) | Sdf::Cut(a, b, k) | Sdf::Intersect(a, b, k) => a.max_blend().fmax(b.max_blend()).fmax(*k),
@@ -295,7 +299,7 @@ impl Sdf {
     fn leaves<'a>(&'a self, need: Band, out: &mut Vec<(&'a Arc<PolyMesh>, f64)>) {
         match self {
             Sdf::Part(m) => out.push((m, need.width())),
-            Sdf::Points(..) | Sdf::Cones(_) | Sdf::Plates(_) | Sdf::Mouth(_) => {}
+            Sdf::Points(..) | Sdf::Cones(_) | Sdf::Plates(_) | Sdf::Hulls(_) | Sdf::Mouth(_) => {}
             Sdf::Union(a, b, k) | Sdf::Cut(a, b, k) | Sdf::Intersect(a, b, k) => {
                 a.leaves(need.blend(*k), out);
                 b.leaves(need.blend(*k), out);
@@ -338,6 +342,7 @@ impl Sdf {
             Sdf::Points(_, r) => 2.0 * r,
             Sdf::Cones(c) => c.thinnest(),
             Sdf::Plates(c) => c.thinnest(),
+            Sdf::Hulls(c) => c.thinnest(),
             Sdf::Mouth(m) => m.head.min_part_size(),
             Sdf::Union(a, b, _) | Sdf::Cut(a, b, _) | Sdf::Intersect(a, b, _) => a.min_part_size().fmin(b.min_part_size()),
             Sdf::Offset(a, _) | Sdf::Shell(a, _) | Sdf::Smooth(a, _) | Sdf::Displace(a, _) | Sdf::Expr(a, _, _) | Sdf::Formula(a, _, _) => a.min_part_size(),
@@ -346,7 +351,7 @@ impl Sdf {
 
     fn min_wall(&self) -> f64 {
         match self {
-            Sdf::Part(_) | Sdf::Points(..) | Sdf::Cones(_) | Sdf::Plates(_) => f64::INFINITY,
+            Sdf::Part(_) | Sdf::Points(..) | Sdf::Cones(_) | Sdf::Plates(_) | Sdf::Hulls(_) => f64::INFINITY,
             Sdf::Mouth(m) => m.thinnest(),
             Sdf::Union(a, b, _) | Sdf::Cut(a, b, _) | Sdf::Intersect(a, b, _) => a.min_wall().fmin(b.min_wall()),
             Sdf::Shell(a, t) => a.min_wall().fmin(*t),
@@ -369,6 +374,7 @@ impl Sdf {
             Sdf::Formula(a, f, _) => format!("displace({}, {f:?})", a.describe()),
             Sdf::Cones(c) => format!("cones({}{}, #{:x})", c.list.len(), if c.mirror { ", mirrored" } else { "" }, print_of(&format!("{c:?}"))),
             Sdf::Plates(c) => format!("plates(#{:x})", print_of(&format!("{c:?}"))),
+            Sdf::Hulls(c) => format!("hulls(#{:x})", print_of(&format!("{c:?}"))),
             Sdf::Mouth(m) => format!("mouth({}, #{:x})", m.head.describe(), print_of(&format!("{:?}", m.shape))),
             Sdf::Expr(a, e, _) => format!("displace({}, \"{e}\")", a.describe()),
         }
@@ -416,6 +422,12 @@ pub struct ToMeshOpts {
     /// Boxes with a finer voxel (a face on a wide body). Outside of them the voxel grows back
     /// slowly. Only for fields that are worked out point by point.
     pub fine: Vec<Fine>,
+    /// The mesh adapts: cubes of `voxel` where the body is calm, down to this size at thin walls,
+    /// edges and small details. Only for fields that are worked out point by point.
+    pub detail: Option<f64>,
+    /// With `detail`: loose pieces smaller than this are dropped (never less than five of the
+    /// smallest cubes).
+    pub crumbs: Option<f64>,
 }
 
 /// A box of a body that gets a voxel of its own.
@@ -483,6 +495,37 @@ pub fn to_mesh(sdf: &Sdf, o: &ToMeshOpts, expr: &mut ExprEval, op_id: u32) -> Re
         Some(v) => return Err(format!("voxel must be > 0 (got {v})")),
         None => sdf.auto_voxel().ok_or("the field is empty")?,
     };
+    if sdf.buried_mouth() {
+        return Err("sdf_mouth must be the last step before to_mesh: add plates, growth and cuts to the head first".into());
+    }
+    let mut mesh = match o.detail {
+        Some(d) => {
+            sdf.at_ok().map_err(|e| format!("detail= needs a field that can be asked at any point: {e}"))?;
+            crate::sdf_adapt::mesh(sdf, bb, h, d, o.crumbs.unwrap_or(0.0), &o.fine, op_id)?
+        }
+        None => even(sdf, o, bb, h, expr, op_id)?,
+    };
+    if o.adaptivity > 0.0 {
+        let a = o.adaptivity.clamp(0.0, 1.0);
+        let target = ((mesh.faces.len() as f64) * (1.0 - 0.9 * a)).round() as usize;
+        if let Ok(d) = crate::ops::decimate_mesh(&mesh, 1.0 - 0.9 * a, Some(target.max(8)), op_id) {
+            let inv = MeshInvariants::compute(&d);
+            if inv.is_valid_solid() && no_self_intersection(&d) {
+                mesh = d;
+                mesh.tag_all_faces("sdf");
+            }
+        }
+    }
+    if let Some(m) = sdf.mouth() {
+        shut_mouth(&mut mesh, m)?;
+    }
+    Ok(mesh)
+}
+
+/// Mesh on one grid: the same voxel everywhere, or planes that lie closer in the `fine` boxes.
+fn even(sdf: &Sdf, o: &ToMeshOpts, bb: Aabb, h: f64, expr: &mut ExprEval, op_id: u32) -> Result<PolyMesh, String> {
+    let size = bb.size();
+    let max_axis = size.x.fmax(size.y).fmax(size.z);
     let margin = 2.0 * h;
     let origin = bb.min - Vec3::splat(margin);
     let span = size + Vec3::splat(2.0 * margin);
@@ -492,7 +535,7 @@ pub fn to_mesh(sdf: &Sdf, o: &ToMeshOpts, expr: &mut ExprEval, op_id: u32) -> Re
     let mut at: [Vec<f64>; 3] = Default::default();
     if !o.fine.is_empty() {
         if !body {
-            return Err("fine= is for bodies (sdf_cones, sdf_plates and what grows on them); a field made from parts has one voxel everywhere".into());
+            return Err("fine= is for bodies (sdf_cones, sdf_plates, sdf_hulls and what grows on them); a field made from parts has one voxel everywhere".into());
         }
         if let Some(f) = o.fine.iter().find(|f| !(f.voxel.is_finite() && f.voxel > 0.0 && f.voxel <= h)) {
             return Err(format!("the voxel of fine= must be above 0 and at most voxel={h:.4} (got {})", f.voxel));
@@ -504,9 +547,6 @@ pub fn to_mesh(sdf: &Sdf, o: &ToMeshOpts, expr: &mut ExprEval, op_id: u32) -> Re
         };
         at = [along(|p| p.x), along(|p| p.y), along(|p| p.z)];
         n = [at[0].len(), at[1].len(), at[2].len()];
-    }
-    if sdf.buried_mouth() {
-        return Err("sdf_mouth must be the last step before to_mesh: add plates, growth and cuts to the head first".into());
     }
     if n.iter().any(|&k| k > cells + 5) || n[0] * n[1] * n[2] > nodes {
         if !at[0].is_empty() {
@@ -544,22 +584,7 @@ pub fn to_mesh(sdf: &Sdf, o: &ToMeshOpts, expr: &mut ExprEval, op_id: u32) -> Re
             }
         }
     }
-    let mut mesh = polygonize(&g, &mut val, op_id)?;
-    if o.adaptivity > 0.0 {
-        let a = o.adaptivity.clamp(0.0, 1.0);
-        let target = ((mesh.faces.len() as f64) * (1.0 - 0.9 * a)).round() as usize;
-        if let Ok(d) = crate::ops::decimate_mesh(&mesh, 1.0 - 0.9 * a, Some(target.max(8)), op_id) {
-            let inv = MeshInvariants::compute(&d);
-            if inv.is_valid_solid() && no_self_intersection(&d) {
-                mesh = d;
-                mesh.tag_all_faces("sdf");
-            }
-        }
-    }
-    if let Some(m) = sdf.mouth() {
-        shut_mouth(&mut mesh, m)?;
-    }
-    Ok(mesh)
+    polygonize(&g, &mut val, op_id)
 }
 
 /// Move the open mouth's vertices to where they lie when it is shut, and store the share of the
@@ -646,7 +671,7 @@ fn eval(sdf: &Sdf, g: &Grid, need: Band, parts: &mut Leaves, expr: &mut ExprEval
             }
             v
         }
-        Sdf::Cones(_) | Sdf::Plates(_) | Sdf::Mouth(_) => {
+        Sdf::Cones(_) | Sdf::Plates(_) | Sdf::Hulls(_) | Sdf::Mouth(_) => {
             let row = g.n[0] * g.n[1];
             crate::bake::parallel(g.n[2], |z| (0..row).map(|i| sdf.at(g.pos(i % g.n[0], i / g.n[0], z))).collect::<Vec<f64>>()).concat()
         }
@@ -1071,15 +1096,20 @@ fn polygonize(g: &Grid, val: &mut [f64], op_id: u32) -> Result<PolyMesh, String>
         return Err(format!("the result is empty or thinner than one voxel ({h:.4}); use a smaller voxel"));
     }
     out.ensure_outward_winding();
-    let inv = MeshInvariants::compute(&out);
+    sound(&out, h).map(|()| out)
+}
+
+/// Closed, manifold and not through itself?
+pub(crate) fn sound(m: &PolyMesh, h: f64) -> Result<(), String> {
+    let inv = MeshInvariants::compute(m);
     if !inv.is_valid_solid() {
         return Err(format!("the voxel grid ({h:.4}) could not mesh this field cleanly (NM={}, B={}); use a smaller voxel", inv.non_manifold_edges, inv.boundary_edges));
     }
-    if let (crate::boolean::OverlapCheck::Overlap, at) = crate::boolean::check_self_intersections_with_witness(&out, crate::boolean::SELF_INTERSECTION_BUDGET) {
+    if let (crate::boolean::OverlapCheck::Overlap, at) = crate::boolean::check_self_intersections_with_witness(m, crate::boolean::SELF_INTERSECTION_BUDGET) {
         let at = crate::validity::near(at);
         return Err(format!("the meshed surface passes through itself{at}; use a smaller voxel than {h:.4}"));
     }
-    Ok(out)
+    Ok(())
 }
 
 fn no_self_intersection(m: &PolyMesh) -> bool {

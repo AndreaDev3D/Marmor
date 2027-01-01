@@ -21,6 +21,8 @@ use std::collections::BTreeSet;
 const MIN_CARDS: usize = 8;
 /// ... of this many triangles at most, on average.
 const CARD_TRIS: usize = 64;
+/// A sheet with a cut-out picture may have more: a wide leaf or a sail needs them to bend.
+const SHEET_TRIS: usize = 256;
 /// A card grows up to this many times its own area: more, and hair turns into planks.
 const WIDEST: f64 = 3.0;
 
@@ -43,9 +45,24 @@ fn tris(m: &PolyMesh, f: usize) -> usize {
     m.faces[f].verts.len().saturating_sub(2)
 }
 
+/// How many triangles a card of this part may have.
+fn most_tris(m: &PolyMesh) -> usize {
+    let cut_out = only_material(m).and_then(|m| m.maps.as_deref()).is_some_and(|m| matches!(m.alpha, AlphaMode::Mask(_)));
+    if m.surface && cut_out { SHEET_TRIS } else { CARD_TRIS }
+}
+
 fn are_cards<'a>(parts: impl Iterator<Item = &'a PolyMesh>) -> bool {
-    let (n, t) = parts.fold((0, 0), |(n, t), m| (n + shell_ids(m).1, t + (0..m.faces.len()).map(|f| tris(m, f)).sum::<usize>()));
-    n >= MIN_CARDS && t <= n * CARD_TRIS
+    let (n, t, most) = parts.fold((0, 0, 0), |(n, t, most), m| {
+        let k = shell_ids(m).1;
+        (n + k, t + (0..m.faces.len()).map(|f| tris(m, f)).sum::<usize>(), most + k * most_tris(m))
+    });
+    n >= MIN_CARDS && t <= most
+}
+
+/// However few they are: is each loose shell, on average, as small as a card?
+fn small_cards(m: &PolyMesh) -> bool {
+    let n = shell_ids(m).1;
+    n > 0 && (0..m.faces.len()).map(|f| tris(m, f)).sum::<usize>() <= n * most_tris(m)
 }
 
 /// The one material that all faces wear.
@@ -76,7 +93,9 @@ pub(crate) fn sets(parts: &[(&str, &PolyMesh)], piece: &str, group: &str, alone:
                 None => kinds.push((what, vec![k])),
             }
         }
-        if !kinds.iter().any(|(_, ks)| are_cards(ks.iter().map(|&k| parts[own[k]].1))) {
+        // A few cut-out cards (three feathers tied together) count when a group asks for them.
+        let few = || !group.is_empty() && mat.maps.as_deref().is_some_and(|m| matches!(m.alpha, AlphaMode::Mask(_))) && own.iter().all(|&i| small_cards(parts[i].1));
+        if !kinds.iter().any(|(_, ks)| are_cards(ks.iter().map(|&k| parts[own[k]].1))) && !few() {
             continue;
         }
         let what = if kinds.len() == 1 { kinds[0].0 } else { mat.name.as_str() };

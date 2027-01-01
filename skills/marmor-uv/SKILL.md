@@ -114,6 +114,15 @@ can = pipe(0.5, 0.4, 1) | seam("sharp") | seam("dir:(0,0,1) and y>0.39 and x>-0.
   | unwrap(method="conformal") | align_rotation("geometry", axis="z")
   | pack_islands(margin=0.01, rotate=false) | uv_overlap()
 ```
+**Long bent limbs in a bake** (trees, tentacles, tails, roots): nothing to do. `bake()` and `game_ready()` lay a long bent piece straight before they pack, so its box is full. Still look at the baked picture once: if more than about a third is empty, the pieces are too few and too branched. Give the forks a field or a part of their own, or put thin repeated things (leaves, threads) on a `trim_sheet`, and only then think of a bigger texture.
+
+**Where the empty space of a baked body goes.** Not into odd shapes, but into borders: every piece has a free border around it (1/256 of the picture, 8 pixels at 2048), and a round limb cut by angle falls into about eight narrow strips. On a plant with five legs and seven arms that was a third of the picture. `bake()` and `game_ready()` therefore join smooth neighbours that open flat without folds and hardly stretch, when a part has 48 pieces or more; sharp edges stay cuts. If still much is empty:
+- A round limb opens as one long piece with one cut, and all pieces are tried in four quarter turns and several orders. Expect 50 to 60 % in use on a branched body (it was 43 % on our plant), more on compact ones.
+- This needs a softly shaded part. `| smooth()` or `smooth(80)` on a grown body before the bake; with `smooth(30)` every facet of a coarse level counts as a sharp edge and stays a cut.
+- `padding=4` at 2048 halves the borders. Good where all pieces have about the same colour (bark, rock, skin); keep the default where white lies beside black, or the far picture shows light seams.
+- Count the pieces: hundreds of tiny ones mean a crumpled surface. Lower the relief in the shape and paint it as height instead.
+- Look at the layout itself, not at the baked picture: the bake fills the gaps with colour, so they look used.
+
 **Bent hose, cable, strap.** For a pattern that repeats, `uv_tile` is all a hose needs. `strap` is one straight strip inside the square, for painting:
 ```marmor
 _bend = fillet_path([(0,0,0), (0,0,0.6), (0.4,0,1), (1.2,0,1)], 0.25)

@@ -4,7 +4,7 @@
 
 use marmor_core::fmath::Fmath;
 use super::deform_ops::VertexExpr;
-use super::{check_allowed_kwargs, check_positional_count, Parser, Val};
+use super::{check_allowed_kwargs, check_positional_count, tokenize, Parser, Tok, Val};
 use marmor_core::attributes::{self as at, AttrCarry, AttrType, Domain, Role};
 use marmor_core::deformers::VertexCtx;
 use marmor_core::math::Vec3;
@@ -342,7 +342,8 @@ pub(super) fn prepare_carry(mesh: &mut PolyMesh, pos: &mut [Val], kw: &mut HashM
     for v in pos.iter_mut() {
         let meshes = match v {
             Val::Mesh(m) => vec![m],
-            v if is_boolean => meshes_of(v),
+            // `[a, b] | op` hands the parts of an open surface to `join` as one list.
+            v if is_boolean || op == "join" => meshes_of(v),
             _ => Vec::new(),
         };
         for m in meshes {
@@ -639,8 +640,30 @@ pub(super) fn eval_expr(p: &mut Parser, mesh: &PolyMesh, domain: Domain, src: &s
     eval_expr_with(p, mesh, domain, src, elems, ctx, Vec::new())
 }
 
+/// Is it written in the formula language of `sdf_displace` and `paint`: steps separated by `;`, or
+/// a function only that language has, or the name of a formula of the script? A macro of the script with the same name wins.
+fn is_formula(p: &Parser, src: &str) -> bool {
+    const ONLY_THERE: [&str; 13] = ["at", "near", "along", "strokes", "polygon", "table", "hypot", "mix", "bump", "mottle", "folds", "cells", "cell_id"];
+    if src.contains(';') {
+        return true;
+    }
+    let Ok(toks) = tokenize(src) else { return super::proc_ops::sdf_formula(p, src).is_ok() };
+    if toks.iter().any(|(t, _)| matches!(t, Tok::Ident(n) if matches!(p.vars.get(n), Some(Val::Str(_))))) {
+        return true;
+    }
+    toks.windows(2).any(|w| match (&w[0].0, &w[1].0) {
+        (Tok::Ident(n), Tok::LParen) => ONLY_THERE.contains(&n.as_str()) && !p.macros.contains_key(n),
+        _ => false,
+    })
+}
+
 /// [`eval_expr`] with extra per-element bindings (bound first).
 fn eval_expr_with(p: &mut Parser, mesh: &PolyMesh, domain: Domain, src: &str, elems: &[usize], ctx: &str, extra: Vec<(String, Vec<Val>)>) -> Result<Vec<Val>, String> {
+    if extra.is_empty() && is_formula(p, src) {
+        let f = super::proc_ops::sdf_formula(p, src).map_err(|e| format!("{ctx}: expr: {e}"))?;
+        let cx = domain_ctx(mesh, domain);
+        return Ok(elems.iter().map(|&i| Val::Num(f.eval(&marmor_core::formula::Point { p: cx[i].0, n: cx[i].1, ..Default::default() }))).collect());
+    }
     let mut ve = VertexExpr::compile(src, ctx)?;
     ve.binds = extra;
     bind_attrs(&mut ve, mesh, domain);

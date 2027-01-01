@@ -186,6 +186,7 @@ features(rock)
 
 - A stroke in `paint` measures from its line. After `blend` and `sdf_displace` the skin lies further out than the cone, so paint with `radius` = cone radius + blend/2 + relief. Too small a radius shows as scattered spots.
 - Ribs in a tunnel, claw marks in sand: `sdf_displace(expr=)` with a mask, for example `exp(-(u/0.75)**4)`, times `max(0, sin(...))**2`. A mask along one axis reaches to the far side of the body: close it at both ends.
+- **Large body with thin or small parts** (fins, vents, bristles, plates of bark): `to_mesh(voxel=0.08, detail=0.02)`. The mesh adapts by itself: large faces on calm skin, small ones where the shape bends. Take a voxel of about four times the detail, and a detail of about half the thinnest wall. A torn rim means that the wall is thinner than the detail, often because the relief of `sdf_displace` eats it away: fade the relief out on thin parts (multiply it by a named step that is 0 on the fin). Bodies of `sdf_cones` and `sdf_plates` only.
 - `to_mesh` names the smallest voxel that is allowed. For something wide and flat with small parts on it, mesh the small parts on their own.
 - A script part without a leading `_` is exported. Name helper bodies `_hill`, or an uncoloured twin lies inside the model.
 
@@ -193,6 +194,13 @@ features(rock)
 
 - One `convex_hull([...], planar=true)` per block of the drawing. Measure its corners in the front, side and top view and give all corners of one drawn face the same plane. Take the hidden side as the same outline pulled towards the middle.
 - **Close the gaps between the blocks in the field:** mesh the blocks grown (`threshold=0.16`), shrink that by a little more (`sdf_offset(-0.2)`) and join it with the blocks. The gaps fill up to a shallow valley, the outer faces stay flat. A large `blend` instead turns the rock into dough.
+- **Or the whole rock as one field:** `sdf_hulls([[corners], ...], round=)` takes all blocks at once, melts them with `sdf_cones` (icicles, drips) and gets its relief from `sdf_displace`. Sort the blocks into two or three calls joined with a small `blend`: blocks of one call keep a crease, blocks of different calls melt.
+- **Round boulders and lumps with flat breaks:** cut a ball by 20 to 40 random planes and give the corners that are left to `sdf_hulls`. The hull of points *on* a ball has only triangles, and it looks like a low-poly diamond. For long stones cut a stretched box: two long faces, chipped corners.
+- **Cells that touch leave slits.** A cap, a shell or a wall made of many hulls side by side closes only when each cell reaches over its neighbour, sideways and lengthwise, by a tenth to a quarter of its width. `round` has to stay below half of the thinnest cell.
+- **Loose crumbs** that `sdf_displace` breaks off: `to_mesh(voxel=, detail=, crumbs=)` drops every piece smaller than `crumbs`.
+- **Broken faces by formula:** `cells` splits space into pieces and `cell_id` tilts each one: `((c - 0.5) + 0.5*sin((u*sin(c*91) + v*cos(c*57) + z*sin(c*23))/w + c*40))*smoothstep(0, 0.18, cells(..))`. That gives large flat breaks with edges between them instead of the soft dents of noise.
+- **Rock in layers:** noise of the height alone, `noise(0.3, 0.7, zb/0.28)`, with `zb` = z plus a slow noise. Use it for the relief and for the colour, so that each ledge has its own band. Fade it out on faces that look up or down. Flat ledges stacked from `sdf_plates(..., t) | sdf_offset(r)` work too; `r` gives the rims their roundness. Keep `taper` small: it adds thickness for each unit inwards.
+- **Basalt columns:** outlines from Voronoi cells, each column a pile of drums, and a thinner core inside so that no gap shows through. Craters and vents are rings of cones.
 - **Chips are planes too:** cut corners and stretches of the edges off the block's own point list. Round dabs look like bullet holes, strong dents like meat. Do not run a wide `scrape` along every edge, it takes the edges away.
 - Unevenness with `sdf_displace`, cracks as thin tubes with `sdf_cut`, the flat bottom with `sdf_cut(box)`, all in the field. The same steps on the finished mesh are often refused, because the walls of a groove pass through each other.
 - **Broken stone** is noise of three sizes on the cutter, then `decimate` to triangles of 5 to 8 cm, then `smooth(22)`. Without the `decimate` the face looks like clay.
@@ -210,6 +218,15 @@ features(rock)
 - Flat-faced blocks (`convex_hull(..., planar=true)`), cut level into beds, melted with `sdf_union(blend=0.06)`, noise of three sizes, `to_mesh`, `decimate`. A core a little behind the faces closes the joints from inside.
 - **It looks like masonry** when many blocks have one size and every bed is cut into its own small cubes. It looks like rock with few large blocks of different height, ledges of 3 to 8 % instead of joints, ONE slanting crack per side, wider feet and tops at different heights. Two cracks that mirror each other look like teeth, two holes side by side like a face.
 - **Every piece of a kit uses the same table of bed heights.** The lines then run on from piece to piece and hide the seams.
+- **Ends that fit by formula:** multiply everything that moves the face by a factor that is 0 at both ends, `EN = max(0, 1 - (x/half)**2)`, and let what is left depend on the height alone. Cut the ends with `sdf_intersect(sdf_hulls([[corners of a box]]))`; `sdf(box(...))` is refused together with `to_mesh(detail=)`.
+- **Hollows of a slot canyon:** `1 - sqrt(sin(u)**2 + 0.012)` along lines that lean and wander gives round hollows with thin edges between them. Plain `sin` gives waves of cloth.
+- **A formula in the field knows no normals.** `nx ny nz` work in `paint`, not in `sdf_displace`. Keep two versions of a mask that needs them.
+- **Cones and `near` order their numbers differently:** `sdf_cones` wants x, y, z, r for each end, `near` both points first and then both radii.
+- **A cave or dome from a few huge blocks looks like a heap of boulders.** Build one body from rings of thick cones with a wide `blend`, cut the room out, and bring the broken faces in with `cells`. Add icicles after the cut, or the cut removes them.
+- **Relief must be wider than the mesh can carry.** The shortest wave of a displacement needs at least four times `detail`. Count the octaves: `mottle(x*f, .., octaves)` has waves as short as `1 / (f * 2**(octaves - 1))`. Finer relief tears the surface into grit, and `game_ready` then stops with thousands of UV islands. Put the fine part into `paint(height=)`.
+- **Keep one body below about 750,000 triangles.** `--strict` cannot check much more, and one part may not pass 1,000,000. Triangles go with `1 / detail**2`: a quarter more `detail` takes a third of them away. On a rock whose whole surface is rough, adaptive detail saves nothing, so choose `detail` by area.
+- **`sdf_plates` wants flat outlines.** Split a bent four-cornered piece of a leaf into two triangles.
+- **Hexagon cells with a dark seam round each look like a turtle shell.** For ice and rock make the cells two to three times larger, let them fade over half their width, and lower the step between them.
 - Give each piece its own `seed`, or a change to one moves all blocks after it.
 - **Run the lowest blocks at least 1 m into the ground.** Blocks that began 0.4 m above it left black gaps, seen only at eye level.
 - `decimate` stops at about 5 % of the faces in one step: make the next level from the last one.
@@ -240,6 +257,15 @@ features(rock)
 - Ice: dark blue in the depth, pale edges, a white crust on top (`nz`). Lava: glow only in the cracks and only near the ground. Lime stone: thin level rings (`sin(z/0.016 + 6*noise)`), ochre streaks that run down.
 - Helpers (`half`, `body`) stay in the scene and are baked too: `del("half")` before `game_ready`, one name for each `del`.
 - Shells and other thin walls need a larger `cage=` in `game_ready`, or the bake reads the other side.
+
+**A rock that looks real and not cut from cardboard**
+
+- Three sizes of broken faces, each from `cells`: every cell gets its own level and its own tilt (`cell_id`), so neighbours stand at different depths. Large 1.1 m, middle 0.4 m, both in the field; the small net of 0.15 m only as half-strength relief in the paint, or it looks like paving.
+- Layers: `t = z/0.42 + tilt + noise`, `f = t - floor(t)`; the rock stands out a little above each crack. Break the crack with a `mottle` that changes from layer to layer, or it runs round like a thread.
+- Every jump in height is at least one voxel wide (`smoothstep`, no hard step). Hard steps give splinters and "surface passes through itself". A slender tower needs a solid core of its own.
+- **Skin from bottom to top:** dark, wet foot with weed; barnacles in a belt round the water line (small cones with a hole, only where a second `mottle` allows them); pale dust and lichen above. The border between the belts wanders with noise.
+- Lichen is dull and broken up by a finer `mottle` (weight about 0.5). A flat, bright patch with a hard edge looks like spilt paint.
+- Granite: speckles of 2 cm with weak contrast (0.4). Strong contrast looks like camouflage. One thick vein, one thin one that is not parallel to it.
 
 **What a real one took:** a boulder 1.9 m wide from 13 blocks, 6 veins and 70 traced cracks at `voxel=0.88` cm, a cage of 8,828 quads, a 4096 px bake: 17,822 triangles in one draw call, 155 seconds.
 

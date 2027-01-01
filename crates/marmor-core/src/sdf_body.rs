@@ -2,6 +2,7 @@
 //! round cones melted into one skin, thin plates (fins, webs, ears), and a mouth that is meshed
 //! open and handed over shut, with the weight each vertex needs to open again.
 
+use crate::box_tree::{BoxTree, WORTH};
 use crate::fmath::Fmath;
 use crate::formula::{polygon, smoothstep, Curve, Rows};
 use crate::math::{Aabb, Vec3};
@@ -27,7 +28,24 @@ pub struct Cone {
 pub struct Cones {
     pub list: Vec<Cone>,
     pub mirror: bool,
+    blocks: Vec<Block>,
+    /// Balls round `BLOCK` neighbouring blocks each, for long lists.
+    groups: Vec<Block>,
 }
+
+/// Cones that stand next to each other in the list, in one ball.
+#[derive(Debug, Clone, PartialEq)]
+struct Block {
+    mid: Vec3,
+    r: f64,
+    /// The field grows at least this much for each unit of way.
+    slope: f64,
+    blend: f64,
+    cut: bool,
+}
+
+/// Cones in one block.
+const BLOCK: usize = 8;
 
 impl Cone {
     /// Signed distance (exact where `squash` is 1).
@@ -65,14 +83,90 @@ fn smax(a: f64, b: f64, k: f64) -> f64 {
 }
 
 impl Cones {
+    pub fn new(list: Vec<Cone>, mirror: bool) -> Self {
+        let blocks: Vec<Block> = list
+            .chunks(BLOCK)
+            .map(|b| {
+                let ends = || b.iter().flat_map(|c| [(c.a, c.ra * c.squash.fmax(1.0)), (c.b, c.rb * c.squash.fmax(1.0))]);
+                let mid = ends().fold(Vec3::ZERO, |s, (p, _)| s + p) / (2 * b.len()) as f64;
+                Block {
+                    mid,
+                    r: ends().fold(0.0, |m, (p, r)| m.fmax((p - mid).len() + r)),
+                    slope: b.iter().fold(1.0, |m, c| m.fmin(c.squash).fmin(1.0 / c.squash)),
+                    blend: b.iter().fold(0.0, |m, c| m.fmax(c.blend)),
+                    cut: b.iter().any(|c| c.cut),
+                }
+            })
+            .collect();
+        let groups = blocks
+            .chunks(BLOCK)
+            .map(|g: &[Block]| {
+                let mid = g.iter().fold(Vec3::ZERO, |s, b| s + b.mid) / g.len() as f64;
+                Block {
+                    mid,
+                    r: g.iter().fold(0.0, |m, b| m.fmax((b.mid - mid).len() + b.r)) * (1.0 + 1e-12),
+                    slope: g.iter().fold(1.0, |m, b| m.fmin(b.slope)),
+                    blend: g.iter().fold(0.0, |m, b| m.fmax(b.blend)),
+                    cut: g.iter().any(|b| b.cut),
+                }
+            })
+            .collect();
+        Self { list, mirror, blocks, groups }
+    }
+
     pub fn at(&self, mut p: Vec3) -> f64 {
         if self.mirror {
             p.x = p.x.abs();
         }
-        let mut d = 1e9;
-        for c in &self.list {
-            let e = c.at(p);
-            d = if c.cut { smax(d, -e, c.blend) } else { -smax(-d, -e, c.blend) };
+        // No cone of a block is nearer than its ball.
+        let ball = |b: &Block| {
+            let w = (p - b.mid).len() - b.r;
+            if w > 0.0 { w * b.slope } else { w }
+        };
+        // Cones far behind the nearest one: what a blend passes on is halved by each nearer cone,
+        // so after twelve widths nothing is left of them.
+        let mut most = f64::INFINITY;
+        if self.blocks.len() > 3 && !self.groups.iter().any(|b| b.cut) {
+            // The nearest group first, then the others that can still hold a nearer ball.
+            let start = self.groups.iter().map(ball).enumerate().fold((0, f64::INFINITY), |m, v| if v.1 < m.1 { v } else { m }).0;
+            let mut m = (usize::MAX, f64::INFINITY);
+            let mut look = |g: usize| {
+                for (i, b) in self.blocks.iter().enumerate().skip(g * BLOCK).take(BLOCK) {
+                    let w = ball(b);
+                    if w < m.1 || w == m.1 && i < m.0 {
+                        m = (i, w);
+                    }
+                }
+                m.1
+            };
+            let mut best = look(start);
+            for (i, g) in self.groups.iter().enumerate() {
+                if i != start && ball(g) <= best {
+                    best = look(i);
+                }
+            }
+            let near = m.0;
+            let first = self.list.iter().skip(near * BLOCK).take(BLOCK).fold(f64::INFINITY, |m, c| m.fmin(c.at(p)));
+            most = first + 12.0 * self.groups.iter().fold(0.0, |m, b| m.fmax(b.blend));
+        }
+        let mut d = 1e9f64;
+        let far = |b: &Block, d: f64| {
+            let w = ball(b);
+            w > most || w > 0.0 && w >= b.blend + if b.cut { d.abs() } else { d }
+        };
+        for (g, blocks) in self.blocks.chunks(BLOCK).enumerate() {
+            if far(&self.groups[g], d) {
+                continue;
+            }
+            for (k, b) in blocks.iter().enumerate() {
+                if far(b, d) {
+                    continue;
+                }
+                for c in self.list.iter().skip((g * BLOCK + k) * BLOCK).take(BLOCK) {
+                    let e = c.at(p);
+                    d = if c.cut { smax(d, -e, c.blend) } else { -smax(-d, -e, c.blend) };
+                }
+            }
         }
         d
     }
@@ -123,6 +217,7 @@ pub struct Plates {
     half: f64,
     taper: f64,
     mirror: bool,
+    tree: Option<BoxTree>,
 }
 
 impl Plates {
@@ -159,7 +254,8 @@ impl Plates {
         if sheets.is_empty() {
             return Err("needs at least one outline".into());
         }
-        Ok(Self { sheets, half: 0.5 * thickness, taper, mirror })
+        let tree = (sheets.len() >= WORTH).then(|| BoxTree::new(&sheets.iter().map(|s| s.b).collect::<Vec<_>>()));
+        Ok(Self { sheets, half: 0.5 * thickness, taper, mirror, tree })
     }
 
     pub fn at(&self, mut p: Vec3) -> f64 {
@@ -167,11 +263,12 @@ impl Plates {
             p.x = p.x.abs();
         }
         let mut d = 1e9f64;
-        for s in &self.sheets {
+        let mut see = |i: usize| {
+            let s = &self.sheets[i];
             // The box is never further away than the plate in it.
             let o = (s.b.min - p).max(p - s.b.max).max(Vec3::ZERO).len();
-            if o >= d {
-                continue;
+            if o > 0.0 && o >= d {
+                return d;
             }
             let q = p - s.o;
             let e = polygon(q.dot(s.e1), q.dot(s.e2), s.corners.len(), |i| s.corners[i]);
@@ -179,6 +276,13 @@ impl Plates {
             // Outside a corner of the rim the way is round, not square.
             let v = if e > 0.0 && w > 0.0 { e.fhypot(w) } else { e.fmax(w) };
             d = d.fmin(v);
+            d
+        };
+        match &self.tree {
+            Some(t) => t.nearest(p, see),
+            None => (0..self.sheets.len()).for_each(|i| {
+                see(i);
+            }),
         }
         d
     }

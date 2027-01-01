@@ -349,8 +349,9 @@ fn rust_runs_straight_down_from_its_source() {
 #[test]
 fn paint_follows_later_moves_and_booleans() {
     let paint = "box(1,1,1) | mat(\"m\", color=\"#ffffff\") | paint(\"#0000ff\", mask=\"noise\", scale=0.3)";
+    // Fine enough that it does not matter where the packing lays a pixel on a steep edge of the noise.
     let s = run(&format!(
-        "a = {paint} | bake(resolution=512, ao_rays=0)\nb = {paint} | move(3,0,0) | rot(0,0,90) | cut(box(0.3,0.3,0.3), at=(0,3.5,0.5)) | bake(resolution=512, ao_rays=0)"
+        "a = {paint} | bake(resolution=1024, ao_rays=0)\nb = {paint} | move(3,0,0) | rot(0,0,90) | cut(box(0.3,0.3,0.3), at=(0,3.5,0.5)) | bake(resolution=1024, ao_rays=0)"
     ));
     let (a, b) = (s.get_part("a").expect("a"), s.get_part("b").expect("b"));
     let mut same = 0;

@@ -207,6 +207,19 @@ bake(resolution=512)
 - The dark zone on the handle is a stroke with a radius larger than the handle, so it goes round it.
 - Judge wear from the distance of play, then once at arm's length. New, used and wrecked versions are the same script with other numbers.
 
+### Handles, blades, print
+
+- **Moulded grip:** one soft body with finger hollows pressed into it, not a stack of rings. Dust sits in the hollows.
+- **Blade:** loft it from cross-sections (thick back, hollow side, fine edge), do not cut it from a plate. The edge is a brighter strip of its own.
+- **Letters on a small display** are drawn as shapes or put on a part in `focus=`; a decal at normal texture size is mush.
+- **Test paint on one small part first.** A bake of the whole thing for one colour costs minutes, the part costs seconds.
+
+### Meat, bone, hide
+
+- **Meat:** fine branching fat lines, bent by a second noise (`noise(x + 0.4*noise(...))`), hardly any relief in the fat. Wide pale bands with relief look like a cartoon. Roasted: dark, uneven crust, darkest at the edges, lighter where it was cut.
+- **Bone:** the shaft straight and stiff, relief only at the joints; pores are small dark points, not a net.
+- **Hide:** grey-brown leather, fur as cut-out cards along the border (`marmor-animals`).
+
 ### Things to pick up from nature
 
 - **A bundle reads at once, a heap does not.** Four to six pieces, two cords with a knot, the ends not in line. Cord: `tube(..., closed=true)` with thin slanted stripes in the relief.

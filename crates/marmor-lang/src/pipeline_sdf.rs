@@ -10,13 +10,14 @@ use marmor_core::fmath::Fmath;
 use marmor_core::formula::{Formula, Named, Rows};
 use marmor_core::sdf::{self as sd, Sdf, SdfTexture, ToMeshOpts};
 use marmor_core::sdf_body::{Cone, Cones, Mouth, MouthShape, Plates};
+use marmor_core::sdf_hulls::Hulls;
 use marmor_core::PolyMesh;
 use marmor_core::hash::HashMap;
 use std::sync::Arc;
 
 /// SDF functions (also pipe ops on an SDF value or a part).
 pub(crate) const FUNCS: &[&str] =
-    &["sdf", "sdf_points", "sdf_union", "sdf_cut", "sdf_intersect", "sdf_offset", "sdf_shell", "sdf_smooth", "sdf_displace", "sdf_cones", "sdf_plates", "sdf_mouth", "to_mesh", "eyelids", "eyelid_bones"];
+    &["sdf", "sdf_points", "sdf_union", "sdf_cut", "sdf_intersect", "sdf_offset", "sdf_shell", "sdf_smooth", "sdf_displace", "sdf_cones", "sdf_plates", "sdf_hulls", "sdf_mouth", "to_mesh", "eyelids", "eyelid_bones"];
 
 fn allowed_kwargs(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
@@ -29,10 +30,11 @@ fn allowed_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "sdf_displace" => &["sdf", "strength", "texture", "tex", "scale", "octaves", "roughness", "feature", "midlevel", "seed", "expr", "bound"],
         "sdf_cones" => &["rows", "blend", "mirror"],
         "sdf_plates" => &["outlines", "t", "thickness", "taper", "mirror"],
+        "sdf_hulls" => &["corners", "round", "mirror"],
         "sdf_mouth" => &["sdf", "hinge", "front", "up", "open", "corner", "lip", "round", "wall", "roof", "floor", "bowl", "soft", "upper", "lower", "skin", "neck", "side", "plain"],
         "eyelids" => &["head", "at", "r", "look", "corner", "width", "height", "point", "reach", "meet", "names", "rest", "segs", "rows"],
         "eyelid_bones" => &["at", "r", "look", "corner", "width", "height", "point", "meet", "names", "parent"],
-        "to_mesh" => &["sdf", "voxel", "voxel_size", "adaptivity", "threshold", "fine"],
+        "to_mesh" => &["sdf", "voxel", "voxel_size", "adaptivity", "threshold", "fine", "detail", "crumbs"],
         "offset" => &["part", "d", "distance", "voxel", "voxel_size", "join", "segments", "adaptivity"],
         _ => return None,
     })
@@ -46,7 +48,7 @@ fn max_positional(name: &str) -> usize {
         "sdf_offset" | "sdf_shell" | "sdf_smooth" | "offset" => 2,
         "sdf_displace" => 3,
         "sdf_cones" => 1,
-        "sdf_plates" => 2,
+        "sdf_plates" | "sdf_hulls" => 2,
         "sdf_mouth" | "eyelids" => 1,
         _ => 0,
     }
@@ -277,7 +279,7 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
             if list[0].cut {
                 return Err(format!("{ctx}: the first row must add a cone, not cut one"));
             }
-            wrap(Sdf::Cones(Arc::new(Cones { list, mirror: mirrored(kw, ctx)? })))
+            wrap(Sdf::Cones(Arc::new(Cones::new(list, mirrored(kw, ctx)?))))
         }
         "sdf_plates" => {
             let points = |v: &Val| match v {
@@ -295,6 +297,22 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
                 return Err(format!("{ctx}: thickness must be > 0 and taper 0..2 (thicker by that much a unit inwards)"));
             }
             wrap(Sdf::Plates(Arc::new(Plates::new(&outlines, t, taper, mirrored(kw, ctx)?).map_err(|e| format!("{ctx}: {e}"))?)))
+        }
+        "sdf_hulls" => {
+            let points = |v: &Val| match v {
+                Val::List(c) => c.iter().map(|p| p.as_vec3(ctx).ok()).collect::<Option<Vec<Vec3>>>(),
+                _ => None,
+            };
+            let bodies = match arg(pos, kw, 0, &["corners"]) {
+                Some(v @ Val::List(l)) => points(v).map(|p| vec![p]).or_else(|| l.iter().map(points).collect()),
+                _ => None,
+            };
+            let bodies = bodies.ok_or_else(|| format!("{ctx}: needs the corners of a body [(x,y,z), ...] or a list of bodies"))?;
+            let round = num(arg(pos, kw, 1, &["round"]), Some(0.0), "round", ctx)?;
+            if round < 0.0 {
+                return Err(format!("{ctx}: round must be >= 0"));
+            }
+            wrap(Sdf::Hulls(Arc::new(Hulls::new(&bodies, round, mirrored(kw, ctx)?).map_err(|e| format!("{ctx}: {e}"))?)))
         }
         "sdf_mouth" => {
             let head = sdf_arg(arg(pos, kw, 0, &["sdf"]), "sdf", ctx)?;
@@ -431,6 +449,11 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
                 return Err(format!("{ctx}: adaptivity must be 0..1 (got {adaptivity})"));
             }
             let fine = fine_boxes(kw.get("fine"), ctx)?;
+            let detail = kw.get("detail").map(|v| v.as_num(ctx)).transpose()?;
+            let crumbs = kw.get("crumbs").map(|v| v.as_num(ctx)).transpose()?;
+            if crumbs.is_some_and(|c| !c.is_finite() || c < 0.0) || (crumbs.is_some() && detail.is_none()) {
+                return Err(format!("{ctx}: crumbs= is the size (>= 0) below which loose pieces are dropped; it needs detail="));
+            }
             let op_id = p.scene.next_op();
             let mut cache: HashMap<String, Vec<(Tok, usize)>> = HashMap::default();
             let mut ev = |src: &str, q: Vec3| -> Result<f64, String> {
@@ -439,7 +462,7 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
                 }
                 eval_at(p, &cache[src], src, q, ctx)
             };
-            let m = sd::to_mesh(&a, &ToMeshOpts { voxel, adaptivity, fine }, &mut ev, op_id).map_err(|e| if e.starts_with("line ") { e } else { format!("{ctx}: {e}") })?;
+            let m = sd::to_mesh(&a, &ToMeshOpts { voxel, adaptivity, fine, detail, crumbs }, &mut ev, op_id).map_err(|e| if e.starts_with("line ") { e } else { format!("{ctx}: {e}") })?;
             let mut note = voxel_note("to_mesh", h, &how, a.smallest_part(), "voxel");
             if threshold != 0.0 {
                 note.push_str(&format!("; threshold {threshold} (the surface sits {threshold} outside the field's zero level; threshold=0 meshes the zero level)"));

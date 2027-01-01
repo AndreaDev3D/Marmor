@@ -28,6 +28,7 @@ bush_far = bush | billboard(sides=3, resolution=512, name="bush_far") | move(2, 
 ```
 
 - **The sum of the strip heights, plus 0.1 m for each strip, has to fit into `size`.** Each strip is longer than `size`; two thin sticks at its ends (`edge`) hold the strip's height, so that it does not depend on where the leaves happen to lie.
+- **Tiny dots instead of sticks when a card is cut from the very end of a strip.** A stick in full height shows as a thin line beside the leaf. Two boxes of 1 mm in opposite corners hold the strip just as well: `box(0.001, 0.001, 0.001, at=(0.0005, H/2, 0))` and one at the other end and the lower edge. They vanish in the cut-out.
 - **`uv_trim(along="level")`** keeps the strip running along x, also on a card that is higher than wide. Without it such a card turns the picture.
 - **Two colours in one strip:** paint by `x>0`. Half of the family wears the left half, half the right. That is how one sheet gives a green and a violet land.
 - **Every cell keeps its leaves inside.** A twig that reaches over the edge of its cell shows up as half a leaf of the neighbour's colour on the next plant. Take the reach of the longest twig (`length * sin(angle)` plus half a leaf) and keep it under half of the cell.
@@ -49,6 +50,31 @@ bush_far = bush | billboard(sides=3, resolution=512, name="bush_far") | move(2, 
 - Hanging strands of several pieces: start each piece about a tenth earlier than the last one ended, or the leaves leave a gap at the bend.
 - `join([...])`, not `add`: cards are open sheets and a boolean cannot melt them.
 
+### Trunk, branches and roots are one body
+
+A plant that one walks up to grows from one field: trunk, roots, branches, rings and knots are `sdf_cones` in the same body, and only leaves and blades are cards.
+
+- **One field for each kind of limb** (legs, toes, arms, cords), then `sdf_union(..., blend=)` between the fields. Inside one limb keep `blend` near 0.002: a large blend swells every joint of the chain and the limb looks like a string of beads.
+- The join gets a wide blend (a third of the limb), so the bark flows from trunk to branch. Never let a finished branch stick through a finished trunk.
+- Bark follows the limb: paint with the list the cones were built from, `near(LIST)` for the distance and `along(LIST)` for the length. Plain rows count from 0 to 1 again in every segment, which shows as a ring at each joint. Give the rows ten numbers, `(x0,y0,z0, x1,y1,z1, r0,r1, way0,way1)` with the length so far as `way`, and the pattern runs on.
+- `noise` and `mottle` give 0 to 1 with a middle of 0.5. Limits like `smoothstep(-0.3, 0, noise(...))` are always 1 and the wear never shows.
+- **Long grooves up a trunk:** build each stem from three to five round cords that lie side by side and twist slowly about a common middle (radius 0.66 of the stem, half a radius off the middle). They melt to one limb with muscles and grooves that no noise gives. Roots and branches take fewer cords.
+- **A lattice trunk:** place the knots of six-sided cells on a turned surface, run a bundle of cords from knot to knot, thinner in the middle than at its ends, and give the whole a blend of about half a bar. Long cells read as grown wood, square ones as a net.
+- **Things held in a ring** (lenses, pods, eyes): a ring of 20 or more short cones, and the smooth body as a part of its own that sits a little inside the ring.
+- **Sails, fans, webs between ribs:** model the sheet flat with `extrude2d` or a grid, cut holes and the torn rim out of the picture with `trim_sheet(cutout=true)`, and bend cards of 60 to 200 triangles with `uv_trim | set_position`. Two free edges follow the ribs, the third one hangs in an arc.
+- **`solidify` on a leaf that is bent on the sheet can cross its own shell** and the bake stops. A leaf on a cut-out sheet needs no thickness: a plain `grid` with `set_position` is enough, the veins come from `paint(height=)`.
+- **Hard scales on a limb:** many small `sdf_plates` that follow the surface, each tilted a little, with `sdf_offset` for round rims. One union with the limb, blend near the rim radius.
+- Leaf cards begin inside the limb and take the wind weight of the place where they sit.
+- **Fiddleheads and coiled tips:** write the curve as a log spiral (radius falls by a fixed share for each turn) that runs smoothly into the stalk. Drop points that lie closer together than half the limb radius, or the coil fills up to a disc. Thickness falls with the radius of the coil.
+- **Hollow jugs, cups and bowls:** make the outer body first, cut the hollow, and only then add rim and lid, or the cut eats them. Every cone ends in a round cap: let the last point of the outer body lie about 0.4 radius below the rim, or the cap stands above it as torn shreds. Wide thin bowls and caps are better from `sdf_plates`: a turned outline of 5 to 9 rings with 32 to 44 steps, a little wave at the rim, and `sdf_offset` for its thickness.
+- **Hollow canes:** six to nine flat staves side by side on a circle with gaps, held by rings at the knots. It reads as a cane one can look through, and the gaps cost nothing.
+- **Many small things on one body** (berries, drops, scars, glow spots): give them a field of their own and paint by it, `at(FIELD)` with `smoothstep(0.001, 0, ...)`. One mask colours all of them exactly at their edge, with any number of pieces.
+- **Maze and brain patterns:** noise gives broad flat spots and torn walls. Take a gyroid, `abs(sin(X)*cos(Y) + sin(Y)*cos(Z) + sin(Z)*cos(X))`, with X, Y, Z = place times 30 plus a slow `mottle`. The walls keep an even width and distance and wind by themselves.
+- **Sea fans, lungs, bare crowns:** fill the outline with points at an even distance, join neighbours (Delaunay), and take the cheapest way from every point to the root, with a cost of length to the power of 1.9 and a little chance. The ways share their first part, so the branches come by themselves and no spot stays empty. Radius = k*(1 + 0.55*tips^0.55). Arms above a limit become `sdf_cones` in the body, all others lie on ONE cut-out sheet with the same mapping, so the two meet.
+- **A cut-out sheet of single pieces counts x from 0 to 1,** not from -0.5: a piece drawn round 0 comes back split in two halves beside its stem. `join` takes up to 1024 parts, so put a large net into joins of 600. `set_position` knows neither `fract` nor `<`: write `x - floor(x)` and `0.5 + 0.5*sign(x)`.
+- **Cards along an arc:** write a cubic curve straight into `set_position` with the place on the sheet as its parameter. Six steps along it are enough for a frond; add `-k*abs(x)` across it for the fold at the midrib.
+- **A family script:** ten plants that share frame, bark, preview and levels belong in one generator with one function for each kind. A kind returns only its field, its paint and its sheet; a new one takes 15 to 30 lines and all look like relatives.
+
 ## 3. Light on a Crown
 
 Cards lit by their own normals look like a heap of boards. `normal_edit("radial", center=..., mix_factor=0.85)` gives a whole clump normals that point away from its middle.
@@ -62,6 +88,9 @@ Cards lit by their own normals look like a heap of boards. `normal_edit("radial"
 - From level to level: about half of the cards, each 1.15 to 1.5 times larger, tubes with 6, 4, 3 sides.
 - Cards that lie flat (boughs of a needle tree) vanish when seen from the side. The middle levels need tilted ones.
 - **`billboard(sides=3)`** is the last level of anything airy: three crossed pictures, 6 triangles. It holds the shade of the plant already. **Not for solid or twisted things** (thick trunks, cushions, screws, broad flat plates): there the crossing shows. End those with a mesh of 100 to 300 triangles.
+- **Lattices and cages:** far levels close small openings by themselves (the report shows the genus `g=` falling). If a level is still far above its share, the bars are too thick for their gaps: fewer bars, larger gaps.
+- **Curled stems and a rough trunk in one body:** the bark takes the triangles and the curls come out angular. Make a mask for the stems and write `attr("detail", expr="1 + 2.2*STEMS")` on the body before `game_ready`; keep the relief of the bark low. Look at the baked picture close up, the test shape does not show it.
+- **Maze and furrow patterns on round bodies** (brain coral, moss cushions): a gyroid, `abs(sin(X)*cos(Y) + sin(Y)*cos(Z) + sin(Z)*cos(X))`, with the place pushed about by `mottle`. Use the place on the surface of the ball, not the raw x, y, z, so that the walls stand upright.
 - **Every level keeps the stems.** A far level that drops trunk, arms or hanging threads leaves a crown that floats. Give counts a floor (`max(min(n, 3), n*share)`) and make the far picture or cards 5 to 18 % taller: thin tips are lost first, and the plant shrinks at the change.
 - `vcolor("wind", ...)`: alpha = how far a place moves, 0 at the foot, 1 at the tips. Hanging plants count downwards from the roof, vines on a wall from the wall.
 

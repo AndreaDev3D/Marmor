@@ -257,6 +257,28 @@ fn check_groups(o: &GameOptions, names: &[String], opaque: &[&str], cards: &[car
     Ok(())
 }
 
+/// Shading angle of the levels of a soft body (skin, bark, cloth): a limb of six sides is round.
+const SOFT_DEG: f64 = 80.0;
+
+/// A body without edges of its own: hardly any of its edges are sharper than it is shaded.
+fn is_soft(m: &PolyMesh) -> bool {
+    let Some(angle) = m.smooth_angle_deg else { return false };
+    if m.faces.len() < 2000 {
+        return false;
+    }
+    let sharp = angle.fmax(40.0).to_radians().fcos();
+    let normal: Vec<Vec3> = (0..m.faces.len()).map(|f| m.face_normal(f)).collect();
+    let (mut all, mut hard) = (0.0, 0.0);
+    for (e, f, g, _) in crate::marks::edge_face_pairs(m) {
+        let long = (m.verts[e.0] - m.verts[e.1]).len();
+        all += long;
+        if normal[f].dot(normal[g]) < sharp {
+            hard += long;
+        }
+    }
+    hard < 0.03 * all
+}
+
 /// Fewest triangles a part is reduced to.
 const MIN_PART_TRIS: usize = 12;
 
@@ -724,6 +746,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let still: Vec<(&str, &PolyMesh)> = fixed.iter().map(|(n, m)| (n.as_str(), &**m)).chain(of_sets.iter().flatten().copied()).collect();
     let (bones, loose) = crate::armature::shared_bones(&still)?;
     let shapes = shapes_taken(scene, &names_of_parts, &source);
+    let soft = crate::bake::parallel(source.len(), |i| is_soft(source[i]));
     // A share grows with the root of the area, so a part that counts for `focus_tris` times as many
     // triangles counts as that much bigger, squared.
     let counts_for = |i: usize| if o.bake.focus.iter().any(|f| f == names_of_parts[i]) { o.focus_tris * o.focus_tris } else { 1.0 };
@@ -762,6 +785,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 plain.own_uvs = false;
                 simplify(&plain, budget[i], &shapes[i], op)
             };
+            // A lattice holds more triangles than a far level may have: its smallest openings close.
+            if li > 0 && !m.surface && !m.own_uvs && shapes[i].is_empty() && tri_count(&m) > budget[i] * 13 / 10 {
+                m = crate::small_holes::close(&m, budget[i], (0.03 / share.sqrt()).fmin(0.1), op);
+            }
             // Without its layout the part is unwrapped and baked again: UVs read off the original
             // would run across its seams, into what the image shows beside them.
             m.own_uvs = keeps && m.own_uvs;
@@ -775,7 +802,8 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 crate::seam_hide::set(&mut m, &w);
             }
             // Smooth shading over the simplified shape; the normal map restores the hard detail.
-            m.smooth_angle_deg = Some(m.smooth_angle_deg.unwrap_or(40.0).fmax(40.0));
+            let least = if soft[i] { SOFT_DEG } else { 40.0 };
+            m.smooth_angle_deg = Some(m.smooth_angle_deg.unwrap_or(least).fmax(least));
             // Large faces lead, so a plate stays flat beside its small bevel instead of leaning into it.
             m.weighted_normals = true;
             (m, crosses)

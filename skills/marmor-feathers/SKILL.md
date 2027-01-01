@@ -76,6 +76,8 @@ coverts = feather_row([(0.02,0.05,0.006, 0,1,0, 0.09,0.042), (0.32,0.01,0.006, 0
 
 Body feathers are tiles in the skin, not cards: sculpt or compute them like fur (see `marmor-animals`), but short, broad and with a shaft line, 2 to 3 times as long as wide, tiny on the face, larger on the breast. Then a few dozen real cards where the outline needs them: nape, breast, shoulders, thighs, and a dense band over the root of the wing and of the tail, so that no row begins on bare skin.
 
+**Tiles by formula.** `u` runs along the body, `v` round it (a whole number of tiles, or the seam shows): `"a = v - round(v); b = v - 0.5 - round(v - 0.5); s = u/2 - floor(u/2); t = u/2 + 0.5 - floor(u/2 + 0.5); max(s*(s < 1 - 2*a*a), t*(t < 1 - 2*b*b))"` is 0 at the root and 1 at the tip of the feather on top: use it as height, darken the roots, lighten the tips, and put fine strands along the body over it. The axis must never leave the body where it is seen: at that point all tiles meet in a star. Give neck and breast an upright axis and the trunk its own, blended across the shoulder.
+
 ## 6. Bones that fold the wing
 
 Folded, **the primaries slide under the secondaries like a closing fan**. One bone for the whole hand cannot do that ([group based rigging of feathered wings](https://tdl-ir.tdl.org/handle/1969.1/ETD-TAMU-2011-12-10635), [folding a bird wing](https://blenderartists.org/t/folding-the-wings-of-a-rigify-standard-bird-rig/1516177.md)):
@@ -92,6 +94,16 @@ All turns are about the axis that stands on the wing. Work them out from directi
 - Primaries lie 4 mm lower than secondaries at the root, or they cut through them on the way in.
 - Give all turns in one `pose([...], contact=true)`.
 
+### Or: a second, folded wing
+
+A fold with bones needs about ten bones a wing and still shows clutter at the shoulder. For an animal seen at rest on the ground **and** in the air, two wings that swap are simpler and look better in both states:
+
+1. **Shell:** the trunk made 10 to 15 % thicker, hollowed, cut to the outline of the folded wing as seen from the side (`sdf_cut`, `sdf_offset`, `sdf_intersect` with a plate). It gives the shoulder its round edge.
+2. **Feathers on it,** from the lowest row up: primaries, secondaries, greater, median and lesser coverts, one more short row at the front edge. Each key is root and tip on the reference image seen from the side; the third coordinate comes from the shell.
+3. **`up=[...]`, one direction for each key:** the way the shell faces there. With one direction for the whole row the upper feathers cut into the flank.
+4. **`droop`** follows the curve of the body: how far the tip lies below the line that touches the shell at the root, divided by the length. 0.13 to 0.2 on a round trunk.
+5. One bone `fold_L` / `fold_R` holds shell and feathers. On the ground the open wing shrinks into the shoulder (scale 0.03), in the air the folded one does. Swap during the first beat.
+
 ## 7. Levels
 
 | Level | What stays |
@@ -99,6 +111,8 @@ All turns are about the axis that stands on the wing. Work them out from directi
 | Near | all rows, 5 x 2 quads for quills |
 | Middle | quills 3 x 1, no underside cards for coverts |
 | Far | one card for 3 or 4 quills, coverts only in the skin |
+
+**Getting them through `game_ready`:** name the cards in a group, `groups=[("feathers", ["wings", "covers", "tail"])]`. They become one see-through mesh with levels of its own on the same skeleton, and the body stays opaque. This also works for a few loose feathers (a bundle as an item): a named group makes them one mesh with levels, however few they are. All cards of one part must have the same material: rows with `under=` are one-sided, rows without are double-sided, so keep them in separate parts. A pose for a test picture must then be given to both meshes. Check after the export that no feather hangs on a bone of the other side: mirrored wings in one list are the usual cause.
 
 ## Looks wrong
 

@@ -2,9 +2,35 @@
 
 ## Unreleased
 
+- **A mesh that adapts to the shape:** `to_mesh(voxel=0.05, detail=0.01)` keeps large faces where a body is calm and takes
+  small ones by itself at thin walls, edges, holes and little details, like dynamic topology in a sculpting program. One
+  closed mesh, no boxes to place, no ragged edges where a wall is thinner than the voxel. Loose crumbs and bubbles of
+  a few cubes, left over by relief, are dropped. Where two sheets come so close that the
+  surface would cross itself, that spot is eased by itself instead of failing.
+- **Light far levels for lattices:** the levels after the first close the smallest openings of a part, and cut its thinnest
+  bars, when its many holes keep it far above its share of the triangles. Before, a thorn bush with 120 openings stopped
+  at 4,700 triangles in every level. The part stays closed and in one piece. Frames and walls with fewer than
+  eight openings are left alone.
+- **Bodies with flat faces:** `sdf_hulls([[corners], ...], round=)` is a field of convex blocks with round edges: broken
+  stone, ice, crystals, cut blocks. They melt into each other and into `sdf_cones`, and adapt like those.
+- `to_mesh(detail=, crumbs=0.03)` drops loose pieces smaller than that size, which strong relief leaves beside a body.
+- **Large cones and plates fields are several times faster:** `sdf_cones`, `sdf_plates`, `near` and `along` look up only
+  the rows close to a point. A body of 3,000 cones or 13,000 plates is practical.
+- **Large cut-out sheets count as cards:** wide leaves, sails and fans may have up to 256 triangles each in `game_ready`.
 - **Feathers:** `feather` models one feather barb by barb, `trim_sheet(cutout=true)` now takes single pieces shorter than
   the sheet, and `feather_row` lays rows of feather cards along a wing, with an underside of their own, front vanes to the
   tip of the wing and stiff weights on the bones of the wing. New skill `marmor-feathers`.
+- **Fewer, larger pieces in a baked texture:** `bake` and `game_ready` join smooth neighbouring UV pieces that open flat, when a
+  part has 48 or more. Borders between narrow strips no longer eat a third of the picture of a tree or an animal. A limb
+  opens whole, with one long cut, and the borders between pieces are straightened.
+- **Fuller packing:** `bake` and `game_ready` turn pieces by all four quarter turns and try several orders before they
+  settle for one. A plant with five legs went from 43 % to 56 % of the picture in use, with 154 pieces instead of 980.
+- **Soft shading for soft bodies:** `game_ready` shades the levels of a body without sharp edges softly. Before, rows of
+  hard edges showed on the coarse levels of limbs and stones.
+- **Bent limbs use the whole texture:** `bake` and `game_ready` lay long bent pieces of the surface straight before they
+  pack them. The arms of a tree or a tentacle no longer lie as arcs with empty space around them.
+- **A way that runs on along a limb:** rows of ten numbers in `near` and `along`, `(x0,y0,z0, x1,y1,z1, r0,r1, way0,way1)`,
+  give each piece its start and end on the whole limb. Rings and stripes no longer begin again at every joint.
 - **More triangles where they count, inside one part:** `attr("detail", expr="2.5 if y < -4 else 1")` tells `game_ready` how
   many times smaller the triangles stay there: the beak or the face of an animal that is one body.
 - **Fine faces on wide animals:** `to_mesh(voxel=3, fine=(x0,y0,z0, x1,y1,z1, 1))` gives a box around the face a voxel of

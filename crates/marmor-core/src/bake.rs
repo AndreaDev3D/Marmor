@@ -832,6 +832,18 @@ impl Island {
         }
     }
 
+    /// A long bent island straight, so that the box around it is full.
+    fn unbend(&mut self) {
+        let mut faces: Vec<std::ops::Range<usize>> = Vec::new();
+        for (i, c) in self.corners.iter().enumerate() {
+            match faces.last_mut() {
+                Some(r) if (self.corners[r.start].0, self.corners[r.start].1) == (c.0, c.1) => r.end = i + 1,
+                _ => faces.push(i..i + 1),
+            }
+        }
+        crate::uv_unbend::unbend(&mut self.pts, &faces);
+    }
+
     fn measure(&mut self) {
         let mut hi = [f64::NEG_INFINITY; 2];
         self.low = [f64::INFINITY; 2];
@@ -1002,7 +1014,7 @@ fn place_islands(targets: &[&PolyMesh], faces: &[Vec<usize>], islands: &[Island]
         for (&(k, f, c), p) in isl.corners.iter().zip(&isl.pts) {
             island[k as usize][f as usize] = i as u32;
             let (x, y) = ((p[0] - isl.low[0]) * place.scale, (p[1] - isl.low[1]) * place.scale);
-            let (x, y) = if pl.2 { (y, isl.size[0] * place.scale - x) } else { (x, y) };
+            let (x, y) = layout::turned([x, y], isl.size.map(|s| s * place.scale), pl.2).into();
             let uv = [((pl.0 as f64 + x) / side as f64) as f32, ((pl.1 as f64 + y) / side as f64) as f32];
             if let Some(v) = &mut uvs[k as usize][f as usize] {
                 v[c as usize] = uv;
@@ -1031,7 +1043,9 @@ fn unwrap_islands(m: &PolyMesh, faces: &[usize], k: u32, boost: f64) -> Result<V
     }
     let mut out = Vec::new();
     let islands = crate::marks::uv_islands(&w).into_iter().map(|isl| isl.into_iter().filter(|f| chosen.contains(f)).collect::<Vec<_>>());
-    for isl in split_folds(&w, islands.collect()) {
+    let islands = split_folds(&w, islands.collect());
+    let islands = crate::uv_join::join(&mut w, islands);
+    for isl in split_folds(&w, islands) {
         let s = unit_scale(&w, &isl) * boost;
         let mut i = Island { corners: Vec::new(), pts: Vec::new(), size: [0.0; 2], low: [0.0; 2] };
         for &f in &isl {
@@ -1040,6 +1054,7 @@ fn unwrap_islands(m: &PolyMesh, faces: &[usize], k: u32, boost: f64) -> Result<V
         if i.pts.is_empty() {
             continue;
         }
+        i.unbend();
         i.measure();
         out.push(i);
     }
@@ -1090,7 +1105,7 @@ fn split_folds(m: &PolyMesh, islands: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
 }
 
 /// Which faces of an island cover each other in the UV map.
-fn folds(m: &PolyMesh, isl: &[usize]) -> HashMap<usize, Vec<usize>> {
+pub(crate) fn folds(m: &PolyMesh, isl: &[usize]) -> HashMap<usize, Vec<usize>> {
     let mut tris: Vec<(f64, f64, usize, [[f64; 2]; 3])> = Vec::new();
     for &f in isl.iter().filter(|&&f| m.faces[f].uvs.len() == m.faces[f].verts.len()) {
         for t in m.triangulate_face_corners(f) {

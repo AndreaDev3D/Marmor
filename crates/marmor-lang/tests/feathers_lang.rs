@@ -31,11 +31,35 @@ fn a_wing_wears_its_strip_and_follows_its_bones() {
 }
 
 #[test]
+fn wings_in_a_list_keep_their_own_bones() {
+    let row = |bone: &str| format!("feather_row([(0,0,0, 0,1,0, 0.3,0.1), (0.5,0,0, 0,1,0, 0.5,0.1)], 4, sheet=\"plumes\", strip=\"strip\", bones=[\"{bone}\"])");
+    let s = eval(&format!("{SHEET}wings = [{}, {} | scale(-1,1,1), {} | move(0,2,0)] | move(0,0,1)", row("arm_L"), row("arm_R"), row("tail"))).expect("wings");
+    let m = s.get_part("wings").expect("part");
+    let third = m.verts.len() / 3;
+    for (k, bone) in ["arm_L", "arm_R", "tail"].iter().enumerate() {
+        let w = point_weights(m, bone).unwrap_or_default();
+        assert!(w.iter().enumerate().all(|(i, w)| (*w > 0.99) == (i / third == k)), "{bone}");
+    }
+}
+
+#[test]
 fn what_does_not_fit_is_named() {
     let e = |t: &str| eval(&format!("{SHEET}{t}")).err().unwrap_or_default();
     assert!(e("w = feather_row([(0,0,0, 0,1,0, 1,0.1)], 2, sheet=\"plumes\", strip=\"tail\")").contains("no strip 'tail'"));
     assert!(e("w = feather_row([(0,0,0, 0,0,1, 1,0.1)], 2, sheet=\"plumes\", strip=\"strip\")").contains("along up"));
+    assert!(e("w = feather_row([(0,0,0, 0,1,0, 1,0.1)], 2, sheet=\"plumes\", strip=\"strip\", up=[(0,0,1),(1,0,0)])").contains("one for each of the 1 keys"));
+    assert!(eval(&format!("{SHEET}w = feather_row([(0,0,0, 0,1,0, 1,0.1), (1,0,0, 0,1,0, 1,0.1)], 3, sheet=\"plumes\", strip=\"strip\", up=[(0,0,1),(1,0,0)])")).is_ok());
     assert!(e("w = feather_row([(0,0,0)], 2, sheet=\"plumes\", strip=\"strip\")").contains("dx,dy,dz"));
     let far = eval("_f = feather(0.5) | move(0.7,0,0)\ntrim_sheet(\"p\", [\"_f\"], size=1, resolution=128, cutout=true)").err().expect("error");
     assert!(far.contains("between x=0 and size=1"), "{far}");
+}
+
+#[test]
+fn a_few_feathers_become_one_mesh_with_levels_when_a_group_asks_for_them() {
+    let three = format!("{SHEET}stick = cyl(0.02, 0.2, 12)\nplume_1 = feather_row([(0,0,0, 0.2,1,0, 0.3,0.1), (0.5,0,0, 1,0.6,0, 0.5,0.1)], 2, sheet=\"plumes\", strip=(\"strip\",0.02,0.57), vary=0)\nplume_2 = plume_1 | move(0, 0, 0.1)\n");
+    let ready = |groups: &str| eval(&format!("{three}game_ready(target_tris=200, texture_size=64, lods=[1, 0.5], name=\"tuft\", collision=\"none\", ao_rays=1{groups})")).expect("an asset");
+    let s = ready(", groups=[(\"plumes\", [\"plume_*\"])]");
+    assert!(["tuft_LOD0", "tuft_plumes_LOD0", "tuft_plumes_LOD1"].iter().all(|n| s.get_part(n).is_ok()) && s.get_part("plume_1").is_err());
+    assert_eq!(s.get_part("tuft_plumes_LOD0").expect("near").faces.len(), s.get_part("tuft_plumes_LOD1").expect("far").faces.len());
+    assert!(ready("").get_part("plume_1").is_ok());
 }

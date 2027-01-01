@@ -103,6 +103,20 @@ fn a_formula_says_what_it_does_not_know() {
 const HEAD: &str = "skull = sdf_cones([(0,0,0,1, 0,-3,0,0.6, 0)])\nm = skull | sdf_mouth(hinge=(0,0.4,0), front=(0,-3.6,0), open=30, corner=1.2, wall=0.2, roof=0.25, floor=0.25, lip=0.05)\n";
 
 #[test]
+fn a_mesh_with_detail_adapts_by_itself_and_shuts_its_mouth() {
+    let body = "sdf_cones([(0,0,0,1, 0,0,2,0.8, 0.1), (0.7,0,1,0.06, 1.6,0,1.2,0.03, 0.05)])";
+    let s = run(&format!("a = {body} | to_mesh(voxel=0.2, detail=0.025, threshold=0)\nb = {body} | to_mesh(voxel=0.025, threshold=0)\n{HEAD}h = m | to_mesh(voxel=0.16, detail=0.04, threshold=0)"));
+    let (a, b) = (solid(&s, "a"), solid(&s, "b"));
+    assert_eq!(MeshInvariants::compute(a).components, 1);
+    assert!((a.signed_volume() / b.signed_volume() - 1.0).abs() < 0.02, "{} {}", a.signed_volume(), b.signed_volume());
+    assert!(a.faces.len() * 4 < b.faces.len(), "{} {}", a.faces.len(), b.faces.len());
+    assert!((a.aabb().max.x - b.aabb().max.x).abs() < 0.02, "the thin arm keeps its tip");
+    assert_eq!(MeshInvariants::compute(solid(&s, "h")).components, 1);
+    assert!(err("a = sdf(box(1,1,1)) | to_mesh(voxel=0.1, detail=0.05)").contains("asked at any point"));
+    assert!(err(&format!("a = {body} | to_mesh(voxel=0.1, detail=0.5)")).contains("at most voxel"));
+}
+
+#[test]
 fn a_mouth_is_shut_and_holds_the_weights_to_open_it() {
     let s = run(&format!("{HEAD}a = m | to_mesh(voxel=0.05, threshold=0)\nb = skull | to_mesh(voxel=0.05, threshold=0)"));
     let (a, b) = (s.get_part("a").expect("a"), s.get_part("b").expect("b"));
@@ -245,4 +259,26 @@ fn legs_under_the_head_stay_where_they_are_when_the_mouth_opens() {
     assert!((a.0 - b.0).abs() < 0.02 && (a.1 - b.1).abs() < 0.02, "{a:?} {b:?}");
     assert_eq!(MeshInvariants::compute(solid(&s, "a")).components, 1);
     assert!(err(&format!("a = {body} | {} | to_mesh()", mouth.replace("neck=(1.1, 2.6)", "neck=(2, 1)"))).contains("neck must be"));
+}
+
+#[test]
+fn weights_can_be_read_from_a_distance_field() {
+    let s = run("body = sdf_cones([(0,0,0,1, 0,0,0,1)])\nOUT = \"at(body)\"\na = box(4,1,1) | subdivide(3) | vgroup(\"wing\", expr=\"d = OUT; smoothstep(0, 0.5, d)\") | vgroup(\"root\", expr=\"1 - smoothstep(0, 0.5, at(body))\") | attr(\"far\", expr=\"hypot(x, y, z)\") | vgroup(\"side\", expr=\"0.5*OUT*(x > 1.5)\")");
+    let m = s.get_part("a").expect("part");
+    let (wing, root) = (point_weights(m, "wing").expect("wing"), point_weights(m, "root").expect("root"));
+    assert!(m.verts.iter().zip(&wing).all(|(v, w)| if v.len() < 1.0 { *w < 1e-9 } else if v.len() > 1.5 { *w > 0.999 } else { true }));
+    assert!(wing.iter().zip(&root).all(|(a, b)| (a + b - 1.0).abs() < 1e-6) && wing.iter().any(|w| *w > 0.999));
+    let side = point_weights(m, "side").expect("side");
+    assert!(m.verts.iter().zip(&side).all(|(v, w)| (*w > 0.0) == (v.x > 1.5)));
+    assert!(err("a = box(1) | vgroup(\"g\", expr=\"q = nothing; q\")").contains("nothing"));
+}
+
+#[test]
+fn sdf_hulls_are_bodies_with_flat_faces() {
+    let s = run("a = sdf_hulls([[(0,0,0), (2,0,0), (0,2,0), (2,2,0), (1,1,3)], [(4,0,0), (5,0,0), (4,1,0), (4.3,0.3,2)]], round=0.05) | to_mesh(voxel=0.2, detail=0.05)");
+    let m = s.get_part("a").expect("part");
+    let (x, z) = m.verts.iter().fold((f64::MIN, f64::MIN), |(x, z), v| (x.max(v.x), z.max(v.z)));
+    assert!((x - 5.0).abs() < 0.12 && (z - 3.0).abs() < 0.25, "{x} {z}");
+    assert!(err("a = sdf_hulls([(0,0,0), (1,0,0), (0,1,0)]) | to_mesh()").contains("four"));
+    assert!(err("a = sdf_hulls([(0,0,0), (1,0,0), (0,1,0), (0,0,1)], round=2) | to_mesh()").contains("round"));
 }

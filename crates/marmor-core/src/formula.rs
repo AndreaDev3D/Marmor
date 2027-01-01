@@ -7,10 +7,11 @@
 //! script's numbers, lists, fields and other formulas by name, and it can run over the rows of a
 //! list: `max(h * bump(y - at, 0.1) for at, h in PLATES)`.
 
+use crate::box_tree::{BoxTree, WORTH};
 use crate::fmath::Fmath;
-use crate::math::Vec3;
+use crate::math::{Aabb, Vec3};
 use crate::sdf::Sdf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Named values one formula may hold at once, the point's own included.
 const SLOTS: usize = 96;
@@ -26,6 +27,8 @@ const POINT: [&str; 8] = ["x", "y", "z", "nx", "ny", "nz", "d", "ao"];
 pub struct Rows {
     pub width: usize,
     pub data: Vec<f64>,
+    /// For `near` and `along` over long lists, built when it is asked for the first time.
+    tree: OnceLock<Option<BoxTree>>,
 }
 
 impl Rows {
@@ -37,13 +40,47 @@ impl Rows {
         if let Some(i) = rows.iter().position(|r| r.len() != width) {
             return Err(format!("row {i} has {} numbers and row 0 has {width}: every row needs the same", rows[i].len()));
         }
-        Ok(Self { width, data: rows.concat() })
+        Ok(Self { width, data: rows.concat(), tree: OnceLock::new() })
     }
     fn iter(&self) -> std::slice::ChunksExact<'_, f64> {
         self.data.chunks_exact(self.width)
     }
     fn len(&self) -> usize {
         self.data.len() / self.width
+    }
+    /// Rows as limbs: distance to the nearest one (the first of equal ones) and the way along it.
+    fn limb(&self, p: [f64; 3]) -> (f64, f64) {
+        let (mut best, mut way, mut first) = (f64::INFINITY, 0.0, usize::MAX);
+        let mut see = |i: usize| {
+            let r = &self.data[i * self.width..(i + 1) * self.width];
+            let (d2, t) = segment(p, r);
+            let d = d2.sqrt() - if self.width >= 8 { r[6] + (r[7] - r[6]) * t } else { 0.0 };
+            if d < best || d == best && i < first {
+                (best, way, first) = (d, if self.width == 10 { r[8] + (r[9] - r[8]) * t } else { t }, i);
+            }
+            best
+        };
+        match self.tree.get_or_init(|| self.limb_tree()) {
+            Some(t) => t.nearest(Vec3::new(p[0], p[1], p[2]), see),
+            None => (0..self.len()).for_each(|i| {
+                see(i);
+            }),
+        }
+        (best, way)
+    }
+    fn limb_tree(&self) -> Option<BoxTree> {
+        if self.len() < WORTH || self.data.iter().any(|v| !v.is_finite()) {
+            return None;
+        }
+        let boxes: Vec<Aabb> = self
+            .iter()
+            .map(|r| {
+                let (a, b) = (Vec3::new(r[0], r[1], r[2]), Vec3::new(r[3], r[4], r[5]));
+                let w = Vec3::splat(if self.width >= 8 { r[6].fmax(r[7]).fmax(0.0) } else { 0.0 });
+                Aabb { min: a.min(b) - w, max: a.max(b) + w }
+            })
+            .collect();
+        Some(BoxTree::new(&boxes))
     }
 }
 
@@ -114,8 +151,8 @@ const FUNS: &[(&str, Fun, usize, usize, &str)] = &[
 const LIST_FUNS: &[(&str, &str)] = &[
     ("table", "table(v, LIST) with rows (v, value)"),
     ("polygon", "polygon(u, v, LIST) with corners (u, v)"),
-    ("near", "near(LIST) with rows (x0,y0,z0, x1,y1,z1[, r0, r1])"),
-    ("along", "along(LIST) with rows (x0,y0,z0, x1,y1,z1[, r0, r1])"),
+    ("near", "near(LIST) with rows (x0,y0,z0, x1,y1,z1[, r0, r1[, way0, way1]])"),
+    ("along", "along(LIST) with rows (x0,y0,z0, x1,y1,z1[, r0, r1[, way0, way1]])"),
     ("strokes", "strokes(LIST) with rows (x0,y0,z0, x1,y1,z1, radius, amount)"),
     ("at", "at(FIELD) or at(FIELD, x, y, z)"),
     ("sum", "sum(v for a, b in LIST)"),
@@ -539,15 +576,7 @@ impl Term {
                 polygon(u, v, r.len(), |i| (r.data[2 * i], r.data[2 * i + 1]))
             }
             Term::Near(rows, at, along) => {
-                let p = at.map(|i| s[i]);
-                let (mut best, mut way) = (f64::INFINITY, 0.0);
-                for r in rows.iter() {
-                    let (d2, t) = segment(p, r);
-                    let d = d2.sqrt() - if rows.width == 8 { r[6] + (r[7] - r[6]) * t } else { 0.0 };
-                    if d < best {
-                        (best, way) = (d, t);
-                    }
-                }
+                let (best, way) = rows.limb(at.map(|i| s[i]));
                 if *along { way } else { best }
             }
             Term::Strokes(rows, at) => strokes(rows, at.map(|i| s[i])),
@@ -1056,7 +1085,7 @@ impl Reader<'_> {
             "near" | "along" | "strokes" => {
                 let r = self.list(&format!("{name}()"))?;
                 self.want(")")?;
-                let ok = if name == "strokes" { r.width == 8 } else { matches!(r.width, 6 | 8) };
+                let ok = if name == "strokes" { r.width == 8 } else { matches!(r.width, 6 | 8 | 10) };
                 if !ok {
                     return Err(format!("{}, these rows have {} numbers", usage(name), r.width));
                 }
@@ -1194,6 +1223,7 @@ mod tests {
             "LINE" => Some(Named::Rows(Rows::new(&[vec![0.0, 0.0], vec![1.0, 2.0], vec![2.0, 2.0]]).unwrap())),
             "TRI" => Some(Named::Rows(Rows::new(&[vec![0.0, 0.0], vec![4.0, 0.0], vec![0.0, 4.0]]).unwrap())),
             "BONES" => Some(Named::Rows(Rows::new(&[vec![0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.5, 0.5]]).unwrap())),
+            "CHAIN" => Some(Named::Rows(Rows::new(&[vec![0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 5.0, 7.0], vec![0.0, 0.0, 2.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 9.0]]).unwrap())),
             "FAR" => Some(Named::Formula("r = hypot(x, y); r + K".into())),
             "LOOP" => Some(Named::Formula("LOOP + 1".into())),
             _ => None,
@@ -1203,12 +1233,34 @@ mod tests {
     }
 
     #[test]
+    fn near_and_along_over_a_long_list_find_the_first_nearest_row() {
+        let at = |i: usize| (i as f64 * 0.37).sin() * 3.0;
+        let data: Vec<Vec<f64>> = (0..400)
+            .map(|i| vec![at(i), at(i + 50), at(i + 90), at(i + 1), at(i + 51), at(i + 91), 0.1, 0.2, i as f64, i as f64 + 1.0])
+            .collect();
+        let rows = Rows::new(&data).unwrap();
+        for k in 0..3000 {
+            let p = [at(3 * k) * 1.3, at(5 * k + 7), at(7 * k + 1)];
+            let (mut best, mut way) = (f64::INFINITY, 0.0);
+            for r in rows.iter() {
+                let (d2, t) = segment(p, r);
+                let d = d2.sqrt() - (r[6] + (r[7] - r[6]) * t);
+                if d < best {
+                    (best, way) = (d, r[8] + (r[9] - r[8]) * t);
+                }
+            }
+            assert_eq!(rows.limb(p), (best, way), "{p:?}");
+        }
+    }
+
+    #[test]
     fn reads_like_python() {
         let p = [3.0, -4.0, 1.0];
         for (src, want) in [
             ("1 + 2*3 - 4/2", 5.0),
             ("-2**2", -4.0),
             ("-7 % 3", 2.0),
+            ("along(CHAIN)", 6.0),
             ("x if y > 0 else z", 1.0),
             ("0 < x < 5 and not y > 0", 1.0),
             ("x = abs(y); x + 1", 5.0),

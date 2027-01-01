@@ -26,8 +26,18 @@ type Row = [u64; WORDS];
 pub(super) struct Placement {
     /// Texels per model unit.
     pub scale: f64,
-    /// Lower-left pixel of each island and whether it is turned by 90 degrees.
-    pub at: Vec<(usize, usize, bool)>,
+    /// Lower-left pixel of each island and by how many quarters it is turned.
+    pub at: Vec<(usize, usize, u8)>,
+}
+
+/// A point of an island of this size after some quarter turns, measured from its new lower-left corner.
+pub(super) fn turned(p: [f64; 2], size: [f64; 2], quarters: u8) -> [f64; 2] {
+    match quarters {
+        0 => p,
+        1 => [p[1], size[0] - p[0]],
+        2 => [size[0] - p[0], size[1] - p[1]],
+        _ => [size[1] - p[1], p[0]],
+    }
 }
 
 /// What the layout needs to know of an island: its triangles from its lower-left corner, their
@@ -90,12 +100,12 @@ fn merged(mut runs: Vec<(u16, u16, u16)>) -> Vec<(u16, u16, u16)> {
 }
 
 #[expect(clippy::cast_possible_truncation, reason = "a mask is no larger than the grid of 1024 cells, checked before it is drawn")]
-fn mask(s: &Shape, scale: f64, turned: bool, half: usize) -> Mask {
+fn mask(s: &Shape, scale: f64, quarters: u8, half: usize) -> Mask {
     let across = |v: f64| ((v * scale).ceil() as usize).max(1);
-    let (w, h) = (across(s.size[usize::from(turned)]), across(s.size[usize::from(!turned)]));
+    let (w, h) = (across(s.size[usize::from(quarters % 2)]), across(s.size[usize::from(1 - quarters % 2)]));
     let mut runs: Vec<(u16, u16, u16)> = Vec::new();
     for t in &s.tris {
-        let t = t.map(|p| if turned { [p[1] * scale, (s.size[0] - p[0]) * scale] } else { [p[0] * scale, p[1] * scale] });
+        let t = t.map(|p| turned(p, s.size, quarters).map(|v| v * scale));
         let (lo, hi) = (t[0][1].fmin(t[1][1]).fmin(t[2][1]), t[0][1].fmax(t[1][1]).fmax(t[2][1]));
         for y in (lo.fmax(0.0) as usize).min(h - 1)..=(hi.fmax(0.0) as usize).min(h - 1) {
             // Where the triangle runs through this row, from its sides.
@@ -258,8 +268,34 @@ impl Grid {
     }
 }
 
+/// The `n`th way to line the islands up: by width, length, area, box, or both sides together; from
+/// the fifth on the same with every size a little off, always by the same amounts.
+#[expect(clippy::cast_possible_truncation, reason = "sizes in cells of a grid of at most 1024")]
+fn order_by(shapes: &[Shape], guess: f64, n: usize) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..shapes.len()).collect();
+    order.sort_by_cached_key(|&i| {
+        let s = &shapes[i];
+        let (a, b) = (s.size[0].fmin(s.size[1]) * guess, s.size[0].fmax(s.size[1]) * guess);
+        let off = if n < 5 {
+            1.0
+        } else {
+            let mix = ((i as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (n as u64).wrapping_mul(0xd1b5_4a32_d192_ed03)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            0.75 + 0.5 * (mix >> 48) as f64 / 65536.0
+        };
+        let (first, then) = match n % 5 {
+            0 => (a.ceil(), b),
+            1 => (b.ceil(), a),
+            2 => (s.area * guess * guess, 0.0),
+            3 => (a * b, 0.0),
+            _ => (b + 3.0 * a, 0.0),
+        };
+        (Reverse((first * off * 16.0) as u64), Reverse(then as u64), i)
+    });
+    order
+}
+
 /// Every island at `scale` cells per unit on a grid of `side` cells, or `None` when one is left over.
-fn try_at(shapes: &[Shape], order: &[usize], side: usize, half: usize, scale: f64) -> Option<Vec<(usize, usize, bool)>> {
+fn try_at(shapes: &[Shape], order: &[usize], side: usize, half: usize, scale: f64) -> Option<Vec<(usize, usize, u8)>> {
     // What takes more cells than there are does not fit, and need not be tried.
     let mut flat: Vec<Option<Mask>> = Vec::with_capacity(shapes.len());
     let mut room = side * side;
@@ -267,19 +303,20 @@ fn try_at(shapes: &[Shape], order: &[usize], side: usize, half: usize, scale: f6
         if (s.size[0].fmax(s.size[1]) * scale).ceil() as usize + 2 * half > side {
             return None;
         }
-        let m = mask(s, scale, false, half);
+        let m = mask(s, scale, 0, half);
         room = room.checked_sub(m.cells())?;
         flat.push(Some(m));
     }
-    let mut at = vec![(0, 0, false); shapes.len()];
+    let mut at = vec![(0, 0, 0); shapes.len()];
     let mut grid = Grid::new(side);
     // Where the search for a mask ended: nothing below it has become free since.
     let mut from: HashMap<Mask, usize> = HashMap::default();
     for &i in order {
         let s = &shapes[i];
-        let mut best: Option<(usize, usize, usize, bool, Mask)> = None;
-        for turned in [false, true] {
-            let m = flat[i].take().unwrap_or_else(|| mask(s, scale, turned, half));
+        let mut best: Option<(usize, usize, usize, u8, Mask)> = None;
+        // Head to tail, tapered strips fill what a row of them leaves open.
+        for quarters in 0..4 {
+            let m = flat[i].take().unwrap_or_else(|| mask(s, scale, quarters, half));
             // Below the place found so far, or no better.
             let top = best.as_ref().map_or(side, |b| b.0);
             let start = from.get(&m).copied().unwrap_or(0);
@@ -287,13 +324,13 @@ fn try_at(shapes: &[Shape], order: &[usize], side: usize, half: usize, scale: f6
             from.insert(m.clone(), hit.map_or(start.max((top + 1).saturating_sub(m.h)), |h| h.1));
             if let Some((x, y)) = hit {
                 if best.as_ref().is_none_or(|b| (y + m.h, x) < (b.0, b.1)) {
-                    best = Some((y + m.h, x, y, turned, m));
+                    best = Some((y + m.h, x, y, quarters, m));
                 }
             }
         }
-        let (_, x, y, turned, m) = best?;
+        let (_, x, y, quarters, m) = best?;
         grid.take(&m, x, y);
-        at[i] = (x + half, y + half, turned);
+        at[i] = (x + half, y + half, quarters);
     }
     Some(at)
 }
@@ -313,7 +350,7 @@ fn roomy(shapes: &[Shape], side: usize, half: usize, most: f64) -> f64 {
     let (mut lo, mut hi) = (0.0, most);
     for _ in 0..5 {
         let mid = (lo + hi) * 0.5;
-        let cells = crate::par::runs(shapes.len(), 256, |r| shapes[r].iter().map(|s| mask(s, mid, false, half).cells()).sum::<usize>());
+        let cells = crate::par::runs(shapes.len(), 256, |r| shapes[r].iter().map(|s| mask(s, mid, 0, half).cells()).sum::<usize>());
         if cells.into_iter().sum::<usize>() <= side * side { lo = mid } else { hi = mid }
     }
     hi
@@ -344,13 +381,8 @@ pub(super) fn lay_out(islands: &[Island], targets: &[&PolyMesh], side: usize, ga
     if shapes.len() > room {
         return refused();
     }
-    // Wide ones first, and of those about as wide the long ones.
     let guess = scale_for(&shapes, grid, half, 0.95);
-    let mut order: Vec<usize> = (0..shapes.len()).collect();
-    order.sort_by_cached_key(|&i| {
-        let [a, b] = shapes[i].size;
-        (Reverse((a.fmin(b) * guess).ceil() as usize), Reverse((a.fmax(b) * guess) as usize), i)
-    });
+    let order = order_by(&shapes, guess, 0);
     let most = (grid.saturating_sub(2 * half) as f64 / longest).fmin(scale_for(&shapes, grid, half, 1.05));
     let mut best = None;
     // Of many islands one knows beforehand how they fill the image, and every try takes its time.
@@ -376,6 +408,24 @@ pub(super) fn lay_out(islands: &[Island], targets: &[&PolyMesh], side: usize, ga
                 lo = hi * 0.6;
             }
         }
+    }
+    // Which order fills the image best differs from model to model: others get a try at a slightly
+    // larger size, and the one that fits goes on from there.
+    let mut idle = 0;
+    let mut next = 1;
+    while let Some((s, _)) = best.as_ref().filter(|b| idle < if shapes.len() > 800 { 1 } else { 5 } && b.0 < most * 0.999) {
+        let s = *s;
+        let made = crate::par::each(TRIES, |i| try_at(&shapes, &order_by(&shapes, guess, next + i), grid, half, (s * 1.006).fmin(most)));
+        idle += 1;
+        if let Some(i) = made.iter().position(Option::is_some) {
+            idle = 0;
+            let order = order_by(&shapes, guess, next + i);
+            let sizes: Vec<f64> = (0..TRIES).map(|k| (s * (1.006 + 0.008 * k as f64)).fmin(most)).collect();
+            let mut up = crate::par::each(TRIES, |k| try_at(&shapes, &order, grid, half, sizes[k]));
+            let k = up.iter().rposition(Option::is_some).unwrap_or(0);
+            best = up[k].take().map(|at| (sizes[k], at)).or(best);
+        }
+        next += TRIES;
     }
     match best {
         Some((s, at)) => Ok(Placement { scale: s * cell as f64, at: at.into_iter().map(|(x, y, t)| (x * cell, y * cell, t)).collect() }),
@@ -424,9 +474,12 @@ mod tests {
     fn placed(m: &PolyMesh, isl: &[Island], p: &Placement) -> Vec<Vec<[[f64; 2]; 3]>> {
         isl.iter()
             .zip(&p.at)
-            .map(|(i, &(x, y, turned))| {
+            .map(|(i, &(x, y, quarters))| {
                 let s = shape(i, &[m]);
-                let put = |q: [f64; 2]| if turned { [x as f64 + q[1] * p.scale, y as f64 + (i.size[0] - q[0]) * p.scale] } else { [x as f64 + q[0] * p.scale, y as f64 + q[1] * p.scale] };
+                let put = |q: [f64; 2]| {
+                    let q = turned(q, i.size, quarters);
+                    [x as f64 + q[0] * p.scale, y as f64 + q[1] * p.scale]
+                };
                 s.tris.iter().map(|t| t.map(put)).collect()
             })
             .collect()
@@ -476,7 +529,7 @@ mod tests {
     fn one_square_takes_the_whole_image_and_too_many_pieces_are_refused() {
         let (m, isl) = pieces(&[bar(3.0, 3.0)]);
         let p = lay_out(&isl, &[&m], 512, None).expect("fits");
-        assert!((p.scale * 3.0 - 508.0).abs() < 1e-6 && p.at == [(2, 2, false)], "{} {:?}", p.scale, p.at);
+        assert!((p.scale * 3.0 - 508.0).abs() < 1e-6 && p.at == [(2, 2, 0)], "{} {:?}", p.scale, p.at);
         let (m, isl) = pieces(&vec![bar(1.0, 0.1); 600]);
         let e = lay_out(&isl, &[&m], 64, None).err().expect("no room");
         assert!(e.contains("600 UV islands") && e.contains("larger resolution"), "{e}");

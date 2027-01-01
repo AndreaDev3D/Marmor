@@ -143,6 +143,8 @@ impl Feather {
 pub struct Key {
     pub root: Vec3,
     pub dir: Vec3,
+    /// The side the feather shows upwards: away from the body it lies on.
+    pub up: Vec3,
     pub length: f64,
     pub width: f64,
 }
@@ -158,8 +160,6 @@ pub struct Cell {
 pub struct Row {
     pub keys: Vec<Key>,
     pub count: usize,
-    /// The side the wing shows upwards.
-    pub up: Vec3,
     /// Height of the arch across a feather, as a share of its width.
     pub cup: f64,
     /// How far the tip hangs below the line of the quill, as a share of the length.
@@ -209,6 +209,7 @@ impl Row {
         Key {
             root: Vec3::new(f(|k| k.root.x), f(|k| k.root.y), f(|k| k.root.z)),
             dir: Vec3::new(f(|k| k.dir.x), f(|k| k.dir.y), f(|k| k.dir.z)),
+            up: Vec3::new(f(|k| k.up.x), f(|k| k.up.y), f(|k| k.up.z)),
             length: f(|k| k.length),
             width: f(|k| k.width),
         }
@@ -231,7 +232,7 @@ impl Row {
             let rnd = |o: f64| (random(i as f64 * 5.13 + o + self.seed * 77.7) - 0.5) * 2.0 * self.vary;
             let length = k.length * (1.0 + rnd(1.0));
             let mut dir = k.dir.normalized();
-            let side = dir.cross(self.up);
+            let side = dir.cross(k.up);
             if side.len() < 1e-6 {
                 return Err("a feather points along up; give another up=".into());
             }
@@ -239,13 +240,13 @@ impl Row {
             // The front vane looks to the end of the row: to the tip of the wing.
             let end = |s: f64| { let k = self.key(s); k.root + k.dir.normalized() * k.length };
             let ahead = end(s + 0.02) - end(s - 0.02);
-            let left = self.up.cross(dir).normalized();
+            let left = k.up.cross(dir).normalized();
             let up = dir.cross(left);
             let hand = if left.dot(ahead) < -1e-9 { -1.0 } else { 1.0 };
             let side = left * hand;
             let a = (self.roll + rnd(3.0) * 20.0).to_radians();
             let (side, up) = (side * a.fcos() + up * a.fsin(), up * a.fcos() - side * a.fsin());
-            let root = k.root + self.up.normalized() * (self.stack * i as f64);
+            let root = k.root + k.up.normalized() * (self.stack * i as f64);
             let bone = if self.bones > 1 {
                 let x = s * (self.bones - 1) as f64;
                 let b = (x.floor() as usize).min(self.bones - 2);
@@ -314,8 +315,8 @@ mod tests {
     }
 
     fn row() -> Row {
-        let key = |x: f64| Key { root: Vec3::new(x, 0.0, 0.0), dir: Vec3::Y, length: 1.0 + x, width: 0.3 };
-        Row { keys: vec![key(0.0), key(1.0)], count: 5, up: Vec3::Z, cup: 0.0, droop: 0.0, roll: 0.0, stack: 0.01, segs: [4, 2], taper: [1.0, 1.0], vary: 0.0, seed: 0.0, cells: vec![Cell { u: [0.0, 0.5], v: [0.25, 0.75] }], under: vec![], bones: 3 }
+        let key = |x: f64| Key { root: Vec3::new(x, 0.0, 0.0), dir: Vec3::Y, up: Vec3::Z, length: 1.0 + x, width: 0.3 };
+        Row { keys: vec![key(0.0), key(1.0)], count: 5, cup: 0.0, droop: 0.0, roll: 0.0, stack: 0.01, segs: [4, 2], taper: [1.0, 1.0], vary: 0.0, seed: 0.0, cells: vec![Cell { u: [0.0, 0.5], v: [0.25, 0.75] }], under: vec![], bones: 3 }
     }
 
     #[test]
@@ -331,6 +332,16 @@ mod tests {
         let f = &c.mesh.faces[7];
         let far = f.verts.iter().zip(&f.uvs).max_by(|a, b| c.mesh.verts[*a.0].y.total_cmp(&c.mesh.verts[*b.0].y)).expect("point");
         assert!((far.1[0] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn every_key_may_look_its_own_way() {
+        let mut r = row();
+        r.keys[1].up = Vec3::X;
+        let c = r.cards(1).expect("row");
+        assert!(c.mesh.face_normal(0).z > 0.99 && c.mesh.face_normal(39).x > 0.99);
+        let n = c.mesh.face_normal(20);
+        assert!((n.x - n.z).abs() < 1e-9 && n.x > 0.7, "{n:?}");
     }
 
     #[test]
