@@ -362,6 +362,8 @@ Write the guide on a plane perpendicular to `dir` (default `"-z"`) outside the h
 
 All distances are in model units. `limit` bounds the distance from the projection plane to the first hit. `step` bounds triangle edge spans in that plane. `tolerance` applies to ray-depth deviation sampled at triangle centroids and shared edge midpoints. The operation refines the triangles that need it and reports the largest final probe error and triangle count. Choose a step small enough to sample the host features that matter. Sharp crossings, occlusion and changes smaller than the probe spacing need separate checks. Missing, grazing and back-facing hits, folded solids and budget overflows return errors. Per-part validity and pairwise contact are separate checks.
 
+Use `sections=[(0,0.5,0.25),(0.37,1.5,2.5),(1,0.75,0.5)]` to vary the cross-section along the guide. Each station gives the fraction of guide length, the width multiplier and the height multiplier. The section at 37% of the length is 1.5 times as wide and 2.5 times as tall as the original profile. The backing stays at height zero. Stations are strictly ordered from 0 to 1, with up to 64 entries and positive finite multipliers. The sweep puts a ring at each station and interpolates the two multipliers independently between them. For a closed guide, give the same multipliers at both ends. With no stations, the section keeps its authored size.
+
 ### Bezier splines
 
 `spline(knots, cyclic=false, segs=12)` evaluates a Blender Bezier spline to a path with `segs` steps per segment (Blender's resolution). Each knot is one of:

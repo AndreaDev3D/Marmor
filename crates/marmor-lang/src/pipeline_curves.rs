@@ -79,7 +79,7 @@ pub(super) fn allowed_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "path_length" => &["path"],
         "pick" => &["list", "i", "index"],
         "boundary_paths" => &["part"],
-        "surface_trim" => &["host", "path", "profile", "dir", "limit", "tolerance", "step", "max_triangles", "closed"],
+        "surface_trim" => &["host", "path", "profile", "dir", "limit", "tolerance", "step", "max_triangles", "closed", "sections"],
         "metaball" => &["elements", "elems", "balls", "threshold", "resolution", "res", "cell", "rot", "rotate", "at", "center", "z0"],
         "text_path" => &[
             "text", "size", "h", "height", "font", "spacing", "align", "line_spacing", "kerning", "resolution", "word_spacing", "align_y",
@@ -976,7 +976,7 @@ fn ribbon(pos: &[Val], kw: &HashMap<String, Val>, op_id: u32, ctx: &str) -> Resu
 
 fn surface_trim(p: &mut Parser, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
     use marmor_core::shrinkwrap::WrapDir;
-    use marmor_core::surface_trim::{surface_trim, TrimOptions};
+    use marmor_core::surface_trim::{surface_trim, SectionStation, TrimOptions};
 
     let host = arg(pos, kw, 0, &["host"]).ok_or(format!("{ctx}: missing host"))?.as_mesh(ctx)?;
     let guide = arg(pos, kw, 1, &["path"]).ok_or(format!("{ctx}: missing guide path"))?;
@@ -991,7 +991,9 @@ fn surface_trim(p: &mut Parser, pos: &[Val], kw: &HashMap<String, Val>, ctx: &st
     let tolerance = num(&[], kw, 0, &["tolerance"], None, ctx)?;
     let step = num(&[], kw, 0, &["step"], None, ctx)?;
     let max_triangles = whole_count(num(&[], kw, 0, &["max_triangles"], Some(16_000.0), ctx)?, ctx)?;
-    let options = TrimOptions { direction, limit, tolerance, step, max_triangles, closed };
+    let sections = kw.get("sections").map(|v| v.as_vec3_list(ctx)).transpose()?
+        .unwrap_or_default().into_iter().map(|v| SectionStation { fraction: v.x, width: v.y, height: v.z }).collect();
+    let options = TrimOptions { direction, limit, tolerance, step, max_triangles, closed, sections };
     let (mesh, report) = surface_trim(&host, &points, &loop_xy(&path(profile, ctx)?.0), &options, p.scene.next_op())
         .map_err(|e| format!("{ctx}: {e}"))?;
     p.scene.push_note(format!(

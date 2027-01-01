@@ -14,3 +14,7 @@ python3 bench/surface_trim.py /path/to/upstream/marmor /path/to/candidate/marmor
 ```
 
 The runner builds and exports each fixture five times, inspects GLB and OBJ reimports, and renders the pair with one camera. It counts only trim triangles for the cap. It raycasts into the exported OBJ host to measure profile height and compare the actual projection depth with linear interpolation at trim edge midpoints and triangle centroids. Use the output images to look for profile continuity and attachment at the ends and bends. The measurements cover two synthetic controls. A matched Blender-agent run and blind detail review are separate benchmark stages.
+
+## Visible section variation
+
+`ornament-constant.marmor` and `ornament-profiled.marmor` share the same curved host, five guides and seven-point cross-section. The profiled specimen varies widths and heights with section stations to form a taller central crest, lower adjoining leaves and narrow tips. The [Met's public-domain corner ornaments](https://www.metmuseum.org/art/collection/search/190420) inform the layering and taper. The five paths and heights are an original study. Compare these files in neutral clay at identical cameras. This comparison isolates section variation in Marmor.

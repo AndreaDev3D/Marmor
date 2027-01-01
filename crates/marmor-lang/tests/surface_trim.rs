@@ -97,3 +97,41 @@ trim = surface_trim(host, [(-0.03,-0.08,-0.02),(0.03,-0.08,-0.02),
         assert_eq!(left.uvs, right.uvs);
     }
 }
+
+#[test]
+fn sections_keep_exact_width_and_height_at_nongrid_stations() {
+    let source = r#"
+host = box(0.2,0.1,0.2)
+trim = surface_trim(host, [(-0.04,-0.08,0),(0.04,-0.08,0)],
+    [(-0.008,0),(0.008,0),(0.008,0.004),(-0.008,0.004)],
+    dir="+y", limit=0.04, tolerance=0.0001, step=0.02,
+    sections=[(0,0.5,0.25),(0.37,1.5,2.5),(1,0.75,0.5)])
+"#;
+    let mut scene = Scene::new();
+    scene.strict_manifold = true;
+    eval_script(&mut scene, Dialect::Pipe, source).expect("trim with width and height stations");
+    let mesh = scene.get_part("trim").expect("trim");
+    for (fraction, width, height) in [
+        (0.0, 0.004, 0.001),
+        (0.37, 0.012, 0.010),
+        (1.0, 0.006, 0.002),
+    ] {
+        let x = -0.04 + 0.08 * fraction;
+        assert!(
+            mesh.verts.iter().any(|p| {
+                (p.x - x).abs() < 1e-9
+                    && (p.z.abs() - width).abs() < 1e-9
+                    && (p.y + 0.05 + height).abs() < 1e-9
+            }),
+            "missing crest vertex at {fraction}"
+        );
+        assert!(
+            mesh.verts.iter().any(|p| {
+                (p.x - x).abs() < 1e-9
+                    && (p.z.abs() - width).abs() < 1e-9
+                    && (p.y + 0.05).abs() < 1e-9
+            }),
+            "missing backing vertex at {fraction}"
+        );
+    }
+}

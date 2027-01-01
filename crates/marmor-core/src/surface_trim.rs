@@ -1,12 +1,12 @@
 //! Profiled relief projected from a planar guide onto a host mesh.
 
 use crate::bvh::TriBvh;
-use crate::curve_geom::{make_sweep_shaped, CurveShape};
+use crate::curve_geom::{make_sweep_with_height, Along, CurveShape};
 use crate::math::Vec3;
 use crate::{MeshInvariants, PolyMesh};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct TrimOptions {
     pub direction: Vec3,
     pub limit: f64,
@@ -14,6 +14,14 @@ pub struct TrimOptions {
     pub step: f64,
     pub max_triangles: usize,
     pub closed: bool,
+    pub sections: Vec<SectionStation>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SectionStation {
+    pub fraction: f64,
+    pub width: f64,
+    pub height: f64,
 }
 
 #[derive(Debug)]
@@ -77,24 +85,101 @@ fn midpoint(a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
     [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5]
 }
 
+fn check_sections(sections: &[SectionStation], closed: bool) -> Result<(), String> {
+    let Some(first) = sections.first() else {
+        return Ok(());
+    };
+    let last = sections.last().unwrap_or(first);
+    if sections.len() > 64
+        || first.fraction != 0.0
+        || last.fraction != 1.0
+        || sections.windows(2).any(|w| w[0].fraction >= w[1].fraction)
+        || sections.iter().any(|s| {
+            !s.fraction.is_finite()
+                || !s.width.is_finite()
+                || !s.height.is_finite()
+                || s.width <= 1e-9
+                || s.height <= 1e-9
+        })
+    {
+        return Err("sections need 2 to 64 ordered (fraction, width, height) stations from 0 to 1 with positive finite scales".into());
+    }
+    if closed && (first.width != last.width || first.height != last.height) {
+        return Err("closed guide sections need matching width and height at 0 and 1".into());
+    }
+    Ok(())
+}
+
+fn scales_at(sections: &[SectionStation], t: f64) -> (f64, f64) {
+    if sections.is_empty() {
+        return (1.0, 1.0);
+    }
+    let i = sections
+        .partition_point(|station| station.fraction <= t)
+        .clamp(1, sections.len() - 1);
+    let (a, b) = (sections[i - 1], sections[i]);
+    let f = ((t - a.fraction) / (b.fraction - a.fraction)).clamp(0.0, 1.0);
+    (
+        a.width * (1.0 - f) + b.width * f,
+        a.height * (1.0 - f) + b.height * f,
+    )
+}
+
+struct Sample {
+    point: Vec3,
+    fraction: f64,
+}
+
 fn seed_guide(
     guide: &[Vec3],
     profile_len: usize,
     options: &TrimOptions,
-) -> Result<Vec<Vec3>, String> {
+) -> Result<Vec<Sample>, String> {
     let segments = guide.len() - usize::from(!options.closed);
     let max_segments = (options.max_triangles / (2 * profile_len)).min(4095);
+    let lengths: Vec<_> = (0..segments)
+        .map(|i| (guide[(i + 1) % guide.len()] - guide[i]).len())
+        .collect();
+    let total: f64 = lengths.iter().sum();
+    if !total.is_finite() || lengths.iter().any(|&length| length <= 1e-9) {
+        return Err("guide segments must have finite nonzero length".into());
+    }
     let mut result = Vec::new();
-    for i in 0..segments {
+    let mut distance = 0.0;
+    for (i, length) in lengths.into_iter().enumerate() {
         let (a, b) = (guide[i], guide[(i + 1) % guide.len()]);
-        let subdivisions = ((b - a).len() / (0.5 * options.step)).ceil().max(1.0) as usize;
-        if subdivisions > max_segments.saturating_sub(result.len()) {
-            return Err("trim exceeds triangle budget when sampling the guide".into());
+        let start = distance / total;
+        distance += length;
+        let end = distance / total;
+        let stops = options
+            .sections
+            .iter()
+            .map(|s| s.fraction)
+            .filter(|&t| t > start + 1e-12 && t < end - 1e-12)
+            .chain(std::iter::once(end));
+        let mut previous = start;
+        for stop in stops {
+            let subdivisions = ((stop - previous) * total / (0.5 * options.step))
+                .ceil()
+                .max(1.0) as usize;
+            if subdivisions > max_segments.saturating_sub(result.len()) {
+                return Err("trim exceeds triangle budget when sampling the guide".into());
+            }
+            result.extend((0..subdivisions).map(|j| {
+                let fraction = previous + (stop - previous) * (j as f64 / subdivisions as f64);
+                Sample {
+                    point: a.lerp(b, (fraction - start) / (end - start)),
+                    fraction,
+                }
+            }));
+            previous = stop;
         }
-        result.extend((0..subdivisions).map(|j| a.lerp(b, j as f64 / subdivisions as f64)));
     }
     if !options.closed {
-        result.push(guide[guide.len() - 1]);
+        result.push(Sample {
+            point: guide[guide.len() - 1],
+            fraction: 1.0,
+        });
     }
     Ok(result)
 }
@@ -168,6 +253,7 @@ pub fn surface_trim(
     if !(4..=200_000).contains(&options.max_triangles) {
         return Err("triangle budget must be between 4 and 200000".into());
     }
+    check_sections(&options.sections, options.closed)?;
     let origin = path[0];
     let first = path[1] - origin;
     let x = (first - up * first.dot(up)).normalized();
@@ -190,13 +276,26 @@ pub fn surface_trim(
         .map(|p| Vec3::new(p.x, p.y, 0.0))
         .collect();
     let guide = seed_guide(&guide, profile.len(), options)?;
+    let (widths, heights): (Vec<_>, Vec<_>) = guide
+        .iter()
+        .map(|point| {
+            let (width, height) = scales_at(&options.sections, point.fraction);
+            (width, height / width)
+        })
+        .unzip();
+    let guide: Vec<_> = guide.into_iter().map(|sample| sample.point).collect();
+    let shape = CurveShape {
+        radius: Along::PerPoint(widths),
+        ..CurveShape::default()
+    };
     let base = {
         let _uvs = crate::gen_uvs::scope(true);
-        make_sweep_shaped(
+        make_sweep_with_height(
             profile,
             &guide,
             options.closed,
-            &CurveShape::default(),
+            &shape,
+            Some(&heights),
             op_id,
         )?
         .triangulated()
