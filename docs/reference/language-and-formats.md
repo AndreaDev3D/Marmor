@@ -348,6 +348,20 @@ quads  = box(2, 1.5, 1) | cut(cyl(0.4, 2)) | remesh(mode="quad", faces=1500, pre
 
 A path is a list of points, `(x, y, z)` or `(x, y)`. A closed path repeats its first point at the end; `tube`, `sweep` and `extrude2d` read such a path as a loop. A list of paths is a curve with several splines.
 
+### Surface-following profiled trim
+
+```text
+host = cyl(0.12, 0.10, segs=96)
+guide = [(-0.045,-0.16,0), (0.045,-0.16,0)]
+profile = [(-0.005,0), (0.005,0), (0.004,0.004), (-0.004,0.004)]
+trim = surface_trim(host, guide, profile, dir="+y", limit=0.08,
+    tolerance=0.00015, step=0.02, max_triangles=16000)
+```
+
+Write the guide on a plane perpendicular to `dir` (default `"-z"`) outside the host. Give the closed cross-section as lateral distance to the right of travel and height opposite the ray direction. Use nonnegative heights and a backing edge at height zero. `closed=true` closes the guide. Paths that repeat their first point are also closed. Open guides have end caps. The result is a separate solid with UVs and a `surface_trim` face tag.
+
+All distances are in model units. `limit` bounds the distance from the projection plane to the first hit. `step` bounds triangle edge spans in that plane. `tolerance` applies to ray-depth deviation sampled at triangle centroids and shared edge midpoints. The operation refines the triangles that need it and reports the largest final probe error and triangle count. Choose a step small enough to sample the host features that matter. Sharp crossings, occlusion and changes smaller than the probe spacing need separate checks. Missing, grazing and back-facing hits, folded solids and budget overflows return errors. Per-part validity and pairwise contact are separate checks.
+
 ### Bezier splines
 
 `spline(knots, cyclic=false, segs=12)` evaluates a Blender Bezier spline to a path with `segs` steps per segment (Blender's resolution). Each knot is one of:
