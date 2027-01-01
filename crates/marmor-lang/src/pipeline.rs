@@ -924,18 +924,62 @@ fn finish(kw: &HashMap<String, Val>, ctx: &str) -> Result<marmor_core::texture::
     })
 }
 
+fn scalar_gem_preset(name: &str) -> Option<marmor_core::Material> {
+    let (color, transmission, ior) = match name {
+        "ruby" => ([0.48, 0.015, 0.03, 1.0], 0.35_f32, 1.77_f32),
+        "emerald" => ([0.02, 0.36, 0.14, 1.0], 0.35, 1.58),
+        "sapphire" => ([0.03, 0.10, 0.52, 1.0], 0.35, 1.77),
+        "amethyst" => ([0.34, 0.08, 0.48, 1.0], 0.40, 1.55),
+        "diamond" => ([0.96, 0.98, 1.00, 1.0], 0.92, 2.42),
+        _ => return None,
+    };
+    let mut maps = marmor_core::texture::MaterialMaps::default();
+    maps.clearcoat = 0.65;
+    maps.clearcoat_roughness = 0.05;
+    Some(marmor_core::Material {
+        name: name.into(),
+        color,
+        metallic: 0.0,
+        roughness: 0.05,
+        transmission,
+        ior,
+        maps: Some(std::sync::Arc::new(maps)),
+        ..marmor_core::Material::default()
+    })
+}
+
 /// The material a `mat(...)` call describes (also the images of a sheet).
 fn material_from(scene: &mut Scene, mesh: &PolyMesh, kw: &HashMap<String, Val>, pos: &[Val], faces: Option<&[usize]>, ctx: &str) -> Result<marmor_core::Material, String> {
     let mname = kw.get("name").or_else(|| pos.first()).map(|v| v.as_str(ctx)).transpose()?.unwrap_or("mat").to_string();
+    let base_preset = if let Some(pv) = kw.get("preset") {
+        let pname = pv.as_str(ctx)?;
+        if let Some(gem) = scalar_gem_preset(pname) {
+            Some(gem)
+        } else {
+            let (mat, _) = marmor_core::paint_presets::preset(
+                pname,
+                &marmor_core::paint_presets::Settings::default(),
+                marmor_core::paint_presets::Tag { space: 0, seed: 0, preset: true },
+            )
+            .map_err(|e| format!("{ctx}: {e}"))?;
+            Some(mat)
+        }
+    } else {
+        None
+    };
     let mut rgba = if let Some(cv) = kw.get("color").or_else(|| pos.get(1)) {
         cv.as_rgba(ctx)?
+    } else if let Some(ref p) = base_preset {
+        p.color
     } else {
         // An image is multiplied by the scalar value, so without one the image is used as it is.
         if kw.contains_key("color_map") { [1.0; 4] } else { [0.78, 0.80, 0.84, 1.0] }
     };
     let orm = kw.contains_key("orm_map");
-    let metallic = kw.get("metallic").or_else(|| kw.get("m")).or_else(|| pos.get(2)).map(|v| v.as_num(ctx)).transpose()?.unwrap_or(if orm || kw.contains_key("metallic_map") { 1.0 } else { 0.0 }) as f32;
-    let roughness = kw.get("roughness").or_else(|| kw.get("r")).or_else(|| pos.get(3)).map(|v| v.as_num(ctx)).transpose()?.unwrap_or(if orm || kw.contains_key("roughness_map") { 1.0 } else { 0.5 }) as f32;
+    let def_m = base_preset.as_ref().map_or(if orm || kw.contains_key("metallic_map") { 1.0 } else { 0.0 }, |p| p.metallic);
+    let def_r = base_preset.as_ref().map_or(if orm || kw.contains_key("roughness_map") { 1.0 } else { 0.5 }, |p| p.roughness);
+    let metallic = kw.get("metallic").or_else(|| kw.get("m")).or_else(|| pos.get(2)).map(|v| v.as_num(ctx)).transpose()?.map(|v| v as f32).unwrap_or(def_m);
+    let roughness = kw.get("roughness").or_else(|| kw.get("r")).or_else(|| pos.get(3)).map(|v| v.as_num(ctx)).transpose()?.map(|v| v as f32).unwrap_or(def_r);
     if let Some(av) = kw.get("alpha").or_else(|| kw.get("opacity")).or_else(|| kw.get("a")).or_else(|| pos.get(4)) {
         rgba[3] = av.as_num(ctx)? as f32;
     }
@@ -956,6 +1000,8 @@ fn material_from(scene: &mut Scene, mesh: &PolyMesh, kw: &HashMap<String, Val>, 
         v.map(|c| c.clamp(0.0, 1.0))
     } else if kw.contains_key("emissive_map") {
         [1.0, 1.0, 1.0]
+    } else if let Some(ref p) = base_preset {
+        p.emissive
     } else {
         [0.0, 0.0, 0.0]
     };
@@ -963,23 +1009,29 @@ fn material_from(scene: &mut Scene, mesh: &PolyMesh, kw: &HashMap<String, Val>, 
         .get("emissive_strength")
         .map(|v| v.as_num(ctx))
         .transpose()?
-        .unwrap_or(1.0) as f32;
+        .map(|v| v as f32)
+        .unwrap_or_else(|| base_preset.as_ref().map_or(1.0, |p| p.emissive_strength));
     let transmission = kw
         .get("transmission")
         .map(|v| v.as_num(ctx))
         .transpose()?
-        .unwrap_or(0.0) as f32;
+        .map(|v| v as f32)
+        .unwrap_or_else(|| base_preset.as_ref().map_or(0.0, |p| p.transmission));
     let ior = kw
         .get("ior")
         .map(|v| v.as_num(ctx))
         .transpose()?
-        .unwrap_or(1.5) as f32;
+        .map(|v| v as f32)
+        .unwrap_or_else(|| base_preset.as_ref().map_or(1.5, |p| p.ior));
     let double_sided = kw
         .get("double_sided")
         .map(|v| v.as_bool(ctx))
         .transpose()?
-        .unwrap_or(false);
-    let maps = material_maps(scene, mesh, kw, rgba[3], faces, (&mname, ctx))?;
+        .unwrap_or_else(|| base_preset.as_ref().map_or(false, |p| p.double_sided));
+    let maps = match material_maps(scene, mesh, kw, rgba[3], faces, (&mname, ctx))? {
+        Some(m) => Some(m),
+        None => base_preset.and_then(|p| p.maps),
+    };
     Ok(marmor_core::Material {
         name: mname,
         color: rgba,
@@ -1279,6 +1331,7 @@ fn allowed_pipe_kwargs(op_name: &str) -> Option<&'static [&'static str]> {
         "conform" => &["target", "dir", "gap", "offset"],
         "mat" | "material" => &[
             "name",
+            "preset",
             "color",
             "metallic",
             "m",

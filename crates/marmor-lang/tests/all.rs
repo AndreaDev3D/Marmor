@@ -316,6 +316,8 @@ mod subsurf_uv_smooth_lang;
 mod surface_deform_blender;
 #[path = "surface_lang.rs"]
 mod surface_lang;
+#[path = "surface_trim.rs"]
+mod surface_trim;
 #[path = "text_blender_lang.rs"]
 mod text_blender_lang;
 #[path = "text_font_lang.rs"]

@@ -135,3 +135,33 @@ trim = surface_trim(host, [(-0.04,-0.08,0),(0.04,-0.08,0)],
         );
     }
 }
+
+#[test]
+fn scalar_material_presets_populate_pbr_and_allow_overrides() {
+    let source = r#"
+gem = sphere(0.01) | mat("my_ruby", preset="ruby")
+gold_part = box(0.02, 0.02, 0.02, at=(0.05,0,0)) | mat("my_gold", preset="gold", roughness=0.25)
+cloth = box(0.02, 0.02, 0.02, at=(0.10,0,0)) | mat("my_velvet", preset="velvet")
+"#;
+    let mut scene = Scene::new();
+    scene.strict_manifold = true;
+    eval_script(&mut scene, Dialect::Pipe, source).expect("scalar material presets");
+
+    let gem = scene.get_part("gem").expect("gem");
+    assert_eq!(gem.materials[0].name, "my_ruby");
+    assert!(gem.materials[0].transmission > 0.3);
+    assert!((gem.materials[0].ior - 1.77).abs() < 1e-4);
+    assert!(gem.materials[0].maps.as_ref().expect("clearcoat maps").clearcoat > 0.5);
+
+    let gold = scene.get_part("gold_part").expect("gold");
+    assert_eq!(gold.materials[0].name, "my_gold");
+    assert!(gold.materials[0].metallic > 0.9);
+    assert!((gold.materials[0].roughness - 0.25).abs() < 1e-4);
+
+    let cloth = scene.get_part("cloth").expect("cloth");
+    assert_eq!(cloth.materials[0].name, "my_velvet");
+    assert!(cloth.materials[0].maps.as_ref().expect("sheen maps").finish.has_sheen());
+
+    let glb = scene.export_scene_glb_bytes(true).expect("glb export with presets");
+    assert!(glb.starts_with(b"glTF"));
+}
