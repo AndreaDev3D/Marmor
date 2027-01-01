@@ -14,6 +14,7 @@
 - **Bodies with flat faces:** `sdf_hulls([[corners], ...], round=)` is a field of convex blocks with round edges: broken
   stone, ice, crystals, cut blocks. They melt into each other and into `sdf_cones`, and adapt like those.
 - `to_mesh(detail=, crumbs=0.03)` drops loose pieces smaller than that size, which strong relief leaves beside a body.
+  It also fills sealed cavities with less volume than a cube of that side: the slits left between blocks of `sdf_hulls`.
 - **Large cones and plates fields are several times faster:** `sdf_cones`, `sdf_plates`, `near` and `along` look up only
   the rows close to a point. A body of 3,000 cones or 13,000 plates is practical.
 - **Large cut-out sheets count as cards:** wide leaves, sails and fans may have up to 256 triangles each in `game_ready`.

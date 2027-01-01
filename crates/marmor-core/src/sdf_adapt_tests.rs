@@ -125,6 +125,27 @@ fn crumbs_can_be_made_larger() {
 }
 
 #[test]
+fn sealed_slits_are_dropped_and_real_hollows_stay() {
+    // Six thick walls round a flat hollow: 1.6 x 1.6 x 0.3 inside, volume about 0.77 (0.92 on a side).
+    let bar = |a: Vec3, b: Vec3, r: f64| cone(a, r, b, r);
+    let mut walls = Vec::new();
+    for k in 0..9 {
+        let y = -1.0 + 0.25 * f64::from(k);
+        walls.push(bar(Vec3::new(-1.0, y, 0.4), Vec3::new(1.0, y, 0.4), 0.25));
+        walls.push(bar(Vec3::new(-1.0, y, -0.4), Vec3::new(1.0, y, -0.4), 0.25));
+    }
+    for (x, y) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+        let d = if y == 0.0 { Vec3::new(0.0, 1.0, 0.0) } else { Vec3::new(1.0, 0.0, 0.0) };
+        walls.push(bar(Vec3::new(x, y, 0.0) - d, Vec3::new(x, y, 0.0) + d, 0.35));
+    }
+    let s = body(walls);
+    let inside = |crumbs: f64| mesh(&s, s.bounds().expect("bounds"), 0.2, 0.05, crumbs, &[], 1).expect("mesh").verts.iter().any(|v| v.x.abs() < 0.5 && v.y.abs() < 0.5 && v.z.abs() < 0.3);
+    assert!(inside(0.0), "the hollow is there");
+    assert!(inside(0.3), "a real hollow stays although it is flat");
+    assert!(!inside(1.2), "a hollow smaller than the crumbs is filled");
+}
+
+#[test]
 fn a_fold_through_the_surface_is_eased_away() {
     let s = body(vec![cone(Vec3::ZERO, 1.0, Vec3::ZERO, 1.0)]);
     let mut m = made(&s, 0.2, 0.1, 0.01);

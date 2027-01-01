@@ -581,7 +581,8 @@ fn untangle(m: &mut PolyMesh, faces: &[Vec<u32>], h: f64) -> Result<(), String> 
 }
 
 /// Drops loose crumbs and bubbles smaller than `least` in every direction: relief leaves them beside
-/// thin rims, and each one would cost triangles and a place in the texture.
+/// thin rims, and each one would cost triangles and a place in the texture. A sealed cavity counts by
+/// its volume: the slits left between blocks can be long, but nobody ever sees them.
 fn specks(faces: &mut Vec<Vec<u32>>, at: &mut Vec<Corner>, least: f64) {
     fn root(up: &mut [u32], mut v: u32) -> u32 {
         while up[v as usize] != v {
@@ -601,10 +602,17 @@ fn specks(faces: &mut Vec<Vec<u32>>, at: &mut Vec<Corner>, least: f64) {
         let e = size.entry(u64::from(*r)).or_insert((c.p, c.p));
         *e = (e.0.min(c.p), e.1.max(c.p));
     }
+    let mut volume: HashMap<u64, f64> = HashMap::default();
+    for f in faces.iter() {
+        let p = |k: usize| at[f[k] as usize].p;
+        let v: f64 = (1..f.len() - 1).map(|k| p(0).dot(p(k).cross(p(k + 1)))).sum();
+        *volume.entry(u64::from(of[f[0] as usize])).or_insert(0.0) += v / 6.0;
+    }
     let large = |r: u32| {
         size.get(&u64::from(r)).is_some_and(|(lo, hi)| {
             let d = *hi - *lo;
-            d.x.fmax(d.y).fmax(d.z) >= least
+            let v = volume.get(&u64::from(r)).copied().unwrap_or(0.0);
+            d.x.fmax(d.y).fmax(d.z) >= least && (v >= 0.0 || -v >= least * least * least)
         })
     };
     // A body that is nothing but specks stays as it is.
