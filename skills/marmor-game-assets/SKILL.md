@@ -41,7 +41,7 @@ game_ready(target_tris=20000, texture_size=2048, lods=[1.0, 0.45, 0.18], collisi
 | `ao_distance` | 0.25 for a car, or its cabin turns black |
 | `ao_pose` | For whatever opens: `"open:0.5"` (the clip `open` at 0.5 s) or `"jawOpen"` (a shape key). Shade measured shut leaves door frames and mouths black. `remove_hidden` then also keeps what shows only when open. For limbs a list, `["rest", "bend:1"]`: shade stays only where every pose is dark |
 | `ao_map`, `ao_map_size` | Only for models with repeating sheets: one small shadow map for the whole model on the second UV set, on by default. `false` for kit pieces. See `marmor-environments`, section 8 |
-| `focus`, `focus_scale` | Screens, dials, labels, eyes: up to 16 times the pixels |
+| `focus`, `focus_scale` | Screens, dials, labels, eyes: up to 16 times the pixels. `*` stands for any text: `focus=["gauge_*"]` |
 | `attr("detail", expr=)` on a part, before `game_ready` | Triangles stay that many times smaller at a place inside one part: beak, face, hands (2 to 3 is plenty) |
 | `focus_tris` | The same parts get up to 16 times more triangles than their size asks for: round eyes on a big animal |
 | `remove_hidden=true` | Drops whole parts that cannot be seen from outside, not single faces. Not for models that open |
@@ -233,5 +233,8 @@ crawler
 | Lint reports overlaps only after `game_ready` | The first level was reduced | `target_tris` above the model's own count |
 | Fins behind a grille cost most of the texture | Every hidden strip gets its share | `focus` on what is seen, or fewer, deeper fins |
 | A screen, label or lens is there in LOD0 and gone from LOD1 on | It lay in a pocket of 2 or 3 mm, and the simplifier closed the pocket above it | Lay it on the flat face on a dark bezel plate a little larger than itself, its top 0.5 mm above everything round it. Tried: readable in all four levels. A coarse level lifts a flat face by up to 1.5 mm: on a vehicle of 2.3 m with 21,000 triangles in LOD2 it took a glass slab standing 4.5 mm proud |
+| Ribs of a hose, a ladder rung or a cable end up as random facets | They were shape: hundreds of tiny rings that the simplifier tears apart | A plain tube, the ribs as relief: `paint(height=, expr=)` with `sin(6.28*along(PATH)/1.7)`, where `PATH` has rows with a way in the units of the model |
+| Steel rings round cloth turn into polygons and the cloth pokes through | Triangles are shared by area, and the cloth takes nearly all | `focus=["ring_*"], focus_tris=3`, and a budget that leaves the cloth its folds |
+| Saw teeth where the light leaves a fold | The fold was a sharp crease on a coarse grid | Round the crease in the formula, `sqrt(sin(a)^2 + 0.03)` instead of `abs(sin(a))`, and make the source grid twice as fine; only the baked source gets heavier |
 | Lowest level in shreds | Too few triangles for many small parts | `lods=[1.0, 0.5, 0.3]`, or no joint on tiny parts |
 | The door is shut for the player | A hull closes the opening | `collision="convex_parts"`, frame as separate boxes |
