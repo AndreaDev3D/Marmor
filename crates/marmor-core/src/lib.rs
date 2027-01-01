@@ -143,6 +143,7 @@ pub mod decimate_qem;
 pub mod tri_methods;
 pub mod vertex_random;
 pub mod vertex_warp;
+mod facets;
 pub mod facetools;
 pub mod skin;
 pub mod remesh_modes;

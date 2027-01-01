@@ -8,6 +8,7 @@
 //! list: `max(h * bump(y - at, 0.1) for at, h in PLATES)`.
 
 use crate::box_tree::{BoxTree, WORTH};
+use crate::facets::Facets;
 use crate::fmath::Fmath;
 use crate::math::{Aabb, Vec3};
 use crate::sdf::Sdf;
@@ -63,10 +64,10 @@ impl Rows {
         }
         Ok(Self { width, data: rows.concat(), tree: OnceLock::new(), frames: OnceLock::new() })
     }
-    fn iter(&self) -> std::slice::ChunksExact<'_, f64> {
+    pub(crate) fn iter(&self) -> std::slice::ChunksExact<'_, f64> {
         self.data.chunks_exact(self.width)
     }
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.data.len() / self.width
     }
     fn ends(&self, i: usize) -> (Vec3, Vec3) {
@@ -305,6 +306,8 @@ const FUNS: &[(&str, Fun, usize, usize, &str)] = &[
 const LIST_FUNS: &[(&str, &str)] = &[
     ("table", "table(v, LIST) with rows (v, value)"),
     ("polygon", "polygon(u, v, LIST) with corners (u, v)"),
+    ("facets", "facets(u, v, LIST[, pu, pv]) with rows (u0, v0, u1, v1, a, b, c[, a, b, c, ...])"),
+    ("facet_id", "facet_id(u, v, LIST[, pu, pv]) with rows (u0, v0, u1, v1, a, b, c[, a, b, c, ...])"),
     ("near", "near(LIST) with rows (x0,y0,z0, x1,y1,z1[, r0, r1[, way0, way1]])"),
     ("along", "along(LIST) with rows (x0,y0,z0, x1,y1,z1[, r0, r1[, way0, way1]])"),
     ("side_u", "side_u(LIST) with rows (x0,y0,z0, x1,y1,z1[, r0, r1[, way0, way1]])"),
@@ -339,6 +342,8 @@ enum Term {
     Call(Fun, Vec<Term>),
     Table(Arc<Curve>, Box<Term>),
     Polygon(Arc<Rows>, Box<Term>, Box<Term>),
+    /// Bodies with flat faces: the height of the topmost one, or its number.
+    Facets(Arc<Facets>, Box<Term>, Box<Term>, bool),
     Near(Arc<Rows>, Slots3, Ask),
     Strokes(Arc<Rows>, Slots3),
     /// The field, a fingerprint of it and where it is asked.
@@ -665,6 +670,12 @@ impl Term {
                 let own = (Some(data(&r.data)), r.len() as u32);
                 (Term::Polygon(r, u, v), all(6, &[a, b, own]), true)
             }
+            Term::Facets(f, u, v, id) => {
+                let ((u, a), (v, b)) = (one(u, env), one(v, env));
+                let (rows, period) = f.data();
+                let own = (Some(mixed(data(rows), data(&period))), 8 + 2 * f.load() as u32);
+                (Term::Facets(f, u, v, id), all(23 + u64::from(id), &[a, b, own]), true)
+            }
             Term::Near(r, at, ask) => {
                 let own = (Some(data(&r.data)), 2 * r.len() as u32);
                 let w = all(match ask { Ask::Distance => 7, Ask::Way => 8, Ask::SideU => 21, Ask::SideV => 22 }, &[own, (env[at[0]], 0), (env[at[1]], 0), (env[at[2]], 0)]);
@@ -774,6 +785,10 @@ impl Term {
             Term::Polygon(r, u, v) => {
                 let (u, v) = (u.eval(s), v.eval(s));
                 polygon(u, v, r.len(), |i| (r.data[2 * i], r.data[2 * i + 1]))
+            }
+            Term::Facets(f, u, v, id) => {
+                let q = [u.eval(s), v.eval(s)];
+                if *id { f.id(q) } else { f.at(q).0 }
             }
             Term::Near(rows, at, ask) => {
                 let p = at.map(|i| s[i]);
@@ -1297,6 +1312,27 @@ impl Reader<'_> {
                 }
                 return Ok(Term::Polygon(r, Box::new(u), Box::new(v)));
             }
+            "facets" | "facet_id" => {
+                let u = self.value()?;
+                self.want(",")?;
+                let v = self.value()?;
+                self.want(",")?;
+                let r = self.list(&format!("{name}()"))?;
+                let mut period = [0.0; 2];
+                if self.take(",") {
+                    for (k, p) in period.iter_mut().enumerate() {
+                        if k == 1 {
+                            self.want(",")?;
+                        }
+                        let Term::Num(n) = self.value()? else {
+                            return Err(format!("{name}() needs plain numbers as periods"));
+                        };
+                        *p = n;
+                    }
+                }
+                self.want(")")?;
+                return Ok(Term::Facets(Arc::new(Facets::new(r, period)?), Box::new(u), Box::new(v), name == "facet_id"));
+            }
             "near" | "along" | "side_u" | "side_v" | "strokes" => {
                 let r = self.list(&format!("{name}()"))?;
                 self.want(")")?;
@@ -1487,6 +1523,7 @@ mod tests {
             "TRI" => Some(Named::Rows(Rows::new(&[vec![0.0, 0.0], vec![4.0, 0.0], vec![0.0, 4.0]]).unwrap())),
             "BONES" => Some(Named::Rows(Rows::new(&[vec![0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.5, 0.5]]).unwrap())),
             "CHAIN" => Some(Named::Rows(Rows::new(&[vec![0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 5.0, 7.0], vec![0.0, 0.0, 2.0, 0.0, 0.0, 4.0, 0.0, 0.0, 7.0, 9.0]]).unwrap())),
+            "WALL" => Some(Named::Rows(Rows::new(&[vec![0.0, 0.0, 2.0, 2.0, 0.0, 0.0, 0.75, 1.0, 0.0, 1.0]]).unwrap())),
             "FAR" => Some(Named::Formula("r = hypot(x, y); r + K".into())),
             "LOOP" => Some(Named::Formula("LOOP + 1".into())),
             _ => None,
@@ -1556,6 +1593,9 @@ mod tests {
             ("table(9, LINE)", 2.0),
             ("polygon(1, 1, TRI)", -1.0),
             ("near(BONES)", 4.5),
+            ("facets(x - 2, 1, WALL)", 0.75),
+            ("facets(x - 2 + 4*6, 1, WALL, 6, 0) - facets(x - 2, 1, WALL)", 0.0),
+            ("facet_id(x, y, WALL)", -1.0),
             ("sum(a*b for a, b in LINE)", 6.0),
             ("max(b - a for a, b in LINE)", 1.0),
             ("min(x, y, z)", -4.0),

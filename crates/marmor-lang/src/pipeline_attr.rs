@@ -643,7 +643,7 @@ pub(super) fn eval_expr(p: &mut Parser, mesh: &PolyMesh, domain: Domain, src: &s
 /// Is it written in the formula language of `sdf_displace` and `paint`: steps separated by `;`, or
 /// a function only that language has, or the name of a formula of the script? A macro of the script with the same name wins.
 fn is_formula(p: &Parser, src: &str) -> bool {
-    const ONLY_THERE: [&str; 14] = ["at", "near", "along", "side_u", "side_v", "strokes", "polygon", "table", "mix", "bump", "mottle", "folds", "cells", "cell_id"];
+    const ONLY_THERE: [&str; 16] = ["at", "facets", "facet_id", "near", "along", "side_u", "side_v", "strokes", "polygon", "table", "mix", "bump", "mottle", "folds", "cells", "cell_id"];
     if src.contains(';') {
         return true;
     }
