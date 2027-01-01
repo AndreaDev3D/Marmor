@@ -29,6 +29,27 @@ pub struct Rows {
     pub data: Vec<f64>,
     /// For `near` and `along` over long lists, built when it is asked for the first time.
     tree: OnceLock<Option<BoxTree>>,
+    /// For `side_u` and `side_v`: at both ends of every row the way it runs and a direction across it.
+    frames: OnceLock<Vec<[(Vec3, Vec3); 2]>>,
+}
+
+/// What a formula asks about the nearest limb.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Ask {
+    Distance,
+    Way,
+    SideU,
+    SideV,
+}
+
+/// `u` turned square to `t`, or any direction that is.
+fn square_to(t: Vec3, u: Vec3) -> Vec3 {
+    let v = u - t * t.dot(u);
+    if v.len() > 1e-6 {
+        return v.normalized();
+    }
+    let a = if t.z.abs() < 0.9 { Vec3::new(0.0, 0.0, 1.0) } else { Vec3::new(1.0, 0.0, 0.0) };
+    (a - t * t.dot(a)).normalized()
 }
 
 impl Rows {
@@ -40,7 +61,7 @@ impl Rows {
         if let Some(i) = rows.iter().position(|r| r.len() != width) {
             return Err(format!("row {i} has {} numbers and row 0 has {width}: every row needs the same", rows[i].len()));
         }
-        Ok(Self { width, data: rows.concat(), tree: OnceLock::new() })
+        Ok(Self { width, data: rows.concat(), tree: OnceLock::new(), frames: OnceLock::new() })
     }
     fn iter(&self) -> std::slice::ChunksExact<'_, f64> {
         self.data.chunks_exact(self.width)
@@ -48,8 +69,40 @@ impl Rows {
     fn len(&self) -> usize {
         self.data.len() / self.width
     }
-    /// Rows as limbs: distance to the nearest one (the first of equal ones) and the way along it.
-    fn limb(&self, p: [f64; 3]) -> (f64, f64) {
+    fn ends(&self, i: usize) -> (Vec3, Vec3) {
+        let r = &self.data[i * self.width..];
+        (Vec3::new(r[0], r[1], r[2]), Vec3::new(r[3], r[4], r[5]))
+    }
+    /// The directions of all rows. A row that starts where the one before it ends goes on with its
+    /// directions, and both share the one in between, so that nothing jumps at the joint.
+    fn limb_frames(&self) -> Vec<[(Vec3, Vec3); 2]> {
+        let n = self.len();
+        let way: Vec<Vec3> = (0..n).map(|i| self.ends(i)).map(|(a, b)| (b - a).normalized()).collect();
+        let joined = |i: usize| i > 0 && i < n && (self.ends(i).0 - self.ends(i - 1).1).len() <= 1e-3 * (self.ends(i).1 - self.ends(i).0).len() && way[i].dot(way[i - 1]) > -0.9;
+        let mut out: Vec<[(Vec3, Vec3); 2]> = Vec::with_capacity(n);
+        for i in 0..n {
+            let start = if joined(i) { out[i - 1][1] } else { (way[i], square_to(way[i], Vec3::ZERO)) };
+            let t = if joined(i + 1) { (way[i] + way[i + 1]).normalized() } else { way[i] };
+            out.push([start, (t, square_to(t, square_to(way[i], start.1)))]);
+        }
+        out
+    }
+    /// How far `p` lies beside the nearest limb, in two directions that run along with it.
+    fn sides(&self, p: [f64; 3]) -> (f64, f64) {
+        let i = self.limb(p).2;
+        if i >= self.len() {
+            return (0.0, 0.0);
+        }
+        let (a, b) = self.ends(i);
+        let t = segment(p, &self.data[i * self.width..(i + 1) * self.width]).1;
+        let [(t0, u0), (t1, u1)] = self.frames.get_or_init(|| self.limb_frames())[i];
+        let along = t0.lerp(t1, t).normalized();
+        let u = square_to(along, u0.lerp(u1, t));
+        let q = Vec3::new(p[0], p[1], p[2]) - a.lerp(b, t);
+        (q.dot(u), q.dot(along.cross(u)))
+    }
+    /// Rows as limbs: distance to the nearest one (the first of equal ones), the way along it and its row.
+    fn limb(&self, p: [f64; 3]) -> (f64, f64, usize) {
         let (mut best, mut way, mut first) = (f64::INFINITY, 0.0, usize::MAX);
         let mut see = |i: usize| {
             let r = &self.data[i * self.width..(i + 1) * self.width];
@@ -66,7 +119,7 @@ impl Rows {
                 see(i);
             }),
         }
-        (best, way)
+        (best, way, first)
     }
     fn limb_tree(&self) -> Option<BoxTree> {
         if self.len() < WORTH || self.data.iter().any(|v| !v.is_finite()) {
@@ -153,6 +206,8 @@ const LIST_FUNS: &[(&str, &str)] = &[
     ("polygon", "polygon(u, v, LIST) with corners (u, v)"),
     ("near", "near(LIST) with rows (x0,y0,z0, x1,y1,z1[, r0, r1[, way0, way1]])"),
     ("along", "along(LIST) with rows (x0,y0,z0, x1,y1,z1[, r0, r1[, way0, way1]])"),
+    ("side_u", "side_u(LIST) with rows (x0,y0,z0, x1,y1,z1[, r0, r1[, way0, way1]])"),
+    ("side_v", "side_v(LIST) with rows (x0,y0,z0, x1,y1,z1[, r0, r1[, way0, way1]])"),
     ("strokes", "strokes(LIST) with rows (x0,y0,z0, x1,y1,z1, radius, amount)"),
     ("at", "at(FIELD) or at(FIELD, x, y, z)"),
     ("sum", "sum(v for a, b in LIST)"),
@@ -183,7 +238,7 @@ enum Term {
     Call(Fun, Vec<Term>),
     Table(Arc<Curve>, Box<Term>),
     Polygon(Arc<Rows>, Box<Term>, Box<Term>),
-    Near(Arc<Rows>, Slots3, bool),
+    Near(Arc<Rows>, Slots3, Ask),
     Strokes(Arc<Rows>, Slots3),
     /// The field, a fingerprint of it and where it is asked.
     Field(Arc<Sdf>, u64, Box<[Term; 3]>),
@@ -465,10 +520,10 @@ impl Term {
                 let own = (Some(data(&r.data)), r.len() as u32);
                 (Term::Polygon(r, u, v), all(6, &[a, b, own]), true)
             }
-            Term::Near(r, at, along) => {
+            Term::Near(r, at, ask) => {
                 let own = (Some(data(&r.data)), 2 * r.len() as u32);
-                let w = all(7 + u64::from(along), &[own, (env[at[0]], 0), (env[at[1]], 0), (env[at[2]], 0)]);
-                (Term::Near(r, at, along), w, true)
+                let w = all(match ask { Ask::Distance => 7, Ask::Way => 8, Ask::SideU => 21, Ask::SideV => 22 }, &[own, (env[at[0]], 0), (env[at[1]], 0), (env[at[2]], 0)]);
+                (Term::Near(r, at, ask), w, true)
             }
             Term::Strokes(r, at) => {
                 let own = (Some(data(&r.data)), 2 * r.len() as u32);
@@ -575,9 +630,14 @@ impl Term {
                 let (u, v) = (u.eval(s), v.eval(s));
                 polygon(u, v, r.len(), |i| (r.data[2 * i], r.data[2 * i + 1]))
             }
-            Term::Near(rows, at, along) => {
-                let (best, way) = rows.limb(at.map(|i| s[i]));
-                if *along { way } else { best }
+            Term::Near(rows, at, ask) => {
+                let p = at.map(|i| s[i]);
+                match ask {
+                    Ask::Distance => rows.limb(p).0,
+                    Ask::Way => rows.limb(p).1,
+                    Ask::SideU => rows.sides(p).0,
+                    Ask::SideV => rows.sides(p).1,
+                }
             }
             Term::Strokes(rows, at) => strokes(rows, at.map(|i| s[i])),
             Term::Field(f, _, at) => {
@@ -1082,7 +1142,7 @@ impl Reader<'_> {
                 }
                 return Ok(Term::Polygon(r, Box::new(u), Box::new(v)));
             }
-            "near" | "along" | "strokes" => {
+            "near" | "along" | "side_u" | "side_v" | "strokes" => {
                 let r = self.list(&format!("{name}()"))?;
                 self.want(")")?;
                 let ok = if name == "strokes" { r.width == 8 } else { matches!(r.width, 6 | 8 | 10) };
@@ -1090,7 +1150,7 @@ impl Reader<'_> {
                     return Err(format!("{}, these rows have {} numbers", usage(name), r.width));
                 }
                 let at = self.point();
-                return Ok(if name == "strokes" { Term::Strokes(r, at) } else { Term::Near(r, at, name == "along") });
+                return Ok(if name == "strokes" { Term::Strokes(r, at) } else { Term::Near(r, at, match name { "along" => Ask::Way, "side_u" => Ask::SideU, "side_v" => Ask::SideV, _ => Ask::Distance }) });
             }
             "at" => {
                 let (f, print) = match self.next() {
@@ -1249,7 +1309,28 @@ mod tests {
                     (best, way) = (d, r[8] + (r[9] - r[8]) * t);
                 }
             }
-            assert_eq!(rows.limb(p), (best, way), "{p:?}");
+            let got = rows.limb(p);
+            assert_eq!((got.0, got.1), (best, way), "{p:?}");
+        }
+    }
+
+    /// Around a limb that bends in space the two sides give the distance to its axis, and walking on
+    /// beside it they never jump, not even where two rows meet.
+    #[test]
+    fn sides_run_along_a_bent_limb_without_a_jump() {
+        let on = |t: f64| Vec3::new(3.0 * (t * 0.5).sin(), 3.0 * (t * 0.5).cos(), 0.8 * t);
+        let data: Vec<Vec<f64>> = (0..40).map(|i| (on(i as f64 * 0.3), on(i as f64 * 0.3 + 0.3))).map(|(a, b)| vec![a.x, a.y, a.z, b.x, b.y, b.z]).collect();
+        let rows = Rows::new(&data).unwrap();
+        let mut last: Option<(f64, f64)> = None;
+        for k in 30..1170 {
+            let c = on(k as f64 * 0.01);
+            let p = (c + Vec3::new(0.0, 0.0, 0.3)).to_array();
+            let (u, v) = rows.sides(p);
+            assert!(u.hypot(v) <= rows.limb(p).0 + 1e-9 && u.hypot(v) > 0.2, "{k}: {u} {v}");
+            if let Some((a, b)) = last {
+                assert!((u - a).hypot(v - b) < 0.02, "{k}: from {a} {b} to {u} {v}");
+            }
+            last = Some((u, v));
         }
     }
 
@@ -1261,6 +1342,7 @@ mod tests {
             ("-2**2", -4.0),
             ("-7 % 3", 2.0),
             ("along(CHAIN)", 6.0),
+            ("hypot(side_u(CHAIN), side_v(CHAIN))", 5.0),
             ("x if y > 0 else z", 1.0),
             ("0 < x < 5 and not y > 0", 1.0),
             ("x = abs(y); x + 1", 5.0),

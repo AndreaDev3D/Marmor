@@ -7,6 +7,8 @@
   closed mesh, no boxes to place, no ragged edges where a wall is thinner than the voxel. Loose crumbs and bubbles of
   a few cubes, left over by relief, are dropped. Where two sheets come so close that the
   surface would cross itself, that spot is eased by itself instead of failing.
+- **Patterns that follow a limb:** `side_u(LIST)` and `side_v(LIST)` in formulas tell where a point lies around the nearest
+  limb. Together with `along(LIST)` bark, fur and fibres run lengthwise on roots and branches that go any way.
 - **A calm shape for the simple mesh:** `game_ready(stand_in=[("slab", "slab_plain")])` makes the levels from a part without
   cracks and pores, and bakes the detailed part onto them. A cracked slab keeps a clean outline with 200 triangles.
 - **Light far levels for lattices:** the levels after the first close the smallest openings of a part, and cut its thinnest

@@ -150,6 +150,8 @@ Fold the leaf along its middle row, bend it down towards the tip, and make two o
 
 **Bone, driftwood, a tree trunk far away need no bake.** One drawn picture that repeats along the length, box mapped, and a darker strip of it for the inside of holes. A dusty foot on such a thing is the same pattern tinted with at most 35 % of the ground's colour, with a noisy border. A strip with a pattern of its own shows a line in the sun, and brown reads as a sock.
 
+- **Bark, fur and fibres that follow every limb:** give `near`, `along`, `side_u` and `side_v` one list of the middle lines of all limbs, with a way that runs on over each limb (rows of 10 numbers). `mottle(side_u(L)*6, side_v(L)*6, along(L)*0.5)` is then a lengthwise fold on a root, a trunk and a level branch alike. A pattern in `x y z` with a small factor at `z` runs across level branches.
+
 ## 6. Rocks, Ore and Minerals
 
 Rock breaks along planes, so it starts from flat faces, not from limbs. The steps are the same: blocks, sculpt, quads, bake.

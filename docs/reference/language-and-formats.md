@@ -1511,6 +1511,7 @@ One skin for the whole animal, a mouth that opens and eyes that shut. A worked e
 | `noise(x,y,z)`, `mottle(x,y,z[, seed[, octaves]])`, `folds(x,y,z[, seed])` | Noise 0 to 1 (0.5 on average), blotches 0 to 1, creases 0 to 1 |
 | `cells(x,y,z[, seed])`, `cell_id(x,y,z[, seed])` | Scales: 0 in the groove, up to about 0.6 in the middle; a random number for each |
 | `table(v, LIST)`, `polygon(u, v, LIST)` | Smooth curve through rows (v, value); signed distance to an outline |
+| `side_u(LIST)`, `side_v(LIST)` | How far the point lies beside the nearest limb of `near(LIST)`, in two directions that run along with the limb and do not jump at its joints. With `along` (rows with a way) they are coordinates that follow roots, branches and tentacles in any direction: long bark folds are `mottle(side_u(L)*6, side_v(L)*6, along(L)*0.5)` |
 | `near(LIST)`, `along(LIST)`, `strokes(LIST)` | Distance to the nearest segment, the way along it (0 to 1; with rows `x0,y0,z0, x1,y1,z1, r0,r1, way0,way1` from `way0` to `way1`, so that rings and wrinkles run on over a whole limb), soft strokes added up |
 | `at(FIELD[, x, y, z])` | The value of a distance field: how deep inside or how far outside |
 | `sum(v for a, b in LIST)`, `min(...)`, `max(...)` | One shape or stripe per row |
