@@ -170,7 +170,7 @@ fn to_linear(c: [f32; 4]) -> [f32; 3] {
     })
 }
 
-fn color(kw: &Kw, key: &str, ctx: &str) -> Result<Option<[f32; 3]>, String> {
+pub(super) fn color(kw: &Kw, key: &str, ctx: &str) -> Result<Option<[f32; 3]>, String> {
     kw.get(key).map(|v| v.as_rgba(ctx).map(to_linear)).transpose()
 }
 

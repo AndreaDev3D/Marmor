@@ -11,7 +11,8 @@
   limb. Together with `along(LIST)` bark, fur and fibres run lengthwise on roots and branches that go any way.
 - **Detail maps for very large models:** `uv_along(LIMBS, size=2, map="detail")` lays a second UV map round and along trunks,
   branches and tails, closed round every limb. `detail_layer(color=, normal=, surface=, over="green")` shows small repeating
-  pictures over the baked textures in photos, as an engine's detail maps do.
+  pictures over the baked textures in photos, as an engine's detail maps do. With `patch="#RRGGBB"` a layer lies on top, like
+  moss or snow: sharp ragged edge, raised rim, thin shadow beside it.
 - **Patterns that are not cells:** the formula functions `ridges(u, v, ...)` (ridges that fork, join and run out, for bark,
   wrinkles and ripples) and `tiled(u, v, ...)` (noise). Both repeat without a seam after a given length, so that they can be
   bent, multiplied and added in a `tile_sheet`.

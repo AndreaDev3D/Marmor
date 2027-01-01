@@ -463,7 +463,7 @@ mod tests {
         let (mut trunk, leaves) = (wall(), wall());
         let uvs: Vec<Vec<[f32; 2]>> = trunk.faces.iter().enumerate().map(|(i, f)| vec![[i as f32, 2.0]; f.verts.len()]).collect();
         crate::marks::set_second_uvs(&mut trunk, "detail", uvs.clone());
-        let layer = crate::texture::Detail { color: None, normal: None, surface: None, over: crate::texture::Over::All, strength: 1.0 };
+        let layer = crate::texture::Detail { color: None, normal: None, surface: None, over: crate::texture::Over::All, strength: 1.0, patch: None };
         trunk.materials[0].maps = Some(std::sync::Arc::new(crate::texture::MaterialMaps { detail: vec![layer], ..Default::default() }));
         let mut all = PolyMesh::new();
         [&trunk, &leaves].iter().for_each(|m| all.append_mesh(m));

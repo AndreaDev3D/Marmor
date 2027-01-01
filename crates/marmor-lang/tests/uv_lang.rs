@@ -334,4 +334,6 @@ fn uv_along_and_detail_layer_explain_mistakes() {
     assert!(err("a = box(1,1,1) | detail_layer(color=\"x.png\")").contains("no second UV map"));
     let two = "L = [(0,0,0, 0,0,1, 1,1)]\na = box(1,1,1) | uv_along(L, map=\"detail\")";
     assert!(err(&format!("{two} | detail_layer()")).contains("at least one of"));
+    assert!(err(&format!("{two} | detail_layer(lift=0.1)")).contains("belongs to patch="));
+    assert!(err(&format!("{two} | detail_layer(patch=\"moss\")")).contains("detail_layer"));
 }

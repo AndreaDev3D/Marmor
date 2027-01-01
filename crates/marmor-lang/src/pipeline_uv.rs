@@ -108,7 +108,7 @@ pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
         "follow_active_quads" => &["seed", "active", "mode", "faces"],
         "uv_rectify" => &["region", "up", "margin", "faces"],
         "uv_along" => &["limbs", "size", "map", "faces"],
-        "detail_layer" => &["color", "normal", "surface", "over", "strength", "material"],
+        "detail_layer" => &["color", "normal", "surface", "over", "strength", "patch", "ragged", "lift", "material"],
         "smart_project" => &["angle", "margin", "area_weight", "aspect", "correct_aspect", "scale_to_bounds", "faces", "margin_method", "rotate_method"],
         "uv_pin" => &["faces", "verts", "clear", "invert"],
         "uv_reset" | "uvs_reverse" | "uv_weld" | "uv_overlap" => &["faces"],
@@ -175,7 +175,7 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "minimize_stretch" => "minimize_stretch(iterations=0, fill_holes=true, blend=0, faces=)",
         "uv_map" => "uv_map(\"name\")",
         "uv_along" => "uv_along(LIMBS, size=1, map=\"name\" (a second map; without it the active one), faces=\"all\")",
-        "detail_layer" => "detail_layer(color=\"file\", normal=\"file\", surface=\"file\", over=\"all\"|\"green\"|\"not_green\", strength=1, material=\"name\")",
+        "detail_layer" => "detail_layer(color=\"file\", normal=\"file\", surface=\"file\", over=\"all\"|\"green\"|\"not_green\", strength=1, patch=\"#RRGGBB\", ragged=0.2, lift=0.01, material=\"name\")",
         "uv_project" => "uv_project(\"cube\"|\"cylinder\"|\"sphere\"|\"view\", axis=|dir=|view=, center=, scale=|radius=, pole=\"pinch\"|\"fan\", direction=\"equator\"|\"poles\"|\"object\" (default equator from the front view; axis= means object), align=\"zx\"|\"zy\", seam=false, orthographic=false, camera=((pos),(rot)), fov=|ortho_scale=, shift=(x,y), camera_bounds=true, resolution=(1920,1080), scale_to_bounds=, clip_to_bounds=, aspect=, faces=) or uv_project(projectors=[\"top\", (x,y,z), ((pos), (rot)[, s]), ((pos), (rot), \"persp\", fov|\"ortho\", scale|\"pano\", scale[, (sx,sy)])], fov=, aspect=(x,y), scale=(u,v))",
         "uv_warp" => "uv_warp(offset=(u,v), scale=(u,v), rotate=deg, center=(0.5,0.5), from=((pos),(rot)), to=((pos),(rot)), axis_u=\"x\", axis_v=\"y\", faces=, vgroup=, invert_vgroup=false)",
         "lightmap_pack" => "lightmap_pack(margin=0.1, quality=12, map=\"name\", faces=)",
@@ -536,7 +536,7 @@ fn uv_along(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, V
 
 /// `detail_layer(...)`: small repeating textures on the second UV map, over the baked ones.
 fn detail_layer(p: &mut Parser, mesh: &PolyMesh, kw: &HashMap<String, Val>, ctx: &str) -> Result<PolyMesh, String> {
-    use marmor_core::texture::{Detail, Over};
+    use marmor_core::texture::{Detail, Over, Patch};
     if marks::second_uvs(mesh).is_none() {
         return Err(format!("{ctx}: the part has no second UV map; lay one first, e.g. uv_along(LIMBS, size=2, map=\"detail\")"));
     }
@@ -552,7 +552,18 @@ fn detail_layer(p: &mut Parser, mesh: &PolyMesh, kw: &HashMap<String, Val>, ctx:
             Some(o) => return Err(format!("{ctx}: over=\"{o}\" is not \"all\", \"green\" or \"not_green\"")),
         },
         strength: kw.get("strength").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(1.0).clamp(0.0, 2.0) as f32,
+        patch: match kw.get("patch") {
+            None => None,
+            Some(_) => Some(Patch {
+                color: super::paint_ops::color(kw, "patch", ctx)?.unwrap_or([1.0; 3]),
+                ragged: kw_num(kw, "ragged", 0.2, ctx)?.clamp(0.0, 2.0) as f32,
+                lift: kw_num(kw, "lift", 0.01, ctx)?.clamp(0.0, 0.2) as f32,
+            }),
+        },
     };
+    if let Some(k) = ["ragged", "lift"].iter().find(|k| layer.patch.is_none() && kw.contains_key(**k)) {
+        return Err(format!("{ctx}: {k}= belongs to patch=\"#RRGGBB\", the colour of a layer that lies on top with a sharp edge"));
+    }
     if layer.color.is_none() && layer.normal.is_none() && layer.surface.is_none() {
         return Err(format!("{ctx}: give at least one of color=, normal= and surface="));
     }

@@ -367,6 +367,55 @@ impl Over {
             Self::NotGreen => 1.0 - green,
         }
     }
+
+    /// How clearly the baked colour `c` belongs to the place: 0 on the border, larger inside.
+    fn inside(self, c: [f32; 3]) -> f32 {
+        match self {
+            Self::All => 1.0,
+            Self::Green => c[1] - c[0],
+            Self::NotGreen => c[0] - c[1],
+        }
+    }
+}
+
+/// A [`Detail`] that lies on top like a patch of moss or snow, with a sharp edge, instead of
+/// changing what is under it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Patch {
+    /// Linear colour; the detail's own colour picture still works on it as a factor.
+    pub color: [f32; 3],
+    /// How far the height picture (blue of the surface) pushes the edge in and out.
+    pub ragged: f32,
+    /// Thickness of the rim as a share of one repeat.
+    pub lift: f32,
+}
+
+/// Width of the raised rim, in the units of [`Over::inside`].
+const RIM: f32 = 0.09;
+
+impl Patch {
+    /// Where the baked colour is `c` and the height picture `h`: share covered, shadow on what
+    /// lies beside the patch (1 = none), and how much of its rim is here.
+    pub fn at(&self, over: Over, c: [f32; 3], h: f32) -> (f32, f32, f32) {
+        let step = |a: f32, b: f32, v: f32| {
+            let t = ((v - a) / (b - a)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        // The border lies a little outside, so that the patch hides the soft edge of the baked colour.
+        let f = over.inside(c) - 0.03 + self.ragged * (h - 0.5);
+        (step(-0.006, 0.006, f), 1.0 - 0.6 * step(-0.07, 0.0, f), 1.0 - step(0.0, RIM, f))
+    }
+
+    /// Tilt of the rim for the slope of the height picture over one repeat.
+    pub fn slope(&self, rim: f32, by_uv: f32) -> f32 {
+        (-by_uv * self.lift * self.ragged / RIM * rim).clamp(-2.0, 2.0)
+    }
+
+    /// Colour of the patch over the baked colour `under` (stored) and `base` (linear): its own at the rim, more of the baked one inside.
+    pub fn tint(&self, over: Over, under: [f32; 3], base: [f32; 3]) -> [f32; 3] {
+        let k = 0.6 * ((over.inside(under) - 0.05) / 0.12).clamp(0.0, 1.0);
+        std::array::from_fn(|i| self.color[i] + (base[i] - self.color[i]) * k)
+    }
 }
 
 /// Small textures that repeat on the second UV map over the baked ones, as an engine's detail maps:
@@ -381,6 +430,7 @@ pub struct Detail {
     pub surface: Option<Arc<Texture>>,
     pub over: Over,
     pub strength: f32,
+    pub patch: Option<Patch>,
 }
 
 /// Textures and the properties that only matter with them (plus clearcoat). See the module docs
@@ -817,4 +867,28 @@ pub fn profile_files(name: &str, m: &MaterialMaps, profile: Profile) -> Vec<(Str
         }),
     }
     out
+}
+
+#[cfg(test)]
+mod patch_tests {
+    use super::{Over, Patch};
+
+    #[test]
+    fn a_patch_ends_sharply_and_shades_what_lies_beside_it() {
+        let p = Patch { color: [0.1, 0.4, 0.3], ragged: 0.2, lift: 0.01 };
+        let at = |green: f32, h: f32| p.at(Over::Green, [0.3, 0.3 + green, 0.2], h);
+        let (k, _, rim) = at(0.2, 0.5);
+        assert_eq!((k, rim), (1.0, 0.0), "inside: covered, no rim");
+        let (k, shadow, _) = at(-0.2, 0.5);
+        assert_eq!((k, shadow), (0.0, 1.0), "far outside: nothing");
+        // The soft border of the baked colour, 0.1 wide, becomes one about 0.01 wide.
+        let part = (0..100).filter(|i| { let k = at(*i as f32 * 0.001, 0.5).0; k > 0.0 && k < 1.0 }).count();
+        assert!((8..=13).contains(&part), "{part}");
+        let beside = at(0.02, 0.5);
+        assert!(beside.0 == 0.0 && beside.1 < 0.6, "{beside:?}");
+        // The height picture moves the border.
+        assert!(at(0.03, 1.0).0 == 1.0 && at(0.03, 0.0).0 == 0.0);
+        assert!(p.slope(1.0, 10.0) < 0.0 && p.slope(0.0, 10.0) == 0.0);
+        assert_eq!(p.tint(Over::Green, [0.3, 0.33, 0.2], [0.5; 3]), p.color);
+    }
 }

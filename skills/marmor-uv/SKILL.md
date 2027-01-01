@@ -230,6 +230,8 @@ tree = load("tree_baked.glb", parts=["wood"])
   | detail_layer(color="moss_color.png", normal="moss_normal.png", surface="moss_surface.png", over="green")
 ```
 
+- **Moss, snow and sand lie on top, they do not blend.** A soft green haze on bark looks sprayed on. Lay the bark everywhere (`over="all"`) and then the moss as a patch: `detail_layer(color=, normal=, surface=, over="green", patch="#4F9484", ragged=0.22, lift=0.012)`. It replaces what is under it, its edge is sharp, the rim is raised, and a thin shadow lies beside it. The blue channel of its surface picture is the shape of the edge: large lobes (4 a metre), small ones (15 a metre), then the shoots. The baked green below only says where moss grows; its own soft border is hidden under the patch.
+- For this the baked moss must be clearly greener than red (0.1 or more in the stored colour). Olive moss does not pass; shift it a little to green.
 - The colour picture is a factor: 0.5 changes nothing. Keep its mean at 0.5, or the whole tree gets darker.
 - The pictures need no large spots. What catches the eye repeats visibly every two metres; spots belong into the baked textures.
 - The layer shows in `--mode photo` only. Hand the pictures, the size of a repeat and the rule for moss over to whoever writes the shader.

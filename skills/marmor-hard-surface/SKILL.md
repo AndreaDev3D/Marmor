@@ -338,6 +338,10 @@ A hall full of machines (lift, compressor, console, crane), each small on one sh
 - Compare old and new file by name: nodes, places, clips, overall size. Only materials and triangles may differ.
 - Keep the old export in a folder beside it until the owner has seen the new one.
 
+### A Turned Ring With a Hole
+
+A `revolve` profile that does not touch the axis must come back to its first point: repeat that point at the end. Left open, the profile is closed over the axis, and a wheel or a collar turns into a solid disc.
+
 ## 11. Before You Hand Over
 
 1. `WT=ok NM=0` for every part; no `left sharp` or `clamped` in the log where you wanted a bevel.

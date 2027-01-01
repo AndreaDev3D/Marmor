@@ -202,6 +202,8 @@ One pattern is never enough. Build the height from four or five:
 7. Look at 2 by 2 repeats in grey. If the eye finds one shape again at once, it is too large or too single for the tile.
 
 **Repeats:** formulas in a `tile_sheet` do not close by themselves. `ridges` and `tiled` take the length after which they repeat (`pu`, `pv`, in their own units: frequency times size of the tile, whole numbers). Every pattern in the chain needs it, also the ones that only bend. Round a trunk or a log the same period closes the ring: `ridges(atan2(y, x)*24/6.2832, z*12, 24, 0)` has 24 ridges and no seam.
+- **Overlapping plates instead of cells.** Hardened lava, horn and some bark come in plates that wind up with the form. Cut the limb into `N` lanes with `side_u/side_v`, shift every second lane by half a plate, and let each plate rise toward its free edge: `fract(h/step + 0.5*lane)` gives the slope and the overhang. Cells from `cells()` on the same body look like a net.
+- **Sawn timber is sculpted too.** Bevels fail on splintered ends. Make the beam as a field with `sdf_displace`: a slow bend, saw marks across the grain 2 to 4 cm apart and half a millimetre deep, split lines along it, and ragged ends by moving the cutting plane with a stretched noise.
 
 ## 5. Sharp Lettering, Screens and Gauges
 

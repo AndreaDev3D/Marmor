@@ -1190,8 +1190,30 @@ impl<'a> Scene<'a> {
             if let Some((uv, u, v)) = &tex.detail {
                 let (uv, patch) = (at(uv), (width * width / slant) as f32 * t.uv_area[1]);
                 let under = read(&maps.base_color).unwrap_or([1.0; 4]);
+                let (under, baked, smooth) = ([under[0], under[1], under[2]], s.base, n);
                 for l in &maps.detail {
-                    let k = l.over.weight([under[0], under[1], under[2]]) * l.strength;
+                    if let Some(p) = l.patch {
+                        let read = |img: &Option<Arc<Texture>>, uv: [f32; 2]| img.as_ref().map(|i| i.sample_patch(uv, patch));
+                        let c = read(&l.surface, uv).unwrap_or([1.0, 0.5, 0.5, 1.0]);
+                        let (k, shadow, rim) = p.at(l.over, under, c[2]);
+                        s.base = s.base.map(|b| b * shadow);
+                        if k > 0.0 {
+                            let tint = p.tint(l.over, under, baked);
+                            let own = read(&l.color, uv).unwrap_or([0.5; 4]);
+                            s.base = std::array::from_fn(|i| s.base[i] * (1.0 - k) + k * (tint[i] * 2.0 * own[i] * c[0]).clamp(0.0, 1.0));
+                            s.rough = (s.rough * (1.0 - k) + k * 1.8 * c[1]).clamp(0.02, 1.0);
+                            s.metal *= 1.0 - k;
+                            let t = read(&l.normal, uv).unwrap_or([0.5, 0.5, 1.0, 1.0]);
+                            const D: f32 = 1.0 / 512.0;
+                            let by = |to: [f32; 2]| read(&l.surface, to).map_or(0.0, |h| (h[2] - c[2]) / D);
+                            let x = f64::from((2.0 * t[0] - 1.0) * l.strength + p.slope(rim, by([uv[0] + D, uv[1]])));
+                            let y = f64::from((2.0 * t[1] - 1.0) * l.strength + p.slope(rim, by([uv[0], uv[1] + D])));
+                            let own = (*u * x + *v * y + smooth * f64::from(2.0 * t[2] - 1.0).fmax(1e-3)).normalized();
+                            n = (n * f64::from(1.0 - k) + own * f64::from(k)).normalized();
+                        }
+                        continue;
+                    }
+                    let k = l.over.weight(under) * l.strength;
                     let read = |img: &Option<Arc<Texture>>| img.as_ref().filter(|_| k > 0.0).map(|i| i.sample_patch(uv, patch));
                     if let Some(c) = read(&l.color) {
                         s.base = std::array::from_fn(|i| (s.base[i] * (1.0 + k * (2.0 * c[i] - 1.0))).clamp(0.0, 1.0));
