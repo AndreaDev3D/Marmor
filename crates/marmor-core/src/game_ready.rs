@@ -628,7 +628,7 @@ fn paint_on_glass(scene: &mut Scene, names: &[String], o: &GameOptions, diag: f6
             (b.resolution, b.grow) = if b.grow > 0 { (s.min(bake::DRAFT_SIDE), s) } else { (s, 0) };
         }
         let list: Vec<&str> = own.iter().map(|p| p.0.as_str()).collect();
-        b.focus.retain(|f| list.contains(&f.as_str()));
+        b.focus.retain(|f| list.iter().any(|n| fits(f, n)));
         b.focus_on(&list)?;
         if !b.ao_alone.is_empty() {
             b.circles = own.iter().chain(&beside).map(|p| b.circle(&p.0)).collect();
@@ -768,7 +768,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     }
     let source: Vec<&PolyMesh> = parts.iter().map(|p| &*p.1).collect();
     let names_of_parts: Vec<&str> = parts.iter().map(|p| p.0.as_str()).collect();
-    if let Some(f) = o.bake.focus.iter().find(|f| !names_of_parts.contains(&f.as_str())) {
+    if let Some(f) = o.bake.focus.iter().find(|f| !names_of_parts.iter().any(|n| fits(f, n))) {
         return Err(format!("focus: '{f}' is not one of the baked parts ({})", names_of_parts.join(", ")));
     }
     // Which parts bring a UV layout that can stay. The others are unwrapped, and the log says why.
@@ -788,7 +788,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let soft = crate::bake::parallel(source.len(), |i| is_soft(source[i]));
     // A share grows with the root of the area, so a part that counts for `focus_tris` times as many
     // triangles counts as that much bigger, squared.
-    let counts_for = |i: usize| if o.bake.focus.iter().any(|f| f == names_of_parts[i]) { o.focus_tris * o.focus_tris } else { 1.0 };
+    let counts_for = |i: usize| if o.bake.focus.iter().any(|f| fits(f, names_of_parts[i])) { o.focus_tris * o.focus_tris } else { 1.0 };
     let sizes: Vec<(usize, f64)> = source.iter().enumerate().map(|(i, m)| (tri_count(m), counts_for(i) * (0..m.faces.len()).map(|f| m.face_area(f)).sum::<f64>())).collect();
     let before: usize = sizes.iter().map(|s| s.0).sum();
     let op = scene.next_op();
@@ -879,7 +879,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             if li > 0 {
                 b.maps.clear();
             }
-            b.focus.retain(|f| named.contains(&f.as_str()));
+            b.focus.retain(|f| named.iter().any(|n| fits(f, n)));
             b.focus_on(&named)?;
             if !b.ao_alone.is_empty() {
                 b.circles = piece.parts.iter().chain(&beside).map(|&i| b.circle(names_of_parts[i])).collect();

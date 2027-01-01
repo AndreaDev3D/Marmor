@@ -879,6 +879,10 @@ fn focus_gives_a_part_more_texels() {
     let plain = area("game_ready(target_tris=100, texture_size=256, lods=[1.0], name=\"a\")");
     let more = area("game_ready(target_tris=100, texture_size=256, lods=[1.0], name=\"a\", focus=\"screen\")");
     assert!(more > plain * 5.0, "{plain} -> {more}");
+    for (named, star) in [("bake(resolution=256, ao_rays=0, focus=[\"screen\"], focus_scale=4)", "bake(resolution=256, ao_rays=0, focus=[\"scr*\"], focus_scale=4)"), ("game_ready(target_tris=100, texture_size=256, lods=[1.0], name=\"a\", focus=\"screen\")", "game_ready(target_tris=100, texture_size=256, lods=[1.0], name=\"a\", focus=\"*een\")")] {
+        assert_eq!(area(named), area(star), "a star stands for any text");
+    }
+    assert!(fails("a = box(1,1,1)\nbake(focus=[\"b*\"])").contains("not one of the baked parts (a)"));
     assert!(fails("a = box(1,1,1)\nbake(focus=[\"b\"])").contains("not one of the baked parts (a)"));
     assert!(fails("a = box(1,1,1)\nbake(focus_scale=2)").contains("needs focus="));
     assert!(fails("a = box(1,1,1) | bake(256, focus=[\"a\"])").contains("statement"));

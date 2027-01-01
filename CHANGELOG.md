@@ -14,6 +14,7 @@
 - **Broken rock, rubble and masonry as relief:** `facets(u, v, LIST)` in formulas shows a list of bodies with flat faces from
   the front, each the lowest of its own planes; `facet_id` gives every body a number for its own tint. With periods the
   whole list repeats, for `tile_sheet`. A grid keeps hundreds of bodies quick.
+- **`focus=` takes patterns** in `bake()` and `game_ready()`: `focus=["gauge_*"]` means every part whose name begins so.
 - **Patterns that follow a limb:** `side_u(LIST)` and `side_v(LIST)` in formulas tell where a point lies around the nearest
   limb. Together with `along(LIST)` bark, fur and fibres run lengthwise on roots and branches that go any way.
 - **Detail maps for very large models:** `uv_along(LIMBS, size=2, map="detail")` lays a second UV map round and along trunks,
