@@ -9,6 +9,15 @@
   surface would cross itself, that spot is eased by itself instead of failing.
 - **Patterns that follow a limb:** `side_u(LIST)` and `side_v(LIST)` in formulas tell where a point lies around the nearest
   limb. Together with `along(LIST)` bark, fur and fibres run lengthwise on roots and branches that go any way.
+- **Detail maps for very large models:** `uv_along(LIMBS, size=2, map="detail")` lays a second UV map round and along trunks,
+  branches and tails, closed round every limb. `detail_layer(color=, normal=, surface=, over="green")` shows small repeating
+  pictures over the baked textures in photos, as an engine's detail maps do.
+- **Patterns that are not cells:** the formula functions `ridges(u, v, ...)` (ridges that fork, join and run out, for bark,
+  wrinkles and ripples) and `tiled(u, v, ...)` (noise). Both repeat without a seam after a given length, so that they can be
+  bent, multiplied and added in a `tile_sheet`.
+- `hypot(a, b[, c])` also works in `vcolor`, `set_position` and plain expressions, as it does in paint formulas.
+- **Very dense sculpts pass the strict check:** the self-intersection check may now work longer on a mesh with more faces, so
+  a body of a million faces is checked instead of refused.
 - **A calm shape for the simple mesh:** `game_ready(stand_in=[("slab", "slab_plain")])` makes the levels from a part without
   cracks and pores, and bakes the detailed part onto them. A cracked slab keeps a clean outline with 200 triangles.
 - **Light far levels for lattices:** the levels after the first close the smallest openings of a part, and cut its thinnest

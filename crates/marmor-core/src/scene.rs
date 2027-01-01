@@ -118,7 +118,7 @@ impl CachedPart {
             }
             crate::boolean::check_self_intersections(
                 &self.mesh,
-                crate::boolean::SELF_INTERSECTION_BUDGET,
+                crate::boolean::self_intersection_budget(&self.mesh),
             )
         })
     }
@@ -147,7 +147,7 @@ fn strict_surface_check(name: &str, mesh: &PolyMesh, inv: &MeshInvariants, what:
     if leaves_on_cards(mesh) {
         return Ok(());
     }
-    match crate::boolean::check_self_intersections_with_witness(mesh, crate::boolean::SELF_INTERSECTION_BUDGET) {
+    match crate::boolean::check_self_intersections_with_witness(mesh, crate::boolean::self_intersection_budget(mesh)) {
         (OverlapCheck::Clear, _) => Ok(()),
         (OverlapCheck::Overlap, _) if mesh.attrs.touching => Ok(()),
         (OverlapCheck::Overlap, witness) => {
@@ -1264,8 +1264,8 @@ impl Scene {
                 // Faces the part had when it passed before do not cross each other now.
                 let before = self.parts.get(&name).filter(|p| p.self_ix.get() == Some(&OverlapCheck::Clear));
                 match before.map(|p| changed_faces(&p.mesh, &mesh)) {
-                    Some(changed) => crate::boolean::check_self_intersections_near(&mesh, &changed, crate::boolean::SELF_INTERSECTION_BUDGET),
-                    None => crate::boolean::check_self_intersections_with_witness(&mesh, crate::boolean::SELF_INTERSECTION_BUDGET),
+                    Some(changed) => crate::boolean::check_self_intersections_near(&mesh, &changed, crate::boolean::self_intersection_budget(&mesh)),
+                    None => crate::boolean::check_self_intersections_with_witness(&mesh, crate::boolean::self_intersection_budget(&mesh)),
                 }
             };
             match self_ix {
@@ -1722,7 +1722,7 @@ impl Scene {
                 });
             }
             if let OverlapCheck::Overlap =
-                crate::boolean::check_self_intersections(&proto, crate::boolean::SELF_INTERSECTION_BUDGET)
+                crate::boolean::check_self_intersections(&proto, crate::boolean::self_intersection_budget(&proto))
             {
                 return Err(SceneError::InvariantViolation {
                     part: name,

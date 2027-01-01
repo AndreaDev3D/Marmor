@@ -1156,6 +1156,8 @@ struct TriTex {
     uv: [[f32; 2]; 3],
     /// Corner UVs of an occlusion image on the second UV map.
     uv2: Option<[[f32; 2]; 3]>,
+    /// Corner UVs of the detail textures on the second UV map, with the surface directions of +U and +V.
+    detail: Option<([[f32; 2]; 3], Vec3, Vec3)>,
     /// Surface directions of +U and +V (unit; zero where the UVs are degenerate).
     tangent: Vec3,
     bitangent: Vec3,
@@ -1195,15 +1197,23 @@ impl TriTex {
         let uv = corners.map(|c| maps.uv.apply(f.uvs.get(c).copied().unwrap_or([0.0, 0.0])));
         let p = corners.map(|c| mesh.verts[f.verts[c]]);
         let (e1, e2) = (p[1] - p[0], p[2] - p[0]);
-        let d = |k: usize, a: usize| (uv[k][a] - uv[0][a]) as f64;
-        let det = d(1, 0) * d(2, 1) - d(2, 0) * d(1, 1);
-        let (tangent, bitangent) = if det.abs() > 1e-18 {
-            (((e1 * d(2, 1) - e2 * d(1, 1)) * (1.0 / det)).normalized(), ((e2 * d(1, 0) - e1 * d(2, 0)) * (1.0 / det)).normalized())
-        } else {
-            (Vec3::ZERO, Vec3::ZERO)
+        let axes = |uv: &[[f32; 2]; 3]| {
+            let d = |k: usize, a: usize| (uv[k][a] - uv[0][a]) as f64;
+            let det = d(1, 0) * d(2, 1) - d(2, 0) * d(1, 1);
+            if det.abs() > 1e-18 {
+                (((e1 * d(2, 1) - e2 * d(1, 1)) * (1.0 / det)).normalized(), ((e2 * d(1, 0) - e1 * d(2, 0)) * (1.0 / det)).normalized())
+            } else {
+                (Vec3::ZERO, Vec3::ZERO)
+            }
         };
-        let uv2 = second.filter(|_| maps.occlusion_uv2).map(|l| corners.map(|c| l[fi].get(c).copied().unwrap_or([0.0, 0.0])));
-        Some(Self { maps: std::sync::Arc::clone(maps), uv, uv2, tangent, bitangent, round: None })
+        let (tangent, bitangent) = axes(&uv);
+        let on_second = second.map(|l| corners.map(|c| l[fi].get(c).copied().unwrap_or([0.0, 0.0])));
+        let uv2 = on_second.filter(|_| maps.occlusion_uv2);
+        let detail = on_second.filter(|_| !maps.detail.is_empty()).map(|uv| {
+            let (u, v) = axes(&uv);
+            (uv, u, v)
+        });
+        Some(Self { maps: std::sync::Arc::clone(maps), uv, uv2, detail, tangent, bitangent, round: None })
     }
 
     /// Texture reduction per image so about one texel lands on each pixel. `per_px` is the UV area

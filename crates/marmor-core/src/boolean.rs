@@ -4996,6 +4996,15 @@ pub fn has_self_intersections(mesh: &PolyMesh) -> bool {
 /// Candidate triangle-pair visits the strict/observe self-intersection check may spend.
 pub const SELF_INTERSECTION_BUDGET: u64 = 40_000_000;
 
+/// Pairs a dense mesh may spend per face: a sculpted field of a million faces needs more visits
+/// than a small part although every face has only its usual few neighbours.
+const SELF_INTERSECTION_PER_FACE: u64 = 200;
+
+/// The budget for one mesh: [`SELF_INTERSECTION_BUDGET`], or more in step with its faces.
+pub fn self_intersection_budget(mesh: &PolyMesh) -> u64 {
+    SELF_INTERSECTION_BUDGET.max(mesh.faces.len() as u64 * SELF_INTERSECTION_PER_FACE)
+}
+
 /// `has_self_intersections` with a work budget (candidate triangle pairs visited). Returns
 /// `Unverified` when the budget runs out before the mesh could be cleared.
 pub fn check_self_intersections(mesh: &PolyMesh, budget: u64) -> OverlapCheck {
@@ -5316,6 +5325,17 @@ mod tests {
         assert!(!point_in_tri_3d(Vec3::new(-1e-3, -0.5e-7, 0.0), &t));
         // Within 1e-7 of an edge: in.
         assert!(point_in_tri_3d(Vec3::new(0.5, -0.5e-7, 0.0), &t) && point_in_tri_3d(Vec3::new(-0.5e-7, 0.0, 0.0), &t));
+    }
+
+    #[test]
+    fn the_budget_grows_with_a_dense_mesh() {
+        let small = crate::primitives::make_box(1.0, 1.0, 1.0, 1);
+        assert_eq!(self_intersection_budget(&small), SELF_INTERSECTION_BUDGET);
+        let mut dense = small.clone();
+        let f = dense.faces[0].clone();
+        dense.faces.resize(300_000, f);
+        assert_eq!(self_intersection_budget(&dense), 300_000 * SELF_INTERSECTION_PER_FACE);
+        assert!(self_intersection_budget(&dense) > SELF_INTERSECTION_BUDGET);
     }
 
     #[test]

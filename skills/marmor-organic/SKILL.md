@@ -59,6 +59,10 @@ What makes it look grown:
 - **`blend` about half the radius of the thinner limb.** Less leaves a crease, more swallows the limb.
 - **Start a branch inside the trunk**, not on its surface, and let roots end below the soil.
 - **Old scars:** a ball half sunk into the limb, with a small blend.
+- **A chain of cones (`sdf_cones`) wants a small `blend`**, about a tenth of the radius or less. With more, every joint of the chain swells and the strand looks like a string of beads. Use many short segments along a smooth curve instead.
+- **Strands must begin and end inside another strand.** An end that hangs in the open stays as a blunt stub, even when its radius is small.
+- **One body too large for one texture:** keep one field and mesh it in pieces, each with its own texture. Let both pieces run past the border and let each sink below the other over that length: `sdf_displace(expr="-d*smoothstep(-o, o, z - zc)")` for the lower one, the same with `smoothstep(o, -o, z - zc)` for the upper one, cut `o` beyond the border. The two surfaces then cross at a flat angle. A lip or a groove at the border always shows as a dark crack. Write all patterns in the coordinates of the whole, so that they run on across the border.
+- **A light mesh to walk on** comes from the same cones: only those thicker than what a player can touch, `to_mesh` with a coarse voxel, no relief. Two walls closer than the voxel merge or cross; make the voxel smaller than the narrowest gap.
 - `threshold=0` keeps the size; the default grows the shape. `voxel` about a quarter of the thinnest radius. A warning about coarse voxels is fine for a first look.
 
 A chain of `add(b, blend=)` or a `skin()` over a skeleton does the same for two limbs, but both fail where three limbs meet close together. The field never does.
@@ -257,7 +261,7 @@ features(rock)
 - Cut the flat foot in the field (`sdf_cut(box)`), not on the mesh. Let every stone reach 0.2 to 1 m under its pivot.
 - **`ao` in a paint formula is the shade itself: high = deep in a corner.** `smoothstep(0.32, 0.8, ao)` darkens the cracks; the other way round it paints the open faces.
 - Pebbles, crumbs and grains: `cells(...)` grows from 0 at the border of a cell to its middle, so a pebble is `smoothstep(0.16, 0.28, cells(P))*smoothstep(0.86, 0.90, cell_id(P))`. The opposite, high at the border, paints a net over the whole ground.
-- Cracks and veins: `cells(...)` is 0 in the groove and follows edges like real cracks. `abs(mottle(...) - 0.5) < small` makes closed loops that look like a drawn frame; for a vein take a tilted plane with noise, `abs((0.55*x+0.8*z)/s - 0.3 + 0.16*noise(...))`, times a `mottle` that breaks it.
+- Cracks and veins: `cells(...)` is 0 in the groove and follows edges like real cracks. For bark and wrinkles use `ridges` instead (marmor-texturing, "Patterns that grew"); cells there look like a Voronoi print. `abs(mottle(...) - 0.5) < small` makes closed loops that look like a drawn frame; for a vein take a tilted plane with noise, `abs((0.55*x+0.8*z)/s - 0.3 + 0.16*noise(...))`, times a `mottle` that breaks it.
 - Ice: dark blue in the depth, pale edges, a white crust on top (`nz`). Lava: glow only in the cracks and only near the ground. Lime stone: thin level rings (`sin(z/0.016 + 6*noise)`), ochre streaks that run down.
 - Helpers (`half`, `body`) stay in the scene and are baked too: `del("half")` before `game_ready`, one name for each `del`.
 - Shells and other thin walls need a larger `cage=` in `game_ready`, or the bake reads the other side.

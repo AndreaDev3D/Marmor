@@ -14,6 +14,7 @@ A UV map says which spot of a picture lands on which spot of the model. Command 
 | Only `smart_mat`, `paint`, `decal`, `text_decal` | Nothing. `bake()` and `game_ready()` make the UVs. |
 | A logo or picture on one spot | `decal("logo.png", face="front", position=(0, 0.3), size=0.5)`, then `bake()`. No UVs. |
 | A fine detail that repeats along a line on a large thing (seam, zip, weld, rivets) | No bigger texture: a strip on top with a small sheet, `uv_trim(..., along="grid")`. `marmor-environments`, section 3. |
+| A very large grown thing (giant tree, whale) that looks blurred from near | No bigger texture: bake as usual, then `uv_along(LIMBS, size=2, map="detail")` and two or three small repeating pictures (section 4, "Detail maps"). |
 | A tiling photo (brick, wood, metal) | Section 4: `uv_tile` or a `tile_sheet`. No unwrap. |
 | Certain faces must show certain parts of an image (atlas, label sheet) | Section 5: `uv_fit`. No unwrap. |
 | Someone paints the texture in Photoshop, Krita or Substance | Unwrap (section 3), export the layout, apply the painted file (section 6). |
@@ -216,6 +217,23 @@ game_ready(name="ruin")                 # the log says: shared sheets kept: bric
 - Marmor treats colour files as sRGB and data files as plain numbers by argument, so a file in the wrong argument looks wrong. **Glossiness** is the opposite of roughness: invert it first. A Unity mask map has another channel order, so split it.
 - **DirectX or OpenGL normal map?** File names often say `_dx` or `_gl`. In the picture, a bump whose **upper** edge is light green is OpenGL. The wrong choice turns bumps into dents. For DirectX (Unreal, many game textures) add `normal_format="directx"`.
 - **Limits:** PNG or baseline JPEG, up to 8192 px a side and 64 MB a file. Progressive JPEGs must be saved again. Any proportions work; for games use powers of two.
+
+### Detail maps: near looks at very large models
+
+A tree 50 m high with three 2048 textures has about 60 pixels per metre. From far that is enough, from near it is a blur. Games keep the baked textures for the large forms and lay a small picture over them that repeats every metre or two, only near the camera.
+
+```
+LIMBS = [...]                       # the rows the limbs were built from, with radii
+tree = load("tree_baked.glb", parts=["wood"])
+  | uv_along(LIMBS, size=2, map="detail")
+  | detail_layer(color="bark_color.png", normal="bark_normal.png", surface="bark_surface.png", over="not_green")
+  | detail_layer(color="moss_color.png", normal="moss_normal.png", surface="moss_surface.png", over="green")
+```
+
+- The colour picture is a factor: 0.5 changes nothing. Keep its mean at 0.5, or the whole tree gets darker.
+- The pictures need no large spots. What catches the eye repeats visibly every two metres; spots belong into the baked textures.
+- The layer shows in `--mode photo` only. Hand the pictures, the size of a repeat and the rule for moss over to whoever writes the shader.
+- Lay it on the levels of detail seen from near, not on the far ones.
 
 ## 5. Put faces on exact spots of an image
 

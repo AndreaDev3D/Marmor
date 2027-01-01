@@ -992,7 +992,7 @@ impl<'a> Scene<'a> {
                     _ => lin3(t.base),
                 },
                 mat: Some(mesh.faces[t.face].mat_id as usize).filter(|&m| m < bare && !plain).unwrap_or(bare),
-                uv_area: tex.as_ref().map_or([0.0; 2], |x| [area(x.uv), x.uv2.map_or(0.0, area)]),
+                uv_area: tex.as_ref().map_or([0.0; 2], |x| [area(x.uv), x.detail.map_or(0.0, |d| area(d.0))]),
                 tex,
                 round: t.is_smooth,
                 sides: if style.wire == Wire::Triangles { 7 } else { t.sides },
@@ -1186,6 +1186,25 @@ impl<'a> Scene<'a> {
                 let (x, y, z) = ((c[0] as f64 - 0.5) * k, (c[1] as f64 - 0.5) * k, c[2] as f64 * 2.0 - 1.0);
                 let (u, v) = tex.axes(b, n);
                 n = (u * x + v * y + n * z.fmax(1e-3)).normalized();
+            }
+            if let Some((uv, u, v)) = &tex.detail {
+                let (uv, patch) = (at(uv), (width * width / slant) as f32 * t.uv_area[1]);
+                let under = read(&maps.base_color).unwrap_or([1.0; 4]);
+                for l in &maps.detail {
+                    let k = l.over.weight([under[0], under[1], under[2]]) * l.strength;
+                    let read = |img: &Option<Arc<Texture>>| img.as_ref().filter(|_| k > 0.0).map(|i| i.sample_patch(uv, patch));
+                    if let Some(c) = read(&l.color) {
+                        s.base = std::array::from_fn(|i| (s.base[i] * (1.0 + k * (2.0 * c[i] - 1.0))).clamp(0.0, 1.0));
+                    }
+                    if let Some(c) = read(&l.surface) {
+                        s.base = s.base.map(|b| b * (1.0 + k * (c[0] - 1.0)));
+                        s.rough = (s.rough * (1.0 + k * (2.0 * c[1] - 1.0))).clamp(0.02, 1.0);
+                    }
+                    if let Some(c) = read(&l.normal) {
+                        let (x, y, z) = (f64::from((2.0 * c[0] - 1.0) * k), f64::from((2.0 * c[1] - 1.0) * k), f64::from(2.0 * c[2] - 1.0));
+                        n = (*u * x + *v * y + n * z.fmax(1e-3)).normalized();
+                    }
+                }
             }
             s.t = tex.tangent;
         }

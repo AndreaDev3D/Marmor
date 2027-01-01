@@ -347,6 +347,42 @@ impl Finish {
     }
 }
 
+/// Where a [`Detail`] lies, by the baked colour under it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Over {
+    All,
+    /// Where green is stronger than red: moss, grass, lichen.
+    Green,
+    NotGreen,
+}
+
+impl Over {
+    /// Share of the detail on the baked colour `c` (as stored in the image).
+    pub fn weight(self, c: [f32; 3]) -> f32 {
+        let t = ((c[1] - c[0]) / 0.06).clamp(0.0, 1.0);
+        let green = t * t * (3.0 - 2.0 * t);
+        match self {
+            Self::All => 1.0,
+            Self::Green => green,
+            Self::NotGreen => 1.0 - green,
+        }
+    }
+}
+
+/// Small textures that repeat on the second UV map over the baked ones, as an engine's detail maps:
+/// a model many metres high has too few baked pixels per metre for a near look. glTF has no slot for
+/// them, so they only show in photos; the engine lays them itself.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Detail {
+    /// Factor on the colour, 0.5 = unchanged.
+    pub color: Option<Arc<Texture>>,
+    pub normal: Option<Arc<Texture>>,
+    /// Red: shade. Green: factor on the roughness, 0.5 = unchanged. Blue: height, for the engine.
+    pub surface: Option<Arc<Texture>>,
+    pub over: Over,
+    pub strength: f32,
+}
+
 /// Textures and the properties that only matter with them (plus clearcoat). See the module docs
 /// for the channel layout. The material's scalar values multiply the images, as in glTF.
 #[derive(Debug, Clone, PartialEq)]
@@ -381,6 +417,8 @@ pub struct MaterialMaps {
     /// Baked data maps that glTF has no slot for (height, curvature, thickness, ...), written by the
     /// texture export only.
     pub extra: Vec<(String, Arc<Texture>)>,
+    /// See [`Detail`]; not part of [`Self::textures`], because no file carries them.
+    pub detail: Vec<Detail>,
 }
 
 impl Default for MaterialMaps {
@@ -406,6 +444,7 @@ impl Default for MaterialMaps {
             uv: UvTransform::default(),
             shared: false,
             extra: Vec::new(),
+            detail: Vec::new(),
         }
     }
 }

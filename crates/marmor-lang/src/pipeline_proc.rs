@@ -22,6 +22,7 @@ use std::sync::Arc;
 mod sdf_ops;
 pub(super) use sdf_ops::voxel_note;
 pub(super) use sdf_ops::formula as sdf_formula;
+pub(super) use sdf_ops::numbers as sdf_numbers;
 #[path = "pipeline_meshops.rs"]
 mod mesh_ops;
 #[path = "pipeline_multires.rs"]
@@ -35,12 +36,12 @@ pub(super) const FUNCS: &[&str] =
     &["scatter", "scatter_volume", "points_of", "raycast", "proximity", "sample_surface", "dist_to"];
 
 /// Generic names also handled here; they stay redefinable by `def` so older scripts keep working.
-const SOFT_FUNCS: &[&str] = &["len", "sum", "bbox", "volume", "area", "centroid", "exp", "log", "pow", "min", "max", "clamp", "smoothstep", "floor", "ceil", "round", "sign"];
+const SOFT_FUNCS: &[&str] = &["len", "sum", "bbox", "volume", "area", "centroid", "exp", "log", "pow", "hypot", "min", "max", "clamp", "smoothstep", "floor", "ceil", "round", "sign"];
 
 /// The functions that give a value inside a formula (`attr(expr=)`, `set_position`, ...), for its
 /// "did you mean" hint.
 pub(super) const IN_FORMULA: &[&str] = &[
-    "abs", "acos", "area", "asin", "atan", "atan2", "bbox", "ceil", "centroid", "clamp", "cos", "deg", "dist_to", "exp", "floor", "len",
+    "abs", "acos", "area", "asin", "atan", "atan2", "bbox", "ceil", "centroid", "clamp", "cos", "deg", "dist_to", "exp", "floor", "hypot", "len",
     "log", "max", "min", "noise", "pick", "pow", "proximity", "rad", "rand", "random", "raycast", "round", "sample_surface", "sign", "sin", "smoothstep",
     "sqrt", "sum", "tan", "volume", "voronoi",
 ];
@@ -108,6 +109,7 @@ fn allowed_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "volume" | "area" | "centroid" => &["part"],
         "exp" | "log" | "floor" | "ceil" | "round" | "sign" => &["x"],
         "pow" => &["x", "y"],
+        "hypot" => &["a", "b", "c"],
         "min" | "max" => &[],
         "clamp" => &["x", "lo", "hi"],
         "smoothstep" => &["from", "to", "v"],
@@ -125,7 +127,7 @@ fn max_positional(name: &str) -> usize {
         "bbox" | "volume" | "area" | "centroid" => 1,
         "exp" | "log" | "floor" | "ceil" | "round" | "sign" => 1,
         "pow" => 2,
-        "clamp" | "smoothstep" => 3,
+        "clamp" | "smoothstep" | "hypot" => 3,
         "min" | "max" => 64,
         "len" | "sum" => 1,
         _ => 0,
@@ -380,6 +382,15 @@ fn maths(name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Resul
         "pow" => {
             let b = num(arg(pos, kw, 1, &["y"]), f64::NAN, "y", ctx).map_err(|_| format!("{ctx}: pow(x, y) needs two numbers"))?;
             x()?.fpowf(b)
+        }
+        // The same as in a paint formula: the length of (a, b) or (a, b, c).
+        "hypot" => {
+            let [a, b, c] = [(0, "a"), (1, "b"), (2, "c")].map(|(i, key)| arg(pos, kw, i, &[key]));
+            if a.is_none() || b.is_none() {
+                return Err(format!("{ctx}: hypot(a, b[, c]) needs two or three numbers"));
+            }
+            let (a, b, c) = (num(a, 0.0, "a", ctx)?, num(b, 0.0, "b", ctx)?, num(c, 0.0, "c", ctx)?);
+            a.fhypot(b).fhypot(c)
         }
         "clamp" => {
             let lo = num(arg(pos, kw, 1, &["lo"]), 0.0, "lo", ctx)?;

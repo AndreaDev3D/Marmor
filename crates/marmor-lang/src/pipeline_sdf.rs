@@ -486,7 +486,7 @@ fn eval(p: &mut Parser, name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx:
 }
 
 /// A row of numbers.
-fn numbers(v: &Val) -> Option<Vec<f64>> {
+pub(crate) fn numbers(v: &Val) -> Option<Vec<f64>> {
     match v {
         Val::List(l) => l.iter().map(|x| if let Val::Num(n) = x { Some(*n) } else { None }).collect(),
         _ => None,

@@ -300,3 +300,38 @@ fn normals_tools_in_scripts() {
     assert!(err("a = box(1,1,1) | normal_edit(\"directional\")").contains("target"));
     assert!(err("a = box(1,1,1) | face_strength(\"top\", \"huge\")").to_lowercase().contains("strength"));
 }
+
+const TRUNK: &str = "LIMB = [(0,0,0, 0,0,4, 1,1)]\ntrunk = cyl(1, 4, 24, at=(0,0,2)) | unwrap()";
+
+#[test]
+fn uv_along_lays_a_second_map_and_leaves_the_first() {
+    let (plain, _) = run(TRUNK);
+    let (s, _) = run(&format!("{TRUNK} | uv_along(LIMB, size=2, map=\"detail\")"));
+    let m = part(&s, "trunk");
+    let first = |m: &PolyMesh| m.faces.iter().map(|f| f.uvs.clone()).collect::<Vec<_>>();
+    assert_eq!(first(m), first(part(&plain, "trunk")));
+    assert_eq!(marks::uv_map_names(m), (vec!["UVMap".to_string(), "detail".to_string()], 0));
+    let second = marks::second_uvs(m).expect("second map");
+    // 2 pi / 2 = 3 repeats round the trunk, 4 / 2 along it.
+    let side: f32 = m
+        .faces
+        .iter()
+        .zip(second)
+        .filter(|(f, _)| f.verts.len() == 4)
+        .map(|(_, uv)| {
+            let wide = |k: usize| uv.iter().map(|c| c[k]).fold(f32::MIN, f32::max) - uv.iter().map(|c| c[k]).fold(f32::MAX, f32::min);
+            assert!((wide(1) - 2.0).abs() < 1e-4, "{uv:?}");
+            wide(0)
+        })
+        .sum();
+    assert!((side - 3.0).abs() < 1e-3, "{side}");
+}
+
+#[test]
+fn uv_along_and_detail_layer_explain_mistakes() {
+    assert!(err("a = box(1,1,1) | uv_along(3)").contains("list of limbs"));
+    assert!(err("L = [(0,0,0, 1,0)]\na = box(1,1,1) | uv_along(L)").contains("not 5 numbers"));
+    assert!(err("a = box(1,1,1) | detail_layer(color=\"x.png\")").contains("no second UV map"));
+    let two = "L = [(0,0,0, 0,0,1, 1,1)]\na = box(1,1,1) | uv_along(L, map=\"detail\")";
+    assert!(err(&format!("{two} | detail_layer()")).contains("at least one of"));
+}

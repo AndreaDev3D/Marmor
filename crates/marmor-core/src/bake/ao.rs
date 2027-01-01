@@ -374,7 +374,7 @@ fn smooth(value: &[f32], island: &[u32], side: usize, [x, y]: [usize; 2], step: 
 
 /// Does any material read the second UV set?
 pub fn reads_second_set(m: &PolyMesh) -> bool {
-    m.materials.iter().any(|x| x.maps.as_ref().is_some_and(|x| x.occlusion_uv2 && x.occlusion.is_some()))
+    m.materials.iter().any(|x| x.maps.as_ref().is_some_and(|x| x.occlusion_uv2 && x.occlusion.is_some() || !x.detail.is_empty()))
 }
 
 /// Give `out`, made by appending `parts` one after the other, the parts' second UV set, which
@@ -456,6 +456,19 @@ mod tests {
             // Close by, the plate does take some light.
             assert!(v > if x < 0.55 { 0.8 } else { 0.9 }, "beside the plate at {x}: {v}");
         }
+    }
+
+    #[test]
+    fn joining_keeps_the_second_uvs_of_detail_textures() {
+        let (mut trunk, leaves) = (wall(), wall());
+        let uvs: Vec<Vec<[f32; 2]>> = trunk.faces.iter().enumerate().map(|(i, f)| vec![[i as f32, 2.0]; f.verts.len()]).collect();
+        crate::marks::set_second_uvs(&mut trunk, "detail", uvs.clone());
+        let layer = crate::texture::Detail { color: None, normal: None, surface: None, over: crate::texture::Over::All, strength: 1.0 };
+        trunk.materials[0].maps = Some(std::sync::Arc::new(crate::texture::MaterialMaps { detail: vec![layer], ..Default::default() }));
+        let mut all = PolyMesh::new();
+        [&trunk, &leaves].iter().for_each(|m| all.append_mesh(m));
+        carry_second_set(&mut all, &[&trunk, &leaves]);
+        assert_eq!(crate::marks::second_uvs(&all).expect("second set")[..uvs.len()], uvs);
     }
 
     #[test]

@@ -180,6 +180,29 @@ bake(resolution=1024)
 - **Join, then paint**, or paint each piece and join with `add(b, material_mode="transfer")`. A plain `add(b)` gives `b` the paint of the target. A cut made after joining shows the first piece's colour inside every hole, so cut each piece first.
 - **At most 8 positions per part:** paint added, part moved, paint added again counts as two. Keep the part still and place the layers instead.
 
+### Patterns that grew: bend, multiply, add
+
+Plain `cells` (Voronoi) is the pattern everybody knows from a thousand procedural textures. It is right for scales, gravel and dried mud. On bark, skin and wood it looks wrong at once, also when it is stretched: every piece is a closed polygon with straight sides. Before you use a pattern for a large form, ask how the real thing came to be.
+
+| Real thing | How it came to be | Pattern |
+|---|---|---|
+| Bark, wrinkled skin, wind ripples, muscle strands | Pulled in one direction, tears open | `ridges(u, v, ...)`: ridges along v that fork, join and run out |
+| Flaking bark, slate, paint in layers | Comes off in sheets | Steps: `s = 4*tiled(...); (floor(s) + smoothstep(0, 0.2, fract(s)))/4` |
+| Dried mud, glaze, scales, pebbles | Shrinks or is packed evenly | `cells` |
+| Stains, moss, dust | Spreads | `mottle`, `tiled` |
+
+One pattern is never enough. Build the height from four or five:
+
+1. **Bend** the coordinates first with soft noise, so that nothing runs straight: `U = x + 0.16*(tiled(x*1.5, z, 3, 2, 1) - 0.5)`.
+2. **Large form:** `PLATE = smoothstep(0.02, 0.4, ridges(U*7, V*5, 14, 10, 2, 0.24) + 0.34*(EDGE - 0.5))`. The added noise makes the rims of the plates rough and the furrows unequal in width.
+3. **Add** smaller patterns on top of it: thin ridges, steps of flakes, fibres.
+4. **Multiply** what may only happen on the plates with `PLATE`, and breaks with a mask that lets them through here and there: `1 - (1 - CRACK)*MASK`. What is added everywhere also fills the furrows and looks like a print.
+5. Use `ridges` at two sizes: few deep furrows (about 5 a metre on a big tree) and many fine ones (12 a metre) that a slow mask makes strong in one place and weak in another. One size alone looks like zebra stripes.
+6. Ragged rims sell it: add two noises (6 and 26 a metre) to the ridge before the `smoothstep`, and let the furrow come up gradually. A hard step gives flat black bands.
+7. Look at 2 by 2 repeats in grey. If the eye finds one shape again at once, it is too large or too single for the tile.
+
+**Repeats:** formulas in a `tile_sheet` do not close by themselves. `ridges` and `tiled` take the length after which they repeat (`pu`, `pv`, in their own units: frequency times size of the tile, whole numbers). Every pattern in the chain needs it, also the ones that only bend. Round a trunk or a log the same period closes the ring: `ridges(atan2(y, x)*24/6.2832, z*12, 24, 0)` has 24 ridges and no seam.
+
 ## 5. Sharp Lettering, Screens and Gauges
 
 A decal is as sharp as the baked texture: at 200 px per metre a 2 cm letter is 4 pixels high. Choose by size:

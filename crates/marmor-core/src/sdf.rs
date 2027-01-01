@@ -1111,7 +1111,7 @@ pub(crate) fn sound(m: &PolyMesh, h: f64) -> Result<(), String> {
     if !inv.is_valid_solid() {
         return Err(format!("the voxel grid ({h:.4}) could not mesh this field cleanly (NM={}, B={}); use a smaller voxel", inv.non_manifold_edges, inv.boundary_edges));
     }
-    if let (crate::boolean::OverlapCheck::Overlap, at) = crate::boolean::check_self_intersections_with_witness(m, crate::boolean::SELF_INTERSECTION_BUDGET) {
+    if let (crate::boolean::OverlapCheck::Overlap, at) = crate::boolean::check_self_intersections_with_witness(m, crate::boolean::self_intersection_budget(m)) {
         let at = crate::validity::near(at);
         return Err(format!("the meshed surface passes through itself{at}; use a smaller voxel than {h:.4}"));
     }
@@ -1119,8 +1119,8 @@ pub(crate) fn sound(m: &PolyMesh, h: f64) -> Result<(), String> {
 }
 
 fn no_self_intersection(m: &PolyMesh) -> bool {
-    use crate::boolean::{check_self_intersections, OverlapCheck, SELF_INTERSECTION_BUDGET};
-    !matches!(check_self_intersections(m, SELF_INTERSECTION_BUDGET), OverlapCheck::Overlap)
+    use crate::boolean::{check_self_intersections, self_intersection_budget, OverlapCheck};
+    !matches!(check_self_intersections(m, self_intersection_budget(m)), OverlapCheck::Overlap)
 }
 
 /// Trilinear value and gradient (per unit cell) at local coordinates in `[0, 1]^3`; corner `c`

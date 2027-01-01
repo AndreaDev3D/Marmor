@@ -30,6 +30,8 @@ pub(super) const OPS: &[&str] = &[
     "minimize_stretch",
     "uv_map",
     "uv_project",
+    "uv_along",
+    "detail_layer",
     "uv_warp",
     "lightmap_pack",
     "follow_active_quads",
@@ -74,7 +76,7 @@ pub(super) const OPS: &[&str] = &[
 pub(super) fn lays_out(op: &str) -> bool {
     matches!(
         op,
-        "unwrap" | "uv" | "pack_islands" | "average_island_scale" | "minimize_stretch" | "uv_project" | "uv_warp" | "lightmap_pack" | "follow_active_quads" | "uv_rectify" | "smart_project" | "uvs_rotate"
+        "unwrap" | "uv" | "pack_islands" | "average_island_scale" | "minimize_stretch" | "uv_project" | "uv_warp" | "lightmap_pack" | "follow_active_quads" | "uv_rectify" | "uv_along" | "smart_project" | "uvs_rotate"
             | "align_rotation" | "uv_align" | "uv_weld" | "uv_merge" | "uv_snap" | "copy_mirrored_faces" | "arrange_islands" | "uv_stitch" | "uv_transform" | "uv_rip" | "uv_fit" | "uv_trim" | "uv_tile"
     )
 }
@@ -105,6 +107,8 @@ pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
         "lightmap_pack" => &["margin", "quality", "map", "faces"],
         "follow_active_quads" => &["seed", "active", "mode", "faces"],
         "uv_rectify" => &["region", "up", "margin", "faces"],
+        "uv_along" => &["limbs", "size", "map", "faces"],
+        "detail_layer" => &["color", "normal", "surface", "over", "strength", "material"],
         "smart_project" => &["angle", "margin", "area_weight", "aspect", "correct_aspect", "scale_to_bounds", "faces", "margin_method", "rotate_method"],
         "uv_pin" => &["faces", "verts", "clear", "invert"],
         "uv_reset" | "uvs_reverse" | "uv_weld" | "uv_overlap" => &["faces"],
@@ -144,7 +148,8 @@ pub(super) fn max_positional(op: &str) -> Option<usize> {
         "seam" | "clear_seam" | "minimize_stretch" | "uv_map" => 1,
         "seams_from_islands" | "average_island_scale" | "hide_seams" => 0,
         "pack_islands" | "uv_project" | "follow_active_quads" | "smart_project" | "uv_rectify" => 1,
-        "uv_warp" | "lightmap_pack" | "clear_custom_normals" => 0,
+        "uv_warp" | "lightmap_pack" | "clear_custom_normals" | "detail_layer" => 0,
+        "uv_along" => 2,
         "uv_pin" => 1,
         "uv_map_remove" | "align_rotation" | "uv_align" | "uv_merge" => 1,
         "uv_reset" | "uvs_rotate" | "uvs_reverse" | "uv_weld" | "uv_overlap" | "uv_randomize" | "uv_snap" | "copy_mirrored_faces"
@@ -169,6 +174,8 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "average_island_scale" => "average_island_scale(scale_uv=false, shear=false, faces=)",
         "minimize_stretch" => "minimize_stretch(iterations=0, fill_holes=true, blend=0, faces=)",
         "uv_map" => "uv_map(\"name\")",
+        "uv_along" => "uv_along(LIMBS, size=1, map=\"name\" (a second map; without it the active one), faces=\"all\")",
+        "detail_layer" => "detail_layer(color=\"file\", normal=\"file\", surface=\"file\", over=\"all\"|\"green\"|\"not_green\", strength=1, material=\"name\")",
         "uv_project" => "uv_project(\"cube\"|\"cylinder\"|\"sphere\"|\"view\", axis=|dir=|view=, center=, scale=|radius=, pole=\"pinch\"|\"fan\", direction=\"equator\"|\"poles\"|\"object\" (default equator from the front view; axis= means object), align=\"zx\"|\"zy\", seam=false, orthographic=false, camera=((pos),(rot)), fov=|ortho_scale=, shift=(x,y), camera_bounds=true, resolution=(1920,1080), scale_to_bounds=, clip_to_bounds=, aspect=, faces=) or uv_project(projectors=[\"top\", (x,y,z), ((pos), (rot)[, s]), ((pos), (rot), \"persp\", fov|\"ortho\", scale|\"pano\", scale[, (sx,sy)])], fov=, aspect=(x,y), scale=(u,v))",
         "uv_warp" => "uv_warp(offset=(u,v), scale=(u,v), rotate=deg, center=(0.5,0.5), from=((pos),(rot)), to=((pos),(rot)), axis_u=\"x\", axis_v=\"y\", faces=, vgroup=, invert_vgroup=false)",
         "lightmap_pack" => "lightmap_pack(margin=0.1, quality=12, map=\"name\", faces=)",
@@ -334,6 +341,8 @@ pub(super) fn dispatch(
         "minimize_stretch" => minimize_stretch(p, mesh, pos, kw, ctx),
         "uv_map" => uv_map(p, mesh, pos, kw, ctx),
         "uv_project" => uv_project(p, mesh, pos, kw, ctx),
+        "uv_along" => uv_along(p, mesh, pos, kw, ctx),
+        "detail_layer" => detail_layer(p, mesh, kw, ctx),
         "uv_warp" => uv_warp(p, mesh, kw, ctx),
         "lightmap_pack" => lightmap_pack(p, mesh, kw, ctx),
         "follow_active_quads" => follow_active_quads(p, mesh, pos, kw, ctx),
@@ -491,6 +500,74 @@ fn uv_map(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val
         if created { "added as a copy of the active map and made active" } else { "is active" },
         active + 1
     ));
+    Ok(out)
+}
+
+/// `uv_along(LIMBS, size=, map=, faces=)`: U round each limb in whole repeats, V along it.
+fn uv_along(p: &mut Parser, mesh: &PolyMesh, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<PolyMesh, String> {
+    let bad = || format!("{ctx}: needs the list of limbs, rows of (x0,y0,z0, x1,y1,z1[, r0,r1[, way0,way1]]), e.g. uv_along(LIMBS, size=2, map=\"detail\")");
+    let Some(Val::List(l)) = arg(pos, kw, 0, &["limbs"]) else { return Err(bad()) };
+    let list = l.iter().map(super::proc_ops::sdf_numbers).collect::<Option<Vec<_>>>().ok_or_else(bad)?;
+    let rows = marmor_core::formula::Rows::new(&list).map_err(|e| format!("{ctx}: {e}"))?;
+    let size = arg(pos, kw, 1, &["size"]).map(|v| v.as_num(ctx)).transpose()?.unwrap_or(1.0);
+    let wrap = rows.limb_wrap(size).map_err(|e| format!("{ctx}: {e}"))?;
+    let faces = face_sel(mesh, kw.get("faces"), ctx)?;
+    let mut out = mesh.clone();
+    let second = kw.get("map").map(|v| v.as_str(ctx)).transpose()?;
+    if second.is_some() && marks::uv_map_names(mesh).1 != 0 {
+        return Err(format!("{ctx}: map= writes the second UV map, so the first one must be active"));
+    }
+    let mut uvs: Vec<Vec<[f32; 2]>> = if second.is_some() {
+        marks::second_uvs(mesh).map_or_else(|| mesh.faces.iter().map(|f| vec![[0.0; 2]; f.verts.len()]).collect(), <[_]>::to_vec)
+    } else {
+        mesh.faces.iter().map(|f| f.uvs.clone()).collect()
+    };
+    for fi in faces.unwrap_or_else(|| (0..mesh.faces.len()).collect()) {
+        let corners: Vec<Vec3> = mesh.faces[fi].verts.iter().map(|&v| mesh.verts[v]).collect();
+        uvs[fi] = wrap.face(&corners);
+    }
+    match second {
+        Some(name) => marks::set_second_uvs(&mut out, name, uvs),
+        None => out.faces.iter_mut().zip(uvs).for_each(|(f, uv)| f.uvs = uv),
+    }
+    p.scene.push_note(format!("uv_along: a repeat is {size} long on {}", second.map_or("the active UV map".to_string(), |n| format!("the second UV map '{n}', exported as TEXCOORD_1"))));
+    Ok(out)
+}
+
+/// `detail_layer(...)`: small repeating textures on the second UV map, over the baked ones.
+fn detail_layer(p: &mut Parser, mesh: &PolyMesh, kw: &HashMap<String, Val>, ctx: &str) -> Result<PolyMesh, String> {
+    use marmor_core::texture::{Detail, Over};
+    if marks::second_uvs(mesh).is_none() {
+        return Err(format!("{ctx}: the part has no second UV map; lay one first, e.g. uv_along(LIMBS, size=2, map=\"detail\")"));
+    }
+    let mut image = |key: &str| kw.get(key).map(|v| p.scene.load_texture(v.as_str(ctx)?).map_err(|e| format!("{ctx}: {key}: {e}"))).transpose();
+    let layer = Detail {
+        color: image("color")?,
+        normal: image("normal")?,
+        surface: image("surface")?,
+        over: match kw.get("over").map(|v| v.as_str(ctx)).transpose()? {
+            None | Some("all") => Over::All,
+            Some("green") => Over::Green,
+            Some("not_green") => Over::NotGreen,
+            Some(o) => return Err(format!("{ctx}: over=\"{o}\" is not \"all\", \"green\" or \"not_green\"")),
+        },
+        strength: kw.get("strength").map(|v| v.as_num(ctx)).transpose()?.unwrap_or(1.0).clamp(0.0, 2.0) as f32,
+    };
+    if layer.color.is_none() && layer.normal.is_none() && layer.surface.is_none() {
+        return Err(format!("{ctx}: give at least one of color=, normal= and surface="));
+    }
+    let only = kw.get("material").map(|v| v.as_str(ctx)).transpose()?;
+    let mut out = mesh.clone();
+    let mut worn = 0;
+    for m in out.materials.iter_mut().filter(|m| only.is_none_or(|n| m.name == n)) {
+        if let Some(maps) = &mut m.maps {
+            std::sync::Arc::make_mut(maps).detail.push(layer.clone());
+            worn += 1;
+        }
+    }
+    if worn == 0 {
+        return Err(format!("{ctx}: no material with textures{} to lay it over; bake or load the part first", only.map_or(String::new(), |n| format!(" named \"{n}\""))));
+    }
     Ok(out)
 }
 

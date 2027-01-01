@@ -549,10 +549,10 @@ pub(crate) fn mesh(sdf: &Sdf, bb: Aabb, voxel: f64, detail: f64, crumbs: f64, fi
 /// Where the mesh passes through itself in a spot of a few cubes, the points there move towards the
 /// middle of their neighbours until the fold is gone. The shape changes by less than a small cube.
 fn untangle(m: &mut PolyMesh, faces: &[Vec<u32>], h: f64) -> Result<(), String> {
-    use crate::boolean::{check_self_intersections_with_witness, OverlapCheck, SELF_INTERSECTION_BUDGET};
+    use crate::boolean::{check_self_intersections_with_witness, self_intersection_budget, OverlapCheck};
     let mut seen: Vec<Vec3> = Vec::new();
     for _ in 0..EASE {
-        let (OverlapCheck::Overlap, Some(p)) = check_self_intersections_with_witness(m, SELF_INTERSECTION_BUDGET) else { return Ok(()) };
+        let (OverlapCheck::Overlap, Some(p)) = check_self_intersections_with_witness(m, self_intersection_budget(m)) else { return Ok(()) };
         // The same spot again: a wider ring.
         let again = seen.iter().filter(|q| (**q - p).len() < 6.0 * h).count();
         seen.push(p);

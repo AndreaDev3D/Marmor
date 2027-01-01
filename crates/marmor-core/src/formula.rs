@@ -87,6 +87,46 @@ impl Rows {
         }
         out
     }
+    /// Rows that follow one another as one limb: the first and the last row of every chain.
+    fn chains(&self) -> Vec<(usize, usize)> {
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for i in 0..self.len() {
+            let (a, b) = self.ends(i);
+            match out.last_mut() {
+                Some(c) if (a - self.ends(i - 1).1).len() <= 1e-3 * (b - a).len() => c.1 = i,
+                _ => out.push((i, i)),
+            }
+        }
+        out
+    }
+
+    /// Lays corners round and along limbs, for textures that repeat: U runs round the limb in whole
+    /// repeats, so that it closes without a seam, V along it. One repeat is about `size` long.
+    pub fn limb_wrap(&self, size: f64) -> Result<LimbWrap<'_>, String> {
+        if ![6, 8, 10].contains(&self.width) {
+            return Err(format!("the rows must be (x0,y0,z0, x1,y1,z1[, r0,r1[, way0,way1]]), not {} numbers", self.width));
+        }
+        if self.data.iter().any(|v| !v.is_finite()) || !(size.is_finite() && size > 0.0) {
+            return Err("size= and every number of the rows must be finite, and size= more than 0".into());
+        }
+        let chains = self.chains();
+        let (mut of, mut way, mut repeats) = (Vec::with_capacity(self.len()), Vec::with_capacity(self.len()), Vec::with_capacity(chains.len()));
+        for (k, &(from, to)) in chains.iter().enumerate() {
+            let (mut run, mut round, mut long) = (0.0, 0.0, 0.0);
+            for i in from..=to {
+                let r = &self.data[i * self.width..(i + 1) * self.width];
+                let l = (self.ends(i).1 - self.ends(i).0).len();
+                of.push(k);
+                way.push(if self.width == 10 { [r[8], r[9]] } else { [run, run + l] });
+                run += l;
+                round += l * if self.width >= 8 { (r[6] + r[7]) * 0.5 } else { 0.0 };
+                long += l;
+            }
+            repeats.push((std::f64::consts::TAU * round / long.fmax(1e-300) / size).round().fmax(1.0));
+        }
+        Ok(LimbWrap { rows: self, size, chains, of, way, repeats })
+    }
+
     /// How far `p` lies beside the nearest limb, in two directions that run along with it.
     fn sides(&self, p: [f64; 3]) -> (f64, f64) {
         let i = self.limb(p).2;
@@ -137,6 +177,65 @@ impl Rows {
     }
 }
 
+/// See [`Rows::limb_wrap`].
+pub struct LimbWrap<'a> {
+    rows: &'a Rows,
+    size: f64,
+    chains: Vec<(usize, usize)>,
+    of: Vec<usize>,
+    way: Vec<[f64; 2]>,
+    repeats: Vec<f64>,
+}
+
+impl LimbWrap<'_> {
+    /// UVs of a face's corners, all on the limb nearest to the middle of the face. Neighbours on the
+    /// same limb agree at their shared corners (apart from whole repeats).
+    pub fn face(&self, corners: &[Vec3]) -> Vec<[f32; 2]> {
+        let mid = corners.iter().fold(Vec3::ZERO, |a, &b| a + b) * (1.0 / corners.len().max(1) as f64);
+        let row = self.rows.limb([mid.x, mid.y, mid.z]).2;
+        if row >= self.of.len() {
+            return vec![[0.0; 2]; corners.len()];
+        }
+        let chain = self.of[row];
+        let n = self.repeats[chain];
+        let near = self.at(chain, mid)[0];
+        let uv: Vec<[f64; 2]> = corners
+            .iter()
+            .map(|&c| {
+                let [u, v] = self.at(chain, c);
+                [u - ((u - near) / n).round() * n, v]
+            })
+            .collect();
+        // Whole repeats taken away, which keeps the numbers small and changes no texture.
+        let base = [near.floor(), uv.first().map_or(0.0, |c| c[1].floor())];
+        uv.into_iter().map(|c| [(c[0] - base[0]) as f32, (c[1] - base[1]) as f32]).collect()
+    }
+
+    fn at(&self, chain: usize, p: Vec3) -> [f64; 2] {
+        let (rows, (from, to)) = (self.rows, self.chains[chain]);
+        let (mut best, mut i, mut t) = (f64::INFINITY, from, 0.0);
+        for k in from..=to {
+            let r = &rows.data[k * rows.width..(k + 1) * rows.width];
+            let (d2, at) = segment([p.x, p.y, p.z], r);
+            let d = d2.sqrt() - if rows.width >= 8 { r[6] + (r[7] - r[6]) * at } else { 0.0 };
+            if d < best {
+                (best, i, t) = (d, k, at);
+            }
+        }
+        let (a, b) = rows.ends(i);
+        // Past the two ends of the limb the way runs on.
+        let free = (p - a).dot(b - a) / (b - a).len_sq().fmax(1e-300);
+        let along = if i == from && free < 0.0 || i == to && free > 1.0 { free } else { t };
+        let [(t0, u0), (t1, u1)] = rows.frames.get_or_init(|| rows.limb_frames())[i];
+        let axis = t0.lerp(t1, t).normalized();
+        let u = square_to(axis, u0.lerp(u1, t));
+        let q = p - a.lerp(b, t);
+        let turn = q.dot(axis.cross(u)).fatan2(q.dot(u)) / std::f64::consts::TAU;
+        let [w0, w1] = self.way[i];
+        [turn * self.repeats[chain], (w0 + (w1 - w0) * along) / self.size]
+    }
+}
+
 /// What a name in a formula stands for in the script around it.
 pub enum Named {
     Num(f64),
@@ -164,7 +263,7 @@ impl Default for Point {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Fun {
     Abs, Sqrt, Sin, Cos, Tan, Asin, Acos, Atan, Exp, Log, Floor, Ceil, Round, Sign, Fract,
-    Atan2, Pow, Min, Max, Hypot, Clamp, Mix, Smoothstep, Bump, Noise, Mottle, Folds, Cells, CellId,
+    Atan2, Pow, Min, Max, Hypot, Clamp, Mix, Smoothstep, Bump, Noise, Mottle, Folds, Cells, CellId, Ridges, Tiled,
 }
 
 /// Name, function, fewest and most arguments, how it is written.
@@ -198,6 +297,8 @@ const FUNS: &[(&str, Fun, usize, usize, &str)] = &[
     ("folds", Fun::Folds, 3, 4, "folds(x, y, z[, seed])"),
     ("cells", Fun::Cells, 3, 4, "cells(x, y, z[, seed])"),
     ("cell_id", Fun::CellId, 3, 4, "cell_id(x, y, z[, seed])"),
+    ("ridges", Fun::Ridges, 2, 6, "ridges(u, v[, pu, pv[, seed[, bend]]])"),
+    ("tiled", Fun::Tiled, 2, 6, "tiled(u, v[, pu, pv[, seed[, octaves]]])"),
 ];
 
 /// Functions that read a list or a field of the script.
@@ -377,6 +478,50 @@ fn cell(p: [f64; 3], seed: i64) -> (f64, f64) {
     (f2.sqrt() - f1.sqrt(), (id >> 48) as f64 / 65_535.0)
 }
 
+/// How long the piece of a ridge is that one wave of [`ridges`] makes, in widths of a ridge.
+const RIDGE_LONG: f64 = 3.0;
+
+/// Ridges about 1 wide that run along v, 0 in the furrow and 1 on the crest. They fork, join and
+/// run out, as bark, wrinkled skin and wind ripples do: short waves of about the same direction
+/// are laid over each other and only the phase of their sum counts. `bend` is how far the
+/// direction of a wave may turn (radians), `period` after which u and v repeat (0: never).
+fn ridges(q: [f64; 2], period: [f64; 2], seed: i64, bend: f64) -> f64 {
+    // Whole cells in the period, each about 1 by RIDGE_LONG.
+    let whole = [0, 1].map(|a| {
+        let size = if a == 0 { 1.0 } else { RIDGE_LONG };
+        let n = if period[a] > 0.0 { (period[a] / size).round().fmax(1.0) } else { 0.0 };
+        (n as i64, if n > 0.0 { period[a] / n } else { size })
+    });
+    let c = [0, 1].map(|a| (q[a] / whole[a].1).floor() as i64);
+    let (mut re, mut im) = (0.0, 0.0);
+    for i in -2..=2i64 {
+        for j in -2..=2i64 {
+            let at = [c[0].saturating_add(i), c[1].saturating_add(j)];
+            let id = [0, 1].map(|a| if whole[a].0 > 0 { at[a].rem_euclid(whole[a].0) } else { at[a] });
+            for k in 0..2 {
+                let h = hash3(id[0], id[1], k, seed);
+                let r = |s: u32| (h >> s & 0xffff) as f64 / 65_536.0;
+                let d = [0, 1].map(|a| q[a] - (at[a] as f64 + r(16 * a as u32)) * whole[a].1);
+                let far = (d[0] * d[0] + d[1] * d[1] / (RIDGE_LONG * RIDGE_LONG)) / 4.0;
+                if far < 1.0 {
+                    let w = (1.0 - far) * (1.0 - far);
+                    let (s, c) = ((2.0 * r(32) - 1.0) * bend).fsin_cos();
+                    let (s, c) = (std::f64::consts::TAU * (c * d[0] + s * d[1] + r(48))).fsin_cos();
+                    (re, im) = (re + w * w * c, im + w * w * s);
+                }
+            }
+        }
+    }
+    let all = re.fhypot(im);
+    if all > 0.0 { 0.5 + 0.5 * re / all } else { 0.0 }
+}
+
+/// The noise of the script in a plane, 0..1, that repeats after the whole numbers `period` (0: never).
+fn tiled(q: [f64; 2], period: [f64; 2], seed: i64, octaves: f64) -> f64 {
+    let [pu, pv] = period.map(|p| p.fmax(0.0).round() as i64);
+    crate::noise::fbm_tiled(Vec3::new(q[0], q[1], 0.37), octaves.fmax(1.0).fmin(8.0) as usize, 0.5, seed as u64, [pu, pv, 0])
+}
+
 /// Signed distance to a closed outline, negative inside.
 pub(crate) fn polygon(u: f64, v: f64, n: usize, at: impl Fn(usize) -> (f64, f64)) -> f64 {
     let (mut best, mut inside) = (f64::INFINITY, false);
@@ -506,7 +651,7 @@ impl Term {
             Term::Call(f, args) => {
                 let (args, w): (Vec<Term>, Vec<Worth>) = args.into_iter().map(|a| a.remember(env)).unzip();
                 let mut w = all(200 + f as u64, &w);
-                let noise = matches!(f, Fun::Noise | Fun::Mottle | Fun::Folds | Fun::Cells | Fun::CellId);
+                let noise = matches!(f, Fun::Noise | Fun::Mottle | Fun::Folds | Fun::Cells | Fun::CellId | Fun::Ridges | Fun::Tiled);
                 w.1 = w.1.saturating_add(if noise { 2 * COSTLY } else { 2 });
                 (Term::Call(f, args), w, noise)
             }
@@ -741,6 +886,16 @@ fn call(f: Fun, a: &[Term], s: &mut State) -> f64 {
         Fun::Bump => {
             let t = v / or(1, 1.0);
             if t.abs() > 6.0 { 0.0 } else { (-t * t).fexp() }
+        }
+        Fun::Ridges | Fun::Tiled => {
+            let (q, period, seed) = ([v, or(1, 0.0)], [or(2, 0.0), or(3, 0.0)], or(4, 0.0) as i64);
+            if !q.iter().chain(&period).all(|c| c.is_finite()) {
+                return 0.0;
+            }
+            if f == Fun::Ridges {
+                return ridges(q, period, seed, or(5, 0.25));
+            }
+            tiled(q, period, seed, or(5, 1.0))
         }
         Fun::Noise | Fun::Folds | Fun::Mottle | Fun::Cells | Fun::CellId => {
             let p = [v, or(1, 0.0), or(2, 0.0)];
@@ -1277,6 +1432,54 @@ pub fn functions() -> Vec<&'static str> {
 mod tests {
     use super::*;
 
+    /// A limb 4 long and 1 thick in two rows that meet, and a thin one far away.
+    fn limbs() -> Rows {
+        Rows::new(&[vec![0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 1.0, 1.0], vec![0.0, 0.0, 2.0, 0.0, 0.0, 4.0, 1.0, 1.0], vec![9.0, 0.0, 0.0, 9.0, 0.0, 4.0, 0.05, 0.05]]).unwrap()
+    }
+
+    #[test]
+    fn a_texture_closes_round_a_limb_and_runs_on_over_its_joints() {
+        let rows = limbs();
+        let wrap = rows.limb_wrap(0.5).unwrap();
+        // 2 pi / 0.5 = 12.6 repeats, made whole; a thin limb still gets one.
+        assert_eq!(wrap.repeats, [13.0, 1.0]);
+        let (k, mut round) = (24, 0.0);
+        for i in 0..k {
+            let at = |i: usize, z: f64| {
+                let a = std::f64::consts::TAU * i as f64 / k as f64;
+                Vec3::new(a.fcos(), a.fsin(), z)
+            };
+            let uv = wrap.face(&[at(i, 1.9), at(i + 1, 1.9), at(i + 1, 2.1), at(i, 2.1)]);
+            let (wide, high) = (uv[1][0] - uv[0][0], uv[3][1] - uv[0][1]);
+            assert!((wide - 13.0 / k as f32).abs() < 1e-4, "{uv:?}");
+            assert!((high - 0.4).abs() < 1e-4, "{uv:?}");
+            round += wide;
+        }
+        assert!((round - 13.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn neighbours_agree_at_their_shared_corners() {
+        // The second row turns aside, so the two faces lie beside different rows.
+        let rows = Rows::new(&[vec![0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.5, 0.5], vec![0.0, 0.0, 2.0, 1.0, 0.0, 3.5, 0.5, 0.4]]).unwrap();
+        let wrap = rows.limb_wrap(1.0).unwrap();
+        let (a, b) = (Vec3::new(0.0, -0.5, 2.0), Vec3::new(0.3, -0.4, 2.0));
+        let low = wrap.face(&[a, b, Vec3::new(0.3, -0.4, 1.0), Vec3::new(0.0, -0.5, 1.0)]);
+        let high = wrap.face(&[a, b, Vec3::new(1.0, -0.4, 3.3), Vec3::new(0.8, -0.5, 3.3)]);
+        for c in 0..2 {
+            for d in 0..2 {
+                let gap = low[c][d] - high[c][d];
+                assert!((gap - gap.round()).abs() < 1e-4, "{low:?} {high:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn limb_wrap_says_what_it_needs() {
+        assert!(Rows::new(&[vec![0.0; 7]]).unwrap().limb_wrap(1.0).is_err());
+        assert!(limbs().limb_wrap(0.0).is_err());
+    }
+
     fn at(src: &str, p: [f64; 3]) -> Result<f64, String> {
         let mut find = |n: &str| match n {
             "K" => Some(Named::Num(3.0)),
@@ -1403,6 +1606,28 @@ mod tests {
         ] {
             let e = at(src, [0.0; 3]).expect_err(src);
             assert!(e.contains(says), "{src}: {e}");
+        }
+    }
+
+    #[test]
+    fn ridges_run_along_v_and_repeat_after_their_period() {
+        let crests = |step: [f64; 2]| {
+            let mut n = 0;
+            for line in 0..40 {
+                let at = |i: usize| ridges([3.7 * line as f64 * step[1] + i as f64 * 0.02 * step[0], 3.7 * line as f64 * step[0] + i as f64 * 0.02 * step[1]], [0.0; 2], 5, 0.25);
+                n += (1..2000).filter(|i| at(i - 1) < 0.5 && at(*i) >= 0.5).count();
+            }
+            n as f64 / (40.0 * 40.0)
+        };
+        let (across, along) = (crests([1.0, 0.0]), crests([0.0, 1.0]));
+        assert!((across - 1.0).abs() < 0.12 && along < 0.35, "{across} ridges across, {along} along");
+        for i in 0..500 {
+            let q = [i as f64 * 0.313, i as f64 * 0.171];
+            let v = ridges(q, [13.0, 8.0], 2, 0.3);
+            assert!((0.0..=1.0).contains(&v));
+            assert!((v - ridges([q[0] + 13.0, q[1] - 16.0], [13.0, 8.0], 2, 0.3)).abs() < 1e-9);
+            let t = |q: [f64; 2]| tiled(q, [7.0, 4.0], 1, 3.0);
+            assert!((t(q) - t([q[0] + 14.0, q[1] - 4.0])).abs() < 1e-9);
         }
     }
 

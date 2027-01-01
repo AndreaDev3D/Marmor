@@ -43,7 +43,7 @@ fn an_unknown_function_in_a_formula_lists_what_works_there() {
     // What the hint lists does work.
     for f in [
         "abs(x)", "acos(0.5)", "area(ball)", "asin(0.5)", "atan(x)", "atan2(y, x)", "pick(bbox(ball, get=\"min\"), 0)", "ceil(x)", "pick(centroid(ball), 0)", "clamp(x, 0, 1)",
-        "cos(x)", "deg(x)", "dist_to(ball)", "exp(x)", "floor(x)", "len([1, 2])", "log(2)", "max(x, y)", "min(x, y)", "noise(x, y, z)", "pick([1, 2], 0)", "pow(2, x)",
+        "cos(x)", "deg(x)", "dist_to(ball)", "exp(x)", "floor(x)", "hypot(x, y)", "len([1, 2])", "log(2)", "max(x, y)", "min(x, y)", "noise(x, y, z)", "pick([1, 2], 0)", "pow(2, x)",
         "proximity(ball, get=\"dist\")", "rad(x)", "rand(0, 1, index)", "random(index)", "raycast(ball, (0, 0, 9), (0, 0, -1), get=\"dist\")", "round(x)",
         "pick(sample_surface(ball, (x, y, z), get=\"point\"), 0)", "sign(x)", "sin(x)", "smoothstep(0, 1, x)", "sqrt(2)", "sum([1, 2])", "tan(x)", "volume(ball)", "voronoi(x, y, z)",
     ] {
@@ -51,6 +51,14 @@ fn an_unknown_function_in_a_formula_lists_what_works_there() {
             panic!("{f}: {e}");
         }
     }
+}
+
+#[test]
+fn hypot_in_a_shape_reads_like_hypot_in_paint() {
+    let s = eval("a = hypot(3, 4)\nb = hypot(2, 3, 6)").expect("numbers");
+    assert_eq!(["a", "b"].map(|n| s.scalars()[n]), [5.0, 7.0]);
+    eval("p = box(4, 4, 1) | subdivide(2) | vcolor(\"wind\", expr=\"(1, 1, 1, smoothstep(1, 3, hypot(x, y)))\")").expect("a colour by distance");
+    assert!(fails("a = hypot(3)").contains("needs two or three numbers"));
 }
 
 #[test]
