@@ -23,7 +23,7 @@ use marmor_core::hash::HashMap;
 pub(super) const CALLS: &[&str] = &[
     "spline", "circle_path", "arc_path", "spiral_path", "star_path", "rect_path", "resample", "trim", "reverse",
     "subdivide_path", "smooth_path", "fillet_path", "offset_path", "join_paths", "path_length", "pick", "ribbon", "boundary_paths", "section_path", "edge_path", "nurbs_circle", "nurbs_sphere", "nurbs_torus",
-    "nurbs_cylinder", "metaball", "text_path",
+    "nurbs_cylinder", "metaball", "text_path", "surface_trim",
 ];
 
 /// Path operations that also work as pipe ops on a path (`circle_path(1) | fillet_path(0.2)`),
@@ -49,6 +49,7 @@ pub(super) fn max_positional(name: &str) -> Option<usize> {
         "join_paths" => 64,
         "pick" => 2,
         "ribbon" => 2,
+        "surface_trim" => 3,
         "boundary_paths" => 1,
         "metaball" => 3,
         "text_path" => 2,
@@ -78,6 +79,7 @@ pub(super) fn allowed_kwargs(name: &str) -> Option<&'static [&'static str]> {
         "path_length" => &["path"],
         "pick" => &["list", "i", "index"],
         "boundary_paths" => &["part"],
+        "surface_trim" => &["host", "path", "profile", "dir", "limit", "tolerance", "step", "max_triangles", "closed", "sections"],
         "metaball" => &["elements", "elems", "balls", "threshold", "resolution", "res", "cell", "rot", "rotate", "at", "center", "z0"],
         "text_path" => &[
             "text", "size", "h", "height", "font", "spacing", "align", "line_spacing", "kerning", "resolution", "word_spacing", "align_y",
@@ -972,6 +974,35 @@ fn ribbon(pos: &[Val], kw: &HashMap<String, Val>, op_id: u32, ctx: &str) -> Resu
     Ok(Val::Mesh(m))
 }
 
+fn surface_trim(p: &mut Parser, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
+    use marmor_core::shrinkwrap::WrapDir;
+    use marmor_core::surface_trim::{surface_trim, SectionStation, TrimOptions};
+
+    let host = arg(pos, kw, 0, &["host"]).ok_or(format!("{ctx}: missing host"))?.as_mesh(ctx)?;
+    let guide = arg(pos, kw, 1, &["path"]).ok_or(format!("{ctx}: missing guide path"))?;
+    let profile = arg(pos, kw, 2, &["profile"]).ok_or(format!("{ctx}: missing profile"))?;
+    let closed = flag(&[], kw, 0, &["closed"], ctx)?;
+    let (points, closed, _) = shaped_path(guide, closed, ctx)?;
+    let direction = match kw.get("dir").map(|dir| super::wrap_dir_arg(dir, false, ctx)).transpose()? {
+        Some(WrapDir::Axis(axis)) => axis,
+        _ => -Vec3::Z,
+    };
+    let limit = num(&[], kw, 0, &["limit"], None, ctx)?;
+    let tolerance = num(&[], kw, 0, &["tolerance"], None, ctx)?;
+    let step = num(&[], kw, 0, &["step"], None, ctx)?;
+    let max_triangles = whole_count(num(&[], kw, 0, &["max_triangles"], Some(16_000.0), ctx)?, ctx)?;
+    let sections = kw.get("sections").map(|v| v.as_vec3_list(ctx)).transpose()?
+        .unwrap_or_default().into_iter().map(|v| SectionStation { fraction: v.x, width: v.y, height: v.z }).collect();
+    let options = TrimOptions { direction, limit, tolerance, step, max_triangles, closed, sections };
+    let (mesh, report) = surface_trim(&host, &points, &loop_xy(&path(profile, ctx)?.0), &options, p.scene.next_op())
+        .map_err(|e| format!("{ctx}: {e}"))?;
+    p.scene.push_note(format!(
+        "surface_trim: {} triangles, max probe error {:.6} {}",
+        report.triangles, report.max_probe_error, p.scene.unit.symbol(),
+    ));
+    Ok(Val::Mesh(mesh))
+}
+
 /// `rot=` / `at=` (one point) / `z0=` placement, as on the built-in primitives.
 fn place(v: Val, kw: &HashMap<String, Val>, ctx: &str) -> Result<Val, String> {
     let Val::Mesh(mut m) = v else { return Ok(v) };
@@ -1022,6 +1053,7 @@ pub(super) fn call(
             let op_id = p.scene.next_op();
             ribbon(pos, kw, op_id, ctx).and_then(|v| place(v, kw, ctx))
         }
+        "surface_trim" => surface_trim(p, pos, kw, ctx),
         "extrude2d" => return extrude2d(p, pos, kw, names, line, ctx),
         "boundary_paths" | "section_path" | "edge_path" => mesh_to_curve(name, pos, kw, ctx),
         "nurbs" | "bspline" => return nurbs_curve(p, pos, kw, ctx),

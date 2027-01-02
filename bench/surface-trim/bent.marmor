@@ -1,0 +1,6 @@
+units("m")
+host = sphere(0.14)
+guide = [(-0.045,-0.18,-0.012),(-0.012,-0.18,0.024),(0.048,-0.18,0.017)]
+profile = [(-0.005,0),(0.005,0),(0.005,0.003),(0.002,0.003),(0.002,0.006),(-0.005,0.006)]
+trim = surface_trim(host, guide, profile, dir="+y", limit=0.1,
+    tolerance=0.0002, step=0.02, max_triangles=800)

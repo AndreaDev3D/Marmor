@@ -5,6 +5,11 @@
 - **A loaded model keeps its skeleton:** `load("animal.glb")` brings bones and weights, also those of other programs, so
   `pose()` works on it, and the export writes them again. `load(..., clips=true)` brings its movements too. Opening a
   finished model (`render`, the viewer) does both by itself. A bone of a `.glb` from Marmor also says where it ends.
+- **`surface_trim(host, path, profile, dir=, limit=, tolerance=, step=, sections=)`** lays a profiled relief on a curved
+  host: leaves on a goblet, a beading round a dome. It refines itself until it follows the host within the tolerance, and
+  `sections=` varies width and height along the guide independently. (Contributed in pull request #14.)
+- **`mat("ring", preset="gold")`** fills in the plain values of any catalogue material, or of a gem (`ruby`, `emerald`,
+  `sapphire`, `amethyst`, `diamond`), without a bake. Single values can be changed and the rest stays. (Pull request #14.)
 
 ## 0.9.0 (January 2027)
 

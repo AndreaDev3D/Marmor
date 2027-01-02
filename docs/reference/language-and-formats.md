@@ -348,6 +348,22 @@ quads  = box(2, 1.5, 1) | cut(cyl(0.4, 2)) | remesh(mode="quad", faces=1500, pre
 
 A path is a list of points, `(x, y, z)` or `(x, y)`. A closed path repeats its first point at the end; `tube`, `sweep` and `extrude2d` read such a path as a loop. A list of paths is a curve with several splines.
 
+### Surface-following profiled trim
+
+```text
+host = cyl(0.12, 0.10, segs=96)
+guide = [(-0.045,-0.16,0), (0.045,-0.16,0)]
+profile = [(-0.005,0), (0.005,0), (0.004,0.004), (-0.004,0.004)]
+trim = surface_trim(host, guide, profile, dir="+y", limit=0.08,
+    tolerance=0.00015, step=0.02, max_triangles=16000)
+```
+
+Write the guide on a plane perpendicular to `dir` (default `"-z"`) outside the host. Give the closed cross-section as lateral distance to the right of travel and height opposite the ray direction. Use nonnegative heights and a backing edge at height zero. `closed=true` closes the guide. Paths that repeat their first point are also closed. Open guides have end caps. The result is a separate solid with UVs and a `surface_trim` face tag.
+
+All distances are in model units. `limit` bounds the distance from the projection plane to the first hit. `step` bounds triangle edge spans in that plane. `tolerance` applies to ray-depth deviation sampled at triangle centroids and shared edge midpoints. The operation refines the triangles that need it and reports the largest final probe error and triangle count. A small step does not harm sharp corners of the guide: no ring is put inside the mitre of a corner. Choose a step small enough to sample the host features that matter. Sharp crossings, occlusion and changes smaller than the probe spacing need separate checks. Missing, grazing and back-facing hits, folded solids and budget overflows return errors. Per-part validity and pairwise contact are separate checks.
+
+Use `sections=[(0,0.5,0.25),(0.37,1.5,2.5),(1,0.75,0.5)]` to vary the cross-section along the guide. Each station gives the fraction of guide length, the width multiplier and the height multiplier. The section at 37% of the length is 1.5 times as wide and 2.5 times as tall as the original profile. The backing stays at height zero. Stations are strictly ordered from 0 to 1, with up to 64 entries and positive finite multipliers. The sweep puts a ring at each station and interpolates the two multipliers independently between them. For a closed guide, give the same multipliers at both ends. With no stations, the section keeps its authored size.
+
 ### Bezier splines
 
 `spline(knots, cyclic=false, segs=12)` evaluates a Blender Bezier spline to a path with `segs` steps per segment (Blender's resolution). Each knot is one of:
@@ -1021,6 +1037,17 @@ crate = box(1, 1, 1) | uv_project("cube", scale=1)
 label = cyl(0.5, 1.2, 48) | uv_project("cylinder", scale=0.6) | uv_warp(scale=(2, 1))
 room  = box(4, 3, 2.5) | smart_project(66, margin=0.01) | lightmap_pack(map="lightmap", margin=0.5)
 ```
+
+### Ready-made values: `mat(preset=)`
+
+```text
+ring = torus(0.01, 0.0012) | mat("ring", preset="gold", roughness=0.25)
+gem  = sphere(0.004, at=(0, 0, 0.012)) | mat("stone", preset="ruby")
+```
+
+`preset=` fills in the plain values of a material: colour, metallic, roughness, transmission, `ior`, clear coat, sheen. No UVs and no `bake()` are needed. It takes every name of the [material catalogue](materials.md) and five gems: `ruby`, `emerald`, `sapphire`, `amethyst`, `diamond`. Every other argument of the call replaces that one value and leaves the rest as it is. An image in the call (`color_map=`, `roughness_map=`, ...) replaces the preset's value too.
+
+A preset has no painted layers. Wood grain, worn edges, rust and dirt exist only as images, so they need `smart_mat("painted_steel")` and a `bake()`; the report says so for a material that depends on them. Look at the result with `--view iso+photo`: the plain preview shows neither reflections nor clear coat.
 
 ## Image textures
 

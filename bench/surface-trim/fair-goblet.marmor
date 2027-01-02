@@ -1,0 +1,346 @@
+# Ornate Medieval Goblet (0.22 m tall, Z-up, bottom at z=0, centred)
+
+# --- Materials ---
+# Polished sterling silver for bowl, stem, foot
+_m_silver = box(0.001) | mat("silver", color=(0.87, 0.88, 0.91), metallic=0.98, roughness=0.19)
+# Slightly satin chased silver for raised leaf band & knop lobes (tactile surface contrast)
+_m_silver_chased = box(0.001) | mat("silver_chased", color=(0.83, 0.84, 0.88), metallic=0.96, roughness=0.26)
+# Rich warm 22k gold for rim, settings, collars, beads, filigree
+_m_gold = box(0.001) | mat("gold", color=(0.95, 0.75, 0.25), metallic=0.98, roughness=0.16)
+# Deep pigeon-blood faceted ruby for the six bowl gems & knop cabochons
+_m_ruby = box(0.001) | mat("ruby", color=(0.56, 0.012, 0.038), metallic=0.0, roughness=0.02, ior=1.77, clearcoat=1.0, clearcoat_roughness=0.01, specular=1.0)
+
+# --- Helper: Bowl outer radius function r(z) for z in [0.114, 0.215] ---
+def bowl_r(z) = (
+    0.018 + 0.0305 * (1.0 - (1.0 - (z - 0.114) / 0.060) ** 2.35)
+    if z < 0.174 else
+    0.0485 + 0.0075 * (((z - 0.174) / 0.041) ** 1.45)
+)
+
+# --- 1. Round Stepped Foot (z = 0.000 to z = 0.038) ---
+foot = revolve([
+    (0.0000, 0.0045),
+    (0.0360, 0.0045),
+    (0.0420, 0.0020),
+    (0.0440, 0.0000),
+    (0.0555, 0.0000),
+    (0.0568, 0.0012),
+    (0.0570, 0.0036),
+    (0.0556, 0.0052),
+    (0.0510, 0.0058),
+    (0.0502, 0.0066),
+    (0.0498, 0.0108),
+    (0.0485, 0.0118),
+    (0.0452, 0.0124),
+    (0.0422, 0.0142),
+    (0.0375, 0.0176),
+    (0.0318, 0.0218),
+    (0.0268, 0.0252),
+    (0.0250, 0.0262),
+    (0.0246, 0.0292),
+    (0.0222, 0.0304),
+    (0.0195, 0.0316),
+    (0.0165, 0.0342),
+    (0.0138, 0.0368),
+    (0.0125, 0.0380),
+    (0.0000, 0.0380)
+], segs=64) | smooth(angle=42) | mat("silver")
+
+# Foot gold molding rings & granulation beads
+foot_ring_low = torus(R=0.0486, r=0.0013, segs=64, rings=10) | move(0, 0, 0.0120) | mat("gold")
+foot_ring_mid = torus(R=0.0248, r=0.0014, segs=48, rings=10) | move(0, 0, 0.0298) | mat("gold")
+foot_beads = sphere(0.0012, segs=8, rings=5) | smooth(angle=75) | move(0.0530, 0, 0.0064) | radial(40) | mat("gold")
+
+# --- 2. Turned Stem with Central Knop (z = 0.036 to z = 0.118) ---
+stem = revolve([
+    (0.0000, 0.0360),
+    (0.0128, 0.0360),
+    (0.0136, 0.0378),
+    (0.0110, 0.0410),
+    (0.0094, 0.0455),
+    (0.0102, 0.0500),
+    (0.0128, 0.0545),
+    (0.0134, 0.0568),
+    (0.0115, 0.0598),
+    (0.0098, 0.0628),
+    (0.0138, 0.0652),
+    # Central knop core (z = 0.0652 .. 0.0888, center 0.077)
+    (0.0175, 0.0678),
+    (0.0208, 0.0715),
+    (0.0222, 0.0770),
+    (0.0208, 0.0825),
+    (0.0175, 0.0862),
+    (0.0138, 0.0888),
+    # Upper turned baluster
+    (0.0098, 0.0912),
+    (0.0115, 0.0945),
+    (0.0134, 0.0980),
+    (0.0122, 0.1020),
+    (0.0102, 0.1060),
+    (0.0118, 0.1095),
+    (0.0155, 0.1128),
+    (0.0195, 0.1155),
+    (0.0205, 0.1180),
+    (0.0000, 0.1180)
+], segs=48) | smooth(angle=45) | mat("silver")
+
+# Gold collars framing stem & knop
+stem_ring_bot = torus(R=0.0136, r=0.0014, segs=40, rings=10) | move(0, 0, 0.0375) | mat("gold")
+knop_ring_bot = torus(R=0.0144, r=0.0017, segs=40, rings=10) | move(0, 0, 0.0652) | mat("gold")
+knop_ring_top = torus(R=0.0144, r=0.0017, segs=40, rings=10) | move(0, 0, 0.0888) | mat("gold")
+stem_ring_top = torus(R=0.0196, r=0.0019, segs=48, rings=10) | move(0, 0, 0.1152) | mat("gold")
+
+# Sculpted melon lobes around the central knop (12 lobes)
+knop_lobes = (
+    sphere(0.0052, segs=14, rings=10)
+    | scale(0.95, 0.80, 1.95)
+    | move(0.0190, 0, 0.0770)
+    | radial(12)
+    | mat("silver_chased")
+)
+
+# 6 Gothic lozenge gold bosses with tiny ruby studs around the knop equator
+_knop_bezel = (
+    loft([
+        [(0.0044, 0, -0.0010), (0, 0.0038, -0.0010), (-0.0044, 0, -0.0010), (0, -0.0038, -0.0010)],
+        [(0.0044, 0,  0.0012), (0, 0.0038,  0.0012), (-0.0044, 0,  0.0012), (0, -0.0038,  0.0012)],
+        [(0.0032, 0,  0.0024), (0, 0.0027,  0.0024), (-0.0032, 0,  0.0024), (0, -0.0027,  0.0024)]
+    ])
+    | rot(0, 90, 0)
+    | move(0.0230, 0, 0.0770)
+)
+knop_bosses = _knop_bezel | radial(6) | mat("gold")
+knop_rubies = (
+    sphere(0.0017, segs=12, rings=8)
+    | smooth(angle=75)
+    | scale(0.75, 1.0, 1.15)
+    | move(0.0254, 0, 0.0770)
+    | radial(6)
+    | mat("ruby")
+)
+
+# --- 3. Silver Bowl with Hollow Inside (z = 0.114 to z = 0.2155) ---
+_bowl_outer = [(bowl_r(0.114 + i * (0.101 / 28.0)), 0.114 + i * (0.101 / 28.0)) for i in range(29)]
+# Generous ~4.3 mm wall thickness in gem zone so bezel bases seat deeply with zero interior poke-through
+_bowl_inner = [
+    (0.0524, 0.2150),
+    (0.0504, 0.2080),
+    (0.0480, 0.1980),
+    (0.0456, 0.1860),
+    (0.0440, 0.1740),
+    (0.0428, 0.1620),
+    (0.0405, 0.1500),
+    (0.0360, 0.1400),
+    (0.0290, 0.1320),
+    (0.0195, 0.1268),
+    (0.0095, 0.1242),
+    (0.0000, 0.1235)
+]
+bowl = revolve([(0.0000, 0.1140)] + _bowl_outer + _bowl_inner, segs=64) | smooth(angle=45) | mat("silver")
+
+# --- 4. Gold Rim & Ornamental Framing Bands on Bowl ---
+gold_rim = revolve([
+    (0.0554, 0.2110),
+    (0.0566, 0.2122),
+    (0.0574, 0.2148),
+    (0.0574, 0.2176),
+    (0.0562, 0.2196),
+    (0.0546, 0.2200),
+    (0.0530, 0.2194),
+    (0.0518, 0.2174),
+    (0.0515, 0.2144),
+    (0.0521, 0.2120),
+    (0.0534, 0.2115),
+    (0.0554, 0.2110)
+], segs=64) | smooth(angle=45) | mat("gold")
+
+# Subtle gold fillet just below the rim, plus upper & lower framing rings for gem band
+bowl_ring_lip = torus(R=0.0544, r=0.0011, segs=64, rings=10) | move(0, 0, 0.2065) | mat("gold")
+bowl_ring_gem_top = torus(R=bowl_r(0.1935) + 0.0003, r=0.0013, segs=64, rings=10) | move(0, 0, 0.1935) | mat("gold")
+bowl_ring_gem_bot = torus(R=bowl_r(0.1555) + 0.0004, r=0.0015, segs=64, rings=10) | move(0, 0, 0.1555) | mat("gold")
+
+# --- 5. Six Red Gems in Gold Settings Around the Bowl (z = 0.1745) ---
+_zg = 0.1745
+_rg = bowl_r(_zg)
+
+def oval_xy(rx, ry, z, n=16) = [
+    (rx * cos(2 * pi * i / n), ry * sin(2 * pi * i / n), z)
+    for i in range(n)
+]
+
+# Gold bezel base flange + raised collet cup
+# Tilted by rot(0, 94.5, 0) to match outward flare of bowl wall (+X, slight -Z)
+# Starts at z=-0.0018: at y=0, r = 0.0467 (2.7 mm outside inner wall 0.0440 -> zero interior poke-through!)
+# At y=+-0.0112, r = sqrt(0.0467^2 + 0.0112^2) = 0.0480 (0.5 mm inside outer wall -> zero outer gap!)
+_bezel_base = loft([
+    oval_xy(0.0138, 0.0112, -0.0018, 24),
+    oval_xy(0.0138, 0.0112,  0.0012, 24),
+    oval_xy(0.0122, 0.0098,  0.0022, 24),
+    oval_xy(0.0108, 0.0086,  0.0046, 24),
+    oval_xy(0.0096, 0.0076,  0.0050, 24)
+]) | smooth(angle=35)
+
+# Ring of 16 fine gold granulation pearls around each oval bezel flange
+_bezel_beads = [
+    sphere(0.00105, segs=8, rings=5)
+    | smooth(angle=75)
+    | move(0.0133 * cos(2 * pi * i / 16), 0.0108 * sin(2 * pi * i / 16), 0.0016)
+    for i in range(16)
+]
+
+# 4 tapered gold prongs/claws curving over the gem corners
+_prong_angles = [pi/4, 3*pi/4, 5*pi/4, 7*pi/4]
+_bezel_prongs = [
+    tube([
+        (0.0114 * cos(a), 0.0090 * sin(a), 0.0018),
+        (0.0105 * cos(a), 0.0082 * sin(a), 0.0050),
+        (0.0086 * cos(a), 0.0066 * sin(a), 0.0066)
+    ], r=[0.00095, 0.00080, 0.00055], cap="round", segs=8)
+    for a in _prong_angles
+]
+
+gem_settings = (
+    ([_bezel_base] + _bezel_beads + _bezel_prongs)
+    | rot(0, 94.5, 0)
+    | move(_rg, 0, _zg)
+    | radial(6)
+    | mat("gold")
+)
+
+# Faceted 12-sided oval brilliant/step-cut ruby (multi-tier crown for rich jewel sparkle)
+_ruby_single = loft([
+    oval_xy(0.0066, 0.0050, 0.0020, 12),
+    oval_xy(0.0095, 0.0074, 0.0046, 12),
+    oval_xy(0.0095, 0.0074, 0.0052, 12),
+    oval_xy(0.0080, 0.0062, 0.0063, 12),
+    oval_xy(0.0058, 0.0044, 0.0073, 12),
+    oval_xy(0.0036, 0.0027, 0.0077, 12)
+]) | flat()
+
+red_gems = (
+    _ruby_single
+    | rot(0, 94.5, 0)
+    | move(_rg, 0, _zg)
+    | radial(6)
+    | mat("ruby")
+)
+
+# Delicate medieval gold filigree lozenge medallions between the 6 gems (at 30, 90, ... deg)
+_spacer_medallion = [
+    loft([
+        [(0.0052, 0, -0.0012), (0, 0.0032, -0.0012), (-0.0052, 0, -0.0012), (0, -0.0032, -0.0012)],
+        [(0.0046, 0,  0.0008), (0, 0.0028,  0.0008), (-0.0046, 0,  0.0008), (0, -0.0028,  0.0008)],
+        [(0.0024, 0,  0.0018), (0, 0.0014,  0.0018), (-0.0024, 0,  0.0018), (0, -0.0014,  0.0018)]
+    ]),
+    sphere(0.0012, segs=8, rings=5) | smooth(angle=75) | move( 0.0068, 0, 0.0008),
+    sphere(0.0012, segs=8, rings=5) | smooth(angle=75) | move(-0.0068, 0, 0.0008),
+    sphere(0.0011, segs=8, rings=5) | smooth(angle=75) | move(0,  0.0048, 0.0008),
+    sphere(0.0011, segs=8, rings=5) | smooth(angle=75) | move(0, -0.0048, 0.0008)
+]
+gem_spacers = (
+    _spacer_medallion
+    | rot(0, 94.5, 0)
+    | move(_rg, 0, _zg)
+    | rot(0, 0, 30)
+    | radial(6)
+    | mat("gold")
+)
+
+# --- 6. Band of Raised Leaves Below the Gems (z = 0.118 to z = 0.1535) ---
+# Sculpted Gothic/acanthus leaves with lobed margins, central midribs, and lateral veins
+
+def leaf_ang(v, max_ang) = (
+    # Tapered acanthus leaf silhouette with 3 gentle lobe swells and a crisp tip
+    max_ang * (
+        0.08 + 0.92 * (sin(pi * (v ** 0.80)) ** 0.90) * (0.84 + 0.16 * sin(5.0 * pi * v))
+    )
+)
+
+def leaf_r(u, v, z0, z1, max_h, curl_h) = (
+    bowl_r(z0 + v * (z1 - z0))
+    + max_h * (0.15 + 0.85 * sin(pi * v)) * (
+        0.62 * (1.0 - u * u) + 0.38 * exp(-(u * u) / 0.22)
+    )
+    + curl_h * (v ** 3.5) * (1.0 - 0.5 * u * u)
+    - 0.0004
+)
+
+def leaf_xyz(u, v, z0, z1, max_ang, max_h, curl_h) = (
+    leaf_r(u, v, z0, z1, max_h, curl_h) * cos(leaf_ang(v, max_ang) * u),
+    leaf_r(u, v, z0, z1, max_h, curl_h) * sin(leaf_ang(v, max_ang) * u),
+    z0 + v * (z1 - z0)
+)
+
+# Helper for raised vein point sitting proud on top of the leaf surface
+def vein_xyz(u, v, z0, z1, max_ang, max_h, curl_h, dr) = (
+    (leaf_r(u, v, z0, z1, max_h, curl_h) + dr) * cos(leaf_ang(v, max_ang) * u),
+    (leaf_r(u, v, z0, z1, max_h, curl_h) + dr) * sin(leaf_ang(v, max_ang) * u),
+    z0 + v * (z1 - z0)
+)
+
+_us = [-1.0, -0.72, -0.44, -0.20, 0.0, 0.20, 0.44, 0.72, 1.0]
+_vs = [0.0, 0.09, 0.20, 0.32, 0.45, 0.58, 0.70, 0.81, 0.90, 0.96, 1.0]
+
+# Primary raised leaves (6 large acanthus leaves, offset 30 deg from gems)
+_z0p = 0.1185
+_z1p = 0.1530
+_ap  = 0.30
+_hp  = 0.0032
+_cp  = 0.0014
+
+_leaf_grid_pri = [
+    [leaf_xyz(u, v, _z0p, _z1p, _ap, _hp, _cp) for u in _us]
+    for v in _vs
+]
+_midrib_pri = tube(
+    [vein_xyz(0.0, v, _z0p, _z1p, _ap, _hp, _cp, 0.0005) for v in [0.04, 0.18, 0.34, 0.50, 0.66, 0.80, 0.93]],
+    r=[0.00105, 0.00095, 0.00085, 0.00072, 0.00060, 0.00046, 0.00028],
+    cap="round", segs=8
+)
+# Two pairs of graceful curved lateral veins branching from the midrib onto the leaf lobes
+_vein_l1 = tube(
+    [vein_xyz(u, v, _z0p, _z1p, _ap, _hp, _cp, 0.00038) for (u, v) in [(0.0, 0.22), (0.20, 0.29), (0.42, 0.37), (0.64, 0.46), (0.80, 0.54)]],
+    r=[0.00072, 0.00064, 0.00054, 0.00042, 0.00028], cap="round", segs=8
+)
+_vein_r1 = tube(
+    [vein_xyz(-u, v, _z0p, _z1p, _ap, _hp, _cp, 0.00038) for (u, v) in [(0.0, 0.22), (0.20, 0.29), (0.42, 0.37), (0.64, 0.46), (0.80, 0.54)]],
+    r=[0.00072, 0.00064, 0.00054, 0.00042, 0.00028], cap="round", segs=8
+)
+_vein_l2 = tube(
+    [vein_xyz(u, v, _z0p, _z1p, _ap, _hp, _cp, 0.00038) for (u, v) in [(0.0, 0.47), (0.18, 0.54), (0.38, 0.62), (0.58, 0.70), (0.74, 0.77)]],
+    r=[0.00064, 0.00056, 0.00046, 0.00036, 0.00024], cap="round", segs=8
+)
+_vein_r2 = tube(
+    [vein_xyz(-u, v, _z0p, _z1p, _ap, _hp, _cp, 0.00038) for (u, v) in [(0.0, 0.47), (0.18, 0.54), (0.38, 0.62), (0.58, 0.70), (0.74, 0.77)]],
+    r=[0.00064, 0.00056, 0.00046, 0.00036, 0.00024], cap="round", segs=8
+)
+
+leaves_primary = (
+    [sheet(_leaf_grid_pri, t=0.0009, closed=false) | smooth(angle=55), _midrib_pri, _vein_l1, _vein_r1, _vein_l2, _vein_r2]
+    | rot(0, 0, 30)
+    | radial(6)
+    | mat("silver_chased")
+)
+
+# Secondary tucked raised leaves (6 slightly smaller leaves aligned under gems)
+_z0s = 0.1200
+_z1s = 0.1485
+_as  = 0.22
+_hs  = 0.0024
+_cs  = 0.0010
+
+_leaf_grid_sec = [
+    [leaf_xyz(u, v, _z0s, _z1s, _as, _hs, _cs) for u in _us]
+    for v in _vs
+]
+_midrib_sec = tube(
+    [vein_xyz(0.0, v, _z0s, _z1s, _as, _hs, _cs, 0.0004) for v in [0.05, 0.25, 0.48, 0.70, 0.90]],
+    r=[0.00085, 0.00072, 0.00058, 0.00042, 0.00024],
+    cap="round", segs=8
+)
+
+leaves_secondary = (
+    [sheet(_leaf_grid_sec, t=0.0006, closed=false) | smooth(angle=55), _midrib_sec]
+    | radial(6)
+    | mat("silver_chased")
+)
