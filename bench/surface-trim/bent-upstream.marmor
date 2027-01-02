@@ -1,0 +1,7 @@
+units("m")
+host = sphere(0.14)
+guide = [(-0.045,-0.012,0),(-0.012,0.024,0),(0.048,0.017,0)]
+profile = [(-0.005,0),(0.005,0),(0.005,0.003),(0.002,0.003),(0.002,0.006),(-0.005,0.006)]
+trim = sweep(profile, guide) | rot(90,0,0) | move(0,-0.18,0)
+    | shrinkwrap(host, mode="drape", dir="+y", subdivs=2)
+    | triangulate()

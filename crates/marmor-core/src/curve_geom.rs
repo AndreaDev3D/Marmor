@@ -198,9 +198,12 @@ fn ring_params(path: &[Vec3], closed: bool, shape: &CurveShape, what: &str) -> R
     Ok(out)
 }
 
-fn rotate_scale(p: &[(f64, f64)], scale: f64, roll: f64) -> Vec<(f64, f64)> {
+fn rotate_scale(p: &[(f64, f64)], scale: f64, roll: f64, height: f64) -> Vec<(f64, f64)> {
     let (s, c) = roll.fsin_cos();
-    p.iter().map(|&(x, y)| ((x * c - y * s) * scale, (x * s + y * c) * scale)).collect()
+    p.iter().map(|&(x, y)| {
+        let y = y * height;
+        ((x * c - y * s) * scale, (x * s + y * c) * scale)
+    }).collect()
 }
 
 /// Cross-section fill of a tube (Blender's 3D-curve fill mode).
@@ -221,6 +224,7 @@ fn sweep_solid(
     path: &[Vec3],
     closed: bool,
     params: &[(f64, f64)],
+    height: Option<&[f64]>,
     up: Vec3,
     tag: &str,
     caps: Option<(TubeCap, TubeCap, f64, f64)>,
@@ -235,7 +239,7 @@ fn sweep_solid(
     // by one apex vertex.
     let rings = rings_for(&mut m, path, closed, up, tag, corners, &|i| {
         let (s, roll) = params[i];
-        rotate_scale(profile, s.fmax(1e-9), roll)
+        rotate_scale(profile, s.fmax(1e-9), roll, height.map_or(1.0, |values| values[i]))
     })?;
     let seg_count = if closed { n } else { n - 1 };
     let tip = |i: usize| !closed && params[i].0 <= 1e-9;
@@ -362,7 +366,7 @@ pub fn make_tube_shaped(
             if u.len() > 1e-6 { u.normalized() } else { Vec3::Y }
         }
     };
-    sweep_solid(&profile, path, closed, &params, up, "tube", caps, shape.corners, false, op_id)
+    sweep_solid(&profile, path, closed, &params, None, up, "tube", caps, shape.corners, false, op_id)
 }
 
 /// Sweep a closed 2D `profile` along `path`, scaled by `shape.radius x shape.taper` and rolled by
@@ -374,7 +378,24 @@ pub fn make_sweep_shaped(
     shape: &CurveShape,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
+    make_sweep_with_height(profile, path, closed, shape, None, op_id)
+}
+
+/// Sweep with an optional extra profile-height factor at each ring, before the roll.
+pub(crate) fn make_sweep_with_height(
+    profile: &[(f64, f64)],
+    path: &[Vec3],
+    closed: bool,
+    shape: &CurveShape,
+    height: Option<&[f64]>,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
     check_path(path, "sweep")?;
+    if height.is_some_and(|values| values.len() != path.len()
+        || values.iter().any(|v| !v.is_finite() || *v <= 0.0))
+    {
+        return Err("sweep requires one finite positive height factor per ring".into());
+    }
     if profile.len() < 3 {
         return Err("sweep requires a 2D profile with at least 3 points".into());
     }
@@ -388,7 +409,7 @@ pub fn make_sweep_shaped(
         prof.reverse();
     }
     let params = ring_params(path, closed, shape, "sweep")?;
-    sweep_solid(&prof, path, closed, &params, Vec3::Z, "sweep", None, shape.corners, rev, op_id)
+    sweep_solid(&prof, path, closed, &params, height, Vec3::Z, "sweep", None, shape.corners, rev, op_id)
 }
 
 /// Sweep an open 2D polyline `profile` along `path` into an open-surface part (Blender's
@@ -421,7 +442,7 @@ pub fn make_ribbon(
     let mut m = PolyMesh::new();
     let rings = rings_for(&mut m, path, closed, Vec3::Z, "ribbon", shape.corners, &|i| {
         let (s, roll) = params[i];
-        rotate_scale(&profile, s, roll)
+        rotate_scale(&profile, s, roll, 1.0)
     })?;
     let seg_count = if closed { n } else { n - 1 };
     for i in 0..seg_count {

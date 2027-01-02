@@ -111,6 +111,7 @@ pub mod laplacian_blender;
 pub mod spatial;
 pub mod sweep;
 pub mod surface;
+pub mod surface_trim;
 pub mod units;
 pub mod usd;
 pub mod uv;
