@@ -4,6 +4,8 @@
 
 # Marmor
 
+[![npm version](https://img.shields.io/npm/v/marmor-3d?label=npm&color=cb3837)](https://www.npmjs.com/package/marmor-3d)
+
 **3D modelling for AI agents.** An agent writes a short script; Marmor turns it into a solid, textured, animated model, checks it, and hands back pictures and files. One program of 13 to 19 MB, no GPU, no Blender.
 
 **[Gallery and website](https://andreadev3d.github.io/Marmor/)** · [146 materials](docs/reference/materials.md) · [Documentation](docs/README.md) · [npm](https://www.npmjs.com/package/marmor-3d) · [Changelog](CHANGELOG.md)
