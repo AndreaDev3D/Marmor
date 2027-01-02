@@ -277,6 +277,15 @@ features(rock)
 
 **What a real one took:** a boulder 1.9 m wide from 13 blocks, 6 veins and 70 traced cracks at `voxel=0.88` cm, a cage of 8,828 quads, a 4096 px bake: 17,822 triangles in one draw call, 155 seconds.
 
+### Cracks, Layers and Snow That Look Real
+
+- **Cracks are planes, not cell borders.** `cells()` draws a net of closed rings. A crack in ice or stone is a nearly flat plane that bends a little and runs out: `smoothstep(w, 0.3*w, p/3.1416*abs(sin((x*a + y*b + z*c + 0.3*mottle(x, y, z, 7, 3))*3.1416/p)))*smoothstep(0.48, 0.58, mottle(x/2, y/2, z/2, 107, 2))`. `(a, b, c)` is the direction, `w` the width, `p` the distance to the next crack of the same family. Add 7 to 11 families with random directions and their own seeds, and take `min(1, sum)`. In ice give each a faint wide halo of the same planes.
+- **Width of a crack:** about 1 cm on a block of 3 m, and never under two texels. Wide and soft reads as a smear.
+- **Deep narrow grooves belong into the texture.** Dripstone, bark and folds with grooves deeper than they are wide fall apart into splinters when `game_ready` takes them to a few thousand triangles. Keep only the round, wide half of the depth in `sdf_displace`, and put the rest into `paint(height=)`. The same number of triangles then gives round columns.
+- **Layers of dust are uneven.** Let the thickness of each layer come from a stretched `mottle` minus a limit, so that it swells, thins and breaks off, and lay one hair line beside it.
+- **Snow and moss lie on top with a precise edge.** A step of 0.03 instead of 0.3, with noise of 5 cm and 2 cm added to the value before the step, and a little `height`. A wide step looks like fog on the stone.
+- **Melted ripples:** `1 - ridges(z/0.2, x/0.55)` on a broad block. On a thin spike the same ripples run round it and make a screw: lower them to a tenth there.
+
 ## 7. Creatures That Get Rigged
 
 An animated creature needs edge loops where it bends, and no remesh puts them there. So the order changes: **lay the cage by hand first, and let the same cage carry both meshes.** `cage | subsurf(1)` is the game mesh, `cage | subsurf(3)` or `(4)` is the sculpt, and nothing has to be shrinkwrapped.
