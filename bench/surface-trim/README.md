@@ -19,7 +19,7 @@ python3 bench/surface_trim.py /path/to/upstream/marmor /path/to/candidate/marmor
 
 ## Fresh head-to-head fixtures (`bpy` vs. Marmor 0.8 vs. Upgraded `dev`)
 
-Two fresh, isolated runs on the verbatim `bench/eval_agent_sessions.py` prompts (`goblet` and `furnace` with `furnace-ref.webp`) compare fresh Blender 5.3.1 (`bpy`), fresh Marmor 0.8, and this upgraded `dev` branch (with `surface_trim`, scalar `mat(..., preset=...)`, and surfaced `clearcoat`/`sheen`/`ior`/`--view iso+photo` in top-level `spec`). All three runs used identical prompts, `<= 60,000` triangles, zero hindsight, and shared world-space Cycles cameras.
+Two fresh, isolated runs on the verbatim `bench/eval_agent_sessions.py` prompts (`goblet` and `furnace` with `furnace-ref.webp`) compare fresh Blender 5.3.1 (`bpy`), fresh Marmor 0.8, and this upgraded `dev` branch (with `surface_trim`, scalar `mat(..., preset=...)`, and surfaced `clearcoat`/`sheen`/`ior`/`--view iso+photo` in top-level `spec`). The two `fair-*` scripts do not call `surface_trim`: what they show is the effect of the presets and of the clearer `spec`. The relief itself is shown by the `ornament-*`, `bezel` and `bent` scripts. All three runs used identical prompts, `<= 60,000` triangles, zero hindsight, and shared world-space Cycles cameras.
 
 | Fixture | Prompt | Upgraded Marmor Tris | Open Edges | `bpy` Tris | `bpy` Open Edges |
 |---|---|---:|---:|---:|---:|

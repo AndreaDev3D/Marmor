@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **`surface_trim(host, path, profile, dir=, limit=, tolerance=, step=, sections=)`** lays a profiled relief on a curved
+  host: leaves on a goblet, a beading round a dome. It refines itself until it follows the host within the tolerance, and
+  `sections=` varies width and height along the guide independently. (Contributed in pull request #14.)
+- **`mat("ring", preset="gold")`** fills in the plain values of any catalogue material, or of a gem (`ruby`, `emerald`,
+  `sapphire`, `amethyst`, `diamond`), without a bake. Single values can be changed and the rest stays. (Pull request #14.)
+
 ## 0.9.0 (January 2027)
 
 Organic modelling: animals, feathers, trees, plants and rock, each sculpted as one body and baked into light game

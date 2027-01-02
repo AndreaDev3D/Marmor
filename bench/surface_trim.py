@@ -67,8 +67,19 @@ def measure(path):
             z = sum(p[2] for p in probe) / count
             interpolated = sum(depth(p[0], p[2]) for p in probe) / count
             error = max(error, abs(depth(x, z) - interpolated))
-    height = max(depth(x, z) - y for face in trim for x, y, z in face)
-    return len(trim), error, height
+    def area(face):
+        (ax, _, az), (bx, _, bz), (cx, _, cz) = face
+        return abs((bx - ax) * (cz - az) - (bz - az) * (cx - ax)) / 2
+
+    heights = [[depth(x, z) - y for x, y, z in face] for face in trim]
+    height = max(max(h) for h in heights)
+    lowest = min(min(h) for h in heights)
+    # The deviation above only compares points of the host. That the trim itself lies on it shows in
+    # the exported heights: the faces at height zero must cover the whole footprint, which is half
+    # of the area a closed solid without overhangs shows from the front.
+    footprint = sum(map(area, trim)) / 2
+    seated = sum(area(f) for f, h in zip(trim, heights) if max(map(abs, h)) < 1e-6)
+    return len(trim), error, height, lowest, seated / footprint
 
 
 def run(exe, args, cwd):
@@ -109,9 +120,11 @@ def main():
             png = out / f"{stem}.png"
             run(exe, ["render", "--scene", "--eye", "0.09,-0.34,0.06", "--look", "0,-0.12,0.01",
                       "--fov", "32", "--size", "768", "--out", png, source], out)
-            triangles, error, height = measure(obj)
+            triangles, error, height, lowest, seated = measure(obj)
             if triangles > budget or abs(height - expected_height) > 1e-6:
                 raise ValueError(f"{stem} exceeded {budget} triangles or changed profile height")
+            if not suffix and (lowest < -1e-6 or abs(seated - 1) > 1e-3):
+                raise ValueError(f"{stem} is not seated: lowest point {lowest}, {seated:.1%} of the footprint on the host")
             if not suffix and error > tolerance + 1e-6:
                 raise ValueError(f"{stem} exceeded its probe tolerance")
             print(f"{stem:16} {triangles:4} trim triangles, {error*1000:.4f} mm probe deviation, "

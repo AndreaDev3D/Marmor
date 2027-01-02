@@ -2,6 +2,7 @@
 
 use crate::bvh::TriBvh;
 use crate::curve_geom::{make_sweep_with_height, Along, CurveShape};
+use crate::fmath::Fmath;
 use crate::math::Vec3;
 use crate::{MeshInvariants, PolyMesh};
 use std::collections::{BTreeMap, BTreeSet};
@@ -130,13 +131,35 @@ struct Sample {
     fraction: f64,
 }
 
+/// How far the mitre of a corner reaches along the two segments that meet there, per unit of
+/// half width: the tangent of half the turn.
+fn mitre_reach(before: Vec3, corner: Vec3, after: Vec3) -> f64 {
+    let (a, b) = ((corner - before).normalized(), (after - corner).normalized());
+    a.cross(b).len() / (1.0 + a.dot(b)).fmax(1e-9)
+}
+
 fn seed_guide(
     guide: &[Vec3],
-    profile_len: usize,
+    profile: &[(f64, f64)],
     options: &TrimOptions,
 ) -> Result<Vec<Sample>, String> {
     let segments = guide.len() - usize::from(!options.closed);
-    let max_segments = (options.max_triangles / (2 * profile_len)).min(4095);
+    let max_segments = (options.max_triangles / (2 * profile.len())).min(4095);
+    let half_width = profile.iter().fold(0.0, |w: f64, p| w.fmax(p.0.abs()));
+    // A ring inside the mitre of a corner would fold the sweep back over itself, so the evenly
+    // spaced rings keep clear of it. The refinement after the projection closes these gaps.
+    let reach = |i: usize, fraction: f64| {
+        let n = guide.len();
+        if !options.closed && (i == 0 || i + 1 >= n) {
+            return 0.0;
+        }
+        let i = i % n;
+        let turn = mitre_reach(guide[(i + n - 1) % n], guide[i], guide[(i + 1) % n]);
+        if turn <= 1e-9 {
+            return 0.0;
+        }
+        turn * half_width * scales_at(&options.sections, fraction).0 + 0.1 * options.step
+    };
     let lengths: Vec<_> = (0..segments)
         .map(|i| (guide[(i + 1) % guide.len()] - guide[i]).len())
         .collect();
@@ -151,6 +174,7 @@ fn seed_guide(
         let start = distance / total;
         distance += length;
         let end = distance / total;
+        let clear = (reach(i, start) / total, reach(i + 1, end) / total);
         let stops = options
             .sections
             .iter()
@@ -161,16 +185,20 @@ fn seed_guide(
         for stop in stops {
             let subdivisions = ((stop - previous) * total / (0.5 * options.step))
                 .ceil()
-                .max(1.0) as usize;
+                .fmax(1.0) as usize;
             if subdivisions > max_segments.saturating_sub(result.len()) {
                 return Err("trim exceeds triangle budget when sampling the guide".into());
             }
-            result.extend((0..subdivisions).map(|j| {
+            result.extend((0..subdivisions).filter_map(|j| {
                 let fraction = previous + (stop - previous) * (j as f64 / subdivisions as f64);
-                Sample {
+                // The first of each run is a guide point or a station and always stays.
+                if j > 0 && (fraction - start < clear.0 || end - fraction < clear.1) {
+                    return None;
+                }
+                Some(Sample {
                     point: a.lerp(b, (fraction - start) / (end - start)),
                     fraction,
-                }
+                })
             }));
             previous = stop;
         }
@@ -275,7 +303,7 @@ pub fn surface_trim(
         .into_iter()
         .map(|p| Vec3::new(p.x, p.y, 0.0))
         .collect();
-    let guide = seed_guide(&guide, profile.len(), options)?;
+    let guide = seed_guide(&guide, profile, options)?;
     let (widths, heights): (Vec<_>, Vec<_>) = guide
         .iter()
         .map(|point| {
@@ -453,8 +481,8 @@ fn refinement(
                 let world = projector.project(local)?;
                 let error = (world - a.world.lerp(b.world, 0.5)).len();
                 let span = b.local - a.local;
-                maximum = maximum.max(error);
-                if error > options.tolerance || span.x.hypot(span.y) > options.step {
+                maximum = maximum.fmax(error);
+                if error > options.tolerance || span.x.fhypot(span.y) > options.step {
                     split.insert(e);
                 }
                 entry.insert(Vertex { local, world });
@@ -464,14 +492,14 @@ fn refinement(
         let local = (a.local + b.local + c.local) / 3.0;
         let linear = (a.world + b.world + c.world) / 3.0;
         let error = (projector.project(local)? - linear).len();
-        maximum = maximum.max(error);
+        maximum = maximum.fmax(error);
         if error > options.tolerance && !edges.iter().any(|e| split.contains(e)) {
             let longest = edges
                 .into_iter()
                 .max_by(|&(a, b), &(c, d)| {
                     let lhs = vertices[b].local - vertices[a].local;
                     let rhs = vertices[d].local - vertices[c].local;
-                    lhs.x.hypot(lhs.y).total_cmp(&rhs.x.hypot(rhs.y))
+                    lhs.x.fhypot(lhs.y).total_cmp(&rhs.x.fhypot(rhs.y))
                 })
                 .ok_or("trim triangle has no edges")?;
             split.insert(longest);
