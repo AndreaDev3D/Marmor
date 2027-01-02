@@ -1240,7 +1240,7 @@ fn allowed_call_kwargs(name: &str) -> Option<&'static [&'static str]> {
             "offset", "calc_uvs",
         ],
         "gear" => &["teeth", "z", "n", "module", "m", "h", "height", "pressure_angle", "pa", "bore", "bore_r", "rot", "rotate", "at", "center", "z0"],
-        "load" | "import" => &["path", "file", "yup", "weld", "parts", "rot", "rotate", "at", "center", "z0"],
+        "load" | "import" => &["path", "file", "yup", "weld", "parts", "clips", "rot", "rotate", "at", "center", "z0"],
         "plane" => &["sx", "x", "w", "width", "size", "sy", "y", "d", "depth", "rot", "rotate", "at", "center", "z0", "calc_uvs"],
         "circle" => &["r", "radius", "segs", "segments", "sides", "fill", "rot", "rotate", "at", "center", "z0", "calc_uvs"],
         "grid" => &["sx", "x", "w", "width", "size", "sy", "y", "d", "depth", "nx", "ny", "rot", "rotate", "at", "center", "z0", "calc_uvs"],
@@ -3280,6 +3280,22 @@ impl<'a> Parser<'a> {
                 if let Some(w) = marmor_core::import::unseen_images() {
                     self.scene.push_warning(format!("load: {w}"));
                 }
+                let moves = self.scene.loaded_moves();
+                if let Some(w) = &moves.warning {
+                    self.scene.push_warning(format!("load: {w}"));
+                }
+                if !moves.clips.is_empty() {
+                    let names = moves.clips.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+                    if kw.get("clips").map(|v| v.as_bool(&ctx)).transpose()?.unwrap_or(false) {
+                        if ["rot", "rotate", "at", "center", "z0"].iter().any(|k| kw.contains_key(*k)) {
+                            return Err(format!("{ctx}: clips=true reads the movements as they stand in the file; move or turn the part afterwards with move() and rot()"));
+                        }
+                        self.scene.push_note(format!("load: clips {names}"));
+                        moves.clips.into_iter().for_each(|c| self.scene.put_clip(c));
+                    } else {
+                        self.scene.push_note(format!("load: the file also has the clips {names}; clips=true reads them"));
+                    }
+                }
                 m
             }
             "plane" | "circle" | "grid" => surface_ops::primitive(name, &pos, &kw, &ctx, op_id)?,
@@ -3309,6 +3325,8 @@ impl<'a> Parser<'a> {
         if let Some(rot) = kw.get("rot").or_else(|| kw.get("rotate")) {
             let rv = rot.as_vec3(&ctx)?;
             mesh.rotate_object_deg(rv.x, rv.y, rv.z);
+            let turn = Vec3::euler_xyz_deg_matrix(rv.x, rv.y, rv.z);
+            marmor_core::attributes::move_bones(&mut mesh, |p| p.mul_mat3(&turn));
         }
         if name != "arc_tube" {
             if let Some(at) = kw.get("at").or_else(|| kw.get("center")) {
@@ -3318,6 +3336,7 @@ impl<'a> Parser<'a> {
                 }
                 if pts.len() == 1 {
                     mesh.translate_object(pts[0]);
+                    marmor_core::attributes::move_bones(&mut mesh, |p| p + pts[0]);
                 } else if pts.len() > 1 {
                     let first = pts[0];
                     let base = mesh;
@@ -3362,7 +3381,9 @@ impl<'a> Parser<'a> {
                 let z0 = z0v.as_num(&ctx)?;
                 let bb = mesh.aabb();
                 if bb.is_valid() {
-                    mesh.translate_object(Vec3::new(0.0, 0.0, z0 - bb.min.z));
+                    let up = Vec3::new(0.0, 0.0, z0 - bb.min.z);
+                    mesh.translate_object(up);
+                    marmor_core::attributes::move_bones(&mut mesh, |p| p + up);
                 }
             }
         }

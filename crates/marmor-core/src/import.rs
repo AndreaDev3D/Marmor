@@ -2,6 +2,7 @@
 //! Designed for fast, deterministic headless server item processing & CAD round-tripping.
 
 use crate::fmath::Fmath;
+use crate::import_rig::Rig;
 use crate::math::Vec3;
 use crate::mesh::{Material, PolyMesh};
 use crate::texture::{AlphaMode, Finish, MaterialMaps, Texture, UvTransform};
@@ -52,6 +53,21 @@ thread_local! {
     static LEFT_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static UNSEEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     static READ: std::cell::RefCell<Vec<Weak<Texture>>> = const { std::cell::RefCell::new(Vec::new()) };
+    static MOVES: std::cell::RefCell<Moves> = const { std::cell::RefCell::new(Moves { clips: Vec::new(), lost: 0, warning: None }) };
+}
+
+/// The clips of a file, and what of its movement could not be read.
+#[derive(Default)]
+pub struct Moves {
+    pub clips: Vec<crate::animation::Clip>,
+    /// Movements of nodes that are no bones, and of shapes.
+    pub lost: usize,
+    pub warning: Option<String>,
+}
+
+/// The clips of the last `.glb`, for the bones its parts have now.
+pub fn moves_read() -> Moves {
+    MOVES.with(|m| m.take())
 }
 
 /// The images the last `.glb` brought that were not in [`ImportOptions::known`].
@@ -466,7 +482,7 @@ fn mat4_identity() -> [[f64; 4]; 4] {
     ]
 }
 
-fn mat4_mul(a: &[[f64; 4]; 4], b: &[[f64; 4]; 4]) -> [[f64; 4]; 4] {
+pub(crate) fn mat4_mul(a: &[[f64; 4]; 4], b: &[[f64; 4]; 4]) -> [[f64; 4]; 4] {
     let mut out = [[0.0; 4]; 4];
     for r in 0..4 {
         for c in 0..4 {
@@ -476,7 +492,7 @@ fn mat4_mul(a: &[[f64; 4]; 4], b: &[[f64; 4]; 4]) -> [[f64; 4]; 4] {
     out
 }
 
-fn mat4_transform_pt(m: &[[f64; 4]; 4], p: Vec3) -> Vec3 {
+pub(crate) fn mat4_transform_pt(m: &[[f64; 4]; 4], p: Vec3) -> Vec3 {
     Vec3::new(
         m[0][0] * p.x + m[0][1] * p.y + m[0][2] * p.z + m[0][3],
         m[1][0] * p.x + m[1][1] * p.y + m[1][2] * p.z + m[1][3],
@@ -501,7 +517,7 @@ fn mat4_transform_normal(m: &[[f64; 4]; 4], n: Vec3) -> Vec3 {
     w.normalized() * if mat4_det3(m) < 0.0 { -1.0 } else { 1.0 }
 }
 
-fn node_local_matrix(node: &Value) -> [[f64; 4]; 4] {
+pub(crate) fn node_local_matrix(node: &Value) -> [[f64; 4]; 4] {
     if let Some(arr) = node.get("matrix").and_then(|v| v.as_array()) {
         if arr.len() == 16 {
             // glTF column-major matrix
@@ -835,7 +851,8 @@ fn wanted(all: Vec<Hung>, parts: &[String]) -> Result<Vec<(String, Placed)>, Str
 pub fn read_glb_bytes_opts(bytes: &[u8], opts: &ImportOptions) -> Result<PolyMesh, String> {
     let (gltf, bin) = open_glb(bytes)?;
     let nodes: Vec<Placed> = wanted(glb_nodes(&gltf)?, &opts.parts)?.into_iter().map(|n| n.1).collect();
-    let out = read_glb_nodes(&GlbImages::new(&gltf, bin, &nodes, opts), &nodes, opts)?;
+    let (out, rig) = read_glb_nodes(&GlbImages::new(&gltf, bin, &nodes, opts), &nodes, opts)?;
+    keep_moves(&gltf, bin, vec![(String::new(), rig)]);
     if out.faces.is_empty() {
         return Err("GLB contained no triangle meshes".into());
     }
@@ -850,10 +867,11 @@ pub fn read_glb_parts(bytes: &[u8], opts: &ImportOptions) -> Result<Vec<(String,
     let nodes = wanted(glb_nodes(&gltf)?, &opts.parts)?;
     let images = GlbImages::new(&gltf, bin, &nodes.iter().map(|n| n.1).collect::<Vec<_>>(), opts);
     let mut out: Vec<(String, PolyMesh)> = Vec::new();
+    let mut rigs = Vec::new();
     let mut taken: HashMap<String, usize> = HashMap::default();
     let mut faces = 0;
     for (name, at) in nodes {
-        let mesh = read_glb_nodes(&images, &[at], opts)?;
+        let (mesh, rig) = read_glb_nodes(&images, &[at], opts)?;
         if mesh.faces.is_empty() {
             continue;
         }
@@ -870,11 +888,13 @@ pub fn read_glb_parts(bytes: &[u8], opts: &ImportOptions) -> Result<Vec<(String,
             own = format!("{name}_{n}");
         }
         taken.insert(own.clone(), 1);
+        rigs.push((own.clone(), rig));
         out.push((own, mesh));
     }
     if out.is_empty() {
         return Err("GLB contained no triangle meshes".into());
     }
+    keep_moves(&gltf, bin, rigs);
     Ok(out)
 }
 
@@ -922,8 +942,8 @@ fn open_glb(bytes: &[u8]) -> Result<(Value, &[u8]), String> {
     Ok((gltf, bin))
 }
 
-/// A mesh of the file by its number, and where a node puts it.
-type Placed = (usize, [[f64; 4]; 4]);
+/// A mesh of the file by its number, where a node puts it, and its skin.
+type Placed = (usize, [[f64; 4]; 4], Option<usize>);
 
 /// The nodes that hold a mesh, each with its name.
 fn glb_nodes(gltf: &Value) -> Result<Vec<Hung>, String> {
@@ -1006,7 +1026,7 @@ fn glb_nodes(gltf: &Value) -> Result<Vec<Hung>, String> {
                     ));
                 }
                 let name = |i: usize| nodes[i].get("name").and_then(|v| v.as_str()).map(str::to_string);
-                mesh_instances.push(Hung { name: name(ni).unwrap_or_default(), under: above.and_then(name), at: (mi as usize, world) });
+                mesh_instances.push(Hung { name: name(ni).unwrap_or_default(), under: above.and_then(name), at: (mi as usize, world, nodes[ni].get("skin").and_then(Value::as_u64).map(|s| s as usize)) });
             }
             if let Some(ch) = nodes[ni].get("children").and_then(|v| v.as_array()) {
                 hung += ch.len();
@@ -1025,14 +1045,14 @@ fn glb_nodes(gltf: &Value) -> Result<Vec<Hung>, String> {
     }
     if mesh_instances.is_empty() {
         for i in 0..meshes_arr.len() {
-            mesh_instances.push(Hung { name: String::new(), under: None, at: (i, mat4_identity()) });
+            mesh_instances.push(Hung { name: String::new(), under: None, at: (i, mat4_identity(), None) });
         }
     }
     Ok(mesh_instances)
 }
 
 /// The meshes at `nodes` as one part (empty when they hold no triangles).
-fn read_glb_nodes(images: &GlbImages, nodes: &[Placed], opts: &ImportOptions) -> Result<PolyMesh, String> {
+fn read_glb_nodes(images: &GlbImages, nodes: &[Placed], opts: &ImportOptions) -> Result<(PolyMesh, Rig), String> {
     let (gltf, bin) = (images.gltf, images.bin);
     let weld_scale = weld_scale(opts.weld)?;
     // Determine whether to convert glTF Y-up -> Marmor Z-up: (x, y, z) -> (x, -z, y).
@@ -1073,11 +1093,14 @@ fn read_glb_nodes(images: &GlbImages, nodes: &[Placed], opts: &ImportOptions) ->
     // The file's normals per face corner, in the scene; a face without them has an empty list.
     let mut shading: Vec<Vec<Vec3>> = Vec::new();
 
-    for (ni, &(mesh_idx, world_m)) in nodes.iter().enumerate() {
+    let mut rig = Rig::default();
+    for (ni, &(mesh_idx, world_m, skin)) in nodes.iter().enumerate() {
         let part = if ours { ni } else { 0 };
         let Some(mobj) = meshes_arr.get(mesh_idx) else { continue };
         let Some(prims) = mobj.get("primitives").and_then(|v| v.as_array()) else { continue };
         let flip_winding = mat4_det3(&world_m) < 0.0;
+        let in_model = if convert_yup { mat4_mul(&[[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]], &world_m) } else { world_m };
+        let joints = skin.and_then(|s| rig.skin(gltf, bin, s, &in_model));
         for prim in prims {
             // Mode defaults to 4 (TRIANGLES)
             let mode = prim.get("mode").and_then(|v| v.as_u64()).unwrap_or(4);
@@ -1131,6 +1154,9 @@ fn read_glb_nodes(images: &GlbImages, nodes: &[Placed], opts: &ImportOptions) ->
                     None => out.add_vert(wp),
                 };
                 local_v.push(vi);
+            }
+            if let Some(bones) = &joints {
+                rig.weigh(gltf, bin, prim, bones, &local_v);
             }
 
             // Optional PBR material
@@ -1320,11 +1346,9 @@ fn read_glb_nodes(images: &GlbImages, nodes: &[Placed], opts: &ImportOptions) ->
     }
 
     if out.faces.is_empty() {
-        return Ok(out);
+        return Ok((out, rig));
     }
-    if ours {
-        take_apart(&mut out);
-    }
+    let copies = if ours { take_apart(&mut out) } else { Vec::new() };
     let first = out.faces[0].verts[0];
     ensure_outward_winding_if_closed(&mut out);
     let turned = out.faces[0].verts[0] != first;
@@ -1345,7 +1369,16 @@ fn read_glb_nodes(images: &GlbImages, nodes: &[Placed], opts: &ImportOptions) ->
     if ours {
         welcome_back(&mut out);
     }
-    Ok(out)
+    rig.dress(&mut out, &copies);
+    Ok((out, rig))
+}
+
+/// Keep the clips for the bones of these parts until [`moves_read`] asks for them.
+fn keep_moves(gltf: &Value, bin: &[u8], rigs: Vec<(String, Rig)>) {
+    let warning = rigs.iter().find_map(|(_, r)| r.warning.clone());
+    let joints: Vec<_> = rigs.into_iter().map(|(name, r)| (name, r.joints)).collect();
+    let (clips, lost) = crate::import_rig::clips(gltf, bin, &joints);
+    MOVES.with(|m| m.replace(Moves { clips, lost, warning }));
 }
 
 /// Does the file name Marmor as the program that wrote it?
@@ -1355,11 +1388,9 @@ fn written_by_marmor(generator: &str) -> bool {
 
 /// Solids that lie flush or meet at a corner within one mesh of ours, as the parts of a game asset
 /// do, share points once these are welded. Each gets its own again.
-fn take_apart(mesh: &mut PolyMesh) {
+fn take_apart(mesh: &mut PolyMesh) -> Vec<(usize, usize)> {
     let inv = crate::invariants::MeshInvariants::compute(mesh);
-    if inv.non_manifold_edges + inv.non_manifold_verts > 0 {
-        crate::dualcon::split_pinches(mesh, None);
-    }
+    if inv.non_manifold_edges + inv.non_manifold_verts > 0 { crate::dualcon::split_pinches(mesh, None) } else { Vec::new() }
 }
 
 /// What Marmor has written comes back in: several parts of a scene, or a group of `game_ready`, are

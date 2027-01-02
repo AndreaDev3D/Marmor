@@ -308,7 +308,7 @@ From one astronaut with a jetpack, about thirty clips, played in Unity.
 - **A finger has four numbers there.** A grip made of free bone turns comes back changed (thumb 35 mm off). Solve grips inside the muscle values, or set the last joints by script after the animation.
 - **Look at the muscle values before you bake a clip:** they should stay within -1 and 1, without a jump between two keys. Turning the elbow 40 degrees further out brought one from -2.9 to -1.4 without moving the hand.
 - Bake root rotation, height and place into the pose, height *not* from the feet, or the soles leave the ground.
-- `load("figure.glb")` drops the skeleton, so `animate()` finds no bone. Put the clips on a small doll with the same `armature(bones=[...])` and copy the channels into the figure by bone name.
+- **A finished figure from a file:** `load("figure.glb")` keeps its bones and weights, so `pose()` and `animate()` find the bones by name; `clips=true` brings its movements as well, and new clips join them. Place the part afterwards with `move()` and `rot()`.
 
 ## 9. Films, Turntables, Checks
 

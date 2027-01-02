@@ -302,6 +302,13 @@ pub fn bones(mesh: &PolyMesh) -> &[Bone] {
     &mesh.attrs.bones
 }
 
+/// Move the bones of a part whose points were moved by `to`.
+pub fn move_bones(mesh: &mut PolyMesh, to: impl Fn(Vec3) -> Vec3) {
+    for b in &mut mesh.attrs.bones {
+        (b.head, b.tail) = (to(b.head), to(b.tail));
+    }
+}
+
 /// Store the armature bones.
 pub fn set_bones(mesh: &mut PolyMesh, bones: Vec<Bone>) {
     mesh.attrs.bones = bones;

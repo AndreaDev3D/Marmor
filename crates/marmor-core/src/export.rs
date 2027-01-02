@@ -1028,7 +1028,8 @@ pub(crate) fn mesh_gltf(mesh: &PolyMesh, yup: bool, unit: Unit, apart: Option<&A
                 }
             };
             let children: Vec<usize> = bones.iter().enumerate().filter(|(_, c)| c.parent == Some(bi)).map(|(ci, _)| 1 + ci).collect();
-            let mut n = serde_json::json!({"name": b.name, "translation": t});
+            let tail = conv(b.tail - b.head);
+                        let mut n = serde_json::json!({"name": b.name, "translation": t, "extras": {"marmor_tail": tail}});
             if !children.is_empty() {
                 n["children"] = serde_json::json!(children);
             }
@@ -1598,7 +1599,8 @@ pub(crate) fn scene_gltf(
                             }
                         };
                         let children: Vec<usize> = bones.iter().enumerate().filter(|(_, c)| c.parent == Some(bi)).map(|(ci, _)| first + ci).collect();
-                        let mut n = serde_json::json!({"name": b.name, "translation": t});
+                        let tail = conv(b.tail - b.head);
+                        let mut n = serde_json::json!({"name": b.name, "translation": t, "extras": {"marmor_tail": tail}});
                         if !children.is_empty() {
                             n["children"] = serde_json::json!(children);
                         }

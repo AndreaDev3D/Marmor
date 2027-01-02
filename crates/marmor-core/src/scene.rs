@@ -540,8 +540,18 @@ impl Scene {
         if is_glb && k != 1.0 {
             let s = 1.0 / k;
             mesh.scale(Vec3::new(s, s, s));
+            crate::attributes::move_bones(mesh, |p| p * s);
         }
         mesh.own_uvs = mesh.faces.iter().all(|f| f.uvs.len() == f.verts.len());
+    }
+
+    /// The clips of the last file read, in the units of the scene, and what to say about the rest.
+    pub fn loaded_moves(&self) -> crate::import::Moves {
+        let mut m = crate::import::moves_read();
+        let s = 1.0 / self.unit.meters_per_unit();
+        let places = m.clips.iter_mut().flat_map(|c| &mut c.tracks).filter(|t| t.motion == crate::animation::Motion::Move);
+        places.flat_map(|t| &mut t.keys).for_each(|k| k.1 = k.1.map(|x| x * s));
+        m
     }
 
     /// Open a finished model: every mesh of a `.glb` or `.gltf` becomes a part under its own name, an `.obj` or
@@ -570,6 +580,18 @@ impl Scene {
             self.push_note(format!("{n} lower level(s) and collision shape(s) of the model are left out"));
         }
         if let Some(w) = crate::import::unseen_images() {
+            self.push_warning(w);
+        }
+        let moves = self.loaded_moves();
+        if !moves.clips.is_empty() {
+            let names: Vec<&str> = moves.clips.iter().map(|c| c.name.as_str()).collect();
+            self.push_note(format!("clips: {}", names.join(", ")));
+        }
+        moves.clips.into_iter().for_each(|c| self.put_clip(c));
+        if moves.lost > 0 {
+            self.push_note(format!("{} movement(s) of shapes or of nodes that are no bones are left out", moves.lost));
+        }
+        if let Some(w) = moves.warning {
             self.push_warning(w);
         }
         Ok(())

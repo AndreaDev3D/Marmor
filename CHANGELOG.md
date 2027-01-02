@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **A loaded model keeps its skeleton:** `load("animal.glb")` brings bones and weights, also those of other programs, so
+  `pose()` works on it, and the export writes them again. `load(..., clips=true)` brings its movements too. Opening a
+  finished model (`render`, the viewer) does both by itself. A bone of a `.glb` from Marmor also says where it ends.
+
 ## 0.9.0 (January 2027)
 
 Organic modelling: animals, feathers, trees, plants and rock, each sculpted as one body and baked into light game

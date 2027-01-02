@@ -47,6 +47,7 @@ pub mod fmath;
 pub mod hull;
 pub mod image;
 pub mod import;
+mod import_rig;
 pub mod instancing;
 pub mod invariants;
 pub mod knife;

@@ -180,6 +180,8 @@ mod lint_critique;
 mod lint_instances_lang;
 #[path = "load_keeps_lang.rs"]
 mod load_keeps_lang;
+#[path = "load_rig_lang.rs"]
+mod load_rig_lang;
 #[path = "loft_default_lang.rs"]
 mod loft_default_lang;
 #[path = "loft_exact_lang.rs"]

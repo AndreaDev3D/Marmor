@@ -195,7 +195,7 @@ pub fn op_usage_hint(name: &str) -> Option<&'static str> {
         "split_concave" => Some("split_concave()"),
         "delete_loose" => Some("delete_loose()"),
         "dissolve_degenerate" => Some("dissolve_degenerate(dist=1e-4)"),
-        "load" | "import" => Some("load(\"path.glb|gltf|obj|stl\", yup=, weld=true|false|distance, parts=[\"name\", \"start_*\"])"),
+        "load" | "import" => Some("load(\"path.glb|gltf|obj|stl\", yup=, weld=true|false|distance, parts=[\"name\", \"start_*\"], clips=false)"),
         "triangulate" => Some("triangulate(min_verts=4, quad_method=\"shortest\"|\"beauty\"|\"fixed\"|\"fixed_alternate\"|\"longest\", ngon_method=\"beauty\"|\"clip\")"),
         "merge" => Some("merge(distance=0.0001, mode=\"all\"|\"connected\") = merge by distance (Blender's Weld modifier / Merge by Distance; alias merge_by_distance) or merge(\"sel\", at=\"center\"|\"first\"|\"last\"|\"collapse\"|(x,y,z)) = edit-mode Merge: each selected group collapses to one point"),
         "merge_by_distance" => Some("merge_by_distance(d=0.0001, mode=\"all\"|\"connected\") (Blender's Weld modifier / Merge by Distance; same as merge(d))"),
@@ -734,6 +734,6 @@ mod tests {
         assert!(e_bisect.contains("(usage: bisect(normal=(0,0,1), offset=0.0, clear_inner=false))"), "{e_bisect}");
 
         let e_load = eval_script(&mut s, Dialect::Pipe, "a = load()").unwrap_err();
-        assert!(e_load.contains("(usage: load(\"path.glb|gltf|obj|stl\", yup=, weld=true|false|distance, parts=[\"name\", \"start_*\"]))"), "{e_load}");
+        assert!(e_load.contains("(usage: load(\"path.glb|gltf|obj|stl\", yup=, weld=true|false|distance, parts=[\"name\", \"start_*\"], clips=false))"), "{e_load}");
     }
 }

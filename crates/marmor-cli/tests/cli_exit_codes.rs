@@ -10,12 +10,9 @@ fn run_marmor(args: &[&str], stdin_data: &str) -> (i32, String, String) {
         .stderr(Stdio::piped())
         .spawn()
         .expect("spawn marmor binary");
-    child
-        .stdin
-        .as_mut()
-        .expect("stdin piped")
-        .write_all(stdin_data.as_bytes())
-        .expect("write stdin to marmor");
+    // A command that is refused for its arguments may end before it has read its input.
+    let written = child.stdin.as_mut().expect("stdin piped").write_all(stdin_data.as_bytes());
+    assert!(written.as_ref().map_or_else(|e| e.kind() == std::io::ErrorKind::BrokenPipe, |()| true), "write stdin to marmor: {written:?}");
     let out = child.wait_with_output().expect("wait for marmor process");
     let code = out.status.code().unwrap_or(-1);
     (
