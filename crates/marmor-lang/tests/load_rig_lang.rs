@@ -1,5 +1,6 @@
 //! `load()` of a `.glb` keeps its bones, their weights and, when asked, its clips.
 
+use marmor_core::fmath::Fmath;
 use marmor_core::math::Vec3;
 use marmor_core::scene::Scene;
 use marmor_lang::{eval_script, Dialect};
@@ -36,7 +37,7 @@ fn at(s: &Scene, part: &str, t: f64) -> Vec<Vec3> {
 
 /// The largest distance from a point of `a` to the nearest of `b`.
 fn apart(a: &[Vec3], b: &[Vec3]) -> f64 {
-    a.iter().map(|p| b.iter().map(|q| (*p - *q).len()).fold(f64::MAX, f64::min)).fold(0.0, f64::max)
+    a.iter().map(|p| b.iter().map(|q| (*p - *q).len()).fold(f64::MAX, |a, b| a.fmin(b))).fold(0.0f64, |a, b| a.fmax(b))
 }
 
 type Quat = [f64; 4];
