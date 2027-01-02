@@ -286,6 +286,23 @@ features(rock)
 - **Snow and moss lie on top with a precise edge.** A step of 0.03 instead of 0.3, with noise of 5 cm and 2 cm added to the value before the step, and a little `height`. A wide step looks like fog on the stone.
 - **Melted ripples:** `1 - ridges(z/0.2, x/0.55)` on a broad block. On a thin spike the same ripples run round it and make a screw: lower them to a tenth there.
 
+### Pores, Cups and Feelers on One Body
+
+A body with hundreds of small holes or hairs looks right before the reduction and full of splinters after it: every hole needs its own ring of triangles, and thin plates break open.
+
+- **Small holes are relief.** Do not cut them. Keep the cutters as a field and paint them: `PO = "smoothstep(0.004, -0.003, at(_holes))"`, then `paint("#38101A", roughness=0.8, height=-0.014, expr="PO")`, and a pale rim with `smoothstep(0.012, 0.004, at(_holes))*(1 - PO)`. Cut only what shows the sky or is larger than about a tenth of the body.
+- **High walls** (maze corals, folds) are half shape, half relief: `sdf_displace` for the soft half, `paint(height=)` for the edge.
+- **Thin plates** need two voxels of thickness and no holes near the rim.
+- **Feelers:** fewer and thicker than in nature, radius at least one voxel (`detail=`), 30 to 50 triangles each in `target_tris`. Let the paint mask reach past their ends, or the tips keep the colour of the body.
+- **Cups in rows round a finger, a stalk or a tentacle** follow the limb. Rows with a way (`x0,y0,z0, x1,y1,z1, r0,r1, way0,way1`, way in metres), 14 cups round, one row every 0.0215:
+
+```text
+AL = "along(FINGERS)/0.0215"
+CE = "2*hypot(fract(atan2(side_v(FINGERS), side_u(FINGERS))/6.2831853*14 + fract(0.5*floor(AL))) - 0.5, (fract(AL) - 0.5)*0.9)"
+```
+
+  `CE` is 0 in the middle of a cup and 1 at its rim; the half step in every second row sets them like a honeycomb. This looks grown, `cells()` looks like a broken plate. Use `cells()` only for fine veins of leaves and for grains.
+
 ## 7. Creatures That Get Rigged
 
 An animated creature needs edge loops where it bends, and no remesh puts them there. So the order changes: **lay the cage by hand first, and let the same cage carry both meshes.** `cage | subsurf(1)` is the game mesh, `cage | subsurf(3)` or `(4)` is the sculpt, and nothing has to be shrinkwrapped.
