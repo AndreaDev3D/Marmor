@@ -41,6 +41,7 @@
       </a>
       <a class="version" href="https://github.com/AndreaDev3D/Marmor/releases/latest" aria-label="Version 0.9.0, what is new">0.9.0</a>
       <nav class="nav-links" aria-label="Sections">
+        <a href="#living">New in 0.9</a>
         <a href="#wireframes">Wireframes</a>
         <a href="#gallery">Gallery</a>
         <a href="#materials">Materials</a>
@@ -84,6 +85,54 @@
         <div><dt>one program, no graphics card</dt><dd>13 to 19 MB</dd></div>
         <div><dt>skills that teach an agent the craft</dt><dd>25</dd></div>
       </dl>
+    </section>
+
+    <!-- New in 0.9: living things -->
+    <section class="living" id="living" aria-labelledby="living-title">
+      <div class="container">
+        <div class="living-top">
+          <div class="living-text">
+            <p class="eyebrow">New in 0.9</p>
+            <h2 id="living-title">Now it builds living things</h2>
+            <p class="intro">Animals, birds, trees and plants, each written as a script, shaped as one body and turned into a light model for a game. Drag the line while the animal moves: on the right you see its mesh.</p>
+            <div class="chips" role="group" aria-label="Choose an animal" hidden>
+              <button class="chip" type="button" data-live="antelope" data-alt="A violet antelope with green flecks and ringed horns, trotting on a dark studio floor" data-near="28,762" data-far="1,712" data-bones="40" aria-pressed="true">Antelope</button>
+              <button class="chip" type="button" data-live="hopper" data-alt="A sand-coloured hopper with long ears and blue streaks in its fur, bounding on a dark studio floor" data-near="17,910" data-far="1,008" data-bones="34" aria-pressed="false">Hopper</button>
+            </div>
+            <dl class="facts">
+              <div><dt>triangles up close</dt><dd id="live-near">28,762</dd></div>
+              <div><dt>triangles far away</dt><dd id="live-far">1,712</dd></div>
+              <div><dt>bones</dt><dd id="live-bones">40</dd></div>
+            </dl>
+          </div>
+          <div class="live">
+            <div class="compare">
+              <img class="done" src="assets/live/antelope.webp" width="1200" height="800" loading="lazy" alt="A violet antelope with green flecks and ringed horns, trotting on a dark studio floor">
+              <img class="wire" src="assets/live/antelope-wire.webp" width="1200" height="800" loading="lazy" alt="The same animal with the edges of its mesh drawn on top">
+              <canvas width="1200" height="800" aria-hidden="true" hidden></canvas>
+              <span class="tag">Finished</span><span class="tag tag-right">Wireframe</span>
+              <input type="range" min="0" max="100" step="0.1" value="50" aria-label="Move between the finished animal and its wireframe" hidden>
+              <span class="edge"></span>
+            </div>
+            <button class="pause" type="button" aria-label="Stop the animal" hidden><svg class="stop" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 1h3.5v12H2zM8.500 1H12v12H8.500z"/></svg><svg class="play" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 1l10 6-10 6z"/></svg></button>
+          </div>
+        </div>
+
+        <ul class="news">
+          <li><h3>Animals</h3><p>One closed body with a skeleton inside. The jaw opens, the eyelids shut over the eyes, and the skin of a wing folds with its bones.</p></li>
+          <li><h3>Feathers and fur</h3><p>One feather is modelled barb by barb, then laid in rows along the wing. Fur follows the direction of every limb.</p></li>
+          <li><h3>Trees and plants</h3><p>Bark runs along each branch and forks as real bark does. Far away, a whole tree becomes six triangles that still move in the wind.</p></li>
+          <li><h3>Rock and ice</h3><p>Broken stone, rubble and crystals with flat faces and worn edges, and patterns that repeat without a seam.</p></li>
+        </ul>
+
+        <div class="made-for">
+          <img class="scene" src="assets/img/hexonauta.webp" width="1600" height="740" loading="lazy" alt="A forest of violet trees with hanging leaves in the game Hexonauta">
+          <div class="made-text">
+            <h3><img src="assets/img/hexonauta.svg" width="1904" height="240" loading="lazy" alt="Hexonauta"></h3>
+            <p>Marmor is the tool used to build this game. Hexonauta is about survival on a planet much like Mars, and it is still being made. Its animals, plants, vehicles and buildings are modelled with Marmor, and most of what is new in 0.9 exists because the game needed it.</p>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- Render against wireframe -->
@@ -491,13 +540,17 @@ boss = cyl(0.7, 1.2, segs=64, z0=0.15)
           <li><code>add  cut  intersect</code><h3>Booleans</h3><p>Join, cut and intersect solids. Strict mode rejects any result that is not watertight.</p></li>
           <li><code>bevel  fillet</code><h3>Bevels and fillets</h3><p>Round or chamfer edges picked by name: vertical, top_rim, sharp.</p></li>
           <li><code>sculpt  multires</code><h3>Sculpting</h3><p>Blender's sculpt brushes and multiresolution levels, driven by stroke points.</p></li>
+          <li><code>sdf_cones  sdf_mouth</code><h3>Animals</h3><p>Bodies from round limbs in one closed mesh, with jaws, eyelids, fins and webbed feet.</p></li>
+          <li><code>feather  feather_row</code><h3>Feathers</h3><p>A feather barb by barb, and rows of them that follow the bones of a wing.</p></li>
+          <li><code>uv_along  billboard</code><h3>Trees and plants</h3><p>Bark that follows each branch, cut-out leaves, and crossed pictures for the distance.</p></li>
+          <li><code>sdf_hulls  facets</code><h3>Rock</h3><p>Broken stone, ice and crystals, and rubble walls as relief in a texture.</p></li>
           <li><code>bezier  sweep  text3d</code><h3>Curves and text</h3><p>Bezier and NURBS paths, sweeps, lofts and extruded 3D text.</p></li>
           <li><code>smart_mat  decal</code><h3>Painting</h3><p>146 materials, wear, rust, snow, signs and lettering, painted in 3D without UVs.</p></li>
           <li><code>iso+photo</code><h3>Photographs</h3><p>Path-traced pictures in six kinds of light, with glass, reflections and soft shadows, on the processor alone.</p></li>
           <li><code>joint  animate</code><h3>Motion</h3><p>Joints, bones, blend shapes and clips. Films as .gif, from any camera.</p></li>
           <li><code>bake  game_ready</code><h3>Game assets</h3><p>Baked textures, LODs and collision shapes, named for Unity, Unreal, Godot, three.js or Roblox.</p></li>
           <li><code>unwrap  trim_sheet</code><h3>UV</h3><p>Seams, projections and trim sheets that keep a 30 m building sharp up close.</p></li>
-          <li><code>.glb .usdz .step</code><h3>Exports</h3><p>.glb, .usdz, .step, .3mf, .stl, .obj and dimensioned .svg blueprints.</p></li>
+          <li><code>.glb .usdz .step</code><h3>Exports</h3><p>.glb, .gltf, .usdz, .step, .3mf, .stl, .obj and dimensioned .svg blueprints.</p></li>
           <li><code>marmor fit</code><h3>Reference fitting</h3><p>Lays the model over your drawing and gives a pass or fail per view.</p></li>
           <li><code>marmor lint</code><h3>Lint</h3><p>Finds floating parts, paper-thin walls, near gaps and parts that intersect.</p></li>
         </ul>

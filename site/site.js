@@ -8,7 +8,7 @@
 
   /* Turntable: one film after the other; drag to turn the model by hand. */
   (function () {
-    var hero = $(".hero"), stage = $(".stage"), films = all("video", stage), picks = all(".pick"), pause = $(".pause");
+    var hero = $(".hero"), stage = $(".stage"), films = all("video", stage), picks = all(".pick"), pause = $(".pause", hero);
     if (!films.length) return;
     var now = 0, still = window.matchMedia("(prefers-reduced-motion: reduce)").matches, seen = true, drag = null;
     var HOLD = 6, held = 0, last = 0; // seconds a still picture stays when its film cannot be played
@@ -80,9 +80,58 @@
     show(0);
   })();
 
+  /* Slider over a walking animal. One film holds both pictures, the finished one above the wireframe, so the
+     two can never drift apart; the canvas shows each on its side of the line. The still pictures lie below it. */
+  (function () {
+    var root = $(".live"), box = $(".compare", root), range = $("input", box), canvas = $("canvas", box), pause = $(".pause", root);
+    var tabs = all("[data-live]"), pen = canvas.getContext("2d"), film = document.createElement("video");
+    var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches, seen = false, loaded = "", want = "antelope", ticking = false;
+    film.muted = film.loop = film.playsInline = true;
+    film.setAttribute("playsinline", "");
+    function draw() {
+      if (film.readyState < 2 || loaded !== want) return;
+      var w = canvas.width, h = canvas.height, x = Math.round(w * range.value / 100);
+      if (x > 0) pen.drawImage(film, 0, 0, x, h, 0, 0, x, h);
+      if (x < w) pen.drawImage(film, x, h, w - x, h, x, 0, w - x, h);
+      canvas.hidden = false;
+    }
+    function tick() {
+      ticking = !film.paused;
+      draw();
+      if (ticking) requestAnimationFrame(tick);
+    }
+    function run() {
+      root.classList.toggle("paused", still);
+      pause.setAttribute("aria-label", still ? "Let the animal walk" : "Stop the animal");
+      if (still || !seen || document.hidden) { film.pause(); return; }
+      if (loaded !== want) { loaded = want; film.src = "assets/live/" + want + ".mp4"; }
+      var p = film.play();
+      if (p) p.catch(function (e) { if (e.name === "NotAllowedError") { still = true; root.classList.add("paused"); } });
+    }
+    film.addEventListener("playing", function () { if (!ticking) { ticking = true; tick(); } });
+    range.addEventListener("input", function () { box.style.setProperty("--x", range.value + "%"); draw(); });
+    pause.addEventListener("click", function () { still = !still; run(); });
+    tabs.forEach(function (b) {
+      b.addEventListener("click", function () {
+        press(tabs, b);
+        want = b.dataset.live;
+        canvas.hidden = true;
+        $(".done", box).src = "assets/live/" + want + ".webp";
+        $(".wire", box).src = "assets/live/" + want + "-wire.webp";
+        $(".done", box).alt = b.dataset.alt;
+        ["near", "far", "bones"].forEach(function (k) { $("#live-" + k).textContent = b.dataset[k]; });
+        run();
+      });
+    });
+    range.hidden = pause.hidden = false;
+    tabs[0].parentNode.hidden = false;
+    new IntersectionObserver(function (e) { seen = e[0].isIntersecting; run(); }, { threshold: 0.2 }).observe(box);
+    document.addEventListener("visibilitychange", run);
+  })();
+
   /* Slider: finished picture against the same picture with its wireframe. */
   (function () {
-    var box = $(".compare"), range = $("input", box), tabs = all("[data-compare]");
+    var box = $("#wireframes .compare"), range = $("input", box), tabs = all("[data-compare]");
     function set() { box.style.setProperty("--x", range.value + "%"); }
     range.addEventListener("input", set);
     range.hidden = false;
