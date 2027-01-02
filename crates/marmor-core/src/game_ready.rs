@@ -129,6 +129,10 @@ pub struct GameOptions {
     /// How many times more triangles the parts in `bake.focus` get than their size asks for (1: as
     /// the others). They keep it on every level.
     pub focus_tris: f64,
+    /// Small parts that only the first `near_levels` levels show: thorns, screws, berries. `*` stands
+    /// for any letters. Their triangles go to the other parts on the far levels.
+    pub near_only: Vec<String>,
+    pub near_levels: usize,
     /// Pieces with a mesh and textures of their own. Parts in none of them form the asset's main mesh.
     pub groups: Vec<Group>,
     /// `(part, calm part)`: the levels of the first are made from the second, which has the same
@@ -791,6 +795,15 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let counts_for = |i: usize| if o.bake.focus.iter().any(|f| fits(f, names_of_parts[i])) { o.focus_tris * o.focus_tris } else { 1.0 };
     let sizes: Vec<(usize, f64)> = source.iter().enumerate().map(|(i, m)| (tri_count(m), counts_for(i) * (0..m.faces.len()).map(|f| m.face_area(f)).sum::<f64>())).collect();
     let before: usize = sizes.iter().map(|s| s.0).sum();
+    let near = |n: &str| o.near_only.iter().any(|f| fits(f, n));
+    if let Some(f) = o.near_only.iter().find(|f| !names_of_parts.iter().any(|n| fits(f, n))) {
+        return Err(format!("near_only: '{f}' is not one of the baked parts ({})", names_of_parts.join(", ")));
+    }
+    if !o.near_only.is_empty() && names_of_parts.iter().all(|n| near(n)) {
+        return Err("near_only names every baked part, so the far levels would be empty".into());
+    }
+    // What is bolted to a part that goes, goes with it.
+    let small: Vec<bool> = names_of_parts.iter().map(|n| near(n) || carrier(n).is_some_and(near)).collect();
     let op = scene.next_op();
 
     let mut lines = Vec::new();
@@ -813,9 +826,14 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     for (li, share) in o.lods.iter().enumerate() {
         // A model already under the budget still gets lighter levels: shares of what it has.
         let full = if li == 0 { o.target_tris } else { o.target_tris.min(before) };
+        let gone = |i: usize| li >= o.near_levels && small[i];
+        let sizes: Vec<(usize, f64)> = sizes.iter().enumerate().map(|(i, &s)| if gone(i) { (0, 0.0) } else { s }).collect();
         let budget = budgets(&sizes, &pieces, (full as f64 * share).round() as usize);
         let timed = timing::stage("game_ready: simplify the parts");
         let (low, crossing): (Vec<PolyMesh>, Vec<bool>) = bake::parallel(parts.len(), |i| {
+            if gone(i) {
+                return (PolyMesh::new(), false);
+            }
             let keeps = matches!(layouts[i], Some(Ok(())));
             let (mut m, crosses) = if let Some(calm) = &calm[i] {
                 simplify(calm, budget[i], &shapes[i], op)
@@ -856,15 +874,19 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         let (mut tris_here, mut about) = (0, Vec::new());
         for pi in 0..pieces.len() {
             let piece = &pieces[pi];
-            let still = piece.still;
-            let low: Vec<PolyMesh> = piece.parts.iter().filter_map(|&i| low[i].take()).collect();
-            let of: Vec<&PolyMesh> = piece.parts.iter().map(|&i| source[i]).collect();
-            let named: Vec<&str> = piece.parts.iter().map(|&i| names_of_parts[i]).collect();
+            let here: Vec<usize> = piece.parts.iter().copied().filter(|&i| !gone(i)).collect();
+            if here.is_empty() {
+                continue;
+            }
+            let still = piece.parts[..piece.still].iter().filter(|&&i| !gone(i)).count();
+            let low: Vec<PolyMesh> = here.iter().filter_map(|&i| low[i].take()).collect();
+            let of: Vec<&PolyMesh> = here.iter().map(|&i| source[i]).collect();
+            let named: Vec<&str> = here.iter().map(|&i| names_of_parts[i]).collect();
             // The main mesh is always there and shades the groups. They leave no shade on it or on
             // each other, or a dark stain would stay where a helmet was taken off.
-            let beside: Vec<usize> = if piece.group.is_some() { pieces.iter().filter(|p| p.group.is_none()).flat_map(|p| p.parts.iter().copied()).collect() } else { Vec::new() };
+            let beside: Vec<usize> = if piece.group.is_some() { pieces.iter().filter(|p| p.group.is_none()).flat_map(|p| p.parts.iter().copied()).filter(|&i| !gone(i)).collect() } else { Vec::new() };
             let context: Vec<&PolyMesh> = beside.iter().map(|&i| source[i]).collect();
-            let posed: Vec<Vec<&PolyMesh>> = posed.iter().map(|s| piece.parts.iter().chain(&beside).filter_map(|&i| s[i].as_deref()).collect()).collect();
+            let posed: Vec<Vec<&PolyMesh>> = posed.iter().map(|s| here.iter().chain(&beside).filter_map(|&i| s[i].as_deref()).collect()).collect();
             let mut b = o.bake.clone();
             if let Some(s) = piece.group.and_then(|g| g.texture_size) {
                 // A trial build may grow to the size that was asked for.
@@ -882,7 +904,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             b.focus.retain(|f| named.iter().any(|n| fits(f, n)));
             b.focus_on(&named)?;
             if !b.ao_alone.is_empty() {
-                b.circles = piece.parts.iter().chain(&beside).map(|&i| b.circle(names_of_parts[i])).collect();
+                b.circles = here.iter().chain(&beside).map(|&i| b.circle(names_of_parts[i])).collect();
             }
             // What wears a shared sheet keeps it; the rest gets a texture of its own.
             let own = low.iter().any(|m| m.faces.iter().any(|f| !m.materials.get(f.mat_id as usize).is_some_and(bake::is_kept)));
@@ -897,7 +919,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             }
             let mut worn = String::new();
             // Parts that had to give up their layout at this level.
-            let bare: Vec<usize> = (0..low.len()).filter(|&k| !low[k].own_uvs && matches!(layouts[piece.parts[k]], Some(Ok(())))).collect();
+            let bare: Vec<usize> = (0..low.len()).filter(|&k| !low[k].own_uvs && matches!(layouts[here[k]], Some(Ok(())))).collect();
             let (mut meshes, baked) = if let Some(skin) = skins[pi].as_ref().filter(|_| bare.is_empty()) {
                 worn = ", own UVs and the textures of LOD0".into();
                 (low.iter().map(|m| bake::dress_like(m, skin)).collect(), None)
@@ -907,7 +929,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 let images = out.material.maps.as_ref().map_or(0, |m| m.textures().map(|t| t.key()).collect::<std::collections::BTreeSet<_>>().len());
                 texture_bytes += (out.report.resolution * out.report.resolution * 4 * images) as f64 * 4.0 / 3.0;
                 let mut report = out.report;
-                let unfit = piece.parts.iter().enumerate().filter_map(|(k, &i)| Some((k, layouts[i].clone()?.err()?)));
+                let unfit = here.iter().enumerate().filter_map(|(k, &i)| Some((k, layouts[i].clone()?.err()?)));
                 let bare = bare.iter().map(|&k| (k, "its seams hold more triangles than this level allows".to_string()));
                 report.own.again = unfit.chain(bare).chain(report.own.again).collect();
                 worn = report.own.note(&named);
@@ -936,7 +958,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 // Each part on a joint moves by itself.
                 let sets: Vec<usize> = named.iter().enumerate().map(|(k, n)| if k < still { b.circle(n) } else { b.ao_alone.len() + 1 + k - still }).collect();
                 // What moves on the main mesh shades only itself, there and here.
-                let around: Vec<(&PolyMesh, usize)> = if piece.group.is_some() { pieces.iter().filter(|p| p.group.is_none()).flat_map(|p| &p.parts[..p.still]).map(|&i| (source[i], b.circle(names_of_parts[i]))).collect() } else { Vec::new() };
+                let around: Vec<(&PolyMesh, usize)> = if piece.group.is_some() { pieces.iter().filter(|p| p.group.is_none()).flat_map(|p| &p.parts[..p.still]).filter(|&&i| !gone(i)).map(|&i| (source[i], b.circle(names_of_parts[i]))).collect() } else { Vec::new() };
                 if let Some(r) = ao::bake(&mut meshes, &sets, &around, &a, &mut folded)? {
                     if li == 0 {
                         let whose = if o.groups.is_empty() { String::new() } else { format!(" of {}", piece.name) };
@@ -1019,6 +1041,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         }
         let mut line = format!("LOD{li} {tris_here} tris{}{}", if o.groups.is_empty() { "" } else { ": " }, about.join(" | "));
         let crossed: Vec<&str> = names_of_parts.iter().zip(&crossing).filter(|(_, c)| **c).map(|(n, _)| *n).collect();
+        let left: Vec<&str> = names_of_parts.iter().enumerate().filter(|(i, _)| gone(*i)).map(|(_, n)| *n).collect();
+        if !left.is_empty() {
+            line.push_str(&format!(", without {}", left.join(", ")));
+        }
         if !crossed.is_empty() {
             line.push_str(&format!(", passes through itself in places ({}): fine from far away, else give this level a larger share", crossed.join(", ")));
         }

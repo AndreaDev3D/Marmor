@@ -44,6 +44,7 @@ game_ready(target_tris=20000, texture_size=2048, lods=[1.0, 0.45, 0.18], collisi
 | `focus`, `focus_scale` | Screens, dials, labels, eyes: up to 16 times the pixels. `*` stands for any text: `focus=["gauge_*"]` |
 | `attr("detail", expr=)` on a part, before `game_ready` | Triangles stay that many times smaller at a place inside one part: beak, face, hands (2 to 3 is plenty) |
 | `focus_tris` | The same parts get up to 16 times more triangles than their size asks for: round eyes on a big animal |
+| `near_only=["thorns"]`, `near_levels=1` | Hundreds of thorns, screws or berries stay out of the far levels: they cannot be simplified, and the log would show a LOD2 far above its share |
 | `remove_hidden=true` | Drops whole parts that cannot be seen from outside, not single faces. Not for models that open |
 
 While working use `texture_size=512` and one level, `lods=[1.0]`; run the full call at the end.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`near_only` and `near_levels` in `game_ready`:** thorns, screws and berries stay out of the far levels. Hundreds of them
+  could not be simplified and kept every level heavy.
 - **`near(LIST)`, `along(LIST)` and `side_u/side_v` read the rows of `sdf_cones`** when these have their ninth number, the
   blend. So the list that built a body paints it too, without a second list in another order.
 - **`join()` accepts parts that were already flawed**, such as strongly reduced levels loaded from a file. It still refuses

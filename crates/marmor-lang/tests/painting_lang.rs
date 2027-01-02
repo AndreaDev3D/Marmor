@@ -832,6 +832,35 @@ fn focus_tris_gives_small_parts_more_triangles() {
 }
 
 #[test]
+fn near_only_leaves_small_parts_out_of_the_far_levels() {
+    let build = |extra: &str| run(&format!("skin = sphere(1, segs=96)\nthorns = sphere(0.1, segs=48, at=(0,-1.3,0))\nlid = box(0.3,0.3,0.1, at=(0,0,1.4))\ngame_ready(target_tris=3000, texture_size=128, lods=[1, 0.5, 0.2], collision=\"none\", name=\"a\"{extra})"));
+    let thorns = |s: &marmor_core::Scene| {
+        ["a_LOD0", "a_LOD1", "a_LOD2"].map(|n| {
+            let m = s.get_part(n).expect(n);
+            m.faces.iter().filter(|f| f.verts.iter().all(|&v| m.verts[v].y < -1.1)).count()
+        })
+    };
+    let total = |s: &marmor_core::Scene, n: &str| s.get_part(n).expect(n).triangulated().faces.len();
+    let (all, one, two) = (build(""), build(", near_only=[\"thorn*\"]"), build(", near_only=\"thorns\", near_levels=2"));
+    assert!(thorns(&all).iter().all(|&n| n > 0), "{:?}", thorns(&all));
+    let (a, b) = (thorns(&one), thorns(&two));
+    assert!(a[0] > 0 && a[1] == 0 && a[2] == 0, "{a:?}");
+    assert!(b[0] > 0 && b[1] > 0 && b[2] == 0, "{b:?}");
+    // The others take over the triangles.
+    assert!(total(&one, "a_LOD2") * 10 >= total(&all, "a_LOD2") * 9, "{} of {}", total(&one, "a_LOD2"), total(&all, "a_LOD2"));
+    assert!(fails("a = box(1,1,1)\ngame_ready(near_only=[\"b\"])").contains("near_only: 'b'"));
+    assert!(fails("a = box(1,1,1)\ngame_ready(near_only=[\"a\"])").contains("every baked part"));
+    assert!(fails("a = box(1,1,1)\ngame_ready(near_levels=2)").contains("needs near_only="));
+}
+
+#[test]
+fn near_only_takes_moving_parts_and_whole_groups_along() {
+    let s = run("body = box(2,2,2)\nlid = box(1,1,0.2, at=(0,0,1.2))\nscrews = sphere(0.1, at=(0.9,0,1.1))\nbadge = box(0.2,0.1,0.2, at=(0,-1.1,0))\njoint(\"lid\", \"body\", \"revolute\", axis=\"x\", limits=(0,90), pivot=(0,0.5,1.1))\ngame_ready(target_tris=500, texture_size=128, lods=[1, 0.5], collision=\"none\", name=\"a\", groups=[(\"badge\", [\"badge\"])], near_only=[\"lid\", \"badge\", \"screws\"])");
+    assert!(s.get_part("lid").is_ok() && s.get_part("a_badge_LOD0").is_ok() && s.get_part("a_LOD1").is_ok());
+    assert!(s.get_part("lid_LOD1").is_err() && s.get_part("a_badge_LOD1").is_err());
+}
+
+#[test]
 fn billboard_crosses_see_through_pictures() {
     let s = run("tree = [cylinder(0.1, 2, at=(3,1,1)) | mat(\"bark\", color=\"#6b4a2f\"), sphere(0.8, at=(3,1,2.4)) | mat(\"leaf\", color=\"#3f7a35\")]\nfar = tree | billboard(sides=3, resolution=128)");
     let far = s.get_part("far").expect("far");
