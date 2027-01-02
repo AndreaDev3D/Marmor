@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`near(LIST)`, `along(LIST)` and `side_u/side_v` read the rows of `sdf_cones`** when these have their ninth number, the
+  blend. So the list that built a body paints it too, without a second list in another order.
 - **`join()` accepts parts that were already flawed**, such as strongly reduced levels loaded from a file. It still refuses
   when the join itself would break a sound part, and the check of the scene reports the flawed part as before.
 - **`join(..., overlap=true)`** keeps parts that reach into each other on purpose, such as the pieces of a large trunk that

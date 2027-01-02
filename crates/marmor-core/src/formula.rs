@@ -64,6 +64,12 @@ impl Rows {
         }
         Ok(Self { width, data: rows.concat(), tree: OnceLock::new(), frames: OnceLock::new() })
     }
+    /// The rows of `sdf_cones` with their blend, `(x0,y0,z0,r0, x1,y1,z1,r1, blend)`, in the order of
+    /// `near`: the radii behind both ends.
+    fn of_cones(&self) -> Self {
+        let data = self.iter().flat_map(|r| [r[0], r[1], r[2], r[4], r[5], r[6], r[3], r[7]]).collect();
+        Self { width: 8, data, tree: OnceLock::new(), frames: OnceLock::new() }
+    }
     pub(crate) fn iter(&self) -> std::slice::ChunksExact<'_, f64> {
         self.data.chunks_exact(self.width)
     }
@@ -1334,8 +1340,11 @@ impl Reader<'_> {
                 return Ok(Term::Facets(Arc::new(Facets::new(r, period)?), Box::new(u), Box::new(v), name == "facet_id"));
             }
             "near" | "along" | "side_u" | "side_v" | "strokes" => {
-                let r = self.list(&format!("{name}()"))?;
+                let mut r = self.list(&format!("{name}()"))?;
                 self.want(")")?;
+                if name != "strokes" && r.width == 9 {
+                    r = Arc::new(r.of_cones());
+                }
                 let ok = if name == "strokes" { r.width == 8 } else { matches!(r.width, 6 | 8 | 10) };
                 if !ok {
                     return Err(format!("{}, these rows have {} numbers", usage(name), r.width));
@@ -1552,6 +1561,16 @@ mod tests {
             let got = rows.limb(p);
             assert_eq!((got.0, got.1), (best, way), "{p:?}");
         }
+    }
+
+    /// The list that built a body with `sdf_cones` paints it too: nine numbers a row are in its order.
+    #[test]
+    fn near_reads_the_rows_of_cones_with_their_blend() {
+        let cones = Rows::new(&[vec![0.0, 0.0, 0.0, 0.3, 0.0, 0.0, 2.0, 0.1, 0.05]]).unwrap().of_cones();
+        let limb = Rows::new(&[vec![0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.3, 0.1]]).unwrap();
+        assert_eq!((cones.width, &cones.data), (limb.width, &limb.data));
+        let (d, way, ..) = cones.limb([1.0, 0.0, 1.0]);
+        assert!((d - 0.8).abs() < 1e-9 && (way - 0.5).abs() < 1e-9, "{d} {way}");
     }
 
     /// Around a limb that bends in space the two sides give the distance to its axis, and walking on
