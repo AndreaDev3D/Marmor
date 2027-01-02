@@ -42,7 +42,7 @@ fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
     Some(match op {
         "split" => &["faces"],
         "rip" => &["edges", "verts", "move", "fill", "ends"],
-        "join" => &["parts", "material_mode"],
+        "join" => &["parts", "material_mode", "overlap"],
         "grid_fill" => &["loops", "edges", "span", "offset"],
         "collapse" => &["faces", "edges", "verts"],
         "delete_edge_loop" => &["edges"],
@@ -465,7 +465,12 @@ fn edit_ops(
             }
             let mut all: Vec<&PolyMesh> = vec![mesh];
             all.extend(others.iter());
-            let (out, st) = sj::join_parts(&all).map_err(wrap)?;
+            let (mut out, st) = sj::join_parts(&all).map_err(wrap)?;
+            if kw.get("overlap").map(|v| v.as_bool(ctx)).transpose()?.unwrap_or(false) {
+                // Meant to reach into each other (the pieces of a trunk, roots in a foot): kept as they are.
+                out.attrs.touching = true;
+                return Ok((out, format!("join: {} parts -> one part with {} shell(s) that may reach into each other", st.parts, st.shells)));
+            }
             defer_shell_check(ctx, "join", "the joined parts", "union them (a | add(b), the default weld), leave a gap between them, or keep them as separate named parts or instances (inst)");
             (out, format!("join: {} parts -> one part with {} shell(s)", st.parts, st.shells))
         }

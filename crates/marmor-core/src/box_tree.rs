@@ -95,6 +95,7 @@ impl BoxTree {
 
 #[cfg(test)]
 mod tests {
+    use crate::fmath::Fmath;
     use super::*;
     use crate::sdf_body::{Cone, Cones, Plates};
 
@@ -120,7 +121,7 @@ mod tests {
         let one: Vec<Plates> = outlines.iter().map(|o| Plates::new(std::slice::from_ref(o), 0.05, 0.1, false).expect("plate")).collect();
         for _ in 0..2000 {
             let p = point(n, 12.0);
-            assert_eq!(all.at(p), one.iter().fold(1e9, |d, s| s.at(p).min(d)), "{p:?}");
+            assert_eq!(all.at(p), one.iter().fold(1e9, |d, s| s.at(p).fmin(d)), "{p:?}");
         }
     }
 
@@ -140,7 +141,7 @@ mod tests {
         let parts: Vec<Cones> = list.chunks(16).map(|c| Cones::new(c.to_vec(), false)).collect();
         for _ in 0..3000 {
             let p = point(n, 22.0);
-            let (d, least) = (all.at(p), parts.iter().fold(f64::INFINITY, |m, c| m.min(c.at(p))));
+            let (d, least) = (all.at(p), parts.iter().fold(f64::INFINITY, |m, c| m.fmin(c.at(p))));
             // A blend only ever adds, and never more than a quarter of its width for each limb near it.
             assert!(d <= least + 1e-9 && d > least - 0.05, "{p:?}: {d} against {least}");
         }
@@ -161,10 +162,10 @@ mod tests {
             let (mut best, mut seen) = (f64::INFINITY, 0);
             tree.nearest(p, |i| {
                 seen += 1;
-                best = best.min(outside(&boxes[i], p).sqrt());
+                best = best.fmin(outside(&boxes[i], p).sqrt());
                 best
             });
-            assert_eq!(best, boxes.iter().fold(f64::INFINITY, |m, b| m.min(outside(b, p).sqrt())));
+            assert_eq!(best, boxes.iter().fold(f64::INFINITY, |m, b| m.fmin(outside(b, p).sqrt())));
             assert!(seen < 200, "{seen} of 500 boxes looked at");
         }
     }

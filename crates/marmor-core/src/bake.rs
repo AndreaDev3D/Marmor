@@ -136,7 +136,7 @@ pub struct BakeOptions {
     pub cage: Option<f64>,
     /// Target `k` reads only source `k` (parts next to each other do not bleed into one another).
     pub paired: bool,
-    /// Parts that get `focus_scale` times the texels per unit (small screens, labels).
+    /// Parts that get `focus_scale` times the texels per unit (small screens, labels). `*` stands for any text.
     pub focus: Vec<String>,
     pub focus_scale: f64,
     /// The same per target, filled in from `focus` by the callers that know the part names (empty: 1).
@@ -152,10 +152,10 @@ pub struct BakeOptions {
 impl BakeOptions {
     /// Work out `boost` for targets with these names.
     pub fn focus_on(&mut self, names: &[&str]) -> Result<(), String> {
-        if let Some(f) = self.focus.iter().find(|f| !names.contains(&f.as_str())) {
+        if let Some(f) = self.focus.iter().find(|f| !names.iter().any(|n| crate::game_ready::fits(f, n))) {
             return Err(format!("focus: '{f}' is not one of the baked parts ({})", names.join(", ")));
         }
-        self.boost = names.iter().map(|n| if self.focus.iter().any(|f| f == n) { self.focus_scale } else { 1.0 }).collect();
+        self.boost = names.iter().map(|n| if self.focus.iter().any(|f| crate::game_ready::fits(f, n)) { self.focus_scale } else { 1.0 }).collect();
         Ok(())
     }
 

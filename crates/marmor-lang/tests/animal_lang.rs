@@ -280,7 +280,7 @@ fn weights_can_be_read_from_a_distance_field() {
 fn sdf_hulls_are_bodies_with_flat_faces() {
     let s = run("a = sdf_hulls([[(0,0,0), (2,0,0), (0,2,0), (2,2,0), (1,1,3)], [(4,0,0), (5,0,0), (4,1,0), (4.3,0.3,2)]], round=0.05) | to_mesh(voxel=0.2, detail=0.05)");
     let m = s.get_part("a").expect("part");
-    let (x, z) = m.verts.iter().fold((f64::MIN, f64::MIN), |(x, z), v| (x.max(v.x), z.max(v.z)));
+    let (x, z) = m.verts.iter().fold((f64::MIN, f64::MIN), |(x, z), v| (x.fmax(v.x), z.fmax(v.z)));
     assert!((x - 5.0).abs() < 0.12 && (z - 3.0).abs() < 0.25, "{x} {z}");
     assert!(err("a = sdf_hulls([(0,0,0), (1,0,0), (0,1,0)]) | to_mesh()").contains("four"));
     assert!(err("a = sdf_hulls([(0,0,0), (1,0,0), (0,1,0), (0,0,1)], round=2) | to_mesh()").contains("round"));

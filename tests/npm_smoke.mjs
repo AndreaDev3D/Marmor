@@ -349,8 +349,9 @@ section(flange, 0.0)
     assert.ok(statSync(join(ROOT, rel)).isFile(), `llms.txt link target missing: ${rel}`);
   }
   // Small textures here: the native tests run them at full size, and WASM bakes on one core.
+  // Hair recipes use a picture that the Python script above them draws: without it their shape is still tested.
   const failed = [];
-  const queue = recipes.map(([file, code]) => [file, code.replace(/\b(resolution|texture_size)=\d+/g, "$1=256").replace(/\bgame_ready\(/g, "game_ready(ao_map_size=256, ")]);
+  const queue = recipes.map(([file, code]) => [file, code.replace(/\b(resolution|texture_size)=\d+/g, "$1=256").replace(/,\s*\w+_map="[^"/]+\.png"/g, "").replace(/\bgame_ready\(/g, "game_ready(ao_map_size=256, ")]);
   await Promise.all(
     Array.from({ length: 4 }, async () => {
       for (let next = queue.shift(); next; next = queue.shift()) {
@@ -358,11 +359,14 @@ section(flange, 0.0)
         const out = await runWithInput([cli, "eval", "--strict"], code);
         // A kit of placed copies has no named part to list; strict checks each copied model once.
         const copies = /^OK .* parts=0 insts=[1-9]/.test(out);
-        if (!copies && (!out.includes("WT=ok") || !out.includes("NM=0"))) failed.push(`${file}: ${out.slice(0, 600)}\n${code.slice(0, 300)}`);
+        // Feathers and leaf cards are open surfaces on purpose: then every part must be a surface reported sound.
+        const parts = out.split("\n").filter((l) => /^- .* NM=\d+/.test(l));
+        const cards = /^OK /.test(out) && parts.length > 0 && parts.every((l) => l.includes("kind=surface") && l.includes(" S=ok ") && l.includes(" NM=0 "));
+        if (!copies && !cards && (!out.includes("WT=ok") || !out.includes("NM=0"))) failed.push(`${file}: ${out.slice(0, 600)}\n${code.slice(0, 300)}`);
       }
     })
   );
-  assert.deepEqual(failed, [], "every skill recipe builds a watertight model");
+  assert.deepEqual(failed, [], "every skill recipe builds a watertight model or sound cards");
   const listed = execFileSync(process.execPath, [cli, "skills"], { encoding: "utf-8" });
   assert.ok(SKILLS.every((n) => listed.includes(n)), listed);
   assert.ok(execFileSync(process.execPath, [cli, "skills", "uv"], { encoding: "utf-8" }).includes("name: marmor-uv"));

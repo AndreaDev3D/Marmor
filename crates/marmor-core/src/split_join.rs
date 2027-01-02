@@ -564,8 +564,10 @@ pub fn join_parts(parts: &[&PolyMesh]) -> Result<(PolyMesh, JoinStats), String> 
         out.append_mesh(p);
     }
     let inv = MeshInvariants::compute(&out);
-    let ok = if out.surface { inv.is_valid_surface() } else { inv.is_valid_solid() };
-    if !ok {
+    let sound = |m: &PolyMesh, inv: &MeshInvariants| if m.surface { inv.is_valid_surface() } else { inv.is_valid_solid() };
+    // A part that is already flawed on its own (a reduced level loaded from a file) is joined as it
+    // is: the join did not cause it, and the check of the scene still reports it.
+    if !sound(&out, &inv) && parts.iter().all(|p| sound(p, &MeshInvariants::compute(p))) {
         return Err("join: the joined part is not valid (do two parts share vertices?)".into());
     }
     let overlapping = crate::boolean::has_self_intersections(&out)

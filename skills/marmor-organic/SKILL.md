@@ -277,6 +277,32 @@ features(rock)
 
 **What a real one took:** a boulder 1.9 m wide from 13 blocks, 6 veins and 70 traced cracks at `voxel=0.88` cm, a cage of 8,828 quads, a 4096 px bake: 17,822 triangles in one draw call, 155 seconds.
 
+### Cracks, Layers and Snow That Look Real
+
+- **Cracks are planes, not cell borders.** `cells()` draws a net of closed rings. A crack in ice or stone is a nearly flat plane that bends a little and runs out: `smoothstep(w, 0.3*w, p/3.1416*abs(sin((x*a + y*b + z*c + 0.3*mottle(x, y, z, 7, 3))*3.1416/p)))*smoothstep(0.48, 0.58, mottle(x/2, y/2, z/2, 107, 2))`. `(a, b, c)` is the direction, `w` the width, `p` the distance to the next crack of the same family. Add 7 to 11 families with random directions and their own seeds, and take `min(1, sum)`. In ice give each a faint wide halo of the same planes.
+- **Width of a crack:** about 1 cm on a block of 3 m, and never under two texels. Wide and soft reads as a smear.
+- **Deep narrow grooves belong into the texture.** Dripstone, bark and folds with grooves deeper than they are wide fall apart into splinters when `game_ready` takes them to a few thousand triangles. Keep only the round, wide half of the depth in `sdf_displace`, and put the rest into `paint(height=)`. The same number of triangles then gives round columns.
+- **Layers of dust are uneven.** Let the thickness of each layer come from a stretched `mottle` minus a limit, so that it swells, thins and breaks off, and lay one hair line beside it.
+- **Snow and moss lie on top with a precise edge.** A step of 0.03 instead of 0.3, with noise of 5 cm and 2 cm added to the value before the step, and a little `height`. A wide step looks like fog on the stone.
+- **Melted ripples:** `1 - ridges(z/0.2, x/0.55)` on a broad block. On a thin spike the same ripples run round it and make a screw: lower them to a tenth there.
+
+### Pores, Cups and Feelers on One Body
+
+A body with hundreds of small holes or hairs looks right before the reduction and full of splinters after it: every hole needs its own ring of triangles, and thin plates break open.
+
+- **Small holes are relief.** Do not cut them. Keep the cutters as a field and paint them: `PO = "smoothstep(0.004, -0.003, at(_holes))"`, then `paint("#38101A", roughness=0.8, height=-0.014, expr="PO")`, and a pale rim with `smoothstep(0.012, 0.004, at(_holes))*(1 - PO)`. Cut only what shows the sky or is larger than about a tenth of the body.
+- **High walls** (maze corals, folds) are half shape, half relief: `sdf_displace` for the soft half, `paint(height=)` for the edge.
+- **Thin plates** need two voxels of thickness and no holes near the rim.
+- **Feelers:** fewer and thicker than in nature, radius at least one voxel (`detail=`), 30 to 50 triangles each in `target_tris`. Let the paint mask reach past their ends, or the tips keep the colour of the body.
+- **Cups in rows round a finger, a stalk or a tentacle** follow the limb. Rows with a way (`x0,y0,z0, x1,y1,z1, r0,r1, way0,way1`, way in metres), 14 cups round, one row every 0.0215:
+
+```text
+AL = "along(FINGERS)/0.0215"
+CE = "2*hypot(fract(atan2(side_v(FINGERS), side_u(FINGERS))/6.2831853*14 + fract(0.5*floor(AL))) - 0.5, (fract(AL) - 0.5)*0.9)"
+```
+
+  `CE` is 0 in the middle of a cup and 1 at its rim; the half step in every second row sets them like a honeycomb. This looks grown, `cells()` looks like a broken plate. Use `cells()` only for fine veins of leaves and for grains.
+
 ## 7. Creatures That Get Rigged
 
 An animated creature needs edge loops where it bends, and no remesh puts them there. So the order changes: **lay the cage by hand first, and let the same cage carry both meshes.** `cage | subsurf(1)` is the game mesh, `cage | subsurf(3)` or `(4)` is the sculpt, and nothing has to be shrinkwrapped.

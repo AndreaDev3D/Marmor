@@ -159,6 +159,16 @@ Export the baked model once as `.glb` and photograph a script that only loads it
 - Something should move in every scene: camera, joint or clip. A still gets a slow zoom or a change of light.
 - Encode for sharing as H.264, `yuv420p`, BT.709 tags, about 45 MB for a minute of Full HD, and compare one picture of the film with its source: a wrong colour matrix darkens or tints everything a little.
 
+**A short film of several models, photographed:**
+
+- Six samples (`photo=6`) are clean enough for a moving picture at 1920x1080. Spend the time on more shots, not on more samples.
+- First four small pictures of every shot, spread over its length. Look at them, correct the camera, and only then render all frames.
+- One idea for each shot: the model moves and the camera creeps, or the model stands and the camera travels. Three to four seconds are enough.
+- Big things need a start at their foot: a camera that rises from the roots to the crown shows the size, a turntable makes a tree look like a toy.
+- Write numbered pictures (`0000.png`) and skip those that exist. A stopped render then goes on where it was.
+- A picture looks better alive than in its rest pose: bend neck and limbs, open the mouth a little, close the eyes once.
+- Show how it was made in one place: the same camera for net, clay and paint, wiped over each other.
+
 ## 7. A Render as a Fault Finder
 
 | You see | It is | Fix |

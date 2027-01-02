@@ -104,6 +104,11 @@ fn split_rip_separate_join() {
     let mut b3 = make_box(1.0, 1.0, 1.0, 0);
     b3.translate(Vec3::new(0.8, 0.0, 0.0));
     assert!(join_parts(&[&b, &b3]).unwrap().1.overlapping);
+    // A part that is flawed before the join (a face is missing, but it calls itself solid) does not stop it.
+    let mut torn = b2.clone();
+    torn.faces.pop();
+    torn.surface = false;
+    assert_eq!(join_parts(&[&b, &torn]).unwrap().0.faces.len(), b.faces.len() + torn.faces.len());
 }
 
 #[test]

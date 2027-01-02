@@ -3,8 +3,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const TOPICS = ["modeling", "organic", "reference", "topology", "uv", "texturing", "environments", "game-assets",
-  "hard-surface", "vehicles", "weapons-props", "characters", "faces", "hair", "materials",
+const TOPICS = ["modeling", "organic", "animals", "feathers", "plants", "reference", "topology", "uv", "texturing", "environments", "game-assets",
+  "hard-surface", "vehicles", "weapons-props", "characters", "faces", "hair", "facial-hair", "materials",
   "rendering", "animation", "modular-kits", "film-assets", "engines", "performance"];
 
 /** The core skill lives at the root of the package, the others in `skills/`. */

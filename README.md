@@ -4,6 +4,8 @@
 
 # Marmor
 
+[![npm version](https://img.shields.io/npm/v/marmor-3d?label=npm&color=cb3837)](https://www.npmjs.com/package/marmor-3d)
+
 **3D modelling for AI agents.** An agent writes a short script; Marmor turns it into a solid, textured, animated model, checks it, and hands back pictures and files. One program of 13 to 19 MB, no GPU, no Blender.
 
 **[Gallery and website](https://andreadev3d.github.io/Marmor/)** · [146 materials](docs/reference/materials.md) · [Documentation](docs/README.md) · [npm](https://www.npmjs.com/package/marmor-3d) · [Changelog](CHANGELOG.md)
@@ -66,7 +68,7 @@ It has four tools, `eval`, `inspect`, `tx` and `export`, which take about 1,700 
 
 **From a shell**, `marmor spec` prints the language in about 1,150 tokens; `marmor eval`, `inspect`, `lint`, `render` and `draw` do the rest.
 
-**Skills.** A core skill and 21 topics teach what people who model for games and film know: real sizes, triangle budgets, clean topology, UVs, faces, vehicles, engines. `npx -y marmor-3d skills --install` puts them where agents look. They are in [`skills/`](skills).
+**Skills.** A core skill and 25 topics teach what people who model for games and film know: real sizes, triangle budgets, clean topology, UVs, faces, vehicles, engines. `npx -y marmor-3d skills --install` puts them where agents look. They are in [`skills/`](skills).
 
 More for agents: [`AGENTS.md`](AGENTS.md), [`llms.txt`](llms.txt), and a [grammar](grammar/marmor_pipe.gbnf) that keeps local models from making syntax errors.
 

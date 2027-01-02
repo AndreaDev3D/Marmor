@@ -205,6 +205,30 @@ One pattern is never enough. Build the height from four or five:
 - **Overlapping plates instead of cells.** Hardened lava, horn and some bark come in plates that wind up with the form. Cut the limb into `N` lanes with `side_u/side_v`, shift every second lane by half a plate, and let each plate rise toward its free edge: `fract(h/step + 0.5*lane)` gives the slope and the overhang. Cells from `cells()` on the same body look like a net.
 - **Sawn timber is sculpted too.** Bevels fail on splintered ends. Make the beam as a field with `sdf_displace`: a slow bend, saw marks across the grain 2 to 4 cm apart and half a millimetre deep, split lines along it, and ragged ends by moving the cutting plane with a stretched noise.
 
+### Broken rock, rubble, masonry: `facets()`
+
+Noise gives lumps, `cells()` gives a net. Stone breaks along flat planes. `facets(u, v, LIST)` takes a list of bodies, each the lowest of its own planes, and shows the highest one: a wall of rock as a height map. Write the list with a few lines of Python and a fixed seed.
+
+```python
+units("m")
+ROCK = [(0, 0, 1.3, 0.9, 0.05, -0.1, 0.20, 0.8, 0.2, 0.55, -0.9, 0.1, 0.60, 0.1, -1.4, 0.70, 0.2, 2.5, 1.10), (1.1, 0.1, 2.1, 0.8, -0.1, 0.05, 0.16, 1.1, 0.3, 0.50, -0.7, -0.2, 0.40, 0, -1.2, 0.50, 0.1, 3, 1.00), (0.2, 0.8, 1.9, 1.5, 0.03, 0.1, 0.24, 0.6, 0.1, 0.60, -0.8, 0.3, 0.70, 0.2, -1.5, 0.60, 0, 2.8, 1.05), (1.7, 0.9, 2.3, 1.9, 0.1, 0.1, 0.18, 1.2, 0, 0.45, -1, 0.2, 0.42, 0, -1.1, 0.60, 0.1, 2.2, 1.10)]
+WARP = "0.10*(tiled(x*3, z*3, 6, 6, 4, 3) - 0.5)"
+H = "clamp(max(0.03, facets(x + WARP, z + 1.4*WARP, ROCK, 2, 2))/0.3 + 0.10*(tiled(x*20, z*26, 40, 52, 5, 4) - 0.5), 0, 1)"
+_rock = box(3, 0.1, 3) | mat("rock", "#8C5A46", 0, 0.85) | paint("#5E3B30", expr="smoothstep(0.35, 0.1, H)") | paint(height=0.3, expr="H")
+tile_sheet("rock", "_rock", size=2, resolution=256)     # real work: 5 to 6 m, 2048
+wall = box(6, 0.2, 4) | uv_tile("rock")
+```
+
+What made our sandstone wall look real, in the order of its effect:
+
+1. **Beds first, blocks second.** A dozen beds of unequal thickness, hard ones standing out 20 to 45 cm, thin soft ones lying back. Blocks side by side with clean upright joints are a brick wall: let them reach over each other by a third, slant their ends, and put a second, lower face behind, so that no gap shows the ground.
+2. **Three sizes of faces.** Blocks of 1 to 3 m, flat chunks of 15 to 60 cm (6 cm high), chips of 3 to 13 cm (1 cm high), each with a list of its own, then rough noise. Only large faces look like paper, only noise looks like clay.
+3. **Undercut below, ledge above.** A steep plane at the foot of every block and a gentle one on its top. Shade from the height map has to count the sky above more than the ground below.
+4. **Bend the whole stack** with two slow noises (30 cm over 3 m), and let some blocks reach over a soft bed. Straight seams show as stripes from far away.
+5. **Loose stones** lie in the soft beds and on the ledges. At the rim of its rectangle a stone must lie below the rock behind it, otherwise one sees small boxes.
+6. **Cracks are walks, not level lines.** A level line of noise closes into a loop. Walk in steps of 2 to 5 cm that keep their direction, kink, fork now and then, and get thinner to nothing; draw them with `near(LIST)`. Few, thin, mostly along the beds.
+7. **Colour stays quiet.** A tint per block (`facet_id`) above 20 % turns the wall into bricks again.
+
 ## 5. Sharp Lettering, Screens and Gauges
 
 A decal is as sharp as the baked texture: at 200 px per metre a 2 cm letter is 4 pixels high. Choose by size:

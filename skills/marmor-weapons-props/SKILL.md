@@ -228,6 +228,15 @@ bake(resolution=512)
 - **Boards:** grain lines and saw marks on the wide faces, rings on the ends, one knot, one chip in an end. Put the rings on `abs(nx)>0.6` and the lines on the rest.
 - **Leaves you hold in the hand** are thin closed bodies, not cut-out cards: a grid with a fold along the middle, then `solidify`. Let the waves fade towards the tip, or the thin walls cut through each other.
 
+### Rope, nets, sacks
+
+- **Rope is three strands, not one tube.** Lay three thin tubes round the path, each turned by a third, one full turn on about 9 radii of the rope. `tube()` takes at most 256 points: split a longer rope into pieces, or write the strands as one `polyhedron`.
+- **A coil never fits by hand.** Write the turns roughly, then push neighbours apart in radius and height (never along the angle, the rings would shrink) until all turns keep 2.2 radii between their centres.
+- **A net** is two families of thin three-sided lines on one curved surface, one family a hair above the other. Give it a small texture of its own; it would eat the sheet of the big part.
+- **Cloth with an inner side** (an open sack, a torn hose): make the inner skin by scaling towards the axis. A fixed offset crosses itself in every crease.
+- **A torn edge** moves up and down along the cloth only as fast as the cloth itself runs there. Faster, it folds over and the mesh breaks.
+- **A heap** (rock, sacks) is a few large pieces that carry it and many small ones in the gaps. Each piece rests on two or three others.
+
 ## 7. Hero or Background
 
 A hero prop is picked up, turned and lit in close-up. A background prop fills a shelf. Decide per item, before you model.

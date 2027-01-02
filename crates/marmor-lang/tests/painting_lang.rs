@@ -807,7 +807,7 @@ fn a_simplified_part_holds_up_in_its_shapes() {
 fn a_detail_layer_keeps_small_triangles_in_one_place_of_a_part() {
     let half = |detail: &str| {
         let s = run(&format!("a = sphere(1, segs=96) {detail} | mat(\"m\", \"#808080\", 0, 0.5)\ngame_ready(target_tris=1200, texture_size=64, lods=[1], collision=\"none\", name=\"t\")"));
-        let m = s.get_part("t_LOD0").expect("made").clone();
+        let m = s.get_part("t_LOD0").expect("made");
         let up = m.verts.iter().filter(|v| v.z > 0.3).count();
         let low = m.verts.iter().filter(|v| v.z < -0.3).count();
         (up as f64 / low as f64, m.faces.len())
@@ -829,6 +829,35 @@ fn focus_tris_gives_small_parts_more_triangles() {
     let (plain, more) = (eye(", focus=\"eye\""), eye(", focus=\"eye\", focus_tris=4"));
     assert!((0..2).all(|i| more[i] > 2 * plain[i]), "{plain:?} -> {more:?}");
     assert!(fails("a = box(1,1,1)\ngame_ready(focus_tris=2)").contains("needs focus="));
+}
+
+#[test]
+fn near_only_leaves_small_parts_out_of_the_far_levels() {
+    let build = |extra: &str| run(&format!("skin = sphere(1, segs=96)\nthorns = sphere(0.1, segs=48, at=(0,-1.3,0))\nlid = box(0.3,0.3,0.1, at=(0,0,1.4))\ngame_ready(target_tris=3000, texture_size=128, lods=[1, 0.5, 0.2], collision=\"none\", name=\"a\"{extra})"));
+    let thorns = |s: &marmor_core::Scene| {
+        ["a_LOD0", "a_LOD1", "a_LOD2"].map(|n| {
+            let m = s.get_part(n).expect(n);
+            m.faces.iter().filter(|f| f.verts.iter().all(|&v| m.verts[v].y < -1.1)).count()
+        })
+    };
+    let total = |s: &marmor_core::Scene, n: &str| s.get_part(n).expect(n).triangulated().faces.len();
+    let (all, one, two) = (build(""), build(", near_only=[\"thorn*\"]"), build(", near_only=\"thorns\", near_levels=2"));
+    assert!(thorns(&all).iter().all(|&n| n > 0), "{:?}", thorns(&all));
+    let (a, b) = (thorns(&one), thorns(&two));
+    assert!(a[0] > 0 && a[1] == 0 && a[2] == 0, "{a:?}");
+    assert!(b[0] > 0 && b[1] > 0 && b[2] == 0, "{b:?}");
+    // The others take over the triangles.
+    assert!(total(&one, "a_LOD2") * 10 >= total(&all, "a_LOD2") * 9, "{} of {}", total(&one, "a_LOD2"), total(&all, "a_LOD2"));
+    assert!(fails("a = box(1,1,1)\ngame_ready(near_only=[\"b\"])").contains("near_only: 'b'"));
+    assert!(fails("a = box(1,1,1)\ngame_ready(near_only=[\"a\"])").contains("every baked part"));
+    assert!(fails("a = box(1,1,1)\ngame_ready(near_levels=2)").contains("needs near_only="));
+}
+
+#[test]
+fn near_only_takes_moving_parts_and_whole_groups_along() {
+    let s = run("body = box(2,2,2)\nlid = box(1,1,0.2, at=(0,0,1.2))\nscrews = sphere(0.1, at=(0.9,0,1.1))\nbadge = box(0.2,0.1,0.2, at=(0,-1.1,0))\njoint(\"lid\", \"body\", \"revolute\", axis=\"x\", limits=(0,90), pivot=(0,0.5,1.1))\ngame_ready(target_tris=500, texture_size=128, lods=[1, 0.5], collision=\"none\", name=\"a\", groups=[(\"badge\", [\"badge\"])], near_only=[\"lid\", \"badge\", \"screws\"])");
+    assert!(s.get_part("lid").is_ok() && s.get_part("a_badge_LOD0").is_ok() && s.get_part("a_LOD1").is_ok());
+    assert!(s.get_part("lid_LOD1").is_err() && s.get_part("a_badge_LOD1").is_err());
 }
 
 #[test]
@@ -879,6 +908,10 @@ fn focus_gives_a_part_more_texels() {
     let plain = area("game_ready(target_tris=100, texture_size=256, lods=[1.0], name=\"a\")");
     let more = area("game_ready(target_tris=100, texture_size=256, lods=[1.0], name=\"a\", focus=\"screen\")");
     assert!(more > plain * 5.0, "{plain} -> {more}");
+    for (named, star) in [("bake(resolution=256, ao_rays=0, focus=[\"screen\"], focus_scale=4)", "bake(resolution=256, ao_rays=0, focus=[\"scr*\"], focus_scale=4)"), ("game_ready(target_tris=100, texture_size=256, lods=[1.0], name=\"a\", focus=\"screen\")", "game_ready(target_tris=100, texture_size=256, lods=[1.0], name=\"a\", focus=\"*een\")")] {
+        assert_eq!(area(named), area(star), "a star stands for any text");
+    }
+    assert!(fails("a = box(1,1,1)\nbake(focus=[\"b*\"])").contains("not one of the baked parts (a)"));
     assert!(fails("a = box(1,1,1)\nbake(focus=[\"b\"])").contains("not one of the baked parts (a)"));
     assert!(fails("a = box(1,1,1)\nbake(focus_scale=2)").contains("needs focus="));
     assert!(fails("a = box(1,1,1) | bake(256, focus=[\"a\"])").contains("statement"));

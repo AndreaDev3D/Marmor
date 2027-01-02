@@ -249,3 +249,15 @@ fn topo_topic_lists_edit_tools() {
         assert!(t.contains(&w), "topic lacks {w}");
     }
 }
+
+#[test]
+fn join_keeps_parts_that_reach_into_each_other_when_asked() {
+    let parts = "a = box(2, 2, 2)\nb = cyl(0.4, 3) | move(0.3, 0.1, 0.9)\n";
+    let e = eval_script(&mut strict(), Dialect::Pipe, &format!("{parts}j = join(a, b)")).unwrap_err();
+    assert!(e.contains("overlap in volume"), "{e}");
+    let mut s = strict();
+    eval_script(&mut s, Dialect::Pipe, &format!("{parts}j = join(a, b, overlap=true)\nk = join([a, b], overlap=true)")).expect("overlap=true keeps both shells");
+    for n in ["j", "k"] {
+        assert_eq!(MeshInvariants::compute(part(&s, n)).components, 2, "{n}");
+    }
+}

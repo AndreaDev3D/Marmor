@@ -129,6 +129,10 @@ pub struct GameOptions {
     /// How many times more triangles the parts in `bake.focus` get than their size asks for (1: as
     /// the others). They keep it on every level.
     pub focus_tris: f64,
+    /// Small parts that only the first `near_levels` levels show: thorns, screws, berries. `*` stands
+    /// for any letters. Their triangles go to the other parts on the far levels.
+    pub near_only: Vec<String>,
+    pub near_levels: usize,
     /// Pieces with a mesh and textures of their own. Parts in none of them form the asset's main mesh.
     pub groups: Vec<Group>,
     /// `(part, calm part)`: the levels of the first are made from the second, which has the same
@@ -343,12 +347,12 @@ fn keeps_shape(volume: f64, new_volume: f64, m: &PolyMesh, out: &PolyMesh) -> bo
 
 /// Simplify to about `target` triangles; a collapse that would open the part or lose its shape is
 /// tried again with more triangles, and the original is kept when none works. One that makes the part
-/// pass through itself is tried again up to two and a half times the target, then taken as it is
-/// (second answer: true).
+/// pass through itself is tried again up to two and a half times the target, on a `far` level only
+/// up to a quarter more, then taken as it is (second answer: true).
 /// `poses`: the other shapes it takes, which it must hold up in too. A part with
 /// [`PolyMesh::own_uvs`] keeps its UVs, and its seams where they are; where those hold more
 /// triangles than the budget, the mark is gone and the UVs with it.
-fn simplify(m: &PolyMesh, target: usize, poses: &[OtherShape], op: u32) -> (PolyMesh, bool) {
+fn simplify(m: &PolyMesh, target: usize, poses: &[OtherShape], far: bool, op: u32) -> (PolyMesh, bool) {
     let tri = m.triangulated();
     let n = tri.faces.len();
     if target >= n {
@@ -360,7 +364,8 @@ fn simplify(m: &PolyMesh, target: usize, poses: &[OtherShape], op: u32) -> (Poly
     let mut keep_uvs = m.own_uvs;
     // `attr("detail", expr=)`: how many times smaller than elsewhere the triangles stay.
     let detail = crate::attributes::point_weights(m, "detail").filter(|d| d.len() == tri.verts.len());
-    while want < n && (crossing.is_none() || want <= target * 5 / 2) {
+    let most = if far { target * 5 / 4 } else { target * 5 / 2 };
+    while want < n && (crossing.is_none() || want <= most) {
         let ratio = (want as f64 / n as f64).clamp(0.05, 1.0);
         let how = CollapseOpts { ratio, target_faces: Some(want), weights: None, symmetry: None, triangulate: true, edges: None, poses, keep_uvs, detail: detail.as_deref() };
         if let Ok(mut out) = crate::decimate_qem::decimate_blender(&tri, &how, op) {
@@ -628,7 +633,7 @@ fn paint_on_glass(scene: &mut Scene, names: &[String], o: &GameOptions, diag: f6
             (b.resolution, b.grow) = if b.grow > 0 { (s.min(bake::DRAFT_SIDE), s) } else { (s, 0) };
         }
         let list: Vec<&str> = own.iter().map(|p| p.0.as_str()).collect();
-        b.focus.retain(|f| list.contains(&f.as_str()));
+        b.focus.retain(|f| list.iter().any(|n| fits(f, n)));
         b.focus_on(&list)?;
         if !b.ao_alone.is_empty() {
             b.circles = own.iter().chain(&beside).map(|p| b.circle(&p.0)).collect();
@@ -768,7 +773,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     }
     let source: Vec<&PolyMesh> = parts.iter().map(|p| &*p.1).collect();
     let names_of_parts: Vec<&str> = parts.iter().map(|p| p.0.as_str()).collect();
-    if let Some(f) = o.bake.focus.iter().find(|f| !names_of_parts.contains(&f.as_str())) {
+    if let Some(f) = o.bake.focus.iter().find(|f| !names_of_parts.iter().any(|n| fits(f, n))) {
         return Err(format!("focus: '{f}' is not one of the baked parts ({})", names_of_parts.join(", ")));
     }
     // Which parts bring a UV layout that can stay. The others are unwrapped, and the log says why.
@@ -788,9 +793,18 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     let soft = crate::bake::parallel(source.len(), |i| is_soft(source[i]));
     // A share grows with the root of the area, so a part that counts for `focus_tris` times as many
     // triangles counts as that much bigger, squared.
-    let counts_for = |i: usize| if o.bake.focus.iter().any(|f| f == names_of_parts[i]) { o.focus_tris * o.focus_tris } else { 1.0 };
+    let counts_for = |i: usize| if o.bake.focus.iter().any(|f| fits(f, names_of_parts[i])) { o.focus_tris * o.focus_tris } else { 1.0 };
     let sizes: Vec<(usize, f64)> = source.iter().enumerate().map(|(i, m)| (tri_count(m), counts_for(i) * (0..m.faces.len()).map(|f| m.face_area(f)).sum::<f64>())).collect();
     let before: usize = sizes.iter().map(|s| s.0).sum();
+    let near = |n: &str| o.near_only.iter().any(|f| fits(f, n));
+    if let Some(f) = o.near_only.iter().find(|f| !names_of_parts.iter().any(|n| fits(f, n))) {
+        return Err(format!("near_only: '{f}' is not one of the baked parts ({})", names_of_parts.join(", ")));
+    }
+    if !o.near_only.is_empty() && names_of_parts.iter().all(|n| near(n)) {
+        return Err("near_only names every baked part, so the far levels would be empty".into());
+    }
+    // What is bolted to a part that goes, goes with it.
+    let small: Vec<bool> = names_of_parts.iter().map(|n| near(n) || carrier(n).is_some_and(near)).collect();
     let op = scene.next_op();
 
     let mut lines = Vec::new();
@@ -813,22 +827,31 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
     for (li, share) in o.lods.iter().enumerate() {
         // A model already under the budget still gets lighter levels: shares of what it has.
         let full = if li == 0 { o.target_tris } else { o.target_tris.min(before) };
+        let gone = |i: usize| li >= o.near_levels && small[i];
+        let sizes: Vec<(usize, f64)> = sizes.iter().enumerate().map(|(i, &s)| if gone(i) { (0, 0.0) } else { s }).collect();
         let budget = budgets(&sizes, &pieces, (full as f64 * share).round() as usize);
         let timed = timing::stage("game_ready: simplify the parts");
         let (low, crossing): (Vec<PolyMesh>, Vec<bool>) = bake::parallel(parts.len(), |i| {
+            if gone(i) {
+                return (PolyMesh::new(), false);
+            }
             let keeps = matches!(layouts[i], Some(Ok(())));
             let (mut m, crosses) = if let Some(calm) = &calm[i] {
-                simplify(calm, budget[i], &shapes[i], op)
+                simplify(calm, budget[i], &shapes[i], li > 0, op)
             } else if keeps || !source[i].own_uvs {
-                simplify(source[i], budget[i], &shapes[i], op)
+                simplify(source[i], budget[i], &shapes[i], li > 0, op)
             } else {
                 let mut plain = source[i].clone();
                 plain.own_uvs = false;
-                simplify(&plain, budget[i], &shapes[i], op)
+                simplify(&plain, budget[i], &shapes[i], li > 0, op)
             };
             // A lattice holds more triangles than a far level may have: its smallest openings close.
             if li > 0 && !m.surface && !m.own_uvs && shapes[i].is_empty() && tri_count(&m) > budget[i] * 13 / 10 {
                 m = crate::small_holes::close(&m, budget[i], (0.03 / share.sqrt()).fmin(0.1), op);
+                // Thin stems and many small pieces: grown a little thicker, the smallest left out.
+                if tri_count(&m) > budget[i] * 13 / 10 {
+                    m = crate::thin_parts::lighten(&m, budget[i], op).unwrap_or(m);
+                }
             }
             // Without its layout the part is unwrapped and baked again: UVs read off the original
             // would run across its seams, into what the image shows beside them.
@@ -856,15 +879,19 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         let (mut tris_here, mut about) = (0, Vec::new());
         for pi in 0..pieces.len() {
             let piece = &pieces[pi];
-            let still = piece.still;
-            let low: Vec<PolyMesh> = piece.parts.iter().filter_map(|&i| low[i].take()).collect();
-            let of: Vec<&PolyMesh> = piece.parts.iter().map(|&i| source[i]).collect();
-            let named: Vec<&str> = piece.parts.iter().map(|&i| names_of_parts[i]).collect();
+            let here: Vec<usize> = piece.parts.iter().copied().filter(|&i| !gone(i)).collect();
+            if here.is_empty() {
+                continue;
+            }
+            let still = piece.parts[..piece.still].iter().filter(|&&i| !gone(i)).count();
+            let low: Vec<PolyMesh> = here.iter().filter_map(|&i| low[i].take()).collect();
+            let of: Vec<&PolyMesh> = here.iter().map(|&i| source[i]).collect();
+            let named: Vec<&str> = here.iter().map(|&i| names_of_parts[i]).collect();
             // The main mesh is always there and shades the groups. They leave no shade on it or on
             // each other, or a dark stain would stay where a helmet was taken off.
-            let beside: Vec<usize> = if piece.group.is_some() { pieces.iter().filter(|p| p.group.is_none()).flat_map(|p| p.parts.iter().copied()).collect() } else { Vec::new() };
+            let beside: Vec<usize> = if piece.group.is_some() { pieces.iter().filter(|p| p.group.is_none()).flat_map(|p| p.parts.iter().copied()).filter(|&i| !gone(i)).collect() } else { Vec::new() };
             let context: Vec<&PolyMesh> = beside.iter().map(|&i| source[i]).collect();
-            let posed: Vec<Vec<&PolyMesh>> = posed.iter().map(|s| piece.parts.iter().chain(&beside).filter_map(|&i| s[i].as_deref()).collect()).collect();
+            let posed: Vec<Vec<&PolyMesh>> = posed.iter().map(|s| here.iter().chain(&beside).filter_map(|&i| s[i].as_deref()).collect()).collect();
             let mut b = o.bake.clone();
             if let Some(s) = piece.group.and_then(|g| g.texture_size) {
                 // A trial build may grow to the size that was asked for.
@@ -879,10 +906,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             if li > 0 {
                 b.maps.clear();
             }
-            b.focus.retain(|f| named.contains(&f.as_str()));
+            b.focus.retain(|f| named.iter().any(|n| fits(f, n)));
             b.focus_on(&named)?;
             if !b.ao_alone.is_empty() {
-                b.circles = piece.parts.iter().chain(&beside).map(|&i| b.circle(names_of_parts[i])).collect();
+                b.circles = here.iter().chain(&beside).map(|&i| b.circle(names_of_parts[i])).collect();
             }
             // What wears a shared sheet keeps it; the rest gets a texture of its own.
             let own = low.iter().any(|m| m.faces.iter().any(|f| !m.materials.get(f.mat_id as usize).is_some_and(bake::is_kept)));
@@ -897,7 +924,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             }
             let mut worn = String::new();
             // Parts that had to give up their layout at this level.
-            let bare: Vec<usize> = (0..low.len()).filter(|&k| !low[k].own_uvs && matches!(layouts[piece.parts[k]], Some(Ok(())))).collect();
+            let bare: Vec<usize> = (0..low.len()).filter(|&k| !low[k].own_uvs && matches!(layouts[here[k]], Some(Ok(())))).collect();
             let (mut meshes, baked) = if let Some(skin) = skins[pi].as_ref().filter(|_| bare.is_empty()) {
                 worn = ", own UVs and the textures of LOD0".into();
                 (low.iter().map(|m| bake::dress_like(m, skin)).collect(), None)
@@ -907,7 +934,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 let images = out.material.maps.as_ref().map_or(0, |m| m.textures().map(|t| t.key()).collect::<std::collections::BTreeSet<_>>().len());
                 texture_bytes += (out.report.resolution * out.report.resolution * 4 * images) as f64 * 4.0 / 3.0;
                 let mut report = out.report;
-                let unfit = piece.parts.iter().enumerate().filter_map(|(k, &i)| Some((k, layouts[i].clone()?.err()?)));
+                let unfit = here.iter().enumerate().filter_map(|(k, &i)| Some((k, layouts[i].clone()?.err()?)));
                 let bare = bare.iter().map(|&k| (k, "its seams hold more triangles than this level allows".to_string()));
                 report.own.again = unfit.chain(bare).chain(report.own.again).collect();
                 worn = report.own.note(&named);
@@ -936,7 +963,7 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
                 // Each part on a joint moves by itself.
                 let sets: Vec<usize> = named.iter().enumerate().map(|(k, n)| if k < still { b.circle(n) } else { b.ao_alone.len() + 1 + k - still }).collect();
                 // What moves on the main mesh shades only itself, there and here.
-                let around: Vec<(&PolyMesh, usize)> = if piece.group.is_some() { pieces.iter().filter(|p| p.group.is_none()).flat_map(|p| &p.parts[..p.still]).map(|&i| (source[i], b.circle(names_of_parts[i]))).collect() } else { Vec::new() };
+                let around: Vec<(&PolyMesh, usize)> = if piece.group.is_some() { pieces.iter().filter(|p| p.group.is_none()).flat_map(|p| &p.parts[..p.still]).filter(|&&i| !gone(i)).map(|&i| (source[i], b.circle(names_of_parts[i]))).collect() } else { Vec::new() };
                 if let Some(r) = ao::bake(&mut meshes, &sets, &around, &a, &mut folded)? {
                     if li == 0 {
                         let whose = if o.groups.is_empty() { String::new() } else { format!(" of {}", piece.name) };
@@ -1019,6 +1046,10 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
         }
         let mut line = format!("LOD{li} {tris_here} tris{}{}", if o.groups.is_empty() { "" } else { ": " }, about.join(" | "));
         let crossed: Vec<&str> = names_of_parts.iter().zip(&crossing).filter(|(_, c)| **c).map(|(n, _)| *n).collect();
+        let left: Vec<&str> = names_of_parts.iter().enumerate().filter(|(i, _)| gone(*i)).map(|(_, n)| *n).collect();
+        if !left.is_empty() {
+            line.push_str(&format!(", without {}", left.join(", ")));
+        }
         if !crossed.is_empty() {
             line.push_str(&format!(", passes through itself in places ({}): fine from far away, else give this level a larger share", crossed.join(", ")));
         }

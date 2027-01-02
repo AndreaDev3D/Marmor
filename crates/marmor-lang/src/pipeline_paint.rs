@@ -35,7 +35,7 @@ pub(super) const CALLS: &[&str] = &["bake", "game_ready"];
 const BAKE_KEYS: &[&str] = &["resolution", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "ao_alone", "maps", "uv", "cage", "name", "from", "parts", "atlas", "focus", "focus_scale"];
 const GAME_KEYS: &[&str] = &[
     "target_tris", "texture_size", "lods", "collision", "collision_tris", "engine", "remove_hidden", "keep_source", "join_fixed", "name", "parts", "padding", "samples", "ao_rays", "ao_distance", "ao_pose", "ao_alone", "maps", "uv", "cage", "focus",
-    "focus_scale", "focus_tris", "ao_map", "ao_map_size", "ao_strength", "groups", "stand_in",
+    "focus_scale", "focus_tris", "ao_map", "ao_map_size", "ao_strength", "groups", "stand_in", "near_only", "near_levels",
 ];
 
 pub(super) fn allowed_kwargs(op: &str) -> Option<&'static [&'static str]> {
@@ -115,7 +115,7 @@ pub(super) fn usage(op: &str) -> Option<&'static str> {
         "mesh_maps" => "mesh_maps(curvature=true, ao=true, thickness=false, position=false, normal=false, id=false, resolution=1024, show=\"curvature\")",
         "bake" => "bake(resolution=1024, padding=, samples=4, ao_rays=24, ao_pose=\"clip:0.5\"|\"shape key\"|\"rest\"|[...], maps=[\"height\", \"curvature\", ...], uv=\"auto\"|\"keep\"|\"unwrap\", from=high_part, cage=) on a part, or bake(...) as a statement for the whole scene (parts=[...], atlas=true, focus=[\"screen\"], focus_scale=3, ao_alone=[\"pouch_*\"])",
         "billboard" => "billboard(sides=3, resolution=1024, name=\"billboard\") (upright see-through pictures of a plant, crossed on its middle: the level for far away)",
-        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", collision_tris=300, name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, join_fixed=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, focus_tris=1, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\"|\"rest\"|[...], ao_alone=[\"pouch_*\"], stand_in=[(\"slab\", \"slab_plain\")], uv=\"unwrap\")",
+        "game_ready" => "game_ready(target_tris=8000, texture_size=2048, lods=[1.0, 0.5, 0.2], collision=\"convex\"|\"convex_parts\"|\"box\"|\"none\", collision_tris=300, name=\"asset\", engine=\"unity\"|\"unreal\"|\"godot\"|\"three\"|\"roblox\", remove_hidden=false, keep_source=false, join_fixed=false, parts=[...], groups=[(\"head\", [\"head_*\"], 2048, 0.4), ...], focus=[...], focus_scale=3, focus_tris=1, ao_map=true, ao_map_size=, ao_strength=1, ao_distance=, ao_pose=\"clip:0.5\"|\"shape key\"|\"rest\"|[...], ao_alone=[\"pouch_*\"], stand_in=[(\"slab\", \"slab_plain\")], near_only=[\"thorns\"], near_levels=1, uv=\"unwrap\")",
         _ => return None,
     })
 }
@@ -1310,6 +1310,11 @@ pub(super) fn call(p: &mut Parser, name: &str, pos: &[Val], kw: &Kw, ctx: &str) 
                 focus_tris: match (num(&kw, "focus_tris", 1.0, 1.0, 16.0, ctx)?, kw.contains_key("focus")) {
                     (t, false) if t > 1.0 => return Err(format!("{ctx}: focus_tris= needs focus=[\"part\", ...]")),
                     (t, _) => t,
+                },
+                near_only: names(kw.get("near_only"), "near_only", ctx)?,
+                near_levels: match (whole(&kw, "near_levels", 1, 1, 8, ctx)?, kw.contains_key("near_only")) {
+                    (_, false) if kw.contains_key("near_levels") => return Err(format!("{ctx}: near_levels= needs near_only=[\"part\", ...]")),
+                    (n, _) => n,
                 },
                 groups: groups(p, kw.get("groups"), ctx)?,
                 stand_ins: stand_ins(kw.get("stand_in"), ctx)?,

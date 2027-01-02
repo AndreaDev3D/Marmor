@@ -1,6 +1,7 @@
 //! Feathers: single ones for a cut-out strip, and rows of cards that wear them on a wing.
 
 use marmor_core::attributes::point_weights;
+use marmor_core::fmath::Fmath;
 use marmor_core::Scene;
 use marmor_lang::{eval_script, Dialect};
 
@@ -22,7 +23,7 @@ fn a_wing_wears_its_strip_and_follows_its_bones() {
     let m = s.get_part("wing").expect("part");
     assert_eq!(m.faces.len(), 6 * 5 * 2 * 2);
     assert!(m.surface && !m.materials[0].double_sided);
-    let span = |f: usize| m.faces[f..f + 10].iter().flat_map(|f| &f.uvs).fold((9.0f32, -9.0f32), |a, q| (a.0.min(q[0]), a.1.max(q[0])));
+    let span = |f: usize| m.faces[f..f + 10].iter().flat_map(|f| &f.uvs).fold((9.0f32, -9.0f32), |a, q| (a.0.fmin(q[0]), a.1.fmax(q[0])));
     assert!((span(0).0 - 0.02).abs() < 1e-5 && (span(0).1 - 0.57).abs() < 1e-5, "{:?}", span(0));
     assert!((span(20).0 - 0.62).abs() < 1e-5 && (span(20).1 - 0.92).abs() < 1e-5, "{:?}", span(20));
     let (a, h) = (point_weights(m, "arm").expect("arm"), point_weights(m, "hand").expect("hand"));
@@ -50,7 +51,7 @@ fn what_does_not_fit_is_named() {
     assert!(e("w = feather_row([(0,0,0, 0,1,0, 1,0.1)], 2, sheet=\"plumes\", strip=\"strip\", up=[(0,0,1),(1,0,0)])").contains("one for each of the 1 keys"));
     assert!(eval(&format!("{SHEET}w = feather_row([(0,0,0, 0,1,0, 1,0.1), (1,0,0, 0,1,0, 1,0.1)], 3, sheet=\"plumes\", strip=\"strip\", up=[(0,0,1),(1,0,0)])")).is_ok());
     assert!(e("w = feather_row([(0,0,0)], 2, sheet=\"plumes\", strip=\"strip\")").contains("dx,dy,dz"));
-    let far = eval("_f = feather(0.5) | move(0.7,0,0)\ntrim_sheet(\"p\", [\"_f\"], size=1, resolution=128, cutout=true)").err().expect("error");
+    let far = eval("_f = feather(0.5) | move(0.7,0,0)\ntrim_sheet(\"p\", [\"_f\"], size=1, resolution=128, cutout=true)").expect_err("error");
     assert!(far.contains("between x=0 and size=1"), "{far}");
 }
 

@@ -319,7 +319,7 @@ fn uv_along_lays_a_second_map_and_leaves_the_first() {
         .zip(second)
         .filter(|(f, _)| f.verts.len() == 4)
         .map(|(_, uv)| {
-            let wide = |k: usize| uv.iter().map(|c| c[k]).fold(f32::MIN, f32::max) - uv.iter().map(|c| c[k]).fold(f32::MAX, f32::min);
+            let wide = |k: usize| uv.iter().map(|c| c[k]).fold(f32::MIN, Fmath::fmax) - uv.iter().map(|c| c[k]).fold(f32::MAX, Fmath::fmin);
             assert!((wide(1) - 2.0).abs() < 1e-4, "{uv:?}");
             wide(0)
         })
