@@ -15,7 +15,7 @@ fn made(s: &Sdf, voxel: f64, detail: f64, off: f64) -> PolyMesh {
     let m = mesh(s, s.bounds().expect("bounds"), voxel, detail, 0.0, &[], 1).expect("mesh");
     crate::sdf::sound(&m, voxel).expect("sound");
     assert!(m.faces.iter().all(|f| f.verts.len() <= 4));
-    let most = m.verts.iter().fold(0.0f64, |a, v| a.max(s.at(*v).abs()));
+    let most = m.verts.iter().fold(0.0f64, |a, v| a.fmax(s.at(*v).abs()));
     assert!(most < off, "a vertex lies {most} off the surface (at most {off}, detail {detail})");
     m
 }
@@ -28,7 +28,7 @@ fn edge_near(m: &PolyMesh, at: Vec3, r: f64) -> f64 {
             e = (e.0 + (m.verts[f.verts[k]] - m.verts[f.verts[(k + 1) % f.verts.len()]]).len(), e.1 + 1.0);
         }
     }
-    e.0 / f64::max(e.1, 1.0)
+    e.0 / e.1.fmax(1.0)
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn crossing_plates_at_odd_angles_stay_manifold() {
     let mut list = Vec::new();
     for i in 0..14 {
         let t = f64::from(i) * 0.73;
-        list.push(bar(Vec3::new(t.sin(), (1.7 * t).cos(), 0.2 * t), Vec3::new((2.1 * t).cos(), t.cos(), 2.0 - 0.17 * t)));
+        list.push(bar(Vec3::new(t.fsin(), (1.7 * t).fcos(), 0.2 * t), Vec3::new((2.1 * t).fcos(), t.fcos(), 2.0 - 0.17 * t)));
     }
     for detail in [0.15, 0.06, 0.03] {
         // The bars are thinner than the largest cubes, and in a groove the slope has no one direction.
@@ -80,7 +80,7 @@ fn blocks_of_cones_give_the_field_of_the_plain_list() {
         let mut list = Vec::new();
         for i in 0..240 {
             let t = f64::from(i) * 0.21;
-            let p = |t: f64| Vec3::new(t.cos(), t.sin(), 0.05 * t) * (1.0 + 0.02 * t);
+            let p = |t: f64| Vec3::new(t.fcos(), t.fsin(), 0.05 * t) * (1.0 + 0.02 * t);
             let (a, b) = (p(t), p(t + 0.3));
             let squash = 0.5 + 0.1 * f64::from(i % 9);
             list.push(Cone { a, ra: 0.12, b, rb: 0.05, blend: 0.02 * f64::from(i % 4), squash, cut: cuts && i % 17 == 5 });
@@ -88,7 +88,7 @@ fn blocks_of_cones_give_the_field_of_the_plain_list() {
         let c = Cones::new(list.clone(), false);
         for i in 0..4000 {
             let u = f64::from(i);
-            let p = Vec3::new((u * 0.913).sin(), (u * 0.717).cos(), 0.4 + 0.6 * (u * 0.331).sin()) * 2.0;
+            let p = Vec3::new((u * 0.913).fsin(), (u * 0.717).fcos(), 0.4 + 0.6 * (u * 0.331).fsin()) * 2.0;
             let plain = list.iter().fold(1e9f64, |d, c| {
                 let one = Cones::new(vec![Cone { cut: false, ..c.clone() }], false).at(p);
                 let (x, y) = if c.cut { (d, -one) } else { (-d, -one) };
@@ -156,6 +156,6 @@ fn a_fold_through_the_surface_is_eased_away() {
     assert!(crate::sdf::sound(&m, 0.1).is_err(), "the fold crosses the surface");
     untangle(&mut m, &faces, 0.1).expect("eased");
     crate::sdf::sound(&m, 0.1).expect("sound");
-    let most = m.verts.iter().fold(0.0f64, |a, v| a.max(s.at(*v).abs()));
+    let most = m.verts.iter().fold(0.0f64, |a, v| a.fmax(s.at(*v).abs()));
     assert!(most < 0.1, "a point lies {most} off the surface");
 }

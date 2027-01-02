@@ -126,7 +126,7 @@ mod tests {
     }
 
     fn many(k: usize) -> Vec<Vec<f64>> {
-        (0..k).map(|i| { let t = i as f64; let (u, v) = ((t * 0.73).sin() * 5.0, (t * 1.31).cos() * 4.0); body(u, v, u + 0.3 + (t * 0.3).sin().abs(), v + 0.5, (t * 2.1).sin()) }).collect()
+        (0..k).map(|i| { let t = i as f64; let (u, v) = ((t * 0.73).fsin() * 5.0, (t * 1.31).fcos() * 4.0); body(u, v, u + 0.3 + (t * 0.3).fsin().abs(), v + 0.5, (t * 2.1).fsin()) }).collect()
     }
 
     #[test]
@@ -145,7 +145,7 @@ mod tests {
         for period in [[0.0, 0.0], [6.0, 5.0], [6.0, 0.0]] {
             let f = Facets::new(Arc::new(Rows::new(&list).unwrap()), period).unwrap();
             for i in 0..4000 {
-                let q = [(i as f64 * 0.377).sin() * 9.0, (i as f64 * 0.611).cos() * 9.0];
+                let q = [(i as f64 * 0.377).fsin() * 9.0, (i as f64 * 0.611).fcos() * 9.0];
                 let mut want = NOTHING;
                 for r in &list {
                     for a in -4..=4 {
@@ -156,7 +156,7 @@ mod tests {
                             let (u, v) = (q[0] + a as f64 * period[0], q[1] + b as f64 * period[1]);
                             if u >= r[0] && u <= r[2] && v >= r[1] && v <= r[3] {
                                 let (du, dv) = (u - 0.5 * (r[0] + r[2]), v - 0.5 * (r[1] + r[3]));
-                                want = want.max((r[6] + r[4] * du + r[5] * dv).min(r[9] + r[7] * du + r[8] * dv));
+                                want = want.fmax((r[6] + r[4] * du + r[5] * dv).fmin(r[9] + r[7] * du + r[8] * dv));
                             }
                         }
                     }

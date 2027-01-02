@@ -807,7 +807,7 @@ fn a_simplified_part_holds_up_in_its_shapes() {
 fn a_detail_layer_keeps_small_triangles_in_one_place_of_a_part() {
     let half = |detail: &str| {
         let s = run(&format!("a = sphere(1, segs=96) {detail} | mat(\"m\", \"#808080\", 0, 0.5)\ngame_ready(target_tris=1200, texture_size=64, lods=[1], collision=\"none\", name=\"t\")"));
-        let m = s.get_part("t_LOD0").expect("made").clone();
+        let m = s.get_part("t_LOD0").expect("made");
         let up = m.verts.iter().filter(|v| v.z > 0.3).count();
         let low = m.verts.iter().filter(|v| v.z < -0.3).count();
         (up as f64 / low as f64, m.faces.len())

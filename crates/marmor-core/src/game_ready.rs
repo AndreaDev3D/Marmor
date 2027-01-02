@@ -347,12 +347,12 @@ fn keeps_shape(volume: f64, new_volume: f64, m: &PolyMesh, out: &PolyMesh) -> bo
 
 /// Simplify to about `target` triangles; a collapse that would open the part or lose its shape is
 /// tried again with more triangles, and the original is kept when none works. One that makes the part
-/// pass through itself is tried again up to two and a half times the target, then taken as it is
-/// (second answer: true).
+/// pass through itself is tried again up to two and a half times the target, on a `far` level only
+/// up to a quarter more, then taken as it is (second answer: true).
 /// `poses`: the other shapes it takes, which it must hold up in too. A part with
 /// [`PolyMesh::own_uvs`] keeps its UVs, and its seams where they are; where those hold more
 /// triangles than the budget, the mark is gone and the UVs with it.
-fn simplify(m: &PolyMesh, target: usize, poses: &[OtherShape], op: u32) -> (PolyMesh, bool) {
+fn simplify(m: &PolyMesh, target: usize, poses: &[OtherShape], far: bool, op: u32) -> (PolyMesh, bool) {
     let tri = m.triangulated();
     let n = tri.faces.len();
     if target >= n {
@@ -364,7 +364,8 @@ fn simplify(m: &PolyMesh, target: usize, poses: &[OtherShape], op: u32) -> (Poly
     let mut keep_uvs = m.own_uvs;
     // `attr("detail", expr=)`: how many times smaller than elsewhere the triangles stay.
     let detail = crate::attributes::point_weights(m, "detail").filter(|d| d.len() == tri.verts.len());
-    while want < n && (crossing.is_none() || want <= target * 5 / 2) {
+    let most = if far { target * 5 / 4 } else { target * 5 / 2 };
+    while want < n && (crossing.is_none() || want <= most) {
         let ratio = (want as f64 / n as f64).clamp(0.05, 1.0);
         let how = CollapseOpts { ratio, target_faces: Some(want), weights: None, symmetry: None, triangulate: true, edges: None, poses, keep_uvs, detail: detail.as_deref() };
         if let Ok(mut out) = crate::decimate_qem::decimate_blender(&tri, &how, op) {
@@ -836,17 +837,21 @@ pub fn game_ready(scene: &mut Scene, names: &[String], o: &GameOptions) -> Resul
             }
             let keeps = matches!(layouts[i], Some(Ok(())));
             let (mut m, crosses) = if let Some(calm) = &calm[i] {
-                simplify(calm, budget[i], &shapes[i], op)
+                simplify(calm, budget[i], &shapes[i], li > 0, op)
             } else if keeps || !source[i].own_uvs {
-                simplify(source[i], budget[i], &shapes[i], op)
+                simplify(source[i], budget[i], &shapes[i], li > 0, op)
             } else {
                 let mut plain = source[i].clone();
                 plain.own_uvs = false;
-                simplify(&plain, budget[i], &shapes[i], op)
+                simplify(&plain, budget[i], &shapes[i], li > 0, op)
             };
             // A lattice holds more triangles than a far level may have: its smallest openings close.
             if li > 0 && !m.surface && !m.own_uvs && shapes[i].is_empty() && tri_count(&m) > budget[i] * 13 / 10 {
                 m = crate::small_holes::close(&m, budget[i], (0.03 / share.sqrt()).fmin(0.1), op);
+                // Thin stems and many small pieces: grown a little thicker, the smallest left out.
+                if tri_count(&m) > budget[i] * 13 / 10 {
+                    m = crate::thin_parts::lighten(&m, budget[i], op).unwrap_or(m);
+                }
             }
             // Without its layout the part is unwrapped and baked again: UVs read off the original
             // would run across its seams, into what the image shows beside them.

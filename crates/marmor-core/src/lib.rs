@@ -87,6 +87,7 @@ pub mod scatter;
 pub mod sdf;
 mod sdf_adapt;
 mod small_holes;
+mod thin_parts;
 pub mod sdf_body;
 pub mod sdf_hulls;
 pub mod offset_exact;

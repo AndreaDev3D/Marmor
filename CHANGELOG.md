@@ -1,9 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (January 2027)
 
-- **`near_only` and `near_levels` in `game_ready`:** thorns, screws and berries stay out of the far levels. Hundreds of them
-  could not be simplified and kept every level heavy.
+Organic modelling: animals, feathers, trees, plants and rock, each sculpted as one body and baked into light game
+models. Most of it was made for Hexonauta, the survival game whose models are built with Marmor.
+
+### Animals, feathers and sculpted bodies
+
 - **`near(LIST)`, `along(LIST)` and `side_u/side_v` read the rows of `sdf_cones`** when these have their ninth number, the
   blend. So the list that built a body paints it too, without a second list in another order.
 - **`join()` accepts parts that were already flawed**, such as strongly reduced levels loaded from a file. It still refuses
@@ -15,10 +18,43 @@
   closed mesh, no boxes to place, no ragged edges where a wall is thinner than the voxel. Loose crumbs and bubbles of
   a few cubes, left over by relief, are dropped. Where two sheets come so close that the
   surface would cross itself, that spot is eased by itself instead of failing.
+- **Very dense sculpts pass the strict check:** the self-intersection check may now work longer on a mesh with more faces, so
+  a body of a million faces is checked instead of refused.
+- `to_mesh(crumbs=0.03)` drops loose pieces smaller than that size, which strong relief leaves beside a body, with
+  `detail` and on an even grid.
+  It also fills sealed cavities with less volume than a cube of that side: the slits left between blocks of `sdf_hulls`.
+- **Large cones and plates fields are several times faster:** `sdf_cones`, `sdf_plates`, `near` and `along` look up only
+  the rows close to a point. A body of 3,000 cones or 13,000 plates is practical.
+- **Feathers:** `feather` models one feather barb by barb, `trim_sheet(cutout=true)` now takes single pieces shorter than
+  the sheet, and `feather_row` lays rows of feather cards along a wing, with an underside of their own, front vanes to the
+  tip of the wing and stiff weights on the bones of the wing. New skill `marmor-feathers`.
+- **Fine faces on wide animals:** `to_mesh(voxel=3, fine=(x0,y0,z0, x1,y1,z1, 1))` gives a box around the face a voxel of
+  its own, in the same closed mesh. Before, wide wings used up the grid and the lips came out coarse.
+- **Mouths of animals that stand:** `sdf_mouth(neck=(a, b))` ends the jaw below the head. Before, a neck or legs under the
+  head turned with it. `side=(a, b)` does the same for wings beside the head.
+- **Wing skin and webbed feet:** `armature(weights="capsules", web=)` shares skin that is stretched between bones by its
+  distance to each of them, so that it folds evenly.
+- **Whole animals:** `sdf_cones` (a body of round cones in one field), `sdf_plates` (fins, webs, back plates), `sdf_mouth`
+  (a mouth that is handed over shut and opens with the bone `jaw`), `eyelids` and `eyelid_bones` (lids that grow out of
+  the head and shut without touching the eyeball), and `armature(weights="capsules")` for bodies much thicker than their
+  legs. New skill `marmor-animals`.
+- **Hidden seams:** `hide_seams(toward=(x,y,z))` on teeth, horns, claws and hoses. `bake` and `game_ready` then open each
+  piece with one cut on the side that looks to that point, on every level of detail, instead of laying it out in flat
+  patches with seams all around. `hide_seams(expr=)` says by a formula where nobody looks.
+- **Bigger models:** a part may have 1,000,000 faces (200,000 before; unchanged in the browser).
+- **Small files for faces:** a shape key that moves a few points is written to the `.glb` with those points only (sparse
+  accessors, as Blender's own exporter does). The keys of a head with 35 of them on 4 levels take 2.3 MB instead of
+  37 MB. Nothing is rounded; Blender, three.js and Unity's glTFast read them.
+- **A skill for hair, and what a hero character taught:** `marmor skills hair` covers hair cards, brows and lashes. The
+  skills for characters, faces, hard surfaces, texturing, engines, props and vehicles have the lessons of a rigged
+  astronaut with a face, a two-handed tool, a cargo drone and a hover quad, all tried in Unity: cloth folds and tailored
+  UVs, pouches and hoses on bones of their own, a Humanoid avatar straight from the file, and textures as files.
+
+### Plants, trees and rock
+
 - **Broken rock, rubble and masonry as relief:** `facets(u, v, LIST)` in formulas shows a list of bodies with flat faces from
   the front, each the lowest of its own planes; `facet_id` gives every body a number for its own tint. With periods the
   whole list repeats, for `tile_sheet`. A grid keeps hundreds of bodies quick.
-- **`focus=` takes patterns** in `bake()` and `game_ready()`: `focus=["gauge_*"]` means every part whose name begins so.
 - **Patterns that follow a limb:** `side_u(LIST)` and `side_v(LIST)` in formulas tell where a point lies around the nearest
   limb. Together with `along(LIST)` bark, fur and fibres run lengthwise on roots and branches that go any way.
 - **Detail maps for very large models:** `uv_along(LIMBS, size=2, map="detail")` lays a second UV map round and along trunks,
@@ -28,82 +64,38 @@
 - **Patterns that are not cells:** the formula functions `ridges(u, v, ...)` (ridges that fork, join and run out, for bark,
   wrinkles and ripples) and `tiled(u, v, ...)` (noise). Both repeat without a seam after a given length, so that they can be
   bent, multiplied and added in a `tile_sheet`.
-- `hypot(a, b[, c])` also works in `vcolor`, `set_position` and plain expressions, as it does in paint formulas.
-- **Very dense sculpts pass the strict check:** the self-intersection check may now work longer on a mesh with more faces, so
-  a body of a million faces is checked instead of refused.
+- **Bodies with flat faces:** `sdf_hulls([[corners], ...], round=)` is a field of convex blocks with round edges: broken
+  stone, ice, crystals, cut blocks. They melt into each other and into `sdf_cones`, and adapt like those.
+- **Large cut-out sheets count as cards:** wide leaves, sails and fans may have up to 256 triangles each in `game_ready`.
+- **A way that runs on along a limb:** rows of ten numbers in `near` and `along`, `(x0,y0,z0, x1,y1,z1, r0,r1, way0,way1)`,
+  give each piece its start and end on the whole limb. Rings and stripes no longer begin again at every joint.
+- **Plants, far away:** `billboard(sides=3)` takes upright pictures of a tree, a bush or a tuft of grass and crosses them:
+  6 triangles that hold the shade of the plant and keep its wind weights. `trim_sheet(cutout=true)` counts both sides of a
+  leaf now, crossing cards are no mistake any more, and `join([...])` puts many open sheets together. New skill
+  `marmor-plants`.
+- **Longer scripts:** up to 65,536 calls of own functions (`def`) in one script, for generated plants and rocks.
+
+### Models for games
+
+- **Light far levels for bundles of thin stems:** a mushroom group or a reed clump of many closed little bodies now reaches
+  its budget. Stems keep their volume while they lose triangles, and where hundreds are too many, the smallest go first.
+- **`near_only` and `near_levels` in `game_ready`:** thorns, screws and berries stay out of the far levels. Hundreds of them
+  could not be simplified and kept every level heavy.
+- **`focus=` takes patterns** in `bake()` and `game_ready()`: `focus=["gauge_*"]` means every part whose name begins so.
 - **A calm shape for the simple mesh:** `game_ready(stand_in=[("slab", "slab_plain")])` makes the levels from a part without
   cracks and pores, and bakes the detailed part onto them. A cracked slab keeps a clean outline with 200 triangles.
 - **Light far levels for lattices:** the levels after the first close the smallest openings of a part, and cut its thinnest
   bars, when its many holes keep it far above its share of the triangles. Before, a thorn bush with 120 openings stopped
   at 4,700 triangles in every level. The part stays closed and in one piece. Frames and walls with fewer than
   eight openings are left alone.
-- **Bodies with flat faces:** `sdf_hulls([[corners], ...], round=)` is a field of convex blocks with round edges: broken
-  stone, ice, crystals, cut blocks. They melt into each other and into `sdf_cones`, and adapt like those.
-- `to_mesh(crumbs=0.03)` drops loose pieces smaller than that size, which strong relief leaves beside a body, with
-  `detail` and on an even grid.
-  It also fills sealed cavities with less volume than a cube of that side: the slits left between blocks of `sdf_hulls`.
-- **Large cones and plates fields are several times faster:** `sdf_cones`, `sdf_plates`, `near` and `along` look up only
-  the rows close to a point. A body of 3,000 cones or 13,000 plates is practical.
-- **Large cut-out sheets count as cards:** wide leaves, sails and fans may have up to 256 triangles each in `game_ready`.
-- **Feathers:** `feather` models one feather barb by barb, `trim_sheet(cutout=true)` now takes single pieces shorter than
-  the sheet, and `feather_row` lays rows of feather cards along a wing, with an underside of their own, front vanes to the
-  tip of the wing and stiff weights on the bones of the wing. New skill `marmor-feathers`.
-- **Fewer, larger pieces in a baked texture:** `bake` and `game_ready` join smooth neighbouring UV pieces that open flat, when a
-  part has 48 or more. Borders between narrow strips no longer eat a third of the picture of a tree or an animal. A limb
-  opens whole, with one long cut, and the borders between pieces are straightened.
-- **Fuller packing:** `bake` and `game_ready` turn pieces by all four quarter turns and try several orders before they
-  settle for one. A plant with five legs went from 43 % to 56 % of the picture in use, with 154 pieces instead of 980.
 - **Soft shading for soft bodies:** `game_ready` shades the levels of a body without sharp edges softly. Before, rows of
   hard edges showed on the coarse levels of limbs and stones.
-- **Bent limbs use the whole texture:** `bake` and `game_ready` lay long bent pieces of the surface straight before they
-  pack them. The arms of a tree or a tentacle no longer lie as arcs with empty space around them.
-- **A way that runs on along a limb:** rows of ten numbers in `near` and `along`, `(x0,y0,z0, x1,y1,z1, r0,r1, way0,way1)`,
-  give each piece its start and end on the whole limb. Rings and stripes no longer begin again at every joint.
 - **More triangles where they count, inside one part:** `attr("detail", expr="2.5 if y < -4 else 1")` tells `game_ready` how
   many times smaller the triangles stay there: the beak or the face of an animal that is one body.
-- **Fine faces on wide animals:** `to_mesh(voxel=3, fine=(x0,y0,z0, x1,y1,z1, 1))` gives a box around the face a voxel of
-  its own, in the same closed mesh. Before, wide wings used up the grid and the lips came out coarse.
-- **Cutting planes between separate bodies:** `knife` no longer fails when its plane passes between two bodies of one part;
-  it leaves them uncut.
-- **Mouths of animals that stand:** `sdf_mouth(neck=(a, b))` ends the jaw below the head. Before, a neck or legs under the
-  head turned with it. `side=(a, b)` does the same for wings beside the head.
-- **Wing skin and webbed feet:** `armature(weights="capsules", web=)` shares skin that is stretched between bones by its
-  distance to each of them, so that it folds evenly.
-- **Whole animals:** `sdf_cones` (a body of round cones in one field), `sdf_plates` (fins, webs, back plates), `sdf_mouth`
-  (a mouth that is handed over shut and opens with the bone `jaw`), `eyelids` and `eyelid_bones` (lids that grow out of
-  the head and shut without touching the eyeball), and `armature(weights="capsules")` for bodies much thicker than their
-  legs. New skill `marmor-animals`.
-- **Formulas:** `paint(expr="...")` paints by a formula of the place, and `sdf_displace(expr=)` understands the same
-  language: named steps, lists of the script (`sum(... for a, b in LIST)`, `table`, `near`, `strokes`), fields
-  (`at(head)`), scales (`cells`) and noise. What several layers ask for at one point is worked out once.
-- **`smoothstep(from, to, v)` in shape formulas too** (`set_position`, `attr`, radii), with the order of a paint formula.
-- **Hidden seams:** `hide_seams(toward=(x,y,z))` on teeth, horns, claws and hoses. `bake` and `game_ready` then open each
-  piece with one cut on the side that looks to that point, on every level of detail, instead of laying it out in flat
-  patches with seams all around. `hide_seams(expr=)` says by a formula where nobody looks.
-- **Pictures of baked models without false edges:** `render` reads a relief image (normal map) in the blended directions it
-  was baked in, as game engines do. Before, the borders of the texture layout showed as edges on smooth skin.
 - **`focus_tris` in `game_ready`:** the parts in `focus` get more triangles, not only more pixels: round eyes on a big
   animal.
-- **Plants, far away:** `billboard(sides=3)` takes upright pictures of a tree, a bush or a tuft of grass and crosses them:
-  6 triangles that hold the shade of the plant and keep its wind weights. `trim_sheet(cutout=true)` counts both sides of a
-  leaf now, crossing cards are no mistake any more, and `join([...])` puts many open sheets together. New skill
-  `marmor-plants`.
 - **`join_fixed=true` in `game_ready`:** what hangs on a moving part by a `"fixed"` joint (the handle on a door, the pads on
   a lift) becomes one mesh with it, on every level, instead of a draw call of its own.
-- **Seams, zips and welds that bend:** `uv_trim("sheet", "strip", along="grid")` runs a strip along a ribbon of quads,
-  whichever way it goes, at its real size. A small sharp piece that repeats replaces a huge texture. See the environments
-  skill, section 3.
-- **`load("model.gltf")`** and `render model.gltf` read a `.gltf` with its files beside it, as they read a `.glb`. Files
-  outside its own folder are refused.
-- **Correction in the reference:** `noise(x, y, z)` in formulas goes from 0 to 1 with a mean of 0.5.
-- **Several cameras in one call:** `render --eye … --look … --eye … --look …` gives one sheet of pictures.
-- **`"continuous"` joints** are understood as joints that turn without an end.
-- **Triangles without width no longer blur a texture:** one of them could be laid out kilometres long, and the rest of the
-  model shared a few pixels. The size of a texture island is now limited by the length of its edges.
-- **Photos outdoors keep their sky:** `photo` treated a camera among trees as one in a room and hid the light of the sky.
-  A room now needs a ceiling above the camera.
-- **Longer scripts:** up to 65,536 calls of own functions (`def`) in one script, for generated plants and rocks.
-- **Bigger models:** a part may have 1,000,000 faces (200,000 before; unchanged in the browser).
 - **Characters in pieces:** `game_ready(groups=[("head", ["head_*"], 2048), ("helmet", ["helmet_*"], 512, 0.1)])` gives
   each group its own mesh, levels, textures and shape keys on one shared skeleton, so that an engine can hide the helmet
   or swap the gear. What comes off leaves no shade on the rest. See
@@ -112,18 +104,23 @@
   mesh for each level, also where they cross, instead of a draw call for each part. Lower levels leave out whole cards,
   first where many lie on each other, and widen the ones beside a bare place. A visor or a cornea keeps a mesh of its own, and without `groups`
   nothing changes.
-- **`clearance(a, b)` knows contact from overlap:** parts that lie flush say `CONTACT` with a distance of 0 and the
-  place. `INTERSECTING` now means that they share room, by more than 1/10,000 of their size.
-- **Lists of parts:** `add([a, b, c])` and `a | cut([b, c])` take a list, also from a comprehension. A part that only
-  fits once its neighbours are there waits for them, and an error names the item of the list.
-- **Plates that lie on a face join, also with a rounding error between them:** a gap of 0.0000001 to 0.00002 of the
-  size made `add` refuse one such plate in four, or left it as a loose piece. It is closed now. Real gaps stay.
-- **A mirrored part keeps its shading:** `scale(-1, 1, 1)`, and `transform()` with a negative scale, left the normals
-  that `bevel`, `smooth(weighted=true)` and others store as they were, so half of the triangles were lit from behind
-  and baked black. They are mirrored now, and seams and sharp marks stay too.
-- **Small files for faces:** a shape key that moves a few points is written to the `.glb` with those points only (sparse
-  accessors, as Blender's own exporter does). The keys of a head with 35 of them on 4 levels take 2.3 MB instead of
-  37 MB. Nothing is rounded; Blender, three.js and Unity's glTFast read them.
+- **Unity gets no sheen:** `game_ready(engine="unity")` leaves out `KHR_materials_sheen` and its images, which glTFast
+  loads but does not show, and `unity.textures` has no sheen file any more. Other engines get it as before.
+
+### Textures, UVs and baking
+
+- **Fewer, larger pieces in a baked texture:** `bake` and `game_ready` join smooth neighbouring UV pieces that open flat, when a
+  part has 48 or more. Borders between narrow strips no longer eat a third of the picture of a tree or an animal. A limb
+  opens whole, with one long cut, and the borders between pieces are straightened.
+- **Fuller packing:** `bake` and `game_ready` turn pieces by all four quarter turns and try several orders before they
+  settle for one. A plant with five legs went from 43 % to 56 % of the picture in use, with 154 pieces instead of 980.
+- **Bent limbs use the whole texture:** `bake` and `game_ready` lay long bent pieces of the surface straight before they
+  pack them. The arms of a tree or a tentacle no longer lie as arcs with empty space around them.
+- **Seams, zips and welds that bend:** `uv_trim("sheet", "strip", along="grid")` runs a strip along a ribbon of quads,
+  whichever way it goes, at its real size. A small sharp piece that repeats replaces a huge texture. See the environments
+  skill, section 3.
+- **Triangles without width no longer blur a texture:** one of them could be laid out kilometres long, and the rest of the
+  model shared a few pixels. The size of a texture island is now limited by the length of its edges.
 - **Fuller textures (your baked images change):** the islands of a new atlas are laid out by their outline instead of
   the box around them, so bent hoses nest and small pieces fill the gaps. Real models use 54 to 62 % of the image
   instead of 20 to 37 %, which gives them about 1.3 times as many texels per metre; a motorcycle of 5,800 thin pieces
@@ -142,14 +139,37 @@
 - **`uv_rectify(faces=, region=)` for tailored parts:** a sleeve, a trouser leg or a strap that is one grid of quads
   between its seams becomes a straight rectangle that fills the region you give it. No quad's skew spreads, as it does
   from the active quad of `follow_active_quads`.
-- **`.gltf` with separate files:** `--out model.gltf` writes `model.gltf`, `model.bin` and `Textures/<image name>.png`,
-  the same model as the `.glb`. Unity's glTFast keeps images inside a `.glb` uncompressed; as files they go through
-  Unity's own importer, with BC7 and *Max Size*. Native program and `marmor-mcp` only.
 - **Loose parts leave no black patch:** `ao_alone=["armour_pad_*", "belt_pouch_*"]` in `bake()` and `game_ready()`
   names parts that move against the rest, such as shoulder pads on a sleeve. They shade only themselves.
 - **Shade in several poses:** `ao_pose=["rest", "bend:1"]` in `bake()` and `game_ready()` measures each pose and
   keeps the lightest value, so shade stays only where it is dark in all of them: no black patch under a strap that
   slides, none in the hollow of the knee. `"rest"` is the model as it stands; one pose works as before.
+- **Patterns along a tube:** `paint(pattern="weave", mapping="along", scale=0.002)` has one real size round and along,
+  and closes round the tube. `scale=(u, v)` sets both by hand with `mapping="uv"`.
+- **Paint on glass:** dust on a visor, mud on a windscreen or a sticker on a pane was lost in `bake()` and
+  `game_ready()` without a word. Painted see-through faces get a texture set of their own now, with the opacity in the
+  alpha channel: paint hides what lies behind it as far as it covers it. `smart_mat("glass", dirt=0.4)` works too.
+  See-through parts without paint come out as before.
+- **A stroke that misses is a warning:** `paint(stroke=...)` that runs under or over the surface, as after sculpting,
+  only looked weak. One warning for each part names the layers where less than half of the paint shows on more than half
+  of the points, and how far away they are; `snap=true` helps. Strokes laid at several depths, one of which hits, are fine.
+
+### Pictures and files
+
+- **Pictures of baked models without false edges:** `render` reads a relief image (normal map) in the blended directions it
+  was baked in, as game engines do. Before, the borders of the texture layout showed as edges on smooth skin.
+- **`load("model.gltf")`** and `render model.gltf` read a `.gltf` with its files beside it, as they read a `.glb`. Files
+  outside its own folder are refused.
+- **Several cameras in one call:** `render --eye … --look … --eye … --look …` gives one sheet of pictures.
+- **`"continuous"` joints** are understood as joints that turn without an end.
+- **Photos outdoors keep their sky:** `photo` treated a camera among trees as one in a room and hid the light of the sky.
+  A room now needs a ceiling above the camera.
+- **A mirrored part keeps its shading:** `scale(-1, 1, 1)`, and `transform()` with a negative scale, left the normals
+  that `bevel`, `smooth(weighted=true)` and others store as they were, so half of the triangles were lit from behind
+  and baked black. They are mirrored now, and seams and sharp marks stay too.
+- **`.gltf` with separate files:** `--out model.gltf` writes `model.gltf`, `model.bin` and `Textures/<image name>.png`,
+  the same model as the `.glb`. Unity's glTFast keeps images inside a `.glb` uncompressed; as files they go through
+  Unity's own importer, with BC7 and *Max Size*. Native program and `marmor-mcp` only.
 - **A loaded `.glb` looks as it does in its file:** `load()` ignored the normals in it and shaded with 30 degrees, so a
   soft part came back with hard dark triangles. It keeps them now, as Blender does. It also takes files of up to 256 MB
   (32 MB before), and files (`.stl` too) whose shells lie in each other or side by side when Marmor wrote them. Bones do not count
@@ -161,27 +181,29 @@
 - **No light slivers in previews:** a quad that is not flat is drawn as two triangles. Where a surface turns away from
   the camera one of them can still face it, but it was left out with the quad's normal, and the background showed
   through a closed mesh. Each triangle now speaks for itself.
-- **Patterns along a tube:** `paint(pattern="weave", mapping="along", scale=0.002)` has one real size round and along,
-  and closes round the tube. `scale=(u, v)` sets both by hand with `mapping="uv"`.
-- **Paint on glass:** dust on a visor, mud on a windscreen or a sticker on a pane was lost in `bake()` and
-  `game_ready()` without a word. Painted see-through faces get a texture set of their own now, with the opacity in the
-  alpha channel: paint hides what lies behind it as far as it covers it. `smart_mat("glass", dirt=0.4)` works too.
-  See-through parts without paint come out as before.
-- **A stroke that misses is a warning:** `paint(stroke=...)` that runs under or over the surface, as after sculpting,
-  only looked weak. One warning for each part names the layers where less than half of the paint shows on more than half
-  of the points, and how far away they are; `snap=true` helps. Strokes laid at several depths, one of which hits, are fine.
+- **Files name the version that wrote them:** `.glb`, `.obj`, `.mtl`, `.stl` and `.step` said "marmor-core 0.4" in
+  every release since. They say "Marmor" and the real version now.
+
+### Scripts, formulas and reports
+
+- `hypot(a, b[, c])` also works in `vcolor`, `set_position` and plain expressions, as it does in paint formulas.
+- **Cutting planes between separate bodies:** `knife` no longer fails when its plane passes between two bodies of one part;
+  it leaves them uncut.
+- **Formulas:** `paint(expr="...")` paints by a formula of the place, and `sdf_displace(expr=)` understands the same
+  language: named steps, lists of the script (`sum(... for a, b in LIST)`, `table`, `near`, `strokes`), fields
+  (`at(head)`), scales (`cells`) and noise. What several layers ask for at one point is worked out once.
+- **`smoothstep(from, to, v)` in shape formulas too** (`set_position`, `attr`, radii), with the order of a paint formula.
+- **Correction in the reference:** `noise(x, y, z)` in formulas goes from 0 to 1 with a mean of 0.5.
+- **`clearance(a, b)` knows contact from overlap:** parts that lie flush say `CONTACT` with a distance of 0 and the
+  place. `INTERSECTING` now means that they share room, by more than 1/10,000 of their size.
+- **Lists of parts:** `add([a, b, c])` and `a | cut([b, c])` take a list, also from a comprehension. A part that only
+  fits once its neighbours are there waits for them, and an error names the item of the list.
+- **Plates that lie on a face join, also with a rounding error between them:** a gap of 0.0000001 to 0.00002 of the
+  size made `add` refuse one such plate in four, or left it as a loose piece. It is closed now. Real gaps stay.
 - **Many clearances at once:** `clearance("wing_*", "hull")` takes names with `*`, or lists of them, and answers with a
   table. Overlaps show their depth, there and in the lint, which lists the deepest first. `touching("mount_*", "hull")`
   tells the lint that parts sink into each other on purpose. `clearance_sweep("door", "hull_*")` turns or slides a
   jointed part through its limits, with what hangs on it, and says how near it comes and where, or where it touches.
-- **A skill for hair, and what a hero character taught:** `marmor skills hair` covers hair cards, brows and lashes. The
-  skills for characters, faces, hard surfaces, texturing, engines, props and vehicles have the lessons of a rigged
-  astronaut with a face, a two-handed tool, a cargo drone and a hover quad, all tried in Unity: cloth folds and tailored
-  UVs, pouches and hoses on bones of their own, a Humanoid avatar straight from the file, and textures as files.
-- **Unity gets no sheen:** `game_ready(engine="unity")` leaves out `KHR_materials_sheen` and its images, which glTFast
-  loads but does not show, and `unity.textures` has no sheen file any more. Other engines get it as before.
-- **Files name the version that wrote them:** `.glb`, `.obj`, `.mtl`, `.stl` and `.step` said "marmor-core 0.4" in
-  every release since. They say "Marmor" and the real version now.
 - **Small things:** `join([a, b, c])` takes a list, and `add([a, b], c)` a list and one more part. `revolve` says when an
   open ring profile became a solid disc. `set_normals_from_faces` and its sisters count the normals that changed, and say
   why when none did. `game_ready(collision_tris=300)` limits the collision shape.

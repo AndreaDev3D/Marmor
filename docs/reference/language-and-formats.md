@@ -1179,7 +1179,7 @@ game_ready(target_tris=600, texture_size=512, lods=[1.0, 0.4], name="drum")
 
 - Each LOD has its own, smaller textures. Previews and merged exports show LOD0 only; `.glb` with `--scene` holds every LOD and the collision shape as separate nodes.
 - `collision` is `"convex"`, `"convex_parts"` (one hull per part), `"box"` or `"none"`. A part takes up to 60 triangles and the single hull 124; `collision_tris=300` sets a limit for the whole shape. Where that is too little for a hull per part, neighbours share one, those first whose common hull adds the least room.
-- A part with many openings (a lattice, a bush of bare branches) cannot get below about 20 triangles for each of them. In the levels after the first, `game_ready` therefore closes the smallest openings and cuts the thinnest bars until the level comes close to its share; the part stays closed and in one piece.
+- A part with many openings (a lattice, a bush of bare branches) cannot get below about 20 triangles for each of them. In the levels after the first, `game_ready` therefore closes the smallest openings and cuts the thinnest bars until the level comes close to its share; the part stays closed and in one piece. A part of many closed pieces (a mushroom carpet, a clump of reeds) gets stems with fewer sides instead, grown back to their volume; from 16 pieces on, where even that is too much, the smallest pieces are left out of that level.
 - `engine=` names the collision shapes as that engine reads them on import, and leaves the lower levels to engines that make their own. What you write out in `lods=` and `collision=` comes first. `"unity"` also leaves out sheen: glTFast does not show it, but would load its images.
 
   | `engine=` | Collision shapes | Usual `lods` |

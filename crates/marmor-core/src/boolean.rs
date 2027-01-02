@@ -5331,7 +5331,7 @@ mod tests {
     fn the_budget_grows_with_a_dense_mesh() {
         let small = crate::primitives::make_box(1.0, 1.0, 1.0, 1);
         assert_eq!(self_intersection_budget(&small), SELF_INTERSECTION_BUDGET);
-        let mut dense = small.clone();
+        let mut dense = small;
         let f = dense.faces[0].clone();
         dense.faces.resize(300_000, f);
         assert_eq!(self_intersection_budget(&dense), 300_000 * SELF_INTERSECTION_PER_FACE);

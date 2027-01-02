@@ -1543,7 +1543,7 @@ mod tests {
 
     #[test]
     fn near_and_along_over_a_long_list_find_the_first_nearest_row() {
-        let at = |i: usize| (i as f64 * 0.37).sin() * 3.0;
+        let at = |i: usize| (i as f64 * 0.37).fsin() * 3.0;
         let data: Vec<Vec<f64>> = (0..400)
             .map(|i| vec![at(i), at(i + 50), at(i + 90), at(i + 1), at(i + 51), at(i + 91), 0.1, 0.2, i as f64, i as f64 + 1.0])
             .collect();
@@ -1577,7 +1577,7 @@ mod tests {
     /// beside it they never jump, not even where two rows meet.
     #[test]
     fn sides_run_along_a_bent_limb_without_a_jump() {
-        let on = |t: f64| Vec3::new(3.0 * (t * 0.5).sin(), 3.0 * (t * 0.5).cos(), 0.8 * t);
+        let on = |t: f64| Vec3::new(3.0 * (t * 0.5).fsin(), 3.0 * (t * 0.5).fcos(), 0.8 * t);
         let data: Vec<Vec<f64>> = (0..40).map(|i| (on(i as f64 * 0.3), on(i as f64 * 0.3 + 0.3))).map(|(a, b)| vec![a.x, a.y, a.z, b.x, b.y, b.z]).collect();
         let rows = Rows::new(&data).unwrap();
         let mut last: Option<(f64, f64)> = None;
@@ -1585,9 +1585,9 @@ mod tests {
             let c = on(k as f64 * 0.01);
             let p = (c + Vec3::new(0.0, 0.0, 0.3)).to_array();
             let (u, v) = rows.sides(p);
-            assert!(u.hypot(v) <= rows.limb(p).0 + 1e-9 && u.hypot(v) > 0.2, "{k}: {u} {v}");
+            assert!(u.fhypot(v) <= rows.limb(p).0 + 1e-9 && u.fhypot(v) > 0.2, "{k}: {u} {v}");
             if let Some((a, b)) = last {
-                assert!((u - a).hypot(v - b) < 0.02, "{k}: from {a} {b} to {u} {v}");
+                assert!((u - a).fhypot(v - b) < 0.02, "{k}: from {a} {b} to {u} {v}");
             }
             last = Some((u, v));
         }
